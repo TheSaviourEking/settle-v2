@@ -24,8 +24,8 @@ export async function notifyPaymentReceived(deps: WorkerDeps, msg: OutboxMessage
   if (!n) return failWith("malformed notify.payment_received payload", 1);
   const contact = await deps.uow.run((r) => r.accounts.contactOf(n.userId));
   if (!contact) {
-    deps.log("outbox.no_contact", { topic: msg.topic, key: msg.key });
-    return complete;
+    // Permanent, but not silent: dead-letter it so it stays visible.
+    return failWith("user has no contact", 1);
   }
   const sent = await deps.notifier.send({
     channel: contact.kind === "email" ? "email" : "sms",

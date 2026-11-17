@@ -6,7 +6,7 @@ import { createWorker } from "./worker.js";
 const env = loadEnv();
 const { deps, close } = await composeWorker(env);
 const worker = createWorker(deps);
-jsonLogger("worker.started", { outcome: env.providers });
+jsonLogger("worker.started");
 
 let shuttingDown = false;
 const shutdown = (): void => {

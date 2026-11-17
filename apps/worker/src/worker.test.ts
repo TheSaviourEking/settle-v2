@@ -99,7 +99,7 @@ describe("outbox routing", () => {
     await runOutboxOnce(h.deps({ observer: boom }));
     const [row] = await outboxRows(h);
     expect(row).toMatchObject({ status: "pending", attempts: 1 });
-    expect(row?.last_error).toContain("db down");
+    expect(row?.last_error).toBe("handler threw Error"); // the class name only, never the message
     expect(row?.in_future_s).toBeGreaterThan(0.5); // 2^1 s backoff
   });
 
@@ -111,7 +111,7 @@ describe("outbox routing", () => {
     expect(Date.now() - started).toBeLessThan(3000);
     const [row] = await outboxRows(h);
     expect(row).toMatchObject({ status: "pending", attempts: 1 });
-    expect(row?.last_error).toContain("timed out");
+    expect(row?.last_error).toBe("handler threw HandlerTimeout");
   });
 
   it("deposit.hint dead-letters only after 20 attempts", async () => {
@@ -181,18 +181,75 @@ describe("notify.payment_received outcomes", () => {
     expect(JSON.stringify(h.logs)).not.toContain(EMAIL);
   });
 
-  it("a user with no contact completes without sending", async () => {
+  it("a user with no contact is dead-lettered (visible), without sending", async () => {
     const userId = await seedUser(h, { contact: null });
     await h.t.owner`delete from outbox`;
     await enqueue(h, "notify.payment_received", "deposit:d2", { userId, depositId: "d2", serial: "S", amount: "1000000", payerName: null });
     const before = (await h.notifier.sent()).length; // the fake store is not truncated between tests
     await runOutboxOnce(h.deps());
-    expect((await outboxRows(h))[0]).toMatchObject({ status: "done" });
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "dead", attempts: 1 });
     expect(await h.notifier.sent()).toHaveLength(before);
   });
 });
 
+describe("one message is never handled twice at once", () => {
+  const notify = async (key: string) => {
+    const userId = await seedUser(h);
+    await h.t.owner`delete from outbox where topic = 'wallet.provision'`;
+    await enqueue(h, "notify.payment_received", key, { userId, depositId: key, serial: "S", amount: "1000000", payerName: null });
+  };
+
+  it("a message whose batch lease is nearly spent is deferred, not run", async () => {
+    await notify("deposit:a");
+    await notify("deposit:b");
+    let calls = 0;
+    const slow: Notifier["send"] = async () => {
+      calls++;
+      await sleep(300);
+      return ok(undefined);
+    };
+    // lease 1000 ms, handler budget 900 ms: a message may only start in the first 100 ms of its lease.
+    const handled = await runOutboxOnce(h.deps({ notifier: { send: slow }, leaseMs: 1000, handlerTimeoutMs: 900 }));
+    expect(calls).toBe(1);
+    expect(handled).toBe(1);
+    const rows = await outboxRows(h);
+    expect(rows.map((r) => r.status)).toEqual(["done", "pending"]);
+    expect(rows[1]).toMatchObject({ attempts: 0 });
+    expect(rows[1]?.in_future_s).toBeGreaterThan(0.3);
+  });
+
+  it("a timed-out handler is not run again while its promise is still pending", async () => {
+    await notify("deposit:c");
+    let calls = 0;
+    const hang: Notifier["send"] = () => {
+      calls++;
+      return new Promise(() => {});
+    };
+    const deps = h.deps({ notifier: { send: hang }, handlerTimeoutMs: 100 });
+    await runOutboxOnce(deps);
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "pending", attempts: 1 });
+
+    await h.t.owner`update outbox set available_at = now()`; // due again: re-claimed by the same worker
+    expect(await runOutboxOnce(deps)).toBe(0);
+    expect(calls).toBe(1);
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "pending", attempts: 1 }); // deferred, no attempt counted
+  });
+});
+
 describe("chain poll", () => {
+  it("a poll that never resolves times out, is logged, and does not block shutdown", async () => {
+    const hang = { ...h.chain, transfersTo: () => new Promise(() => {}) } as never;
+    const deps = h.deps({ observer: hang, handlerTimeoutMs: 100, outboxIntervalMs: 10, pollIntervalMs: 10 });
+    await runChainPollOnce(deps, "base");
+    expect(h.logs.at(-1)).toMatchObject({ event: "poll", chain: "base", outcome: "timeout" });
+
+    const worker = createWorker(deps);
+    await sleep(50);
+    const started = Date.now();
+    await worker.stop();
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it("a poll error is logged and does not throw", async () => {
     const boom = { ...h.chain, transfersTo: () => Promise.reject(new Error("rpc down")) } as never;
     await expect(runChainPollOnce(h.deps({ observer: boom }), "base")).resolves.toBeUndefined();

@@ -76,6 +76,26 @@ describe("OutboxRepo.enqueue", () => {
   });
 });
 
+describe("outbox ownership fencing", () => {
+  it("a worker whose lease was taken over cannot complete, fail or defer the message", async () => {
+    await enqueue(1);
+    const short = { limit: 10, leaseMs: 200, workerId: "A" };
+    const [a] = await claimBatch(ctx.db, short);
+    if (!a) throw new Error("no claim");
+    await new Promise((r) => setTimeout(r, 400));
+    const [b] = await claimBatch(ctx.db, { ...short, workerId: "B", leaseMs: 60_000 });
+    expect(b?.id).toBe(a.id);
+
+    await complete(ctx.db, a.id, "A"); // late: no-op
+    await fail(ctx.db, a.id, "late", { maxAttempts: 1, workerId: "A" });
+    await defer(ctx.db, a.id, 5000, "A");
+    expect(await row(a.id)).toMatchObject({ status: "pending", attempts: 0, last_error: null, leased: true });
+
+    await complete(ctx.db, a.id, "B");
+    expect((await row(a.id)).status).toBe("done");
+  });
+});
+
 describe("outbox worker", () => {
   it("claims only due, unleased messages, oldest first", async () => {
     await ctx.uow.run(async (r) => {
@@ -116,7 +136,7 @@ describe("outbox worker", () => {
   it("complete marks a message done and it is never claimed again", async () => {
     await enqueue(1);
     const m = await claimOne();
-    await complete(ctx.db, m.id);
+    await complete(ctx.db, m.id, "w1");
     await makeDue(m.id);
     await ctx.owner`update outbox set leased_until = null where id = ${m.id}`;
     expect(await claimBatch(ctx.db, LEASE)).toEqual([]);
@@ -129,7 +149,7 @@ describe("outbox worker", () => {
 
     const first = await claimOne();
     expect(first.attempts).toBe(0);
-    await fail(ctx.db, first.id, "e1", opts);
+    await fail(ctx.db, first.id, "e1", { ...opts, workerId: "w1" });
     let r = await row(first.id);
     expect(r).toMatchObject({ status: "pending", attempts: 1, last_error: "e1", leased: false });
     expect(r.delay_s).toBeGreaterThan(1.5); // 2^1 s, minus the time since fail()
@@ -139,7 +159,7 @@ describe("outbox worker", () => {
     await makeDue(first.id);
     const second = await claimOne();
     expect(second.attempts).toBe(1);
-    await fail(ctx.db, second.id, "e2", opts);
+    await fail(ctx.db, second.id, "e2", { ...opts, workerId: "w1" });
     r = await row(first.id);
     expect(r).toMatchObject({ status: "pending", attempts: 2, last_error: "e2", leased: false });
     expect(r.delay_s).toBeGreaterThan(3.5); // 2^2 s
@@ -148,7 +168,7 @@ describe("outbox worker", () => {
     await makeDue(first.id);
     const third = await claimOne();
     expect(third.attempts).toBe(2);
-    await fail(ctx.db, third.id, "e3", opts);
+    await fail(ctx.db, third.id, "e3", { ...opts, workerId: "w1" });
     r = await row(first.id);
     expect(r).toMatchObject({ status: "dead", attempts: 3, last_error: "e3", leased: false });
 
@@ -160,7 +180,7 @@ describe("outbox worker", () => {
     await enqueue(1);
     const m = await claimOne();
     await ctx.owner`update outbox set attempts = 5000 where id = ${m.id}`;
-    await fail(ctx.db, m.id, "e", { maxAttempts: 10_000 });
+    await fail(ctx.db, m.id, "e", { maxAttempts: 10_000, workerId: "w1" });
     const r = await row(m.id);
     expect(r).toMatchObject({ status: "pending", attempts: 5001 });
     expect(r.delay_s).toBeGreaterThan(899);
@@ -170,12 +190,12 @@ describe("outbox worker", () => {
   it("defer reschedules without counting an attempt", async () => {
     await enqueue(1);
     const m = await claimOne();
-    await fail(ctx.db, m.id, "e1", { maxAttempts: 5 });
+    await fail(ctx.db, m.id, "e1", { maxAttempts: 5, workerId: "w1" });
     await makeDue(m.id);
     const claimed = await claimOne();
     expect(claimed.attempts).toBe(1);
 
-    await defer(ctx.db, claimed.id, 1000);
+    await defer(ctx.db, claimed.id, 1000, "w1");
     const r = await row(claimed.id);
     expect(r).toMatchObject({ status: "pending", attempts: 1, last_error: "e1", leased: false });
     expect(r.delay_s).toBeGreaterThan(0.5);
@@ -193,12 +213,12 @@ describe("outbox worker", () => {
     await enqueue(2);
     const [a, b] = await claimBatch(ctx.db, LEASE);
     if (!a || !b) throw new Error("expected two claims");
-    await complete(ctx.db, a.id);
-    await fail(ctx.db, b.id, "boom", { maxAttempts: 1 });
+    await complete(ctx.db, a.id, "w1");
+    await fail(ctx.db, b.id, "boom", { maxAttempts: 1, workerId: "w1" });
     const before = await ctx.owner`select id, status, attempts, available_at, leased_until from outbox order by id`;
 
-    await defer(ctx.db, a.id, 1000);
-    await defer(ctx.db, b.id, 1000);
+    await defer(ctx.db, a.id, 1000, "w1");
+    await defer(ctx.db, b.id, 1000, "w1");
 
     const after = await ctx.owner`select id, status, attempts, available_at, leased_until from outbox order by id`;
     expect(after).toEqual(before);
@@ -209,7 +229,7 @@ describe("outbox worker", () => {
   it("complete clears the lease holder", async () => {
     await enqueue(1);
     const m = await claimOne();
-    await complete(ctx.db, m.id);
+    await complete(ctx.db, m.id, "w1");
     const [r] = await ctx.owner<{ leased_by: string | null; leased_until: Date | null }[]>`
       select leased_by, leased_until from outbox where id = ${m.id}`;
     expect(r).toEqual({ leased_by: null, leased_until: null });
@@ -220,11 +240,11 @@ describe("outbox worker", () => {
     const m = await claimOne();
     await expect(claimBatch(ctx.db, { ...LEASE, leaseMs: 3_600_001 })).rejects.toThrow(RangeError);
     await expect(claimBatch(ctx.db, { ...LEASE, leaseMs: 0 })).rejects.toThrow(RangeError);
-    await expect(defer(ctx.db, m.id, 0)).rejects.toThrow(RangeError);
-    await expect(defer(ctx.db, m.id, 86_400_001)).rejects.toThrow(RangeError);
-    await expect(defer(ctx.db, m.id, 1.5)).rejects.toThrow(RangeError);
+    await expect(defer(ctx.db, m.id, 0, "w1")).rejects.toThrow(RangeError);
+    await expect(defer(ctx.db, m.id, 86_400_001, "w1")).rejects.toThrow(RangeError);
+    await expect(defer(ctx.db, m.id, 1.5, "w1")).rejects.toThrow(RangeError);
     // The bounds themselves are accepted and do not overflow.
-    await defer(ctx.db, m.id, 86_400_000);
+    await defer(ctx.db, m.id, 86_400_000, "w1");
     expect((await row(m.id)).delay_s).toBeGreaterThan(86_399);
     await enqueue(1, "u");
     expect(await claimBatch(ctx.db, { ...LEASE, leaseMs: 3_600_000 })).toHaveLength(1);

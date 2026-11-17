@@ -70,11 +70,15 @@ export async function claimBatch(
   return rows.map((r) => ({ id: r.id, topic: r.topic, key: r.key, payload: r.payload, attempts: r.attempts }));
 }
 
-/** Marks a pending message delivered. No-op if it is already done or dead. */
-export async function complete(db: Db, id: string): Promise<void> {
+/**
+ * Marks a pending message delivered. No-op if it is already done or dead, or if `workerId` no longer
+ * holds the lease (it expired and another worker claimed the message): complete, fail and defer are
+ * all fenced on ownership, so a late worker can never overwrite the current owner's outcome.
+ */
+export async function complete(db: Db, id: string, workerId: string): Promise<void> {
   await db.execute(sql`
     update outbox set status = 'done', leased_until = null, leased_by = null
-    where id = ${id} and status = 'pending'`);
+    where id = ${id} and status = 'pending' and leased_by = ${workerId}`);
 }
 
 /**
@@ -83,14 +87,14 @@ export async function complete(db: Db, id: string): Promise<void> {
  * Re-enqueueing the same topic+key would be a no-op, and `complete` would then drop it.
  * No-op if the message is already done or dead.
  */
-export async function defer(db: Db, id: string, delayMs: number): Promise<void> {
+export async function defer(db: Db, id: string, delayMs: number, workerId: string): Promise<void> {
   boundedInt("delayMs", delayMs, MAX_DEFER_MS);
   await db.execute(sql`
     update outbox set
       available_at = now() + make_interval(secs => ${delayMs}::bigint / 1000.0),
       leased_until = null,
       leased_by = null
-    where id = ${id} and status = 'pending'`);
+    where id = ${id} and status = 'pending' and leased_by = ${workerId}`);
 }
 
 /**
@@ -98,7 +102,7 @@ export async function defer(db: Db, id: string, delayMs: number): Promise<void> 
  * where attempts includes this failure; at `maxAttempts` the message is dead (never retried).
  * No-op if the message is already done or dead.
  */
-export async function fail(db: Db, id: string, error: string, opts: { maxAttempts: number }): Promise<void> {
+export async function fail(db: Db, id: string, error: string, opts: { maxAttempts: number; workerId: string }): Promise<void> {
   boundedInt("maxAttempts", opts.maxAttempts);
   // The exponent is capped (2^10 s > 15 min) so the power never overflows.
   await db.execute(sql`
@@ -112,7 +116,7 @@ export async function fail(db: Db, id: string, error: string, opts: { maxAttempt
         when attempts + 1 >= ${opts.maxAttempts}::int then available_at
         else now() + least(interval '1 second' * power(2, least(attempts + 1, 10)), interval '15 minutes')
       end
-    where id = ${id} and status = 'pending'`);
+    where id = ${id} and status = 'pending' and leased_by = ${opts.workerId}`);
 }
 
 const MAX_LEASE_MS = 3_600_000; // 1 h
