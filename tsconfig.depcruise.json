@@ -1,0 +1,29 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@settle/persistence/testing": [
+        "packages/persistence/src/test/index.ts"
+      ],
+      "@settle/persistence/testing/global-setup": [
+        "packages/persistence/src/test/globalSetup.ts"
+      ],
+      "@settle/fakes/conformance": [
+        "packages/fakes/src/conformance/index.ts"
+      ],
+      "@settle/*": [
+        "packages/*/src/index.ts"
+      ],
+      "@settle/api": [
+        "apps/api/src/index.ts"
+      ],
+      "@settle/worker": [
+        "apps/worker/src/index.ts"
+      ],
+      "@settle/web": [
+        "apps/web/src/index.ts"
+      ]
+    }
+  }
+}

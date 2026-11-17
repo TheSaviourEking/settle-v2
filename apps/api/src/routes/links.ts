@@ -1,0 +1,44 @@
+import { closeLink, createLink, listLinks } from "@settle/application";
+import { CreateLinkBody, formatUsd, usd } from "@settle/contracts";
+import type { PaymentLink } from "@settle/ports";
+import { Hono } from "hono";
+import { parseJson, unwrap } from "../middleware/errors.js";
+import { requireSession } from "../middleware/session.js";
+import type { AppDeps, AppEnv } from "../types.js";
+
+const toJson = (l: PaymentLink) => ({
+  id: l.id,
+  slug: l.slug,
+  amount: l.amount === null ? null : l.amount.toString(),
+  display: l.amount === null ? null : formatUsd(l.amount),
+  note: l.note,
+  expiresAt: l.expiresAt ? l.expiresAt.toISOString() : null,
+  status: l.status,
+});
+
+/** Every handler takes the owner from the session. A userId in the body, query or path is never read. */
+export function linkRoutes(deps: AppDeps): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+  const session = requireSession(deps);
+
+  app.post("/links", session, async (c) => {
+    const body = await parseJson(c, CreateLinkBody);
+    const r = unwrap(
+      await createLink(deps, c.get("userId"), {
+        ...(body.amount !== undefined ? { amount: usd(BigInt(body.amount)) } : {}),
+        ...(body.note !== undefined ? { note: body.note } : {}),
+        ...(body.expiresAt !== undefined ? { expiresAt: new Date(body.expiresAt) } : {}),
+      }),
+    );
+    return c.json({ id: r.linkId, slug: r.slug });
+  });
+
+  app.get("/links", session, async (c) => c.json({ links: (await listLinks(deps, c.get("userId"))).map(toJson) }));
+
+  app.post("/links/:id/close", session, async (c) => {
+    unwrap(await closeLink(deps, c.get("userId"), c.req.param("id")));
+    return c.json({ status: "closed" as const });
+  });
+
+  return app;
+}

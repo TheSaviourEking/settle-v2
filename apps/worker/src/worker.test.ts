@@ -1,0 +1,320 @@
+import { usd, ok, rejected, unknown } from "@settle/contracts";
+import type { Notifier } from "@settle/ports";
+import { describe, expect, it } from "vitest";
+import { runChainPollOnce } from "./loops/chainPoll.js";
+import { runOutboxOnce } from "./loops/outbox.js";
+import { enqueue, EMAIL, outboxRows, seedUser, useWorker, walletAddress } from "./testing/harness.js";
+import { createWorker } from "./worker.js";
+
+const h = useWorker();
+
+const hintPayload = (txHash: string) => ({ chain: "base", txHash, firstSeenAt: new Date().toISOString() });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const until = async (cond: () => Promise<boolean>, ms = 5000): Promise<void> => {
+  const end = Date.now() + ms;
+  while (!(await cond())) {
+    if (Date.now() > end) throw new Error("timed out waiting");
+    await sleep(20);
+  }
+};
+
+/** Provisions the user's wallet through the outbox and returns the deposit address. */
+async function provisioned(): Promise<{ userId: string; address: string }> {
+  const userId = await seedUser(h);
+  expect(await runOutboxOnce(h.deps())).toBe(1);
+  return { userId, address: await walletAddress(h, userId) };
+}
+
+async function balanceOf(userId: string): Promise<bigint> {
+  // The account is created by the first credit; before that there is nothing to read.
+  return h.deps().uow.run((r) => r.ledger.balance(`user:${userId}:available`)).catch(() => 0n);
+}
+
+describe("outbox routing", () => {
+  it("routes each topic to its handler", async () => {
+    const { userId, address } = await provisioned();
+    const [wp] = await outboxRows(h, "wallet.provision");
+    expect(wp).toMatchObject({ status: "done" });
+    const [u] = await h.t.owner<{ wallet_status: string }[]>`select wallet_status from users where id = ${userId}`;
+    expect(u?.wallet_status).toBe("ready");
+
+    const tx = await h.chain.emit({ to: address, amount: usd(10_000_000n) });
+    await h.chain.confirm(tx.txHash, 12);
+    await enqueue(h, "deposit.hint", `hook:base:${tx.txHash}`, hintPayload(tx.txHash));
+    expect(await runOutboxOnce(h.deps())).toBe(1);
+    expect(await balanceOf(userId)).toBe(10_000_000n);
+
+    // The credit queued a notification; the next pass delivers it to the user's contact.
+    expect(await runOutboxOnce(h.deps())).toBe(1);
+    const sent = await h.notifier.sent();
+    expect(sent.at(-1)).toMatchObject({ channel: "email", to: EMAIL, template: "payment_received", data: { amount: "$10.00", payer: "Someone" } });
+    expect((await outboxRows(h)).map((r) => r.status)).toEqual(["done", "done", "done"]);
+  });
+
+  it("a phone-only user is notified by sms", async () => {
+    const userId = await seedUser(h, { contact: { kind: "phone", value: "+2348012345678" } });
+    await enqueue(h, "notify.payment_received", "deposit:x", { userId, depositId: "x", serial: "STL-0000-0000", amount: "5000000", payerName: "Chidi" });
+    await runOutboxOnce(h.deps());
+    await runOutboxOnce(h.deps());
+    expect((await h.notifier.sent()).at(-1)).toMatchObject({ channel: "sms", to: "+2348012345678", data: { amount: "$5.00", payer: "Chidi" } });
+  });
+
+  it("unknown topic is dead-lettered, not dropped", async () => {
+    await enqueue(h, "mystery.topic", "k1", { a: 1 });
+    expect(await runOutboxOnce(h.deps())).toBe(1);
+    const [row] = await outboxRows(h);
+    expect(row).toMatchObject({ topic: "mystery.topic", status: "dead", attempts: 1 });
+    expect(row?.last_error).toContain("unknown topic");
+  });
+
+  it("a malformed payload is dead-lettered at once", async () => {
+    await enqueue(h, "deposit.hint", "bad", { nope: true });
+    await runOutboxOnce(h.deps());
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "dead", attempts: 1 });
+  });
+
+  it("pending deposit is deferred, not counted as an attempt, and retried after the delay", async () => {
+    const { userId, address } = await provisioned();
+    const tx = await h.chain.emit({ to: address, amount: usd(3_000_000n) }); // 1 confirmation
+    await enqueue(h, "deposit.hint", `hook:base:${tx.txHash}`, hintPayload(tx.txHash));
+    await runOutboxOnce(h.deps());
+    const [row] = await outboxRows(h, "deposit.hint");
+    expect(row).toMatchObject({ status: "pending", attempts: 0 });
+    expect(row?.in_future_s).toBeGreaterThan(20);
+    expect(await balanceOf(userId)).toBe(0n);
+
+    // Not due yet: nothing is claimed.
+    expect(await runOutboxOnce(h.deps())).toBe(0);
+
+    await h.chain.confirm(tx.txHash, 12);
+    await h.t.owner`update outbox set available_at = now() where topic = 'deposit.hint'`;
+    expect(await runOutboxOnce(h.deps())).toBe(1);
+    expect((await outboxRows(h, "deposit.hint"))[0]).toMatchObject({ status: "done", attempts: 0 });
+    expect(await balanceOf(userId)).toBe(3_000_000n);
+  });
+
+  it("a handleDepositHint that throws is failed with backoff, never completed", async () => {
+    const boom = { ...h.chain, transfersInTx: () => Promise.reject(new Error("db down")) } as never;
+    await enqueue(h, "deposit.hint", "hook:base:0x1", hintPayload(`0x${"1".repeat(64)}`));
+    await runOutboxOnce(h.deps({ observer: boom }));
+    const [row] = await outboxRows(h);
+    expect(row).toMatchObject({ status: "pending", attempts: 1 });
+    expect(row?.last_error).toBe("handler threw Error"); // the class name only, never the message
+    expect(row?.in_future_s).toBeGreaterThan(0.5); // 2^1 s backoff
+  });
+
+  it("a handler over the timeout is failed", async () => {
+    const hang = { ...h.chain, transfersInTx: () => new Promise(() => {}) } as never;
+    await enqueue(h, "deposit.hint", "hook:base:0x2", hintPayload(`0x${"2".repeat(64)}`));
+    const started = Date.now();
+    await runOutboxOnce(h.deps({ observer: hang, handlerTimeoutMs: 100 }));
+    expect(Date.now() - started).toBeLessThan(3000);
+    const [row] = await outboxRows(h);
+    expect(row).toMatchObject({ status: "pending", attempts: 1 });
+    expect(row?.last_error).toBe("handler threw HandlerTimeout");
+  });
+
+  it("deposit.hint dead-letters only after 20 attempts", async () => {
+    const boom = { ...h.chain, transfersInTx: () => Promise.reject(new Error("x")) } as never;
+    await enqueue(h, "deposit.hint", "hook:base:0x3", hintPayload(`0x${"3".repeat(64)}`));
+    await h.t.owner`update outbox set attempts = 18`;
+    await runOutboxOnce(h.deps({ observer: boom }));
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "pending", attempts: 19 });
+    await h.t.owner`update outbox set available_at = now()`;
+    await runOutboxOnce(h.deps({ observer: boom }));
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "dead", attempts: 20 });
+  });
+});
+
+describe("wallet.provision outcomes", () => {
+  const w = () => h.deps().wallet;
+  it("retry fails with backoff (max 10); needs_review completes", async () => {
+    const retry = { ...w(), manifest: { ...w().manifest, createAccountRetrySafe: true }, createAccount: async () => unknown<never>("t") } as never;
+    await seedUser(h);
+    await runOutboxOnce(h.deps({ wallet: retry }));
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "pending", attempts: 1 });
+    await h.t.owner`update outbox set attempts = 9, available_at = now()`;
+    await runOutboxOnce(h.deps({ wallet: retry }));
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "dead", attempts: 10 });
+  });
+
+  it("needs_review is stored and the message completes", async () => {
+    const reject = { ...w(), createAccount: async () => rejected<never>("PROVIDER_UNAVAILABLE", "no") } as never;
+    const userId = await seedUser(h);
+    await runOutboxOnce(h.deps({ wallet: reject }));
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "done", attempts: 0 });
+    const [u] = await h.t.owner<{ wallet_status: string }[]>`select wallet_status from users where id = ${userId}`;
+    expect(u?.wallet_status).toBe("needs_review");
+  });
+});
+
+describe("notify.payment_received outcomes", () => {
+  const seedNotify = async () => {
+    const userId = await seedUser(h);
+    await h.t.owner`delete from outbox`;
+    await enqueue(h, "notify.payment_received", "deposit:d1", { userId, depositId: "d1", serial: "STL-0000-0000", amount: "1000000", payerName: null });
+  };
+  const via = (send: Notifier["send"]) => h.deps({ notifier: { send } });
+
+  it("rejected completes (a retry would spam) and is logged without the contact", async () => {
+    await seedNotify();
+    await runOutboxOnce(via(async () => rejected("PROVIDER_UNAVAILABLE", "bounced")));
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "done", attempts: 0 });
+    expect(h.logs.some((l) => l.event === "outbox.notify_rejected")).toBe(true);
+  });
+
+  it("unknown fails with backoff (max 5)", async () => {
+    await seedNotify();
+    await runOutboxOnce(via(async () => unknown("timeout")));
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "pending", attempts: 1 });
+    await h.t.owner`update outbox set attempts = 4, available_at = now()`;
+    await runOutboxOnce(via(async () => unknown("timeout")));
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "dead", attempts: 5 });
+  });
+
+  it("a thrown error fails, and neither the stored error nor any log carries the contact", async () => {
+    await seedNotify();
+    await runOutboxOnce(via(async () => { throw new Error(`smtp refused ${EMAIL}`); }));
+    const [row] = await outboxRows(h);
+    expect(row).toMatchObject({ status: "pending", attempts: 1 });
+    expect(row?.last_error).not.toContain(EMAIL);
+    expect(JSON.stringify(h.logs)).not.toContain(EMAIL);
+  });
+
+  it("a user with no contact is dead-lettered (visible), without sending", async () => {
+    const userId = await seedUser(h, { contact: null });
+    await h.t.owner`delete from outbox`;
+    await enqueue(h, "notify.payment_received", "deposit:d2", { userId, depositId: "d2", serial: "S", amount: "1000000", payerName: null });
+    const before = (await h.notifier.sent()).length; // the fake store is not truncated between tests
+    await runOutboxOnce(h.deps());
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "dead", attempts: 1 });
+    expect(await h.notifier.sent()).toHaveLength(before);
+  });
+});
+
+describe("one message is never handled twice at once", () => {
+  const notify = async (key: string) => {
+    const userId = await seedUser(h);
+    await h.t.owner`delete from outbox where topic = 'wallet.provision'`;
+    await enqueue(h, "notify.payment_received", key, { userId, depositId: key, serial: "S", amount: "1000000", payerName: null });
+  };
+
+  it("a message whose batch lease is nearly spent is deferred, not run", async () => {
+    await notify("deposit:a");
+    await notify("deposit:b");
+    let calls = 0;
+    const slow: Notifier["send"] = async () => {
+      calls++;
+      await sleep(300);
+      return ok(undefined);
+    };
+    // lease 1000 ms, handler budget 900 ms: a message may only start in the first 100 ms of its lease.
+    const handled = await runOutboxOnce(h.deps({ notifier: { send: slow }, leaseMs: 1000, handlerTimeoutMs: 900 }));
+    expect(calls).toBe(1);
+    expect(handled).toBe(1);
+    const rows = await outboxRows(h);
+    expect(rows.map((r) => r.status)).toEqual(["done", "pending"]);
+    expect(rows[1]).toMatchObject({ attempts: 0 });
+    expect(rows[1]?.in_future_s).toBeGreaterThan(0.3);
+  });
+
+  it("a timed-out handler is not run again while its promise is still pending", async () => {
+    await notify("deposit:c");
+    let calls = 0;
+    const hang: Notifier["send"] = () => {
+      calls++;
+      return new Promise(() => {});
+    };
+    const deps = h.deps({ notifier: { send: hang }, handlerTimeoutMs: 100 });
+    await runOutboxOnce(deps);
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "pending", attempts: 1 });
+
+    await h.t.owner`update outbox set available_at = now()`; // due again: re-claimed by the same worker
+    expect(await runOutboxOnce(deps)).toBe(0);
+    expect(calls).toBe(1);
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "pending", attempts: 1 }); // deferred, no attempt counted
+  });
+});
+
+describe("chain poll", () => {
+  it("a poll that never resolves times out, is logged, and does not block shutdown", async () => {
+    const hang = { ...h.chain, transfersTo: () => new Promise(() => {}) } as never;
+    const deps = h.deps({ observer: hang, handlerTimeoutMs: 100, outboxIntervalMs: 10, pollIntervalMs: 10 });
+    await runChainPollOnce(deps, "base");
+    expect(h.logs.at(-1)).toMatchObject({ event: "poll", chain: "base", outcome: "timeout" });
+
+    const worker = createWorker(deps);
+    await sleep(50);
+    const started = Date.now();
+    await worker.stop();
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("a poll error is logged and does not throw", async () => {
+    const boom = { ...h.chain, transfersTo: () => Promise.reject(new Error("rpc down")) } as never;
+    await expect(runChainPollOnce(h.deps({ observer: boom }), "base")).resolves.toBeUndefined();
+    expect(h.logs.at(-1)).toMatchObject({ event: "poll", chain: "base", outcome: "error", errorName: "Error" });
+  });
+
+  it("poll + outbox credits a FakeChain transfer end to end", async () => {
+    const { userId, address } = await provisioned();
+    const tx = await h.chain.emit({ to: address, amount: usd(25_000_000n) });
+    await h.chain.confirm(tx.txHash, 12);
+
+    await runChainPollOnce(h.deps(), "base");
+    expect((await outboxRows(h, "deposit.hint")).map((r) => r.key)).toEqual([`poll:base:${tx.txHash}:${tx.blockNumber}`]);
+    expect(await runOutboxOnce(h.deps())).toBe(1);
+    expect(await balanceOf(userId)).toBe(25_000_000n);
+
+    // A rescan and a webhook for the same transaction credit nothing more.
+    await h.t.owner`update outbox set status = 'done' where topic = 'notify.payment_received'`;
+    await runChainPollOnce(h.deps(), "base");
+    await enqueue(h, "deposit.hint", `hook:base:${tx.txHash}`, hintPayload(tx.txHash));
+    await runOutboxOnce(h.deps());
+    expect(await balanceOf(userId)).toBe(25_000_000n);
+    const [n] = await h.t.owner<{ n: number }[]>`select count(*)::int as n from deposits`;
+    expect(n?.n).toBe(1);
+  });
+});
+
+describe("shutdown", () => {
+  it("finishes the in-flight message, then stops claiming", async () => {
+    const userId = await seedUser(h);
+    await h.t.owner`delete from outbox`;
+    await enqueue(h, "notify.payment_received", "deposit:s1", { userId, depositId: "s1", serial: "S", amount: "1000000", payerName: null });
+
+    let entered = false;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const slow: Notifier["send"] = async () => {
+      entered = true;
+      await gate;
+      return ok(undefined);
+    };
+    const worker = createWorker(h.deps({ notifier: { send: slow }, outboxIntervalMs: 10, pollIntervalMs: 10 }));
+    await until(async () => entered);
+
+    let stopped = false;
+    const stopping = worker.stop().then(() => { stopped = true; });
+    await sleep(150);
+    expect(stopped).toBe(false); // waits for the in-flight message
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "pending" });
+
+    release();
+    await stopping;
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "done" });
+
+    // Stopped: a message enqueued now is never claimed.
+    await enqueue(h, "mystery.topic", "late", {});
+    await sleep(150);
+    expect((await outboxRows(h, "mystery.topic"))[0]).toMatchObject({ status: "pending", attempts: 0 });
+  });
+
+  it("releases the unprocessed rest of a claimed batch without counting an attempt", async () => {
+    await enqueue(h, "mystery.topic", "a", {});
+    await enqueue(h, "mystery.topic", "b", {});
+    expect(await runOutboxOnce(h.deps(), () => true)).toBe(0);
+    const rows = await outboxRows(h);
+    expect(rows.map((r) => [r.status, r.attempts])).toEqual([["pending", 0], ["pending", 0]]);
+  });
+});

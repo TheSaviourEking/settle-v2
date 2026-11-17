@@ -1,0 +1,123 @@
+import { newId } from "@settle/contracts";
+import type { AccountRepo } from "@settle/ports";
+import { and, eq, gt, isNull, ne } from "drizzle-orm";
+import type { Tx } from "../db.js";
+import { bankAccounts, contacts, signupTickets, users, walletAccounts, walletAddresses } from "../schema/index.js";
+
+/** Conflicts are reported as `false` via ON CONFLICT DO NOTHING: a unique violation would abort the transaction. */
+export function createAccountRepo(tx: Tx): AccountRepo {
+  return {
+    async consumeSignupTicket(tokenSha256, now) {
+      const [row] = await tx
+        .update(signupTickets)
+        .set({ usedAt: now })
+        .where(
+          and(eq(signupTickets.tokenSha256, tokenSha256), isNull(signupTickets.usedAt), gt(signupTickets.expiresAt, now)),
+        )
+        .returning({ kind: signupTickets.contactKind, value: signupTickets.contactValue });
+      return row ?? null;
+    },
+
+    async insertUser({ id, username, displayName, now }) {
+      const rows = await tx
+        .insert(users)
+        .values({ id, username, displayName, createdAt: now })
+        .onConflictDoNothing()
+        .returning({ id: users.id });
+      return rows.length > 0;
+    },
+
+    async insertContact({ userId, contact }) {
+      const rows = await tx
+        .insert(contacts)
+        .values({ kind: contact.kind, value: contact.value, userId })
+        .onConflictDoNothing()
+        .returning({ value: contacts.value });
+      return rows.length > 0;
+    },
+
+    async insertBankAccount({ userId, bankCode, accountNumber, accountName, verified, now }) {
+      await tx
+        .insert(bankAccounts)
+        .values({ id: newId(), userId, bankCode, accountNumber, accountName, verified, createdAt: now });
+    },
+
+    async ticketIsLive(tokenSha256, now) {
+      const [row] = await tx
+        .select({ t: signupTickets.tokenSha256 })
+        .from(signupTickets)
+        .where(
+          and(eq(signupTickets.tokenSha256, tokenSha256), isNull(signupTickets.usedAt), gt(signupTickets.expiresAt, now)),
+        );
+      return row !== undefined;
+    },
+
+    async getProfile(userId) {
+      const [row] = await tx
+        .select({ username: users.username, displayName: users.displayName, tier: users.tier, walletStatus: users.walletStatus })
+        .from(users)
+        .where(eq(users.id, userId));
+      return row ?? null;
+    },
+
+    async getPublicProfile(username) {
+      const [row] = await tx
+        .select({ username: users.username, displayName: users.displayName, createdAt: users.createdAt })
+        .from(users)
+        .where(eq(users.username, username));
+      return row ?? null;
+    },
+
+    async contactOf(userId) {
+      const rows = await tx.select({ kind: contacts.kind, value: contacts.value }).from(contacts).where(eq(contacts.userId, userId));
+      // Email first (a deterministic pick), then phone.
+      const best = rows.find((c) => c.kind === "email") ?? rows.find((c) => c.kind === "phone");
+      return best ? { kind: best.kind, value: best.value } : null;
+    },
+
+    async getWalletTarget(userId) {
+      const [row] = await tx
+        .select({ username: users.username, walletStatus: users.walletStatus })
+        .from(users)
+        .where(eq(users.id, userId));
+      if (!row) return null;
+      const [w] = await tx.select({ id: walletAccounts.id }).from(walletAccounts).where(eq(walletAccounts.userId, userId));
+      return { ...row, hasWallet: w !== undefined };
+    },
+
+    async setWalletStatus(userId, status) {
+      await tx.update(users).set({ walletStatus: status }).where(and(eq(users.id, userId), ne(users.walletStatus, "ready")));
+    },
+
+    async insertWallet({ userId, provider, providerAccountId, addresses, now }) {
+      await tx
+        .insert(walletAccounts)
+        .values({ id: newId(), userId, provider, providerAccountId, createdAt: now })
+        .onConflictDoNothing();
+      // Whatever the conflict was, the stored row must be this user's wallet at this provider account.
+      const [stored] = await tx
+        .select({ provider: walletAccounts.provider, providerAccountId: walletAccounts.providerAccountId })
+        .from(walletAccounts)
+        .where(eq(walletAccounts.userId, userId));
+      if (!stored || stored.provider !== provider || stored.providerAccountId !== providerAccountId) {
+        throw new Error(`Wallet account for user ${userId} conflicts with an existing wallet`);
+      }
+      if (addresses.length > 0) {
+        await tx
+          .insert(walletAddresses)
+          .values(addresses.map((a) => ({ chain: a.chain, address: a.address, userId, providerAccountId })))
+          .onConflictDoNothing();
+        // A conflicting address that is someone else's would credit the wrong user: fail loudly.
+        for (const a of addresses) {
+          const [owner] = await tx
+            .select({ userId: walletAddresses.userId })
+            .from(walletAddresses)
+            .where(and(eq(walletAddresses.chain, a.chain), eq(walletAddresses.address, a.address)));
+          if (!owner || owner.userId !== userId) {
+            throw new Error(`Wallet address ${a.chain}:${a.address} already belongs to another user`);
+          }
+        }
+      }
+    },
+  };
+}

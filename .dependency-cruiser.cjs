@@ -1,0 +1,70 @@
+// Test files may import test harnesses and fakes; source files stay strictly checked.
+const TEST_FILE = "\\.test\\.ts$";
+
+/** @type {import('dependency-cruiser').IConfiguration} */
+module.exports = {
+  forbidden: [
+    {
+      name: "domain-is-pure",
+      severity: "error",
+      comment: "domain depends only on contracts",
+      from: { path: "(^|/)packages/domain/src", pathNot: TEST_FILE },
+      to: { path: "(^|/)(packages/(persistence|adapter-[^/]+|fakes|application|ports)|apps)/" },
+    },
+    {
+      name: "application-no-infra",
+      severity: "error",
+      comment: "application never imports infrastructure or apps",
+      from: { path: "(^|/)packages/application/src", pathNot: TEST_FILE },
+      to: { path: "(^|/)(packages/(persistence|adapter-[^/]+|fakes)|apps)/" },
+    },
+    {
+      name: "contracts-standalone",
+      severity: "error",
+      comment: "contracts is the bottom layer: it imports no workspace package",
+      from: { path: "(^|/)packages/contracts/src", pathNot: TEST_FILE },
+      to: { path: "(^|/)(packages|apps)/", pathNot: "(^|/)packages/contracts/" },
+    },
+    {
+      name: "infra-never-imports-apps",
+      severity: "error",
+      comment: "persistence, adapters and fakes sit below the apps and never import them",
+      from: { path: "(^|/)packages/(persistence|adapter-[^/]+|fakes)/" },
+      to: { path: "(^|/)apps/" },
+    },
+    {
+      name: "ports-only-contracts",
+      severity: "error",
+      comment: "ports may import only contracts",
+      from: { path: "(^|/)packages/ports/src", pathNot: TEST_FILE },
+      to: {
+        path: "(^|/)(packages|apps)/",
+        pathNot: "(^|/)packages/(ports|contracts)/",
+      },
+    },
+    {
+      name: "no-provider-names-outside-adapter",
+      severity: "error",
+      comment: "adapter-onswitch is imported only by composition roots and its own tests",
+      from: {
+        pathNot: [
+          "(^|/)apps/[^/]+/src/compose\\.ts$",
+          "(^|/)packages/adapter-onswitch/",
+        ],
+      },
+      to: { path: "(^|/)packages/adapter-onswitch/" },
+    },
+    {
+      name: "no-circular",
+      severity: "error",
+      from: {},
+      to: { circular: true },
+    },
+  ],
+  options: {
+    doNotFollow: { path: "node_modules" },
+    exclude: { path: "(^|/)dist/" },
+    tsPreCompilationDeps: true,
+    tsConfig: { fileName: "tsconfig.depcruise.json" },
+  },
+};

@@ -1,0 +1,31 @@
+import type { Context, MiddlewareHandler } from "hono";
+import type { AppDeps } from "../types.js";
+import { clientIp } from "./clientIp.js";
+import { ApiError } from "./errors.js";
+
+export type RateRule = { name: string; limit: number; windowMs: number };
+export const RATE = {
+  bankResolve: { name: "banks_resolve", limit: 10, windowMs: 60_000 },
+  intents: { name: "intents", limit: 20, windowMs: 60 * 60_000 },
+  publicRead: { name: "public_read", limit: 60, windowMs: 60_000 },
+  receipts: { name: "receipts", limit: 60, windowMs: 60_000 },
+  signup: { name: "signup", limit: 10, windowMs: 60 * 60_000 },
+} as const satisfies Record<string, RateRule>;
+
+/** The caller's normalised address (400 if there is none). Every IP-limited use case receives this. */
+export const ipOf = (c: Context, deps: Pick<AppDeps, "env">): string => clientIp(c, deps.env.trustProxy);
+
+/**
+ * Per-route, per-IP limit on the same `rate_events` table and advisory-lock path the identity
+ * use cases use (`consumeRate`). Rejecting records nothing.
+ */
+export const limitByIp =
+  (deps: Pick<AppDeps, "env" | "uow" | "clock">, rule: RateRule): MiddlewareHandler =>
+  async (c, next) => {
+    const ip = ipOf(c, deps);
+    const allowed = await deps.uow.run((r) =>
+      r.identity.consumeRate([{ bucket: `route:${rule.name}:ip:${ip}`, limit: rule.limit, windowMs: rule.windowMs }], deps.clock.now()),
+    );
+    if (!allowed) throw new ApiError("RATE_LIMITED", "Too many requests. Try again later.");
+    await next();
+  };

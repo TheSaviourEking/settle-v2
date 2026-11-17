@@ -1,0 +1,162 @@
+import { usd } from "@settle/contracts";
+import type { ActivityItem, DepositRepo } from "@settle/ports";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import type { Tx } from "../db.js";
+import { chainCursors, deposits, paymentLinks, payerIntents, receipts, users, walletAccounts, walletAddresses } from "../schema/index.js";
+
+/** Conflicts are reported as `false` via ON CONFLICT DO NOTHING: a unique violation would abort the transaction. */
+export function createDepositRepo(tx: Tx): DepositRepo {
+  return {
+    async ownersOf(chain, addresses) {
+      if (addresses.length === 0) return [];
+      // The wallet account must be the one that owns the address, or the holder account would be wrong.
+      return tx
+        .select({
+          address: walletAddresses.address,
+          userId: walletAddresses.userId,
+          provider: walletAccounts.provider,
+          providerAccountId: walletAccounts.providerAccountId,
+        })
+        .from(walletAddresses)
+        .innerJoin(
+          walletAccounts,
+          and(
+            eq(walletAccounts.userId, walletAddresses.userId),
+            eq(walletAccounts.providerAccountId, walletAddresses.providerAccountId),
+          ),
+        )
+        .where(and(eq(walletAddresses.chain, chain), inArray(walletAddresses.address, [...new Set(addresses)])));
+    },
+
+    async addressesOn(chain) {
+      const rows = await tx
+        .select({ address: walletAddresses.address })
+        .from(walletAddresses)
+        .where(eq(walletAddresses.chain, chain))
+        .orderBy(walletAddresses.address);
+      return rows.map((r) => r.address);
+    },
+
+    async insertDeposit(d) {
+      const rows = await tx
+        .insert(deposits)
+        .values(d)
+        .onConflictDoNothing({ target: [deposits.chain, deposits.txHash, deposits.logIndex] })
+        .returning({ id: deposits.id });
+      if (rows.length > 0) return { created: true, status: d.status };
+      // READ COMMITTED: ON CONFLICT waited for the competing insert to commit; this statement sees it.
+      const [stored] = await tx
+        .select({ status: deposits.status })
+        .from(deposits)
+        .where(and(eq(deposits.chain, d.chain), eq(deposits.txHash, d.txHash), eq(deposits.logIndex, d.logIndex)));
+      if (!stored) throw new Error(`Deposit ${d.chain}:${d.txHash}:${d.logIndex} conflicted but is not visible`);
+      return { created: false, status: stored.status };
+    },
+
+    async openIntents(userId, amount) {
+      const rows = await tx
+        .select({
+          id: payerIntents.id,
+          linkId: payerIntents.linkId,
+          payerName: payerIntents.payerName,
+          amount: payerIntents.amount,
+          createdAt: payerIntents.createdAt,
+          expiresAt: payerIntents.expiresAt,
+        })
+        .from(payerIntents)
+        .leftJoin(paymentLinks, eq(paymentLinks.id, payerIntents.linkId))
+        .where(
+          and(
+            eq(payerIntents.userId, userId),
+            eq(payerIntents.amount, amount),
+            eq(payerIntents.status, "open"),
+            // An intent on a closed or paid link no longer matches; one without a link always may.
+            or(isNull(payerIntents.linkId), eq(paymentLinks.status, "open")),
+          ),
+        )
+        .orderBy(payerIntents.createdAt, payerIntents.id);
+      return rows.map((r) => ({ ...r, amount: usd(r.amount) }));
+    },
+
+    async claimIntent(intentId) {
+      // READ COMMITTED: a concurrent claimer's row lock is waited for, then the status re-checked.
+      const rows = await tx
+        .update(payerIntents)
+        .set({ status: "matched" })
+        .where(and(eq(payerIntents.id, intentId), eq(payerIntents.status, "open")))
+        .returning({ id: payerIntents.id });
+      return rows.length > 0;
+    },
+
+    async markFixedLinkPaid(linkId) {
+      await tx
+        .update(paymentLinks)
+        .set({ status: "paid" })
+        .where(and(eq(paymentLinks.id, linkId), eq(paymentLinks.status, "open"), sql`${paymentLinks.amount} is not null`));
+    },
+
+    async insertReceipt(r) {
+      const rows = await tx
+        .insert(receipts)
+        .values(r)
+        .onConflictDoNothing({ target: receipts.serial })
+        .returning({ id: receipts.id });
+      return rows.length > 0;
+    },
+
+    async findReceipt(serial) {
+      const [row] = await tx
+        .select({
+          serial: receipts.serial,
+          amount: receipts.amount,
+          payerName: receipts.payerName,
+          username: users.username,
+          displayName: users.displayName,
+          createdAt: receipts.createdAt,
+        })
+        .from(receipts)
+        .innerJoin(users, eq(users.id, receipts.userId))
+        .where(eq(receipts.serial, serial));
+      if (!row) return null;
+      return {
+        serial: row.serial,
+        amount: usd(row.amount),
+        payerName: row.payerName,
+        recipient: { username: row.username, displayName: row.displayName },
+        createdAt: row.createdAt,
+      };
+    },
+
+    async listReceipts(userId, { after, limit }) {
+      const rows = await tx
+        .select({ serial: receipts.serial, amount: receipts.amount, payerName: receipts.payerName, createdAt: receipts.createdAt })
+        .from(receipts)
+        .where(
+          and(
+            eq(receipts.userId, userId),
+            // Row-value comparison: ties on created_at are broken by the unique serial, so no row is skipped or repeated.
+            after ? sql`(${receipts.createdAt}, ${receipts.serial}) > (${after.at.toISOString()}::timestamptz, ${after.serial}::text)` : undefined,
+          ),
+        )
+        // Forward from a cursor: ascending. Otherwise newest first.
+        .orderBy(...(after ? [asc(receipts.createdAt), asc(receipts.serial)] : [desc(receipts.createdAt), desc(receipts.serial)]))
+        .limit(limit);
+      return rows.map((r): ActivityItem => ({ ...r, amount: usd(r.amount) }));
+    },
+
+    async cursor(chain) {
+      const [row] = await tx.select({ block: chainCursors.block }).from(chainCursors).where(eq(chainCursors.chain, chain));
+      return row?.block ?? null;
+    },
+
+    async advanceCursor(chain, block) {
+      await tx
+        .insert(chainCursors)
+        .values({ chain, block, updatedAt: sql`now()` })
+        .onConflictDoUpdate({
+          target: chainCursors.chain,
+          set: { block: sql`greatest(${chainCursors.block}, excluded.block)`, updatedAt: sql`now()` },
+        });
+    },
+  };
+}

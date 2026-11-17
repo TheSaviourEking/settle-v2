@@ -1,0 +1,45 @@
+{
+ "status": "COMPLETED",
+ "type": "OFFRAMP",
+ "reference": "50cecbba-0778-40e6-89ca-1ec2a1a57cec",
+ "beneficiary": "eb562890a0cb1c5c17969ad7",
+ "rate": 1364.496,
+ "developer_fee": {
+  "amount": 0.02,
+  "amount_usd": 0.02,
+  "currency": "USDC",
+  "network": "BASE",
+  "recipient": "0x591D89f4cf7D734d2aC1827Ba3cBFf0706378D87"
+ },
+ "source": {
+  "amount": 4,
+  "amount_usd": 4,
+  "currency": "USDC",
+  "network": "BASE"
+ },
+ "destination": {
+  "amount": 5457.984,
+  "amount_usd": 3.979939,
+  "currency": "NGN",
+  "network": "FIAT"
+ },
+ "deposit": {
+  "amount": 4,
+  "address": "0x01f12B41056EF9E5e8244822db39ea2907e5BF01",
+  "asset": "base:usdc",
+  "note": [
+   "Kindly send the exact amount to the wallet address to complete the transaction.",
+   "This wallet address is for one-time use only and has a 30 minutes expiry window."
+  ]
+ },
+ "meta": {
+  "sender": {
+   "wallet_address": "0x330a38a5E312d42f1aDC3ab04D6E81B8C5f00913"
+  },
+  "session_id": "184395484862723164898582288677",
+  "hash": "0x9c1b5eb5c08a8932a35486fa8fcca3c6c14300f4d8bc38ed2fdd8ab603ae22a6",
+  "explorer_url": "https://blockscan.com/tx/0x9c1b5eb5c08a8932a35486fa8fcca3c6c14300f4d8bc38ed2fdd8ab603ae22a6"
+ },
+ "created_at": "2026-11-07T11:40:19.201Z",
+ "updated_at": "2026-11-07T11:40:27.879Z"
+}

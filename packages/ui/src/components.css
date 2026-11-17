@@ -1,0 +1,52 @@
+/* Settle UI primitives. Requires tokens.css. 4px grid. */
+
+/* Amount: thin tabular numerals that roll */
+.stl-amount{display:inline-flex;align-items:flex-start;white-space:nowrap;font-weight:200;letter-spacing:-.04em;font-variant-numeric:tabular-nums lining-nums;color:var(--ink)}
+.stl-amount-hero{font-size:72px;line-height:1.1}
+.stl-amount-row{font-size:24px;line-height:1.1;letter-spacing:-.02em}
+.stl-cur{font-size:.36em;font-weight:300;letter-spacing:0;color:var(--ink-2);margin:.13em .08em 0 0}
+.stl-dec{font-size:.38em;font-weight:300;letter-spacing:-.01em;color:var(--ink-2);margin:.13em 0 0 .05em;display:inline-flex}
+.stl-int{display:inline-flex}
+.stl-od{display:inline-block;height:var(--h);overflow:hidden;vertical-align:top;
+-webkit-mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent);mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent)}
+.stl-odc{display:block;will-change:transform}
+.stl-odc span,.stl-sep{display:block;height:var(--h);line-height:var(--h)}
+.stl-sep{display:inline-block}
+
+/* Mark and coin */
+.stl-mark{display:block;overflow:visible;flex:none;color:var(--ink)}
+.stl-mark path{fill:none;stroke:currentColor;stroke-width:.75;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.stl-mark-frame,.stl-coin{display:inline-grid;place-items:center;flex:none;border-radius:50%;border:1px solid var(--line);color:var(--ink)}
+.stl-coin-flip{animation:stl-flip 1.4s var(--ease-settle) both}
+@keyframes stl-flip{
+0%{transform:scaleX(1)}
+45%{transform:scaleX(.02)}
+100%{transform:scaleX(1)}
+}
+
+/* Button */
+.stl-btn{display:inline-flex;align-items:center;justify-content:center;gap:12px;height:56px;padding:0 24px;border-radius:16px;font-size:16px;font-weight:500;letter-spacing:-.005em;transition:transform .15s var(--ease-quiet),opacity .2s,background-color .2s;white-space:nowrap}
+.stl-btn:active{transform:scale(.985)}
+.stl-btn[disabled]{opacity:.35;cursor:not-allowed;transform:none}
+.stl-btn-primary{background:var(--accent);color:var(--accent-ink)}
+.stl-btn-quiet{height:auto;padding:8px 0;font-weight:450;color:var(--ink-2);border-radius:4px}
+.stl-btn-quiet:hover{color:var(--ink)}
+.stl-btn-block{width:100%}
+
+/* Field: hairline underline, no box */
+.stl-field{display:flex;flex-direction:column;gap:8px}
+.stl-field-label{font-size:13px;color:var(--ink-3)}
+.stl-field-input{border:0;border-bottom:1px solid var(--line);background:transparent;font-size:24px;font-weight:300;letter-spacing:-.01em;padding:8px 0;border-radius:0;width:100%;color:var(--ink)}
+.stl-field-input:focus-visible{outline:none;border-bottom:2px solid var(--accent);padding-bottom:7px}
+.stl-field-note{font-size:13.5px;color:var(--ink-2)}
+.stl-field-error{color:var(--warn)}
+.stl-field-input[aria-invalid="true"]{border-bottom-color:var(--warn)}
+
+/* Screen */
+.stl-screen{display:block;min-height:100vh;min-height:100dvh;width:100%;max-width:480px;margin:0 auto;padding:16px max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px));background:var(--ground);color:var(--ink)}
+
+/* ThemeToggle */
+.stl-seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:2px}
+.stl-seg-btn{font-size:13px;color:var(--ink-3);padding:4px 12px;border-radius:999px;transition:color .2s,background-color .2s}
+.stl-seg-btn:hover{color:var(--ink)}
+.stl-seg-btn[aria-pressed="true"]{color:var(--ink);background:var(--accent-soft)}

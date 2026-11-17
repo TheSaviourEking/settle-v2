@@ -1,0 +1,269 @@
+import type { AccountKind, Asset, Chain, ChainAddress, JournalDraft, Usd } from "@settle/contracts";
+
+export type LedgerEntryLine = {
+  entryId: string;
+  kind: JournalDraft["kind"];
+  /** Net effect of the entry on this account's display balance (positive increases it). */
+  amount: bigint;
+  createdAt: Date;
+  cause: Record<string, string>;
+};
+
+export interface LedgerRepo {
+  /** Creates the account if missing; throws if it exists with a different kind. */
+  ensureAccount(key: string, kind: AccountKind): Promise<void>;
+  /** Idempotent on `idempotencyKey`. Every posting's account must already exist. */
+  post(d: JournalDraft): Promise<{ entryId: string; created: boolean }>;
+  /** Display balance (positive in the account's normal side). Throws for an unknown account. */
+  balance(key: string): Promise<bigint>;
+  /** Most recent first. */
+  entriesFor(key: string, limit: number): Promise<LedgerEntryLine[]>;
+}
+
+export interface OutboxRepo {
+  /**
+   * Enqueues `payload` for `topic`, in the caller's transaction: it is delivered only if that
+   * transaction commits. `key` is unique per topic; a duplicate enqueue is a no-op (the first
+   * payload wins). `payload` is stored as JSON: pass JSON-safe values only. bigint values must be
+   * stringified by the caller; enqueue throws on a bigint rather than lose precision. Due at
+   * `availableAt` (default: now, in database time).
+   */
+  enqueue(m: { topic: string; key: string; payload: unknown; availableAt?: Date }): Promise<void>;
+}
+
+export type ContactRef = { kind: "email" | "phone"; value: string };
+
+/** Outcome of spending one verification attempt on a contact's latest unused sign-in code. */
+export type CodeAttempt =
+  | { status: "none" }
+  | { status: "expired" }
+  /** The code has used all its attempts (or was consumed concurrently): even the right code fails. */
+  | { status: "dead" }
+  | { status: "attempt"; codeId: string; codeHmac: string };
+
+export interface IdentityRepo {
+  /**
+   * All-or-nothing rate limit, in the caller's transaction: if every bucket has fewer than `limit`
+   * events in `(now - windowMs, now]`, records one event in each and returns true; otherwise
+   * records nothing and returns false. Serialised per bucket.
+   */
+  consumeRate(buckets: Array<{ bucket: string; limit: number; windowMs: number }>, now: Date): Promise<boolean>;
+  insertCode(c: { contact: ContactRef; codeHmac: string; expiresAt: Date; now: Date }): Promise<void>;
+  /** Atomically counts one attempt (`attempts = attempts + 1`) against the latest unused code, if it is live. */
+  takeAttempt(contact: ContactRef, now: Date): Promise<CodeAttempt>;
+  /** Marks every unused code of the contact used. Returns false if `codeId` was already used. */
+  consumeCodes(contact: ContactRef, codeId: string, now: Date): Promise<boolean>;
+  findUserIdByContact(contact: ContactRef): Promise<string | null>;
+  createSession(s: { userId: string; tokenSha256: string; userAgent: string; now: Date; expiresAt: Date }): Promise<{ sessionId: string }>;
+  /** Null when unknown, revoked or expired at `now`. */
+  findSession(tokenSha256: string, now: Date): Promise<{ userId: string; sessionId: string } | null>;
+  revokeSession(sessionId: string, now: Date): Promise<void>;
+  createSignupTicket(t: { tokenSha256: string; contact: ContactRef; expiresAt: Date }): Promise<void>;
+}
+
+export type WalletStatus = "pending" | "ready" | "needs_review";
+
+/** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
+export interface AccountRepo {
+  /** Marks a live (unused, unexpired) ticket used and returns its contact; null if unknown, used or expired. */
+  consumeSignupTicket(tokenSha256: string, now: Date): Promise<ContactRef | null>;
+  /** False if the username is taken. Waits for a concurrent holder of the same username to finish. */
+  insertUser(u: { id: string; username: string; displayName: string; now: Date }): Promise<boolean>;
+  /** False if the contact already belongs to a user. */
+  insertContact(c: { userId: string; contact: ContactRef }): Promise<boolean>;
+  insertBankAccount(b: {
+    userId: string;
+    bankCode: string;
+    accountNumber: string;
+    accountName: string;
+    verified: boolean;
+    now: Date;
+  }): Promise<void>;
+  /** Cheap read-only check: the ticket exists, is unused and unexpired at `now`. Does not consume it. */
+  ticketIsLive(tokenSha256: string, now: Date): Promise<boolean>;
+  /** The signed-in user's own profile. Null if the user does not exist. */
+  getProfile(userId: string): Promise<{ username: string; displayName: string; tier: number; walletStatus: WalletStatus } | null>;
+  /** What a public page may show about a username (already lowercased). No contact, bank or wallet detail. */
+  getPublicProfile(username: string): Promise<{ username: string; displayName: string; createdAt: Date } | null>;
+  /** Where to reach the user: their email if they have one, else their phone. Null if they have no contact. */
+  contactOf(userId: string): Promise<ContactRef | null>;
+  getWalletTarget(userId: string): Promise<{ username: string; walletStatus: WalletStatus; hasWallet: boolean } | null>;
+  /** Never changes a `ready` wallet: a late writer cannot downgrade it. */
+  setWalletStatus(userId: string, status: WalletStatus): Promise<void>;
+  /**
+   * Idempotent per user: an existing identical wallet is kept. Throws if the user's stored wallet,
+   * or the provider account, differs, or if any address already belongs to another user (the
+   * caller's transaction must then roll back). Addresses must already be normalised.
+   */
+  insertWallet(w: {
+    userId: string;
+    provider: string;
+    providerAccountId: string;
+    addresses: Array<{ chain: string; address: string }>;
+    now: Date;
+  }): Promise<void>;
+}
+
+export type LinkStatus = "open" | "paid" | "closed";
+
+/** A `null` slug is the user's default link `settleme.cash/<username>`. */
+export type PaymentLink = {
+  id: string;
+  userId: string;
+  slug: string | null;
+  amount: Usd | null;
+  note: string | null;
+  expiresAt: Date | null;
+  status: LinkStatus;
+};
+
+export type IntentRecord = {
+  id: string;
+  userId: string;
+  linkId: string | null;
+  payerName: string;
+  note: string | null;
+  amount: Usd;
+  createdAt: Date;
+  expiresAt: Date;
+};
+
+export interface LinkRepo {
+  findPayee(username: string): Promise<{ userId: string; walletStatus: WalletStatus } | null>;
+  /** Every stored deposit address of the user, for all chains. Callers filter to what payers may use. */
+  walletAddresses(userId: string): Promise<ChainAddress[]>;
+  /** False if the user already has a link with this slug (the transaction stays usable). */
+  insertLink(l: PaymentLink & { slug: string; createdAt: Date }): Promise<boolean>;
+  /** Most recent first. */
+  listLinks(userId: string): Promise<PaymentLink[]>;
+  /** Null unless the link exists and belongs to `userId`. */
+  getLink(userId: string, linkId: string): Promise<PaymentLink | null>;
+  /** Null unless the user has a link with this slug. */
+  getLinkBySlug(userId: string, slug: string): Promise<PaymentLink | null>;
+  /** "closed" also when it was already closed; "not_open" for a paid link; "not_found" if absent or not the user's. */
+  closeLink(userId: string, linkId: string): Promise<"closed" | "not_open" | "not_found">;
+  /** Takes a transaction-scoped advisory lock for the payee's intents; later callers wait for commit. */
+  lockIntents(userId: string): Promise<void>;
+  /** Open intents whose window has not ended at `now`. */
+  countLiveIntents(userId: string, now: Date): Promise<number>;
+  insertIntent(i: IntentRecord): Promise<void>;
+  /** The link `slug` of the user named `username` (already lowercased). Null if either is unknown: another user's slug never matches. */
+  findPublicLink(username: string, slug: string): Promise<{ amount: Usd | null; note: string | null; status: LinkStatus; expiresAt: Date | null } | null>;
+  /** Public status of one intent: waiting until a deposit matched it and produced a receipt. Null if unknown. */
+  intentStatus(intentId: string): Promise<{ status: "waiting" | "received"; receiptSerial?: string } | null>;
+}
+
+export interface WebhookRepo {
+  /**
+   * Stores one inbound webhook exactly as received. `ON CONFLICT (body_sha256) DO NOTHING`: false
+   * when an identical body is already stored. The app role can never update or delete these rows.
+   */
+  storeInbound(w: { source: string; raw: Uint8Array; signature: string | null; bodySha256: string; receivedAt: Date }): Promise<boolean>;
+}
+
+/** Who a deposit address belongs to, and the wallet that holds the funds. */
+export type AddressOwner = { address: string; userId: string; provider: string; providerAccountId: string };
+
+export type DepositStatus = "credited" | "unsupported";
+
+export type DepositRecord = {
+  id: string;
+  chain: Chain;
+  /** Normalised: lowercased on EVM chains. */
+  txHash: string;
+  logIndex: number;
+  userId: string;
+  /** Normalised (normalizeAddress). */
+  toAddress: string;
+  tokenContract: string;
+  asset: Asset | null;
+  rawAmount: bigint;
+  amount: Usd | null;
+  status: DepositStatus;
+  /** The journal entry's idempotency key; set exactly when `status` is "credited". */
+  entryKey: string | null;
+  createdAt: Date;
+};
+
+/** An open intent a deposit may match. */
+export type MatchCandidate = {
+  id: string;
+  linkId: string | null;
+  payerName: string;
+  amount: Usd;
+  createdAt: Date;
+  expiresAt: Date;
+};
+
+export type ReceiptRecord = {
+  id: string;
+  serial: string;
+  depositId: string;
+  userId: string;
+  linkId: string | null;
+  intentId: string | null;
+  payerName: string | null;
+  amount: Usd;
+  createdAt: Date;
+};
+
+/** Public receipt data only: no internal ids, addresses, hashes or bank details. */
+export type PublicReceipt = {
+  serial: string;
+  amount: Usd;
+  /** As stated by the payer; null when the deposit matched no intent. */
+  payerName: string | null;
+  recipient: { username: string; displayName: string };
+  createdAt: Date;
+};
+
+export type ActivityItem = { serial: string; amount: Usd; payerName: string | null; createdAt: Date };
+/** A position in a user's activity: the last item's `createdAt` and `serial` (serials are unique). */
+export type ActivityCursor = { at: Date; serial: string };
+
+/** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
+export interface DepositRepo {
+  /** Owners of the given addresses on `chain` (addresses must already be normalised). Unknown addresses are omitted. */
+  ownersOf(chain: Chain, addresses: string[]): Promise<AddressOwner[]>;
+  /** Every stored deposit address on `chain`. */
+  addressesOn(chain: Chain): Promise<string[]>;
+  /**
+   * INSERT ... ON CONFLICT (chain, tx_hash, log_index) DO NOTHING. `created: false` if that
+   * transfer is already recorded (a concurrent inserter is waited for), with the stored status.
+   * A credited row commits only together with the journal entry named by `entryKey`.
+   */
+  insertDeposit(d: DepositRecord): Promise<{ created: boolean; status: DepositStatus }>;
+  /** The user's open intents for exactly `amount`, excluding those on a link that is not open (any window: the caller applies matchIntent). */
+  openIntents(userId: string, amount: Usd): Promise<MatchCandidate[]>;
+  /** `status = 'matched' WHERE status = 'open'`. False if another transaction matched (or expired) it first. */
+  claimIntent(intentId: string): Promise<boolean>;
+  /** Marks the link paid if it is open and has a fixed amount; otherwise leaves it. */
+  markFixedLinkPaid(linkId: string): Promise<void>;
+  /** False if the serial is taken (the caller retries with a new one). */
+  insertReceipt(r: ReceiptRecord): Promise<boolean>;
+  findReceipt(serial: string): Promise<PublicReceipt | null>;
+  /**
+   * Without `after`: newest first by (created_at DESC, serial DESC). With `after`: rows with
+   * (created_at, serial) > (after.at, after.serial), ascending, for forward paging without skips.
+   */
+  listReceipts(userId: string, opts: { after?: ActivityCursor; limit: number }): Promise<ActivityItem[]>;
+  /** Every transfer up to and including this block has been hinted; null before the first poll. */
+  cursor(chain: Chain): Promise<bigint | null>;
+  /** Sets the cursor to max(current, block): it never moves backwards. */
+  advanceCursor(chain: Chain, block: bigint): Promise<void>;
+}
+
+export interface Repos {
+  accounts: AccountRepo;
+  deposits: DepositRepo;
+  links: LinkRepo;
+  ledger: LedgerRepo;
+  outbox: OutboxRepo;
+  identity: IdentityRepo;
+  webhooks: WebhookRepo;
+}
+
+/** One transaction per `run`: READ COMMITTED plus explicit locks. Rolls back if `fn` throws. */
+export interface UnitOfWork {
+  run<T>(fn: (r: Repos) => Promise<T>): Promise<T>;
+}

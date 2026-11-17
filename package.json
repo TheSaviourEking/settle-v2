@@ -1,0 +1,29 @@
+{
+  "name": "settle-v2",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "turbo build",
+    "typecheck": "turbo typecheck",
+    "lint": "turbo lint",
+    "test": "turbo test",
+    "test:tools": "vitest run --root tools",
+    "lint:tools": "eslint tools",
+    "depcruise": "depcruise --config .dependency-cruiser.cjs --ts-config tsconfig.depcruise.json packages apps",
+    "dev": "bash scripts/dev.sh",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@types/node": "24.19.2",
+    "dependency-cruiser": "18.8.0",
+    "eslint": "9.39.5",
+    "turbo": "2.11.11",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.73.0",
+    "vitest": "3.2.7"
+  }
+}

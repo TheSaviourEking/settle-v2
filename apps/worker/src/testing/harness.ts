@@ -1,0 +1,90 @@
+import { loadEnv, type Env } from "@settle/config";
+import { newId } from "@settle/contracts";
+import { useTestDb, type TestDb } from "@settle/persistence/testing";
+import type { FakeChain, FakeNotifier } from "@settle/fakes";
+import { createFakeChain, createFakeNotifier } from "@settle/fakes";
+import { beforeAll } from "vitest";
+import { composeWorker } from "../compose.js";
+import type { Logger, LogFields } from "../log.js";
+import type { WorkerDeps } from "../types.js";
+
+export function testEnv(ownerUrl: string): Env {
+  return loadEnv({
+    NODE_ENV: "test",
+    PROVIDERS: "fake",
+    DATABASE_URL: ownerUrl,
+    DATABASE_APP_URL: "postgres://unused:unused@localhost:1/unused",
+    CODE_PEPPER: "p".repeat(32),
+    WEB_ORIGIN: "http://localhost:3000",
+    CHAIN_HOOK_SECRET: "chain-hook-secret-0123456789",
+    BASE_START_BLOCK: "1",
+  });
+}
+
+export type Harness = {
+  t: TestDb;
+  /** Fresh deps over the shared test database; `over` replaces any of them. */
+  deps(over?: Partial<WorkerDeps>): WorkerDeps;
+  chain: FakeChain;
+  notifier: FakeNotifier;
+  logs: Array<{ event: string } & LogFields>;
+};
+
+export function useWorker(): Harness {
+  const t = useTestDb();
+  let base: WorkerDeps | undefined;
+  const logs: Harness["logs"] = [];
+  const log: Logger = (event, fields) => {
+    logs.push({ event, ...fields });
+  };
+  beforeAll(async () => {
+    base = (await composeWorker(testEnv(t.ownerUrl), { db: t.db, log })).deps;
+  });
+  return {
+    t,
+    logs,
+    get chain() {
+      return createFakeChain({ db: t.db });
+    },
+    get notifier() {
+      return createFakeNotifier({ db: t.db });
+    },
+    deps(over = {}) {
+      if (!base) throw new Error("useWorker() is only available inside tests");
+      return { ...base, ...over };
+    },
+  };
+}
+
+export const EMAIL = "ada@example.com";
+
+/** A user with an email contact. Enqueues their wallet.provision exactly as sign-up does. */
+export async function seedUser(h: Harness, over: { contact?: { kind: "email" | "phone"; value: string } | null } = {}): Promise<string> {
+  const userId = newId();
+  const contact = over.contact === undefined ? { kind: "email" as const, value: EMAIL } : over.contact;
+  await h.deps().uow.run(async (r) => {
+    await r.accounts.insertUser({ id: userId, username: "ada", displayName: "Ada Okonkwo", now: new Date() });
+    if (contact) await r.accounts.insertContact({ userId, contact });
+    await r.outbox.enqueue({ topic: "wallet.provision", key: `user:${userId}`, payload: { userId } });
+  });
+  return userId;
+}
+
+export type OutboxRow = { id: string; topic: string; key: string; status: string; attempts: number; last_error: string | null; in_future_s: number };
+
+export async function outboxRows(h: Harness, topic?: string): Promise<OutboxRow[]> {
+  return h.t.owner<OutboxRow[]>`
+    select id, topic, key, status, attempts, last_error, extract(epoch from (available_at - now()))::float as in_future_s
+    from outbox ${topic ? h.t.owner`where topic = ${topic}` : h.t.owner``} order by created_at, id`;
+}
+
+export async function enqueue(h: Harness, topic: string, key: string, payload: unknown): Promise<void> {
+  await h.deps().uow.run((r) => r.outbox.enqueue({ topic, key, payload }));
+}
+
+export async function walletAddress(h: Harness, userId: string): Promise<string> {
+  const [row] = await h.t.owner<{ address: string }[]>`select address from wallet_addresses where user_id = ${userId}`;
+  if (!row) throw new Error("no wallet address");
+  return row.address;
+}
+

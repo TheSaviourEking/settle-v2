@@ -1,0 +1,72 @@
+import { claimBatch, complete, defer, fail, type OutboxMessage } from "@settle/persistence";
+import { depositHint, DEPOSIT_HINT_MAX_ATTEMPTS } from "../handlers/depositHint.js";
+import { notifyPaymentReceived, NOTIFY_MAX_ATTEMPTS } from "../handlers/notifyPaymentReceived.js";
+import { walletProvision, WALLET_PROVISION_MAX_ATTEMPTS } from "../handlers/walletProvision.js";
+import { errorName } from "../log.js";
+import { withTimeout } from "../timeout.js";
+import { DEFAULTS, type Action, type WorkerDeps } from "../types.js";
+
+type Route = { handle: (deps: WorkerDeps, msg: OutboxMessage) => Promise<Action>; maxAttempts: number };
+
+const ROUTES: Record<string, Route> = {
+  "deposit.hint": { handle: depositHint, maxAttempts: DEPOSIT_HINT_MAX_ATTEMPTS },
+  "wallet.provision": { handle: walletProvision, maxAttempts: WALLET_PROVISION_MAX_ATTEMPTS },
+  "notify.payment_received": { handle: notifyPaymentReceived, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+};
+
+/** Errors may echo user or provider data: only the class name is stored, for every topic. */
+const describe = (e: unknown): string => `handler threw ${errorName(e)}`;
+
+/**
+ * Ids whose handler has not settled yet, including handlers abandoned by a timeout (they cannot be
+ * cancelled). A message re-claimed while its old handler still runs is deferred, never run twice at once.
+ */
+const inFlight = new Set<string>();
+
+async function handle(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
+  const route = ROUTES[msg.topic];
+  // Never drop an unknown message: dead-letter it on the spot so it is visible.
+  if (!route) return { do: "fail", error: `unknown topic ${msg.topic.slice(0, 100)}`, maxAttempts: 1 };
+  try {
+    const work = route.handle(deps, msg);
+    inFlight.add(msg.id);
+    const forget = (): void => void inFlight.delete(msg.id);
+    work.then(forget, forget);
+    return await withTimeout(work, deps.handlerTimeoutMs ?? DEFAULTS.handlerTimeoutMs);
+  } catch (e) {
+    return { do: "fail", error: describe(e), maxAttempts: route.maxAttempts };
+  }
+}
+
+/**
+ * Claims one batch and handles it sequentially. Returns how many messages were handled.
+ * `shouldStop` is checked between messages: the rest of a claimed batch is released
+ * (deferred, no attempt counted) rather than left holding its lease.
+ */
+export async function runOutboxOnce(deps: WorkerDeps, shouldStop: () => boolean = () => false): Promise<number> {
+  const leaseMs = deps.leaseMs ?? DEFAULTS.leaseMs;
+  const handlerMs = deps.handlerTimeoutMs ?? DEFAULTS.handlerTimeoutMs;
+  const claimStarted = performance.now(); // before the claim: the lease started no earlier than this
+  const batch = await claimBatch(deps.db, {
+    limit: deps.batchLimit ?? DEFAULTS.batchLimit,
+    leaseMs,
+    workerId: deps.workerId,
+  });
+  let handled = 0;
+  for (const msg of batch) {
+    // Release, without counting an attempt, anything we must not start: shutting down; the lease
+    // might expire before the handler's own timeout does; or an earlier handler for it is still running.
+    const leaseTooSpent = performance.now() - claimStarted > leaseMs - handlerMs;
+    if (shouldStop() || leaseTooSpent || inFlight.has(msg.id)) {
+      await defer(deps.db, msg.id, 1_000, deps.workerId);
+      continue;
+    }
+    const action = await handle(deps, msg);
+    if (action.do === "complete") await complete(deps.db, msg.id, deps.workerId);
+    else if (action.do === "defer") await defer(deps.db, msg.id, action.delayMs, deps.workerId);
+    else await fail(deps.db, msg.id, action.error, { maxAttempts: action.maxAttempts, workerId: deps.workerId });
+    deps.log("outbox", { topic: msg.topic, key: msg.key, outcome: action.do });
+    handled++;
+  }
+  return handled;
+}

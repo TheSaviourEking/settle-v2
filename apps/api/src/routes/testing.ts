@@ -1,0 +1,35 @@
+import { normalizeAddress, TestConfirmBody, TestEmitBody, usd } from "@settle/contracts";
+import { Hono } from "hono";
+import { ApiError, parseJson } from "../middleware/errors.js";
+import type { AppEnv, Fakes } from "../types.js";
+
+/** Test-only. app.ts registers this only when PROVIDERS=fake and NODE_ENV !== "production". */
+export function testRoutes(fakes: Fakes): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+
+  app.post("/_test/chain/emit", async (c) => {
+    const body = await parseJson(c, TestEmitBody);
+    const t = await fakes.chain.emit({ to: normalizeAddress("base", body.to), amount: usd(BigInt(body.amount)) });
+    return c.json({ txHash: t.txHash, blockNumber: t.blockNumber.toString() });
+  });
+
+  app.post("/_test/chain/confirm", async (c) => {
+    const body = await parseJson(c, TestConfirmBody);
+    try {
+      await fakes.chain.confirm(body.txHash, body.n);
+    } catch {
+      throw new ApiError("NOT_FOUND", "Unknown transaction");
+    }
+    return c.json({ confirmed: true as const });
+  });
+
+  app.get("/_test/last-code", async (c) => {
+    const contact = c.req.query("contact")?.trim();
+    if (!contact) throw new ApiError("VALIDATION", "contact is required");
+    const code = await fakes.notifier.lastCode(contact.includes("@") ? contact.toLowerCase() : contact);
+    if (!code) throw new ApiError("NOT_FOUND", "No code sent");
+    return c.json({ code });
+  });
+
+  return app;
+}

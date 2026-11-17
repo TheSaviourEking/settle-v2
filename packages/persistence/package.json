@@ -1,0 +1,36 @@
+{
+  "name": "@settle/persistence",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/test/index.d.ts",
+      "default": "./dist/test/index.js"
+    },
+    "./testing/global-setup": {
+      "types": "./dist/test/globalSetup.d.ts",
+      "default": "./dist/test/globalSetup.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run --passWithNoTests",
+    "db:migrate": "tsc -p tsconfig.build.json && node dist/migrate-cli.js"
+  },
+  "dependencies": {
+    "@settle/contracts": "workspace:*",
+    "@settle/domain": "workspace:*",
+    "@settle/ports": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "postgres": "3.4.7"
+  }
+}

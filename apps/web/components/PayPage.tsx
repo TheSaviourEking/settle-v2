@@ -1,0 +1,57 @@
+import { Mark, Screen } from "@settle/ui";
+import { PUBLIC_LINK_HOST } from "../lib/config";
+import { linkState, memberSince, type LinkState } from "../lib/pay";
+import type { PublicLink, PublicProfile } from "../lib/server";
+import { PayForm } from "./PayForm";
+import { TopBar } from "./TopBar";
+
+const firstWord = (name: string): string => name.trim().split(/\s+/)[0] || "them";
+
+/** Calm copy for a link that cannot take a payment. Says nothing was taken and nothing is owed. */
+function unavailable(state: Exclude<LinkState, "open">, first: string): { title: string; body: string } {
+  switch (state) {
+    case "paid":
+      return { title: "This link has been paid", body: "Nothing more is needed. Thank you." };
+    case "closed":
+      return { title: "This link is closed", body: `${first} is no longer taking payments on it. Nothing has been taken from you. Ask ${first} for a new link.` };
+    case "expired":
+      return { title: "This link has expired", body: `Nothing has been taken from you. Ask ${first} for a new link.` };
+  }
+}
+
+/** The public page for a payment page (/ada) or one of its links (/ada/<slug>). Rendered on the server. */
+export function PayPage({ profile, link, slug, now, prefill }: { profile: PublicProfile; link?: PublicLink; slug?: string; now: number; prefill?: { amount?: string; note?: string } }) {
+  const first = firstWord(profile.displayName);
+  const state = link ? linkState(link, now) : "open";
+  const since = memberSince(profile.memberSince);
+  const closed = state === "open" ? undefined : unavailable(state, first);
+
+  return (
+    <Screen className="app-col">
+      <TopBar />
+      <header className="pay-id">
+        <span data-testid="owner-mark" role="img" aria-label={`${profile.displayName}'s mark`}>
+          <Mark seed={profile.username} size={72} framed />
+        </span>
+        <h1 className="pay-name">{profile.displayName}</h1>
+        <p className="pay-meta">Verified bank</p>
+        {since ? <p className="pay-meta">Member since {since}</p> : null}
+        <p className="pay-url">
+          {PUBLIC_LINK_HOST}/{profile.username}
+        </p>
+      </header>
+
+      {link?.note && !closed ? <p className="pay-for">For {link.note}</p> : null}
+
+      {closed ? (
+        <section className="pay-closed" aria-label="Link status">
+          <h2 className="empty-h">{closed.title}</h2>
+          <p className="lede">{closed.body}</p>
+        </section>
+      ) : (
+        <PayForm username={profile.username} {...(slug ? { slug } : {})} firstName={first} fixedAmount={link?.amount ?? null} {...(prefill ? { prefill } : {})} />
+      )}
+      <p className="pay-foot">Payments to {first} are checked before they are marked received. This page never shows bank or contact details.</p>
+    </Screen>
+  );
+}

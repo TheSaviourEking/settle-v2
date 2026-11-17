@@ -1,0 +1,33 @@
+{
+  "name": "@settle/fakes",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run --passWithNoTests"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./conformance": {
+      "types": "./dist/conformance/index.d.ts",
+      "default": "./dist/conformance/index.js"
+    }
+  },
+  "dependencies": {
+    "@settle/contracts": "workspace:*",
+    "@settle/ports": "workspace:*",
+    "@settle/persistence": "workspace:*",
+    "postgres": "3.4.7"
+  },
+  "peerDependencies": {
+    "vitest": ">=3.2.7"
+  }
+}

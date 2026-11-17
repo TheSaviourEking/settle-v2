@@ -1,0 +1,27 @@
+{
+  "name": "@settle/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run --passWithNoTests",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@settle/adapter-evm": "workspace:*",
+    "@settle/application": "workspace:*",
+    "@settle/config": "workspace:*",
+    "@settle/contracts": "workspace:*",
+    "@settle/fakes": "workspace:*",
+    "@settle/persistence": "workspace:*",
+    "@settle/ports": "workspace:*"
+  },
+  "devDependencies": {
+    "postgres": "3.4.7"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "success": true,
+  "message": "Institution lookup successful",
+  "timestamp": "2026-11-16T12:57:12.892Z",
+  "data": {
+    "bank_code": "000013",
+    "account_number": "8941688359",
+    "account_name": "Test Person 93A2"
+  }
+}

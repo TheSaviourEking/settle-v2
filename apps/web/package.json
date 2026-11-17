@@ -1,0 +1,32 @@
+{
+  "name": "@settle/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "typecheck": "tsc --noEmit -p tsconfig.check.json",
+    "lint": "eslint app lib components e2e middleware.ts playwright.config.ts next.config.ts",
+    "test": "vitest run --passWithNoTests",
+    "e2e": "pnpm -w exec turbo build --filter=@settle/api --filter=@settle/worker --filter=@settle/ui --filter=@settle/persistence --filter=@settle/fakes && playwright test"
+  },
+  "dependencies": {
+    "@settle/ui": "workspace:*",
+    "next": "15.5.29",
+    "qrcode": "1.5.4",
+    "react": "19.1.1",
+    "react-dom": "19.1.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@settle/fakes": "workspace:*",
+    "@settle/persistence": "workspace:*",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "19.1.12",
+    "@types/react-dom": "19.1.9",
+    "postgres": "3.4.7",
+    "vitest": "3.2.7"
+  }
+}
