@@ -31,3 +31,24 @@ export function linkState(link: { status: "open" | "paid" | "closed"; expiresAt:
   if (link.status !== "open") return link.status;
   return link.expiresAt !== null && new Date(link.expiresAt).getTime() <= now ? "expired" : "open";
 }
+
+/** What a username in the path may look like, checked before anything is fetched. */
+export const USERNAME_PATH = /^[a-z][a-z0-9_]{2,19}$/i;
+/** The link slug alphabet and length (see the API's slug generator). */
+export const SLUG_PATH = /^[abcdefghjkmnpqrstuvwxyz23456789]{8}$/;
+
+/**
+ * What a payer is told when starting a payment fails. Fixed calm copy per code, each saying that nothing
+ * was sent. Only VALIDATION passes the server's words through, because the application writes those.
+ */
+export function payerError(code: string, message: string): string {
+  const calm: Record<string, string> = {
+    CONFLICT: "This link can't take a payment any more.",
+    NOT_FOUND: "We can't find this payment page.",
+    RATE_LIMITED: "Too many attempts from this connection. Wait a little and try again.",
+    PROVIDER_UNAVAILABLE: "This person can't receive payments just yet.",
+    NETWORK: "We couldn't reach Settle. Check your connection and try again.",
+  };
+  const text = code === "VALIDATION" ? message : (calm[code] ?? "Something went wrong on our side.");
+  return `${/[.!?]$/.test(text) ? text : `${text}.`} Nothing has been sent.`;
+}

@@ -171,6 +171,31 @@ test("?amount and ?note prefill the form; a bad value is dropped; a fixed link i
   await expect(page.getByLabel("Amount")).toHaveValue("400.00");
 });
 
+test("an open-amount slug link takes ?amount and ?note; a bad path segment is a 404 and never reaches the API", async ({ page, request }) => {
+  const ada = await owner(request);
+  const link = await makeLink(request, { note: "Retainer" });
+  await page.goto(`/${ada.username}/${link.slug}?amount=12.5&note=June`);
+  await expect(page.getByLabel("Amount")).toHaveValue("12.50");
+  await expect(page.getByLabel("Note (optional)")).toHaveValue("June");
+  await page.goto(`/${ada.username}/${link.slug}?amount=12.505`);
+  await expect(page.getByLabel("Amount")).toHaveValue("");
+
+  for (const path of ["/%2E%2E/x", `/${ada.username}/not-a-slug`, "/..%2Fsecret"]) {
+    const res = await page.goto(path);
+    expect(res?.status(), path).toBe(404);
+  }
+});
+
+test("sub-cent amounts are refused with calm copy and nothing is created", async ({ page, request }) => {
+  const ada = await owner(request);
+  await page.goto(`/${ada.username}`);
+  await page.getByLabel("Your name").fill("Hans Becker");
+  await page.getByLabel("Amount").fill("10.005");
+  await page.getByRole("button", { name: "Pay" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "dollars and cents" })).toBeVisible();
+  await expect(page.getByRole("button", { name: DISCLOSURE })).toHaveCount(0);
+});
+
 test("unknown username is a 404 page with calm copy", async ({ page }) => {
   const res = await page.goto("/nobody_here_xyz");
   expect(res?.status()).toBe(404);

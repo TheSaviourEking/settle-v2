@@ -167,6 +167,13 @@ describe("createIntent", () => {
     expect(code(await createIntent(deps(), input({ slug: l?.slug, amount: parseUsd("25") })))).toBe("CONFLICT");
   });
 
+  it("amounts are whole cents", async () => {
+    await setup();
+    expect(await createIntent(deps(), input({ amount: parseUsd("10.005") }))).toMatchObject({ kind: "rejected", code: "VALIDATION", message: "Amounts are in whole cents" });
+    expect(code(await createIntent(deps(), input({ amount: parseUsd("10.000001") })))).toBe("VALIDATION");
+    expect((await createIntent(deps(), input({ amount: parseUsd("10.01") }))).kind).toBe("ok");
+  });
+
   it("a link without a fixed amount accepts any valid amount and records the link", async () => {
     await setup();
     await createLink(linkDeps(), U1, { note: "open amount" });

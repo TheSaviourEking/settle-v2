@@ -7,7 +7,7 @@ import QRCode from "qrcode";
 export function QrCode({ text, label, size = 168 }: { text: string; label: string; size?: number }) {
   const qr = QRCode.create(text, { errorCorrectionLevel: "M" });
   const n = qr.modules.size;
-  const quiet = 2;
+  const quiet = 4;
   let d = "";
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {

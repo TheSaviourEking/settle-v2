@@ -2,6 +2,7 @@ import { markGeometry } from "@settle/ui";
 import { readFile } from "node:fs/promises";
 import { ImageResponse } from "next/og";
 import { PUBLIC_LINK_HOST } from "../../lib/config";
+import { USERNAME_PATH } from "../../lib/pay";
 import { getProfile } from "../../lib/server";
 
 export const alt = "A Settle payment page";
@@ -11,6 +12,12 @@ export const dynamic = "force-dynamic";
 
 // Geist is vendored (SIL Open Font License, see app/fonts/OFL.txt) so the card never depends on a font host.
 const font = (file: string): Promise<Buffer> => readFile(new URL(`../fonts/${file}`, import.meta.url));
+
+/** Cut by code points, so an emoji or a combining pair is never split. */
+const shorten = (name: string): string => {
+  const chars = Array.from(name);
+  return chars.length > 28 ? `${chars.slice(0, 27).join("")}…` : name;
+};
 
 const PAPER = "#E3E1DC";
 const INK = "#1C1B18";
@@ -23,7 +30,7 @@ const LINE = "#C9C5BC";
  */
 export default async function Image({ params }: { params: Promise<{ username: string }> }) {
   const { username } = await params;
-  const profile = await getProfile(username).catch(() => null);
+  const profile = USERNAME_PATH.test(username) ? await getProfile(username).catch(() => null) : null;
   const seed = profile?.username ?? "settle";
   const name = profile?.displayName ?? "Settle";
   const url = profile ? `${PUBLIC_LINK_HOST}/${profile.username}` : PUBLIC_LINK_HOST;
@@ -44,7 +51,7 @@ export default async function Image({ params }: { params: Promise<{ username: st
         </div>
         <div style={{ display: "flex", flexDirection: "column", marginLeft: 72, minWidth: 0 }}>
           <div style={{ fontSize: 28, color: INK_3, fontWeight: 400 }}>Pay</div>
-          <div style={{ fontSize: 76, fontWeight: 500, letterSpacing: -2, lineHeight: 1.1, marginTop: 8 }}>{name.length > 28 ? `${name.slice(0, 27)}…` : name}</div>
+          <div style={{ fontSize: 76, fontWeight: 500, letterSpacing: -2, lineHeight: 1.1, marginTop: 8 }}>{shorten(name)}</div>
           <div style={{ fontSize: 34, color: INK_3, fontWeight: 400, marginTop: 28 }}>{url}</div>
         </div>
       </div>

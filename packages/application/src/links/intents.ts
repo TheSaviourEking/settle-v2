@@ -1,7 +1,7 @@
 import { newId, ok, rejected, type Asset, type Chain, type ChainAddress, type Outcome, type Usd } from "@settle/contracts";
 import type { Clock, UnitOfWork } from "@settle/ports";
 import { cleanText } from "./text.js";
-import { cleanNote, MIN_PAYMENT } from "./links.js";
+import { CENT, cleanNote, MIN_PAYMENT } from "./links.js";
 
 /** Chain/asset pairs payers may be asked to pay on. Built by the composition root: enabled tokens that the wallet provider can receive. */
 export type Payable = ReadonlyArray<{ chain: Chain; asset: Asset }>;
@@ -24,6 +24,7 @@ export async function createIntent(
   const n = cleanNote(i.note);
   if (!n) return rejected("VALIDATION", "Note must be at most 80 characters");
   if (typeof i.amount !== "bigint" || i.amount < MIN_PAYMENT) return rejected("VALIDATION", "Amount must be at least $1");
+  if (i.amount % CENT !== 0n) return rejected("VALIDATION", "Amounts are in whole cents");
 
   const now = deps.clock.now();
   const expiresAt = new Date(now.getTime() + INTENT_WINDOW_MS);

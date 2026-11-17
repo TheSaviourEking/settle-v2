@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkState, memberSince, prefillNote, receiptDate, SERIAL } from "./pay";
+import { linkState, memberSince, payerError, prefillNote, receiptDate, SERIAL, SLUG_PATH, USERNAME_PATH } from "./pay";
 
 describe("memberSince", () => {
   it("names the month", () => {
@@ -44,5 +44,23 @@ describe("prefillNote", () => {
   it("keeps a clean note and drops anything else", () => {
     expect(prefillNote(" Logo design ")).toBe("Logo design");
     for (const v of [undefined, ["a", "b"], "", "   ", "x".repeat(81), "a\u0000b", "a\u200Bb", "a\nb"]) expect(prefillNote(v)).toBeUndefined();
+  });
+});
+
+describe("path segments", () => {
+  it("accepts only a username or slug shape", () => {
+    expect(USERNAME_PATH.test("Ada_1")).toBe(true);
+    for (const v of ["..", "%2E%2E", "a", "9ada", "ada/x", "a".repeat(21), "ada?x"]) expect(USERNAME_PATH.test(v)).toBe(false);
+    expect(SLUG_PATH.test("abcd2345")).toBe(true);
+    for (const v of ["abcd234", "abcd23456", "ABCD2345", "abcdi234", "abcd/234", ".."]) expect(SLUG_PATH.test(v)).toBe(false);
+  });
+});
+
+describe("payerError", () => {
+  it("uses fixed copy for everything but VALIDATION and always says nothing was sent", () => {
+    expect(payerError("CONFLICT", "raw db text")).toBe("This link can't take a payment any more. Nothing has been sent.");
+    expect(payerError("WEIRD", "stack trace")).not.toContain("stack");
+    expect(payerError("RATE_LIMITED", "x")).toContain("Nothing has been sent.");
+    expect(payerError("VALIDATION", "Amounts are in whole cents")).toBe("Amounts are in whole cents. Nothing has been sent.");
   });
 });

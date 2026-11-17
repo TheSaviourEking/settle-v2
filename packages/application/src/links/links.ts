@@ -8,6 +8,8 @@ export type LinkDeps = { uow: UnitOfWork; clock: Clock; random: RandomSource };
 export const SLUG_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 export const SLUG_LENGTH = 8;
 export const MIN_PAYMENT: Usd = 1_000_000n as Usd;
+/** One cent in micro-units. Payer-facing amounts are whole cents, so what a payer sends is what the intent says. */
+export const CENT = 10_000n;
 export const NOTE_MAX = 80;
 const SLUG_ATTEMPTS = 5;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,6 +42,7 @@ export async function createLink(
   i: { amount?: Usd; note?: string; expiresAt?: Date },
 ): Promise<Outcome<{ linkId: string; slug: string }>> {
   if (i.amount !== undefined && i.amount < MIN_PAYMENT) return rejected("VALIDATION", "Amount must be at least $1");
+  if (i.amount !== undefined && i.amount % CENT !== 0n) return rejected("VALIDATION", "Amounts are in whole cents");
   const n = cleanNote(i.note);
   if (!n) return rejected("VALIDATION", `Note must be at most ${NOTE_MAX} characters, with no control or invisible characters`);
   const now = deps.clock.now();

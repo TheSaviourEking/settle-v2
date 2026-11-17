@@ -46,6 +46,8 @@ describe("createLink", () => {
     };
     expect(await code({ amount: usd(999_999n) })).toBe("VALIDATION");
     expect(await code({ amount: usd(0n) })).toBe("VALIDATION");
+    expect(await code({ amount: usd(25_005_000n) })).toBe("VALIDATION"); // not whole cents
+    expect(await code({ amount: usd(25_010_000n) })).toBe("ok");
     expect(await code({ amount: usd(-5_000_000n) })).toBe("VALIDATION");
     expect(await code({ note: "x".repeat(81) })).toBe("VALIDATION");
     expect(await code({ expiresAt: NOW })).toBe("VALIDATION");

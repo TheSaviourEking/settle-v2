@@ -4,7 +4,8 @@ import { Amount, amountText, Field, Mark } from "@settle/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, postJson } from "../lib/api";
-import { dollarsToMicros, toUsd } from "../lib/money";
+import { centsToMicros, sendLine, sendPlain, toUsd } from "../lib/money";
+import { payerError } from "../lib/pay";
 import { CopyButton } from "./CopyButton";
 import { QrCode } from "./QrCode";
 
@@ -25,7 +26,7 @@ type Stage =
   | { kind: "received"; serial: string; micros: string };
 
 /** "400.00" from a micro-unit string, for the box the payer types in. */
-const plain = (micros: string): string => amountText(toUsd(micros)).replace("$", "").replace(/,/g, "");
+const plain = sendPlain;
 
 /** The payer's whole page below the profile: the form, how to pay, the wait, and "Received". */
 export function PayForm({
@@ -48,14 +49,15 @@ export function PayForm({
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
-  const micros = dollarsToMicros(amount);
+  // A fixed link submits the link's own amount; the box is only a display of it.
+  const micros = fixedAmount ?? centsToMicros(amount);
   const valid = name.trim().length >= 1 && name.trim().length <= NAME_MAX && micros !== undefined && BigInt(micros) >= MIN_MICROS;
 
   async function submit(e: FormEvent): Promise<void> {
     e.preventDefault();
     if (busy) return;
     if (name.trim() === "") return setError("Enter your name, so " + firstName + " knows who paid.");
-    if (micros === undefined || BigInt(micros) < MIN_MICROS) return setError("Enter an amount of $1 or more.");
+    if (micros === undefined || BigInt(micros) < MIN_MICROS) return setError("Enter an amount of $1 or more, in dollars and cents.");
     setError(undefined);
     setBusy(true);
     try {
@@ -72,8 +74,7 @@ export function PayForm({
       }
       setStage({ kind: "pay", intent, address, micros, payer: name.trim() });
     } catch (e) {
-      const why = e instanceof ApiError ? e.message : "Something went wrong.";
-      setError(`${why} Nothing has been sent.`);
+      setError(payerError(e instanceof ApiError ? e.code : "UNKNOWN", e instanceof ApiError ? e.message : ""));
     } finally {
       setBusy(false);
     }
@@ -172,7 +173,7 @@ function HowToPay({
     return () => clearTimeout(t);
   }, [intent.expiresAt]);
 
-  const send = `${amountText(toUsd(micros)).replace("$", "").replace(/,/g, "")} USDC`;
+  const send = sendLine(micros);
 
   return (
     <section className="pay-how" aria-label="How to pay">
@@ -214,7 +215,7 @@ function HowToPay({
             </p>
             <div className="btns">
               <CopyButton text={address} label="Copy address" noun="Address" />
-              <CopyButton text={plain(micros)} label="Copy amount" noun="Amount" />
+              <CopyButton text={sendPlain(micros)} label="Copy amount" noun="Amount" />
             </div>
             <p className="small pay-net">
               Send on Base only. A payment sent on any other network can't be credited, so please check your wallet's network before you confirm.
