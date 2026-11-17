@@ -1,7 +1,7 @@
 const USERNAME = /^[a-z][a-z0-9_]{2,19}$/;
 
 const RESERVED = new Set(
-  "admin api app about check help legal login pay pricing privacy r security settle signin signup support terms www".split(" "),
+  "admin api app about check help legal login pay pricing privacy r security settle signin signup support terms www home links send cashout settings recover activity receipts me account wallet dashboard".split(" "),
 );
 
 /** Lowercases, then enforces `^[a-z][a-z0-9_]{2,19}$` and the reserved list. No trimming: whitespace is invalid. */

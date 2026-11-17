@@ -3,12 +3,12 @@
 import { Amount, Mark, Screen } from "@settle/ui";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Arrive } from "../../../components/Arrive";
+import { useAppActivity } from "../../../components/ActivityProvider";
 import { CopyButton } from "../../../components/CopyButton";
 import { TopBar } from "../../../components/TopBar";
 import { linkUrl } from "../../../lib/config";
 import { toUsd } from "../../../lib/money";
-import { useActivity, type ActivityItem } from "../../../lib/useActivity";
+import type { ActivityItem } from "../../../lib/useActivity";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -34,7 +34,7 @@ function Row({ item }: { item: ActivityItem }) {
 }
 
 export default function Home() {
-  const { me, items, error, arrival, dismiss } = useActivity();
+  const { me, items, error, retry } = useAppActivity();
   const [canShare, setCanShare] = useState(false);
   useEffect(() => setCanShare(typeof navigator.share === "function"), []);
 
@@ -51,9 +51,17 @@ export default function Home() {
     <Screen className="app-col">
       <TopBar />
       {error ? (
-        <p role="alert" className="app-warn home-err">
-          {error}
-        </p>
+        <div className="home-err">
+          <p role="alert" className="app-warn">
+            {error}
+          </p>
+          <p className="small">We'll keep trying. Your money is safe.</p>
+          <div className="btns">
+            <button type="button" className="stl-btn stl-btn-line" onClick={retry}>
+              Try again
+            </button>
+          </div>
+        </div>
       ) : !me || !items ? (
         <p aria-live="polite" className="home-err">
           Loading
@@ -110,7 +118,6 @@ export default function Home() {
           </section>
         </div>
       )}
-      {arrival ? <Arrive key={arrival.serial} arrival={arrival} onDone={dismiss} /> : null}
     </Screen>
   );
 }

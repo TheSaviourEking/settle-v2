@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 /** Copies text and says so, politely. If the browser refuses, it says that instead of pretending. */
-export function CopyButton({ text, label = "Copy link", className = "stl-btn stl-btn-line" }: { text: string; label?: string; className?: string }) {
+export function CopyButton({ text, label = "Copy link", noun = "Link", className = "stl-btn stl-btn-line" }: { text: string; label?: string; noun?: string; className?: string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -25,7 +25,7 @@ export function CopyButton({ text, label = "Copy link", className = "stl-btn stl
         {label}
       </button>
       <span className="sr" role="status">
-        {state === "copied" ? "Link copied" : state === "failed" ? "Couldn't copy. Select the link and copy it." : ""}
+        {state === "copied" ? `${noun} copied` : state === "failed" ? "Couldn't copy. Select the text and copy it." : ""}
       </span>
       {state !== "idle" ? (
         <span className="app-copied" aria-hidden="true">

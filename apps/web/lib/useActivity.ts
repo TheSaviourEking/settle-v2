@@ -29,6 +29,9 @@ export interface Arrival {
 export const POLL_MS = 3_000;
 const PAGE = 100;
 
+/** A failed first load tries again after 1 s, 2 s, 4 s and so on, never waiting longer than 30 s. */
+export const retryDelay = (attempt: number): number => Math.min(1_000 * 2 ** attempt, 30_000);
+
 interface Cursor {
   at: string;
   serial: string;
@@ -38,6 +41,9 @@ interface Cursor {
  * The home screen's data. Loads the newest activity and the balance, then polls for newer items every
  * 3 s while the tab is visible, using the newest item as the cursor. An item that was not in the first
  * load is announced once (by serial) as an arrival, and the balance is refreshed so it rolls.
+ *
+ * A failed first load retries on its own with backoff, and `retry` tries again at once. If the balance
+ * could not be fetched during an arrival, it is fetched again on every tick until it succeeds.
  */
 export function useActivity() {
   const router = useRouter();
@@ -46,6 +52,7 @@ export function useActivity() {
   const [arrivals, setArrivals] = useState<Arrival[]>([]);
   const [error, setError] = useState<string>();
   const seen = useRef(new Set<string>());
+  const retryNow = useRef<() => void>(() => {});
 
   useEffect(() => {
     let stopped = false;
@@ -53,6 +60,9 @@ export function useActivity() {
     let cursor: Cursor | undefined;
     let busy = false;
     let ready = false; // the first load decides what is already known; polling waits for it
+    let attempt = 0; // failed first loads so far
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let meStale = false; // /me failed during an arrival; fetch it again until it succeeds
     const known = seen.current;
 
     const failure = (e: unknown): void => {
@@ -66,6 +76,8 @@ export function useActivity() {
     };
 
     async function first(): Promise<void> {
+      clearTimeout(retryTimer);
+      if (ready || stopped) return;
       try {
         const [profile, page] = await Promise.all([
           api<Me>("/me"),
@@ -76,10 +88,15 @@ export function useActivity() {
         newest([...page.items].reverse()); // the first page is newest first
         setMe(profile);
         setItems(page.items);
+        setError(undefined);
         ready = true;
         schedule();
       } catch (e) {
         failure(e);
+        if (!stopped && !(e instanceof ApiError && e.code === "UNAUTHENTICATED")) {
+          retryTimer = setTimeout(() => void first(), retryDelay(attempt));
+          attempt += 1;
+        }
       }
     }
 
@@ -87,6 +104,16 @@ export function useActivity() {
       if (!ready || busy || stopped || document.visibilityState !== "visible") return;
       busy = true;
       try {
+        if (meStale) {
+          try {
+            const profile = await api<Me>("/me");
+            if (stopped) return;
+            setMe(profile);
+            meStale = false;
+          } catch {
+            /* still failing: the next tick tries again */
+          }
+        }
         let more = true;
         while (more && !stopped) {
           const q = cursor
@@ -105,7 +132,8 @@ export function useActivity() {
           try {
             profile = await api<Me>("/me");
           } catch {
-            profile = undefined; // the payment is still shown; the balance catches up on the next load
+            profile = undefined; // the payment is still shown; the balance is fetched again on the next tick
+            meStale = true;
           }
           if (stopped) return;
           if (profile) setMe(profile);
@@ -144,16 +172,23 @@ export function useActivity() {
       }
     };
 
+    retryNow.current = () => {
+      setError(undefined);
+      void first();
+    };
     document.addEventListener("visibilitychange", onVisibility);
     void first();
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(retryTimer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [router]);
 
   const dismiss = useCallback(() => setArrivals((prev) => prev.slice(1)), []);
 
-  return { me, items, error, arrival: arrivals[0], dismiss };
+  const retry = useCallback(() => retryNow.current(), []);
+
+  return { me, items, error, arrival: arrivals[0], dismiss, retry };
 }

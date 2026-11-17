@@ -14,7 +14,7 @@ describe("validateUsername", () => {
     },
   );
   it("rejects every reserved name", () => {
-    for (const r of "admin api app about check help legal login pay pricing privacy r security settle signin signup support terms www".split(" ")) {
+    for (const r of "admin api app about check help legal login pay pricing privacy r security settle signin signup support terms www home links send cashout settings recover activity receipts me account wallet dashboard".split(" ")) {
       expect(validateUsername(r).ok).toBe(false);
     }
   });
