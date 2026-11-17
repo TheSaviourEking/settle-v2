@@ -1,0 +1,98 @@
+# Settle V2
+
+Get paid by link, in dollars, into a Nigerian bank account. This repo holds the V2 rewrite: a TypeScript pnpm + Turborepo monorepo with a Hono API, a worker, and a Next.js web app. Phase 1 is the first slice: sign up, make a payment link, get paid, share a receipt.
+
+## Prerequisites
+
+- Node 22 or later
+- pnpm 10 (`corepack enable` picks the version from `package.json`)
+- Docker (for Postgres 17)
+
+```sh
+pnpm install
+```
+
+## Run it locally
+
+```sh
+pnpm dev
+```
+
+This starts Postgres (port 54329), builds and migrates the dev database `settle` (with the fake-provider schema), then starts the api on http://localhost:4000, the worker, and the web app on http://localhost:3000. Everything runs on fakes (`PROVIDERS=fake`), with `NODE_ENV=development` and `ENABLE_TEST_ROUTES=true`. No provider keys are needed. Ctrl-C stops all three.
+
+`pnpm dev` sets throwaway development secrets for you. Any value you export first (see the table below) wins.
+
+Postgres runs with `max_connections=300` (see `docker-compose.yml`). If you change that, or anything else in the compose file, recreate the container: `pnpm db:down && pnpm db:up`.
+
+**Safari:** Safari does not accept `Secure` cookies on `http://localhost`, so signing in fails there. Use Chrome or Firefox, or serve dev over https.
+
+To read the sign-in code the fake notifier "sent": `GET http://localhost:3000/api/v1/_test/last-code?contact=<email>` (test routes only).
+
+## Tests
+
+```sh
+pnpm turbo build typecheck lint test   # build, types, lint, unit and integration tests (needs `pnpm db:up`)
+pnpm depcruise                         # the dependency rule
+pnpm test:tools                        # tests of the dependency-cruiser config
+pnpm --filter @settle/web e2e          # end to end in Chromium
+```
+
+The e2e suite needs Postgres up and Chromium installed once: `pnpm --filter @settle/web exec playwright install chromium`. It builds the api and worker, then starts its own setup step, api, worker and web against a separate database, `settle_e2e`, with fakes and `TRUST_PROXY=true`. Each test context sends its own `x-forwarded-for`, so the real per-IP rate limits stay on. `apps/web/e2e/slice.spec.ts` is the whole first slice in one test.
+
+CI (`.github/workflows/ci.yml`) runs all of the above and uploads the Playwright report when e2e fails.
+
+## Environment
+
+Set in the process environment (copy `.env.example` as a starting point; `.env` is not loaded automatically). The api and worker validate it at start (`packages/config/src/env.ts`) and refuse to run if it is wrong.
+
+| Key | What it does | Required in production |
+|---|---|---|
+| `NODE_ENV` | `development`, `test` or `production`. No default: an unset value fails. Production refuses fakes, test routes and sandbox keys. | Yes (`production`) |
+| `ENABLE_TEST_ROUTES` | Registers `/v1/_test/*` (emit and confirm fake transfers, read sign-in codes). Needs `PROVIDERS=fake`. Refused in production. The e2e suite needs it. | No. Must be `false` or unset |
+| `DATABASE_URL` | Owner connection, used by migrations. | Yes |
+| `DATABASE_APP_URL` | Connection of the limited app role `settle_app_login` that the api and worker use. It cannot update or delete ledger rows. | Yes |
+| `DATABASE_APP_PASSWORD` | Password the migrator sets for that role. | Yes (change the default) |
+| `CODE_PEPPER` | Secret (at least 32 characters) mixed into stored sign-in codes. Rotating it invalidates unused codes. | Yes |
+| `PROVIDERS` | `fake` or `real`. `real` needs `ONSWITCH_API_KEY` and `EVM_RPC_BASE`. | Yes (`real`) |
+| `WEB_ORIGIN` | The web app's public origin, used for origin checks. | Yes |
+| `API_PORT` | Port the api listens on. Default 4000. | No |
+| `API_ORIGIN` | Where the Next server reaches the api (its `/api/v1/*` rewrite and server-side calls). Default `http://localhost:4000`. | Yes, in the web app's environment |
+| `EVM_RPC_BASE` | JSON-RPC URL for Base, used to read deposits. | Yes when `PROVIDERS=real` |
+| `ONSWITCH_BASE_URL` | Base URL of the wallet provider's API. | No (has a default) |
+| `ONSWITCH_API_KEY` | Provider API key. Also verifies its webhooks. Sandbox keys are refused in production. | Yes when `PROVIDERS=real` |
+| `CHAIN_HOOK_SECRET` | Shared secret (at least 16 characters) the chain indexer sends in `x-settle-hook` to `/v1/hooks/chain`. Generate with `openssl rand -hex 32`. | Yes |
+| `BASE_START_BLOCK` | First block the worker scans on a fresh database. At least 1; use the deploy block of the chain you watch. | Yes, set deliberately |
+| `TRUST_PROXY` | `true` only behind one proxy that appends to `x-forwarded-for`; the right-most entry is then the client IP for rate limits. Otherwise the socket address is used. See ADR 0008. | Depends on hosting; `true` behind the edge |
+
+## Dependency rule
+
+```
+contracts <- domain <- application <- {persistence, adapter-*, fakes} <- apps/*
+```
+
+`ports` may depend only on `contracts`. `domain` and `application` never import `persistence`, `adapter-*`, `fakes` or an app. Provider names (`onswitch`) appear only in `packages/adapter-onswitch` and the `compose.ts` composition roots. `pnpm depcruise` enforces this and fails CI. See [ADR 0001](docs/adr/0001-modular-monolith-ports-and-adapters.md).
+
+## Where things are
+
+```
+apps/api        Hono API: the only backend for web and mobile; receives hooks
+apps/worker     Outbox consumer and chain polling
+apps/web        Next.js: app, public pay pages, receipts
+packages/       contracts, domain, ports, application, persistence, adapter-*, fakes, ui, config, observability
+scripts/dev.sh  What `pnpm dev` runs
+```
+
+## Documents
+
+- Spec: [docs/superpowers/specs/2026-11-16-settle-v2-build-design.md](docs/superpowers/specs/2026-11-16-settle-v2-build-design.md)
+- Roadmap: [docs/superpowers/plans/2026-11-16-settle-v2-roadmap.md](docs/superpowers/plans/2026-11-16-settle-v2-roadmap.md)
+- Phase 1 plan: [docs/superpowers/plans/2026-11-16-settle-v2-p1-foundation-first-slice.md](docs/superpowers/plans/2026-11-16-settle-v2-p1-foundation-first-slice.md)
+- Decisions (ADRs): [docs/adr](docs/adr)
+  - [0001 Modular monolith with ports and adapters](docs/adr/0001-modular-monolith-ports-and-adapters.md)
+  - [0002 Double-entry ledger](docs/adr/0002-double-entry-ledger.md)
+  - [0003 Outbox on Postgres](docs/adr/0003-outbox-on-postgres.md)
+  - [0004 Unknown outcomes, no blind retry](docs/adr/0004-unknown-outcomes-no-blind-retry.md)
+  - [0005 Sessions and step-up](docs/adr/0005-sessions-opaque-tokens-and-step-up.md)
+  - [0006 Key custody](docs/adr/0006-key-custody-kms-escrow.md)
+  - [0007 Config in the database](docs/adr/0007-config-in-the-database-versioned.md)
+  - [0008 Client IP trust](docs/adr/0008-client-ip-trust.md)

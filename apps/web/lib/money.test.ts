@@ -16,6 +16,29 @@ describe("dollarsToMicros", () => {
   });
 });
 
+describe("comma amounts", () => {
+  it("reads a comma before 1-2 final digits as a decimal separator", () => {
+    expect(centsToMicros("1,25")).toBe("1250000");
+    expect(centsToMicros("400,5")).toBe("400500000");
+    expect(dollarsToMicros("1,25")).toBe("1250000");
+    expect(dollarsToMicros("400,5")).toBe("400500000");
+    expect(dollarsToMicros("$12,50")).toBe("12500000");
+  });
+  it("accepts comma thousands, with or without a dot decimal", () => {
+    for (const f of [centsToMicros, dollarsToMicros]) {
+      expect(f("1,234.56")).toBe("1234560000");
+      expect(f("1,234")).toBe("1234000000");
+      expect(f("12,345,678")).toBe("12345678000000");
+    }
+  });
+  it("rejects ambiguous or malformed commas", () => {
+    for (const bad of ["1,2345", "1.234,56", "1,23,4", ",5", "1,", "1,,25", "12,34,567", "1,234,5", "1,25.5", "1234,567.8,9"]) {
+      expect(dollarsToMicros(bad), bad).toBeUndefined();
+      expect(centsToMicros(bad), bad).toBeUndefined();
+    }
+  });
+});
+
 describe("centsToMicros", () => {
   it("takes at most 2 decimals", () => {
     expect(centsToMicros("400")).toBe("400000000");

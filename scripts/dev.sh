@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Local development: Postgres, migrations, then api (4000), worker and web (3000), all on fakes.
+# Uses the dev database `settle` (the e2e suite has its own, `settle_e2e`). Ctrl-C stops everything.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+export NODE_ENV=development
+export ENABLE_TEST_ROUTES=true
+export PROVIDERS=fake
+export DATABASE_URL="${DATABASE_URL:-postgres://settle:settle@localhost:54329/settle}"
+export DATABASE_APP_PASSWORD="${DATABASE_APP_PASSWORD:-settle_app}"
+export DATABASE_APP_URL="${DATABASE_APP_URL:-postgres://settle_app_login:${DATABASE_APP_PASSWORD}@localhost:54329/settle}"
+# Throwaway development secrets. Never reuse them anywhere real.
+export CODE_PEPPER="${CODE_PEPPER:-dev-code-pepper-0123456789abcdefghij}"
+export CHAIN_HOOK_SECRET="${CHAIN_HOOK_SECRET:-dev-chain-hook-secret-0123456789}"
+export BASE_START_BLOCK="${BASE_START_BLOCK:-1}"
+export WEB_ORIGIN="${WEB_ORIGIN:-http://localhost:3000}"
+export API_PORT="${API_PORT:-4000}"
+export API_ORIGIN="${API_ORIGIN:-http://localhost:${API_PORT}}"
+export NEXT_TELEMETRY_DISABLED=1
+
+pids=()
+stopping=0
+stop() {
+  [ "$stopping" = 1 ] && return
+  stopping=1
+  trap '' INT TERM
+  echo
+  echo "dev: stopping"
+  # Each service runs in its own process group (set -m), so this reaches their children too.
+  for p in "${pids[@]:-}"; do [ -n "$p" ] && kill -TERM -- "-$p" 2>/dev/null || true; done
+  for p in "${pids[@]:-}"; do [ -n "$p" ] && wait "$p" 2>/dev/null || true; done
+}
+trap stop INT TERM EXIT
+
+echo "dev: starting Postgres"
+pnpm db:up
+
+echo "dev: building"
+pnpm turbo build --filter=@settle/api --filter=@settle/worker --filter=@settle/ui --filter=@settle/persistence --filter=@settle/fakes
+
+echo "dev: migrating the dev database (settle)"
+(cd apps/web && node --input-type=module -) <<'JS'
+import { migrateFakes } from "@settle/fakes";
+import { migrate } from "@settle/persistence";
+const applied = await migrate(process.env.DATABASE_URL, { appPassword: process.env.DATABASE_APP_PASSWORD });
+await migrateFakes(process.env.DATABASE_URL);
+console.log(applied.length ? `applied: ${applied.join(", ")}` : "up to date");
+JS
+
+set -m
+(cd apps/api && exec node dist/main.js) & pids+=("$!")
+(cd apps/worker && exec node dist/main.js) & pids+=("$!")
+(cd apps/web && exec pnpm exec next dev --port 3000) & pids+=("$!")
+set +m
+
+echo "dev: api http://localhost:${API_PORT}  web http://localhost:3000  (Ctrl-C to stop)"
+# Exit as soon as any service dies, then the trap stops the rest.
+# (A polling loop: macOS ships bash 3.2, which has no `wait -n`.)
+while :; do
+  for p in "${pids[@]}"; do
+    [ "$stopping" = 1 ] && exit 0
+    kill -0 "$p" 2>/dev/null || { [ "$stopping" = 1 ] && exit 0; echo "dev: a service exited"; exit 1; }
+  done
+  sleep 1
+done

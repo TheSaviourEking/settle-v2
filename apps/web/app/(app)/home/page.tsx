@@ -26,7 +26,7 @@ function Row({ item }: { item: ActivityItem }) {
         <Amount value={toUsd(item.amount)} size="row" />
       </span>
       <span className="app-row-sub">
-        {when(item.createdAt)}, {item.serial}
+        {when(item.createdAt)}, <Link href={`/r/${item.serial}`}>{item.serial}</Link>
       </span>
       <span className="app-chip">Received</span>
     </li>

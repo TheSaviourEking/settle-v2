@@ -17,3 +17,14 @@ jobs:
       - run: pnpm db:up
       - run: pnpm turbo build typecheck lint test
       - run: pnpm depcruise
+      - run: pnpm --filter @settle/web exec playwright install --with-deps chromium
+      # The harness starts its own database setup, api, worker and web, all on fakes.
+      - run: pnpm --filter @settle/web e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          if-no-files-found: ignore

@@ -16,7 +16,7 @@ const serverEnv: Record<string, string> = {
   E2E_DB_NAME: E2E_DB,
   CODE_PEPPER: "e2e-code-pepper-0123456789abcdefghij",
   CHAIN_HOOK_SECRET: "e2e-chain-hook-secret-0123456789",
-  BASE_START_BLOCK: "0",
+  BASE_START_BLOCK: "1",
   // The Next rewrite passes x-forwarded-for through as the browser sent it, so each test sets its own.
   TRUST_PROXY: "true",
   WEB_ORIGIN: WEB,
@@ -30,7 +30,7 @@ export default defineConfig({
   fullyParallel: true,
   workers: 2,
   retries: 0,
-  reporter: [["list"]],
+  reporter: [["list"], ["html", { open: "never" }]],
   timeout: 30_000,
   expect: { timeout: 7_000 },
   use: {

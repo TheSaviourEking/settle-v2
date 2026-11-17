@@ -1,4 +1,4 @@
-# ADR 0001 (stub): where the client IP comes from
+# ADR 0008: where the client IP comes from
 
 Status: accepted for Phase 1.
 

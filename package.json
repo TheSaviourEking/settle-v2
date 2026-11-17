@@ -12,6 +12,7 @@
     "test:tools": "vitest run --root tools",
     "lint:tools": "eslint tools",
     "depcruise": "depcruise --config .dependency-cruiser.cjs --ts-config tsconfig.depcruise.json packages apps",
+    "dev": "bash scripts/dev.sh",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down"
   },
