@@ -7,7 +7,7 @@ export type PollDeps = { uow: UnitOfWork; clock: Clock; observer: ChainObserver 
 
 /**
  * Scans `chain` for transfers to any known deposit address and enqueues a `deposit.hint` per
- * transaction (keyed `{chain}:{txHash}`, so rescans never duplicate). Hints carry no amounts:
+ * transaction and block (keyed `poll:{chain}:{txHash}:{blockNumber}`, so rescans never duplicate). Hints carry no amounts:
  * `handleDepositHint` re-reads the transaction before crediting.
  *
  * The cursor starts at `startBlock - 1` (the deploy block; never 0) and advances to
@@ -31,13 +31,17 @@ export async function pollDeposits(
 
   const behind = scan.value.scannedTo - BigInt(REQUIRED_CONFIRMATIONS[chain]);
   const next = behind > current ? behind : current;
-  const txHashes = [...new Set(scan.value.transfers.filter((x) => x.chain === chain).map((x) => x.txHash))];
+  // One hint per (tx, block): a tx re-mined at another block after a reorg is a new sighting.
+  const sightings = new Map<string, { txHash: string; blockNumber: bigint }>();
+  for (const x of scan.value.transfers) {
+    if (x.chain === chain) sightings.set(`${x.txHash}:${x.blockNumber}`, { txHash: x.txHash, blockNumber: x.blockNumber });
+  }
   const firstSeenAt = deps.clock.now();
 
   let hinted = 0;
   await deps.uow.run(async (r) => {
-    for (const txHash of txHashes) {
-      if (await enqueueDepositHint(r.outbox, { chain, txHash, firstSeenAt })) hinted++;
+    for (const s of sightings.values()) {
+      if (await enqueueDepositHint(r.outbox, { source: "poll", chain, ...s, firstSeenAt })) hinted++;
     }
     await r.deposits.advanceCursor(chain, next);
   });

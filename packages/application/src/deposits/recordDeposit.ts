@@ -55,15 +55,24 @@ function cleanHash(chain: Chain, txHash: string): string | null {
 }
 
 /**
- * Enqueues a `deposit.hint`, keyed `{chain}:{txHash}`: the first hint for a transaction wins and
- * later ones (poller overlap, webhook, replay) are no-ops. False if the hash is malformed.
+ * Where a hint came from. Webhook hints are keyed `hook:{chain}:{txHash}`; poller hints
+ * `poll:{chain}:{txHash}:{blockNumber}`, so overlapping rescans of a block dedupe, but a tx that is
+ * reorged and mined again at another block gets a fresh hint: a stale `ignored` hint (outbox keys
+ * dedupe forever) can never block it. Crediting stays exactly-once via the deposits unique key.
+ * `firstSeenAt` must come from the server clock, never from a provider payload.
  */
-export async function enqueueDepositHint(outbox: OutboxRepo, h: DepositHint): Promise<boolean> {
+export type HintSource =
+  | { source: "hook"; chain: Chain; txHash: string; firstSeenAt: Date }
+  | { source: "poll"; chain: Chain; txHash: string; blockNumber: bigint; firstSeenAt: Date };
+
+/** Enqueues a `deposit.hint`. False if the hash is malformed. */
+export async function enqueueDepositHint(outbox: OutboxRepo, h: HintSource): Promise<boolean> {
   const txHash = cleanHash(h.chain, h.txHash);
   if (txHash === null) return false;
+  const key = h.source === "hook" ? `hook:${h.chain}:${txHash}` : `poll:${h.chain}:${txHash}:${h.blockNumber}`;
   await outbox.enqueue({
     topic: DEPOSIT_HINT_TOPIC,
-    key: `${h.chain}:${txHash}`,
+    key,
     payload: { chain: h.chain, txHash, firstSeenAt: h.firstSeenAt.toISOString() },
   });
   return true;
@@ -94,9 +103,9 @@ export async function handleDepositHint(deps: DepositDeps, h: DepositHint): Prom
   const now = deps.clock.now();
   const young = now.getTime() - h.firstSeenAt.getTime() < NOT_FOUND_GRACE_MS;
   const found = await deps.observer.transfersInTx(h.chain, txHash);
-  if (found.kind === "unknown") return RETRY;
-  // A rejection (bad request, node refuses) is treated like not_found: bounded by the grace period.
-  if (found.kind === "rejected" || found.value === "not_found") return young ? RETRY : "ignored";
+  // Neither is proof of absence: defer, with no expiry. Only not_found can time out.
+  if (found.kind === "unknown" || found.kind === "rejected") return RETRY;
+  if (found.value === "not_found") return young ? RETRY : "ignored";
 
   // Only this transaction on this chain: an observer must not widen the answer.
   const transfers = found.value.filter((x) => x.chain === h.chain && cleanHash(h.chain, x.txHash) === txHash);
@@ -112,7 +121,8 @@ export async function handleDepositHint(deps: DepositDeps, h: DepositHint): Prom
   for (const x of transfers) {
     const owner = owners.get(normalizeAddress(h.chain, x.to));
     if (!owner) continue; // not to one of our users
-    if (x.confirmations < REQUIRED_CONFIRMATIONS[h.chain]) {
+    // Fail closed: NaN, undefined or a non-integer count must never pass as confirmed.
+    if (!(Number.isSafeInteger(x.confirmations) && x.confirmations >= REQUIRED_CONFIRMATIONS[h.chain])) {
       pending = true;
       continue;
     }

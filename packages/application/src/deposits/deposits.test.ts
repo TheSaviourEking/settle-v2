@@ -6,9 +6,9 @@ import type { ChainObserver, ObservedTransfer, RandomSource, UnitOfWork } from "
 import { randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createIntent } from "../links/intents.js";
-import { createLink, listLinks } from "../links/links.js";
+import { closeLink, createLink, listLinks } from "../links/links.js";
 import { pollDeposits, type PollDeps } from "./observe.js";
-import { DEPOSIT_HINT_TOPIC, handleDepositHint, parseDepositHint, type DepositDeps } from "./recordDeposit.js";
+import { DEPOSIT_HINT_TOPIC, enqueueDepositHint, handleDepositHint, parseDepositHint, type DepositDeps } from "./recordDeposit.js";
 
 const t = useTestDb();
 const ADA = "0192f0a0-0000-7000-8000-000000000001";
@@ -170,11 +170,48 @@ describe("handleDepositHint", () => {
     expect(await count("deposits")).toBe(0);
     const rejecting = observerWith({ transfersInTx: async () => ({ kind: "rejected" as const, code: "X", message: "x" }) });
     expect(await handleDepositHint(deps({ observer: rejecting }), hint(e.txHash))).toEqual(RETRY);
-    clock.advance(30 * 60_000);
-    expect(await handleDepositHint(deps({ observer: rejecting }), hint(e.txHash))).toBe("ignored");
+    // A rejection is never proof of absence: it defers forever, unlike not_found.
+    clock.advance(31 * 60_000);
+    expect(await handleDepositHint(deps({ observer: rejecting }), hint(e.txHash))).toEqual(RETRY);
+    clock.advance(24 * 60 * 60_000);
+    expect(await handleDepositHint(deps({ observer: rejecting }), hint(e.txHash))).toEqual(RETRY);
     const inconclusive: ChainObserver = observerWith({ transfersInTx: async () => unknownOutcome("timeout") });
     expect(await handleDepositHint(deps({ observer: inconclusive }), hint(e.txHash))).toEqual(RETRY);
     expect(await count("deposits")).toBe(0);
+  });
+
+  it("fails closed on a malformed confirmation count", async () => {
+    const e = await confirmed(ADA_ADDR, parseUsd("10"));
+    for (const bad of [Number.NaN, undefined, 12.5, Number.POSITIVE_INFINITY, "12"]) {
+      const stub = observerWith({
+        transfersInTx: async (c, h) => {
+          const r = await chain.transfersInTx(c, h);
+          if (r.kind !== "ok" || r.value === "not_found") return r;
+          return ok(r.value.map((x) => ({ ...x, confirmations: bad as unknown as number })));
+        },
+      });
+      expect(await handleDepositHint(deps({ observer: stub }), hint(e.txHash)), String(bad)).toEqual(RETRY);
+    }
+    expect(await count("deposits")).toBe(0);
+    expect(await count("journal_entries")).toBe(0);
+  });
+
+  it("skips intents whose link is no longer open", async () => {
+    const intentDeps = { uow: t.uow, clock, payable: [{ chain: "base" as const, asset: "USDC" as const }] };
+    const linkDeps = { uow: t.uow, clock, random: cryptoRandom };
+    await createLink(linkDeps, ADA, { note: "dinner" });
+    const [link] = await listLinks(linkDeps, ADA);
+    const onLink = await createIntent(intentDeps, { username: "ada", linkId: link?.id ?? "", payerName: "Closed Link", amount: parseUsd("10") });
+    clock.advance(1000);
+    const plain = await createIntent(intentDeps, { username: "ada", payerName: "No Link", amount: parseUsd("10") });
+    if (onLink.kind !== "ok" || plain.kind !== "ok") throw new Error("intent setup failed");
+    await closeLink(linkDeps, ADA, link?.id ?? "");
+    const e = await confirmed(ADA_ADDR, parseUsd("10"));
+    expect(await handleDepositHint(deps(), hint(e.txHash, clock.now()))).toBe("credited");
+    const [r] = await t.owner`select payer_name, intent_id, link_id from receipts`;
+    expect(r).toEqual({ payer_name: "No Link", intent_id: plain.value.intentId, link_id: null });
+    const [i] = await t.owner<{ status: string }[]>`select status from payer_intents where id = ${onLink.value.intentId}`;
+    expect(i?.status).toBe("open");
   });
 
   it("partial confirmation: credits the confirmed transfer and defers for the rest", async () => {
@@ -433,8 +470,11 @@ describe("pollDeposits", () => {
     await chain.emit({ to: STRANGER, amount: parseUsd("4") });
     expect(await pollDeposits(pollDeps(), "base", { startBlock: 1n })).toMatchObject({ hinted: 2 });
     expect(await hints()).toEqual(
-      [a.txHash, txHash]
-        .map((h) => ({ key: `base:${h}`, payload: { chain: "base", txHash: h, firstSeenAt: NOW.toISOString() } }))
+      [
+        [a.txHash, a.blockNumber],
+        [txHash, 9n],
+      ]
+        .map(([h, b]) => ({ key: `poll:base:${h}:${b}`, payload: { chain: "base", txHash: h, firstSeenAt: NOW.toISOString() } }))
         .sort((x, y) => (x.key < y.key ? -1 : 1)),
     );
   });
@@ -476,6 +516,65 @@ describe("pollDeposits", () => {
     await chain.setHead(5n);
     expect(await pollDeposits(pollDeps(), "base", { startBlock: 3n })).toEqual({ hinted: 0, cursor: 2n });
     expect(await cursor()).toBe("2");
+  });
+
+  it("keys webhook hints by tx and poller hints by tx and block", async () => {
+    const h = `0x${"cd".repeat(32)}`;
+    await t.uow.run(async (r) => {
+      expect(await enqueueDepositHint(r.outbox, { source: "hook", chain: "base", txHash: h.toUpperCase().replace("0X", "0x"), firstSeenAt: NOW })).toBe(true);
+      expect(await enqueueDepositHint(r.outbox, { source: "hook", chain: "base", txHash: h, firstSeenAt: new Date(NOW.getTime() + 1) })).toBe(true);
+      expect(await enqueueDepositHint(r.outbox, { source: "poll", chain: "base", txHash: h, blockNumber: 7n, firstSeenAt: NOW })).toBe(true);
+      expect(await enqueueDepositHint(r.outbox, { source: "poll", chain: "base", txHash: h, blockNumber: 7n, firstSeenAt: NOW })).toBe(true);
+      expect(await enqueueDepositHint(r.outbox, { source: "poll", chain: "base", txHash: h, blockNumber: 8n, firstSeenAt: NOW })).toBe(true);
+      expect(await enqueueDepositHint(r.outbox, { source: "hook", chain: "base", txHash: "0xnope", firstSeenAt: NOW })).toBe(false);
+    });
+    expect((await hints()).map((x) => x.key).sort()).toEqual([`hook:base:${h}`, `poll:base:${h}:7`, `poll:base:${h}:8`]);
+  });
+
+  it("a webhook hint that went ignored does not block a later poller hint", async () => {
+    const txHash = `0x${randomBytes(32).toString("hex")}`;
+    await t.uow.run((r) => enqueueDepositHint(r.outbox, { source: "hook", chain: "base", txHash, firstSeenAt: clock.now() }));
+    const [hook] = await hints();
+    const hookHint = parseDepositHint(hook?.payload);
+    if (!hookHint) throw new Error("bad hint");
+    clock.advance(30 * 60_000); // still in the mempool
+    expect(await handleDepositHint(deps(), hookHint)).toBe("ignored");
+
+    await chain.emit({ to: ADA_ADDR, amount: parseUsd("10"), txHash }); // finally mined
+    await chain.confirm(txHash, 12);
+    await pollDeposits(pollDeps(), "base", { startBlock: 1n });
+    const poll = (await hints()).find((x) => x.key.startsWith("poll:"));
+    const pollHint = parseDepositHint(poll?.payload);
+    if (!pollHint) throw new Error("no poller hint");
+    expect(await handleDepositHint(deps(), pollHint)).toBe("credited");
+    expect(await balance(ADA)).toBe(parseUsd("10"));
+  });
+
+  it("a poller hint ignored at block N does not block a re-sighting at block M", async () => {
+    const txHash = `0x${randomBytes(32).toString("hex")}`;
+    const first = await chain.emit({ to: ADA_ADDR, amount: parseUsd("10"), txHash });
+    await pollDeposits(pollDeps(), "base", { startBlock: 1n });
+    const [n] = await hints();
+    const atN = parseDepositHint(n?.payload);
+    if (!atN) throw new Error("bad hint");
+    await chain.vanish(txHash); // reorged out
+    clock.advance(30 * 60_000);
+    expect(await handleDepositHint(deps(), atN)).toBe("ignored");
+
+    await chain.setHead(first.blockNumber + 5n);
+    const again = await chain.emit({ to: ADA_ADDR, amount: parseUsd("10"), txHash }); // mined again, later block
+    expect(again.blockNumber).toBeGreaterThan(first.blockNumber);
+    await chain.confirm(txHash, 12);
+    await pollDeposits(pollDeps(), "base", { startBlock: 1n });
+    const keys = (await hints()).map((x) => x.key).sort();
+    expect(keys).toEqual([`poll:base:${txHash}:${first.blockNumber}`, `poll:base:${txHash}:${again.blockNumber}`]);
+    const m = (await hints()).find((x) => x.key.endsWith(`:${again.blockNumber}`));
+    const atM = parseDepositHint(m?.payload);
+    if (!atM) throw new Error("bad hint");
+    expect(await handleDepositHint(deps(), atM)).toBe("credited");
+    expect(await handleDepositHint(deps(), atN)).toBe("credited"); // a replay of the old one is a no-op
+    expect(await balance(ADA)).toBe(parseUsd("10"));
+    expect(await count("journal_entries")).toBe(1);
   });
 
   it("poll then hint for same tx credits once", async () => {

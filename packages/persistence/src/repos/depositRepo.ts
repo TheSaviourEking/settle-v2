@@ -1,6 +1,6 @@
 import { usd } from "@settle/contracts";
 import type { ActivityItem, DepositRepo } from "@settle/ports";
-import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { chainCursors, deposits, paymentLinks, payerIntents, receipts, users, walletAccounts, walletAddresses } from "../schema/index.js";
 
@@ -64,7 +64,16 @@ export function createDepositRepo(tx: Tx): DepositRepo {
           expiresAt: payerIntents.expiresAt,
         })
         .from(payerIntents)
-        .where(and(eq(payerIntents.userId, userId), eq(payerIntents.amount, amount), eq(payerIntents.status, "open")))
+        .leftJoin(paymentLinks, eq(paymentLinks.id, payerIntents.linkId))
+        .where(
+          and(
+            eq(payerIntents.userId, userId),
+            eq(payerIntents.amount, amount),
+            eq(payerIntents.status, "open"),
+            // An intent on a closed or paid link no longer matches; one without a link always may.
+            or(isNull(payerIntents.linkId), eq(paymentLinks.status, "open")),
+          ),
+        )
         .orderBy(payerIntents.createdAt, payerIntents.id);
       return rows.map((r) => ({ ...r, amount: usd(r.amount) }));
     },
@@ -123,7 +132,8 @@ export function createDepositRepo(tx: Tx): DepositRepo {
         .select({ serial: receipts.serial, amount: receipts.amount, payerName: receipts.payerName, createdAt: receipts.createdAt })
         .from(receipts)
         .where(and(eq(receipts.userId, userId), after ? gt(receipts.createdAt, after) : undefined))
-        .orderBy(desc(receipts.createdAt), desc(receipts.id))
+        // Forward from a cursor: oldest first, so a page boundary never skips items. Otherwise newest first.
+        .orderBy(...(after ? [asc(receipts.createdAt), asc(receipts.id)] : [desc(receipts.createdAt), desc(receipts.id)]))
         .limit(limit);
       return rows.map((r): ActivityItem => ({ ...r, amount: usd(r.amount) }));
     },

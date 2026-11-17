@@ -9,5 +9,6 @@ export {
   type DepositDeps,
   type DepositHint,
   type HintResult,
+  type HintSource,
 } from "./recordDeposit.js";
 export { pollDeposits, type PollDeps } from "./observe.js";

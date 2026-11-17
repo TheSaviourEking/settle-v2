@@ -108,4 +108,22 @@ describe("listActivity", () => {
     expect(await listActivity({ uow: t.uow }, ADA, new Date(NOW.getTime() + 120_000))).toEqual([]);
     expect((await listActivity({ uow: t.uow }, BOB)).map((i) => i.amount)).toEqual([parseUsd("9")]);
   });
+
+  it("pages forward from a cursor oldest first, so syncing never skips items", async () => {
+    const cursor = clock.now();
+    clock.advance(1000);
+    for (let i = 0; i < 101; i++) {
+      await credit(ADA_ADDR, parseUsd(String(i + 1)));
+      clock.advance(1000);
+    }
+    const page1 = await listActivity({ uow: t.uow }, ADA, cursor);
+    expect(page1).toHaveLength(100);
+    expect(page1.map((x) => x.amount)).toEqual(Array.from({ length: 100 }, (_, i) => parseUsd(String(i + 1))));
+    const page2 = await listActivity({ uow: t.uow }, ADA, page1[99]?.createdAt);
+    expect(page2.map((x) => x.amount)).toEqual([parseUsd("101")]);
+    // Without a cursor: newest first, capped.
+    const latest = await listActivity({ uow: t.uow }, ADA);
+    expect(latest).toHaveLength(100);
+    expect(latest[0]?.amount).toBe(parseUsd("101"));
+  }, 120_000);
 });

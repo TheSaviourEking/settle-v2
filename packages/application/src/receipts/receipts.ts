@@ -25,7 +25,11 @@ export async function getReceipt(deps: ReceiptDeps, serial: string): Promise<Pub
   };
 }
 
-/** The user's credited deposits (one receipt each), newest first; only those created after `after` when given. */
+/**
+ * The user's credited deposits (one receipt each), at most ACTIVITY_LIMIT. Without `after`: the
+ * newest, newest first. With `after`: those created strictly after it, oldest first, so a client
+ * can page forward by passing the last item's `createdAt` without skipping anything.
+ */
 export async function listActivity(deps: ReceiptDeps, userId: string, after?: Date): Promise<ActivityItem[]> {
   const rows = await deps.uow.run((r) => r.deposits.listReceipts(userId, { ...(after ? { after } : {}), limit: ACTIVITY_LIMIT }));
   return rows.map((i) => ({ serial: i.serial, amount: i.amount, payerName: i.payerName, createdAt: i.createdAt }));

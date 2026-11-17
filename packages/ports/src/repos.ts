@@ -211,7 +211,7 @@ export interface DepositRepo {
    * A credited row commits only together with the journal entry named by `entryKey`.
    */
   insertDeposit(d: DepositRecord): Promise<{ created: boolean; status: DepositStatus }>;
-  /** The user's open intents for exactly `amount` (any window: the caller applies matchIntent). */
+  /** The user's open intents for exactly `amount`, excluding those on a link that is not open (any window: the caller applies matchIntent). */
   openIntents(userId: string, amount: Usd): Promise<MatchCandidate[]>;
   /** `status = 'matched' WHERE status = 'open'`. False if another transaction matched (or expired) it first. */
   claimIntent(intentId: string): Promise<boolean>;
@@ -220,7 +220,7 @@ export interface DepositRepo {
   /** False if the serial is taken (the caller retries with a new one). */
   insertReceipt(r: ReceiptRecord): Promise<boolean>;
   findReceipt(serial: string): Promise<PublicReceipt | null>;
-  /** The user's receipts newest first, created strictly after `after` when given. */
+  /** Without `after`: newest first. With `after`: created strictly after it, oldest first (forward paging). */
   listReceipts(userId: string, opts: { after?: Date; limit: number }): Promise<ActivityItem[]>;
   /** Every transfer up to and including this block has been hinted; null before the first poll. */
   cursor(chain: Chain): Promise<bigint | null>;
