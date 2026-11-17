@@ -17,6 +17,13 @@ export function receiptDate(iso: string): string {
   return `${date}, ${time} UTC`;
 }
 
+/** A `?note=` the form may start with: 1-80 characters, no control or invisible characters. Anything else is dropped. */
+export function prefillNote(value: string | string[] | undefined): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const t = value.trim();
+  return t.length >= 1 && t.length <= 80 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(t) ? t : undefined;
+}
+
 export type LinkState = "open" | "paid" | "closed" | "expired";
 
 /** What a payer is told about a link. An open link past its expiry is expired. */

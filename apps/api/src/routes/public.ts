@@ -29,7 +29,7 @@ export function publicRoutes(deps: AppDeps): Hono<AppEnv> {
         username: c.req.param("username"),
         payerName: body.payerName,
         amount: usd(BigInt(body.amount)),
-        ...(body.linkId !== undefined ? { linkId: body.linkId } : {}),
+        ...(body.slug !== undefined ? { slug: body.slug } : {}),
         ...(body.note !== undefined ? { note: body.note } : {}),
       }),
     );

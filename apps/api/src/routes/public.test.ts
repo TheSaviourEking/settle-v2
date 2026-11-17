@@ -29,6 +29,23 @@ describe("public profile", () => {
 });
 
 describe("intents", () => {
+  it("takes a link's slug, never its id: a mismatched amount is VALIDATION, a closed link CONFLICT, an unknown slug NOT_FOUND", async () => {
+    const ada = await signUpUser(api, "ada");
+    await giveWallet(api, ada.userId);
+    const made = await json(await api.call("POST", "/v1/links", { cookie: ada.token, json: { amount: "25000000" } }));
+    const slug = String(made["slug"]);
+    const post = (j: Record<string, unknown>) => api.call("POST", "/v1/public/ada/intents", { json: intent(j), ip: freshIp() });
+    expect((await post({ slug, amount: "24000000" })).status).toBe(400);
+    expect((await post({ slug: "zzzzzzzz", amount: "25000000" })).status).toBe(404);
+    expect((await post({ linkId: String(made["id"]), amount: "25000000" })).status).toBe(200); // unknown keys are not link ids
+    const ok = await post({ slug, amount: "25000000" });
+    expect(ok.status).toBe(200);
+    const [row] = await api.t.owner<{ link_id: string | null }[]>`select link_id from payer_intents where id = ${String((await json(ok))["intentId"])}`;
+    expect(row?.link_id).toBe(String(made["id"]));
+    await api.call("POST", `/v1/links/${String(made["id"])}/close`, { cookie: ada.token });
+    expect((await post({ slug, amount: "25000000" })).status).toBe(409);
+  });
+
   it("creates an intent with the payee's addresses only", async () => {
     const ada = await signUpUser(api, "ada");
     const addr = await giveWallet(api, ada.userId);

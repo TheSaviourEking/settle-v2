@@ -28,7 +28,7 @@ export const CreateLinkBody = z.object({
   expiresAt: Iso.optional(),
 });
 export const CreateIntentBody = z.object({
-  linkId: Id.optional(),
+  slug: z.string().regex(/^[a-z0-9]{1,32}$/).optional(),
   payerName: z.string().max(200),
   note: z.string().max(500).optional(),
   amount: Money,

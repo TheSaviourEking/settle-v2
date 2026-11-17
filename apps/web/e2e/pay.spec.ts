@@ -139,6 +139,38 @@ test("a fixed-amount link locks the amount; a closed link shows calm copy and no
   expect(await visibleText(page)).not.toMatch(CRYPTO_WORDS);
 });
 
+test("paying a fixed-amount link marks it paid and the slug page then shows the paid state", async ({ page, request }) => {
+  const ada = await owner(request);
+  const link = await makeLink(request, { amount: FOUR_HUNDRED, note: "Logo design" });
+  await page.goto(`/${ada.username}/${link.slug}`);
+  await page.getByLabel("Your name").fill("Hans Becker");
+  await page.getByRole("button", { name: /^Pay / }).click();
+  await page.getByRole("button", { name: DISCLOSURE }).click();
+  await land(request, (await page.getByTestId("pay-address").innerText()).trim(), FOUR_HUNDRED);
+  await expect(page.getByTestId("received")).toBeVisible({ timeout: 25_000 });
+
+  const paid = await (await request.get(`/api/v1/public/${ada.username}/links/${link.slug}`)).json();
+  expect(paid.status).toBe("paid");
+  await page.goto(`/${ada.username}/${link.slug}`);
+  await expect(page.getByText("This link has been paid")).toBeVisible();
+  await expect(page.getByLabel("Your name")).toHaveCount(0);
+});
+
+test("?amount and ?note prefill the form; a bad value is dropped; a fixed link ignores ?amount", async ({ page, request }) => {
+  const ada = await owner(request);
+  await page.goto(`/${ada.username}?amount=400&note=Logo%20design`);
+  await expect(page.getByLabel("Amount")).toHaveValue("400.00");
+  await expect(page.getByLabel("Note (optional)")).toHaveValue("Logo design");
+
+  await page.goto(`/${ada.username}?amount=abc&note=${"x".repeat(81)}`);
+  await expect(page.getByLabel("Amount")).toHaveValue("");
+  await expect(page.getByLabel("Note (optional)")).toHaveValue("");
+
+  const link = await makeLink(request, { amount: FOUR_HUNDRED });
+  await page.goto(`/${ada.username}/${link.slug}?amount=5`);
+  await expect(page.getByLabel("Amount")).toHaveValue("400.00");
+});
+
 test("unknown username is a 404 page with calm copy", async ({ page }) => {
   const res = await page.goto("/nobody_here_xyz");
   expect(res?.status()).toBe(404);

@@ -28,11 +28,23 @@ type Stage =
 const plain = (micros: string): string => amountText(toUsd(micros)).replace("$", "").replace(/,/g, "");
 
 /** The payer's whole page below the profile: the form, how to pay, the wait, and "Received". */
-export function PayForm({ username, firstName, fixedAmount }: { username: string; firstName: string; fixedAmount: string | null }) {
+export function PayForm({
+  username,
+  slug,
+  firstName,
+  fixedAmount,
+  prefill,
+}: {
+  username: string;
+  slug?: string;
+  firstName: string;
+  fixedAmount: string | null;
+  prefill?: { amount?: string; note?: string };
+}) {
   const [stage, setStage] = useState<Stage>({ kind: "form" });
   const [name, setName] = useState("");
-  const [amount, setAmount] = useState(fixedAmount ? plain(fixedAmount) : "");
-  const [note, setNote] = useState("");
+  const [amount, setAmount] = useState(fixedAmount ? plain(fixedAmount) : prefill?.amount ? plain(prefill.amount) : "");
+  const [note, setNote] = useState(prefill?.note ?? "");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
@@ -50,6 +62,7 @@ export function PayForm({ username, firstName, fixedAmount }: { username: string
       const intent = await postJson<Intent>(`/public/${encodeURIComponent(username)}/intents`, {
         payerName: name.trim(),
         amount: micros,
+        ...(slug ? { slug } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
       });
       const address = intent.addresses.find((a) => a.chain === "base")?.address;

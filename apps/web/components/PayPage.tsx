@@ -20,7 +20,7 @@ function unavailable(state: Exclude<LinkState, "open">, first: string): { title:
 }
 
 /** The public page for a payment page (/ada) or one of its links (/ada/<slug>). Rendered on the server. */
-export function PayPage({ profile, link, now }: { profile: PublicProfile; link?: PublicLink; now: number }) {
+export function PayPage({ profile, link, slug, now, prefill }: { profile: PublicProfile; link?: PublicLink; slug?: string; now: number; prefill?: { amount?: string; note?: string } }) {
   const first = firstWord(profile.displayName);
   const state = link ? linkState(link, now) : "open";
   const since = memberSince(profile.memberSince);
@@ -49,7 +49,7 @@ export function PayPage({ profile, link, now }: { profile: PublicProfile; link?:
           <p className="lede">{closed.body}</p>
         </section>
       ) : (
-        <PayForm username={profile.username} firstName={first} fixedAmount={link?.amount ?? null} />
+        <PayForm username={profile.username} {...(slug ? { slug } : {})} firstName={first} fixedAmount={link?.amount ?? null} {...(prefill ? { prefill } : {})} />
       )}
       <p className="pay-foot">Payments to {first} are checked before they are marked received. This page never shows bank or contact details.</p>
     </Screen>

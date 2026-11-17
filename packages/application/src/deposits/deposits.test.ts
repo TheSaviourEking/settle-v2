@@ -201,7 +201,7 @@ describe("handleDepositHint", () => {
     const linkDeps = { uow: t.uow, clock, random: cryptoRandom };
     await createLink(linkDeps, ADA, { note: "dinner" });
     const [link] = await listLinks(linkDeps, ADA);
-    const onLink = await createIntent(intentDeps, { username: "ada", linkId: link?.id ?? "", payerName: "Closed Link", amount: parseUsd("10") });
+    const onLink = await createIntent(intentDeps, { username: "ada", slug: link?.slug ?? "", payerName: "Closed Link", amount: parseUsd("10") });
     clock.advance(1000);
     const plain = await createIntent(intentDeps, { username: "ada", payerName: "No Link", amount: parseUsd("10") });
     if (onLink.kind !== "ok" || plain.kind !== "ok") throw new Error("intent setup failed");
@@ -298,7 +298,7 @@ describe("handleDepositHint", () => {
     // Older than Hans's, same amount, but another payee's: never matches Ada's deposit.
     const bobs = await createIntent(intentDeps, { username: "bob", payerName: "Bob Payer", amount: parseUsd("25") });
     const other = await createIntent(intentDeps, { username: "ada", payerName: "Wrong Amount", amount: parseUsd("24") });
-    const hans = await createIntent(intentDeps, { username: "ada", linkId: link?.id ?? "", payerName: "Hans Becker", amount: parseUsd("25") });
+    const hans = await createIntent(intentDeps, { username: "ada", slug: link?.slug ?? "", payerName: "Hans Becker", amount: parseUsd("25") });
     clock.advance(1000);
     const later = await createIntent(intentDeps, { username: "ada", payerName: "Later Payer", amount: parseUsd("25") });
     if (hans.kind !== "ok" || later.kind !== "ok" || other.kind !== "ok" || bobs.kind !== "ok") throw new Error("intent setup failed");

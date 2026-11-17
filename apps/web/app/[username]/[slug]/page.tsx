@@ -14,5 +14,5 @@ export default async function Page({ params }: { params: Promise<{ username: str
   const { username, slug } = await params;
   const [profile, link] = await Promise.all([getProfile(username), getLink(username, slug)]);
   if (!profile || !link) notFound();
-  return <PayPage profile={profile} link={link} now={Date.now()} />;
+  return <PayPage profile={profile} link={link} slug={slug} now={Date.now()} />;
 }

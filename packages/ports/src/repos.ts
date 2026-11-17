@@ -138,6 +138,8 @@ export interface LinkRepo {
   listLinks(userId: string): Promise<PaymentLink[]>;
   /** Null unless the link exists and belongs to `userId`. */
   getLink(userId: string, linkId: string): Promise<PaymentLink | null>;
+  /** Null unless the user has a link with this slug. */
+  getLinkBySlug(userId: string, slug: string): Promise<PaymentLink | null>;
   /** "closed" also when it was already closed; "not_open" for a paid link; "not_found" if absent or not the user's. */
   closeLink(userId: string, linkId: string): Promise<"closed" | "not_open" | "not_found">;
   /** Takes a transaction-scoped advisory lock for the payee's intents; later callers wait for commit. */

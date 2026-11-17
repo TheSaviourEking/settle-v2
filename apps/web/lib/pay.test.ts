@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkState, memberSince, receiptDate, SERIAL } from "./pay";
+import { linkState, memberSince, prefillNote, receiptDate, SERIAL } from "./pay";
 
 describe("memberSince", () => {
   it("names the month", () => {
@@ -37,5 +37,12 @@ describe("linkState", () => {
     expect(linkState({ status: "open", expiresAt: "2026-11-16T11:59:59Z" }, now)).toBe("expired");
     expect(linkState({ status: "open", expiresAt: "2026-11-17T00:00:00Z" }, now)).toBe("open");
     expect(linkState({ status: "open", expiresAt: null }, now)).toBe("open");
+  });
+});
+
+describe("prefillNote", () => {
+  it("keeps a clean note and drops anything else", () => {
+    expect(prefillNote(" Logo design ")).toBe("Logo design");
+    for (const v of [undefined, ["a", "b"], "", "   ", "x".repeat(81), "a\u0000b", "a\u200Bb", "a\nb"]) expect(prefillNote(v)).toBeUndefined();
   });
 });

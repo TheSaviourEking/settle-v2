@@ -121,41 +121,57 @@ describe("createIntent", () => {
     await createLink(linkDeps(), U1, { note: "x" });
     const [l] = await listLinks(linkDeps(), U1);
     const id = l?.id ?? "";
-    expect((await createIntent(deps(), input({ linkId: id }))).kind).toBe("ok");
+    const slug = l?.slug ?? "";
+    expect((await createIntent(deps(), input({ slug }))).kind).toBe("ok");
     await closeLink(linkDeps(), U1, id);
-    expect(await createIntent(deps(), input({ linkId: id }))).toMatchObject({ kind: "rejected", code: "CONFLICT" });
+    expect(await createIntent(deps(), input({ slug }))).toMatchObject({ kind: "rejected", code: "CONFLICT" });
   });
 
   it("rejects another user's link, an unknown link and an expired link as NOT_FOUND", async () => {
     await setup();
     await createLink(linkDeps(), U2, { note: "bobs" });
     const [bobs] = await listLinks(linkDeps(), U2);
-    expect(code(await createIntent(deps(), input({ linkId: bobs?.id })))).toBe("NOT_FOUND");
-    expect(code(await createIntent(deps(), input({ linkId: "0192f0a0-0000-7000-8000-0000000000ff" })))).toBe("NOT_FOUND");
-    expect(code(await createIntent(deps(), input({ linkId: "garbage" })))).toBe("NOT_FOUND");
+    expect(code(await createIntent(deps(), input({ slug: bobs?.slug })))).toBe("NOT_FOUND");
+    expect(code(await createIntent(deps(), input({ slug: "zzzzzzzz" })))).toBe("NOT_FOUND");
+    expect(code(await createIntent(deps(), input({ slug: "garbage!" })))).toBe("NOT_FOUND");
 
     const c = clock();
     await createLink(linkDeps({ clock: c }), U1, { note: "soon", expiresAt: new Date("2026-11-16T11:00:00Z") });
     const [soon] = await listLinks(linkDeps(), U1);
-    expect((await createIntent(deps({ clock: c }), input({ linkId: soon?.id }))).kind).toBe("ok");
+    expect((await createIntent(deps({ clock: c }), input({ slug: soon?.slug }))).kind).toBe("ok");
     c.advance(60 * 60_000); // exactly at expiry: no longer live
-    expect(code(await createIntent(deps({ clock: c }), input({ linkId: soon?.id })))).toBe("NOT_FOUND");
+    expect(code(await createIntent(deps({ clock: c }), input({ slug: soon?.slug })))).toBe("NOT_FOUND");
   });
 
   it("requires the intent amount to equal a link's fixed amount", async () => {
     await setup();
     await createLink(linkDeps(), U1, { amount: parseUsd("25") });
     const [l] = await listLinks(linkDeps(), U1);
-    expect(code(await createIntent(deps(), input({ linkId: l?.id, amount: parseUsd("24.999999") })))).toBe("VALIDATION");
-    expect(code(await createIntent(deps(), input({ linkId: l?.id, amount: parseUsd("26") })))).toBe("VALIDATION");
-    expect((await createIntent(deps(), input({ linkId: l?.id, amount: parseUsd("25") }))).kind).toBe("ok");
+    expect(code(await createIntent(deps(), input({ slug: l?.slug, amount: parseUsd("24.999999") })))).toBe("VALIDATION");
+    expect(code(await createIntent(deps(), input({ slug: l?.slug, amount: parseUsd("26") })))).toBe("VALIDATION");
+    expect((await createIntent(deps(), input({ slug: l?.slug, amount: parseUsd("25") }))).kind).toBe("ok");
+  });
+
+  it("a slug of another user's link never resolves, even when the owner has the same slug", async () => {
+    await setup();
+    await createLink(linkDeps(), U1, { amount: parseUsd("25") });
+    const [l] = await listLinks(linkDeps(), U1);
+    expect(code(await createIntent(deps(), input({ username: "bob", slug: l?.slug, amount: parseUsd("25") })))).toBe("NOT_FOUND");
+  });
+
+  it("a paid link rejects new intents", async () => {
+    await setup();
+    await createLink(linkDeps(), U1, { amount: parseUsd("25") });
+    const [l] = await listLinks(linkDeps(), U1);
+    await t.owner`update payment_links set status = 'paid'`;
+    expect(code(await createIntent(deps(), input({ slug: l?.slug, amount: parseUsd("25") })))).toBe("CONFLICT");
   });
 
   it("a link without a fixed amount accepts any valid amount and records the link", async () => {
     await setup();
     await createLink(linkDeps(), U1, { note: "open amount" });
     const [l] = await listLinks(linkDeps(), U1);
-    const r = await createIntent(deps(), input({ linkId: l?.id, amount: parseUsd("3.5") }));
+    const r = await createIntent(deps(), input({ slug: l?.slug, amount: parseUsd("3.5") }));
     if (r.kind !== "ok") throw new Error("expected ok");
     const [row] = await t.owner<{ link_id: string }[]>`select link_id from payer_intents where id = ${r.value.intentId}`;
     expect(row?.link_id).toBe(l?.id);
