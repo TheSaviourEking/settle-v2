@@ -7,7 +7,13 @@ import { migrate } from "../migrate.js";
 import { ADMIN_URL, APP_LOGIN, APP_PASSWORD, testDbNames, urlFor } from "./config.js";
 
 /** `db`/`uow` connect as settle_app_login; `owner` is the database owner (for setup and probes). */
-export type TestDb = { readonly db: Db; readonly uow: UnitOfWork; readonly owner: postgres.Sql };
+export type TestDb = {
+  readonly db: Db;
+  readonly uow: UnitOfWork;
+  readonly owner: postgres.Sql;
+  /** Connection URL of this worker's database as the owner (for DDL such as test-only schemas). */
+  readonly ownerUrl: string;
+};
 
 /**
  * Per-package, per-worker database (see `testDbNames`), cloned from the package's migrated
@@ -15,7 +21,7 @@ export type TestDb = { readonly db: Db; readonly uow: UnitOfWork; readonly owner
  */
 export function useTestDb(): TestDb {
   const { template, worker: name } = testDbNames();
-  let state: { db: Db; uow: UnitOfWork; owner: postgres.Sql; tables: string } | undefined;
+  let state: { db: Db; uow: UnitOfWork; owner: postgres.Sql; ownerUrl: string; tables: string } | undefined;
   const get = () => {
     if (!state) throw new Error("useTestDb() state is only available inside tests");
     return state;
@@ -37,7 +43,7 @@ export function useTestDb(): TestDb {
       select quote_ident(tablename) as t from pg_tables
       where schemaname = 'public' and tablename <> 'schema_migrations'`;
     const db = createDb(urlFor(name, { name: APP_LOGIN, password: APP_PASSWORD }));
-    state = { db, uow: createUnitOfWork(db), owner, tables: rows.map((r) => r.t).join(", ") };
+    state = { db, uow: createUnitOfWork(db), owner, ownerUrl: url, tables: rows.map((r) => r.t).join(", ") };
   });
 
   beforeEach(async () => {
@@ -59,6 +65,9 @@ export function useTestDb(): TestDb {
     },
     get owner() {
       return get().owner;
+    },
+    get ownerUrl() {
+      return get().ownerUrl;
     },
   };
 }

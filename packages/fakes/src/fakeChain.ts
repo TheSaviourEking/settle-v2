@@ -1,0 +1,117 @@
+import { normalizeAddress, ok, usd, type Asset, type Chain, type Usd } from "@settle/contracts";
+import type { Db } from "@settle/persistence";
+import type { ChainObserver, ObservedTransfer } from "@settle/ports";
+import { randomBytes } from "node:crypto";
+import { storeFor, type FakeStore } from "./store.js";
+
+const BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+const KNOWN_TOKENS: Record<string, { asset: Asset; decimals: number }> = {
+  [`base:${BASE_USDC}`]: { asset: "USDC", decimals: 6 },
+};
+
+/** JSON-safe stored form (bigints as strings). */
+type Stored = Omit<ObservedTransfer, "rawAmount" | "amount" | "blockNumber" | "confirmations"> & {
+  rawAmount: string;
+  amount: string | null;
+  blockNumber: string;
+  vanished: boolean;
+};
+
+export type EmitInput = Partial<ObservedTransfer> & { to: string; amount: Usd };
+
+export interface FakeChain extends ChainObserver {
+  emit(t: EmitInput): Promise<ObservedTransfer>;
+  confirm(txHash: string, confirmations: number): Promise<void>;
+  vanish(txHash: string): Promise<void>;
+  setHead(block: bigint, chain?: Chain): Promise<void>;
+}
+
+export function createFakeChain(opts: { db?: Db } = {}): FakeChain {
+  return new FakeChainImpl(storeFor(opts.db));
+}
+
+const keyOf = (s: { chain: Chain; txHash: string; logIndex: number }) => `${s.chain}:${s.txHash}:${s.logIndex}`;
+
+class FakeChainImpl implements FakeChain {
+  constructor(private readonly store: FakeStore) {}
+
+  private async head(chain: Chain): Promise<bigint> {
+    return BigInt((await this.store.get<number>("head", chain)) ?? 0);
+  }
+
+  private view(s: Stored, head: bigint): ObservedTransfer {
+    const block = BigInt(s.blockNumber);
+    return {
+      chain: s.chain,
+      txHash: s.txHash,
+      logIndex: s.logIndex,
+      tokenContract: s.tokenContract,
+      asset: s.asset,
+      from: s.from,
+      to: s.to,
+      rawAmount: BigInt(s.rawAmount),
+      amount: s.amount === null ? null : usd(BigInt(s.amount)),
+      blockNumber: block,
+      confirmations: head >= block ? Number(head - block + 1n) : 0,
+    };
+  }
+
+  async emit(t: EmitInput): Promise<ObservedTransfer> {
+    const chain = t.chain ?? "base";
+    const tokenContract = (t.tokenContract ?? BASE_USDC).toLowerCase();
+    const token = KNOWN_TOKENS[`${chain}:${tokenContract}`];
+    const block = BigInt(await this.store.incr("head", chain));
+    const txHash = (t.txHash ?? `0x${randomBytes(32).toString("hex")}`).toLowerCase();
+    const stored: Stored = {
+      chain,
+      txHash,
+      logIndex: t.logIndex ?? 0,
+      tokenContract,
+      asset: token?.asset ?? null,
+      from: normalizeAddress(chain, t.from ?? `0x${randomBytes(20).toString("hex")}`),
+      to: normalizeAddress(chain, t.to),
+      rawAmount: String(t.rawAmount ?? t.amount),
+      amount: token ? String(t.amount) : null,
+      blockNumber: String(t.blockNumber ?? block),
+      vanished: false,
+    };
+    await this.store.put("transfer", keyOf(stored), stored);
+    return this.view(stored, await this.head(chain));
+  }
+
+  private async byTx(txHash: string, chain?: Chain): Promise<Stored[]> {
+    const hash = txHash.toLowerCase();
+    const all = await this.store.list<Stored>("transfer");
+    return all.filter((s) => s.txHash === hash && (!chain || s.chain === chain));
+  }
+
+  async confirm(txHash: string, confirmations: number): Promise<void> {
+    const [s] = await this.byTx(txHash);
+    if (!s) throw new Error(`FakeChain.confirm: unknown tx ${txHash}`);
+    await this.store.put("head", s.chain, Number(BigInt(s.blockNumber) + BigInt(confirmations) - 1n));
+  }
+
+  async vanish(txHash: string): Promise<void> {
+    for (const s of await this.byTx(txHash)) await this.store.put("transfer", keyOf(s), { ...s, vanished: true });
+  }
+
+  async setHead(block: bigint, chain: Chain = "base"): Promise<void> {
+    await this.store.put("head", chain, Number(block));
+  }
+
+  async transfersInTx(chain: Chain, txHash: string) {
+    const live = (await this.byTx(txHash, chain)).filter((s) => !s.vanished);
+    if (live.length === 0) return ok("not_found" as const);
+    const head = await this.head(chain);
+    return ok(live.map((s) => this.view(s, head)));
+  }
+
+  async transfersTo(chain: Chain, addresses: string[], fromBlock: bigint) {
+    const wanted = new Set(addresses.map((a) => normalizeAddress(chain, a)));
+    const head = await this.head(chain);
+    const transfers = (await this.store.list<Stored>("transfer"))
+      .filter((s) => s.chain === chain && !s.vanished && wanted.has(s.to) && BigInt(s.blockNumber) >= fromBlock)
+      .map((s) => this.view(s, head));
+    return ok({ transfers, scannedTo: head });
+  }
+}

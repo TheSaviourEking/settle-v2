@@ -59,7 +59,20 @@ importers:
         specifier: workspace:*
         version: link:../contracts
 
-  packages/fakes: {}
+  packages/fakes:
+    dependencies:
+      '@settle/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@settle/persistence':
+        specifier: workspace:*
+        version: link:../persistence
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../ports
+      postgres:
+        specifier: 3.4.7
+        version: 3.4.7
 
   packages/observability: {}
 

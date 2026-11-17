@@ -1,0 +1,85 @@
+import type { Asset, Chain, ChainAddress, Outcome, Usd } from "@settle/contracts";
+
+/** Key material that must never leak into logs, JSON or string interpolation. */
+export interface SecretHandoff {
+  reveal(): string;
+}
+
+const REDACTED = "[secret]";
+
+class Secret implements SecretHandoff {
+  readonly #value: string;
+  constructor(value: string) {
+    this.#value = value;
+  }
+  reveal(): string {
+    return this.#value;
+  }
+  toJSON(): string {
+    return REDACTED;
+  }
+  toString(): string {
+    return REDACTED;
+  }
+  [Symbol.for("nodejs.util.inspect.custom")](): string {
+    return REDACTED;
+  }
+}
+
+export const secretHandoff = (value: string): SecretHandoff => new Secret(value);
+
+export interface WalletManifest {
+  provider: string;
+  receive: Array<{ chain: Chain; assets: Asset[] }>;
+  createAccountRetrySafe: boolean;
+}
+
+export interface WalletProvider {
+  manifest: WalletManifest;
+  createAccount(i: {
+    userId: string;
+    label: string;
+  }): Promise<Outcome<{ providerAccountId: string; addresses: ChainAddress[]; key: SecretHandoff | null }>>;
+  balances(providerAccountId: string): Promise<Outcome<Array<{ chain: Chain; asset: Asset; amount: Usd }>>>;
+}
+
+export interface ObservedTransfer {
+  chain: Chain;
+  txHash: string;
+  logIndex: number;
+  tokenContract: string;
+  asset: Asset | null;
+  from: string;
+  to: string;
+  rawAmount: bigint;
+  amount: Usd | null;
+  blockNumber: bigint;
+  confirmations: number;
+}
+
+export interface ChainObserver {
+  transfersInTx(chain: Chain, txHash: string): Promise<Outcome<ObservedTransfer[] | "not_found">>;
+  transfersTo(
+    chain: Chain,
+    addresses: string[],
+    fromBlock: bigint,
+  ): Promise<Outcome<{ transfers: ObservedTransfer[]; scannedTo: bigint }>>;
+}
+
+export interface BankDirectory {
+  banks(): Promise<Outcome<Array<{ code: string; name: string }>>>;
+  resolveAccount(i: { bankCode: string; accountNumber: string }): Promise<Outcome<{ accountName: string }>>;
+}
+
+export interface KeyVault {
+  escrow(ref: string, key: SecretHandoff): Promise<Outcome<void>>;
+}
+
+export interface Notifier {
+  send(m: {
+    channel: "sms" | "email";
+    to: string;
+    template: "sign_in_code" | "payment_received";
+    data: Record<string, string>;
+  }): Promise<Outcome<void>>;
+}

@@ -1,0 +1,103 @@
+import { usd, type Usd } from "@settle/contracts";
+import type { ChainObserver, ObservedTransfer } from "@settle/ports";
+import { randomBytes } from "node:crypto";
+import { describe, expect, it } from "vitest";
+
+/** How a suite arranges state on the system under test (a fake, or a fixture-backed real adapter). */
+export interface ChainObserverControls {
+  /** Arranges one Base USDC transfer to `to` and returns where it landed. */
+  emitTransfer(t: { to: string; amount: Usd }): Promise<{ txHash: string; logIndex: number }>;
+  /** Arranges that the transfer in `txHash` has exactly `n` confirmations. */
+  confirm(txHash: string, n: number): Promise<void>;
+}
+
+const randomAddress = () => `0x${randomBytes(20).toString("hex")}`;
+const HEX = /^0x[0-9a-f]+$/;
+
+function assertShape(t: ObservedTransfer): void {
+  expect(t.chain).toBe("base");
+  expect(t.txHash).toMatch(HEX);
+  expect(t.to).toBe(t.to.toLowerCase());
+  expect(t.from).toBe(t.from.toLowerCase());
+  expect(t.tokenContract).toBe(t.tokenContract.toLowerCase());
+  expect(Number.isInteger(t.logIndex)).toBe(true);
+  expect(typeof t.rawAmount).toBe("bigint");
+  expect(typeof t.blockNumber).toBe("bigint");
+  expect(Number.isInteger(t.confirmations)).toBe(true);
+}
+
+async function transfersOf(obs: ChainObserver, txHash: string): Promise<ObservedTransfer[]> {
+  const r = await obs.transfersInTx("base", txHash);
+  if (r.kind !== "ok" || r.value === "not_found") throw new Error(`expected transfers, got ${JSON.stringify(r)}`);
+  return r.value;
+}
+
+export function describeChainObserverConformance(
+  name: string,
+  makeObserver: () => ChainObserver | Promise<ChainObserver>,
+  controls: ChainObserverControls,
+): void {
+  describe(`ChainObserver conformance: ${name}`, () => {
+    it("transfersInTx returns not_found for an unknown tx", async () => {
+      const r = await (await makeObserver()).transfersInTx("base", `0x${randomBytes(32).toString("hex")}`);
+      expect(r).toEqual({ kind: "ok", value: "not_found" });
+    });
+
+    it("transfersInTx returns the transfer with a normalised shape", async () => {
+      const to = randomAddress();
+      const { txHash, logIndex } = await controls.emitTransfer({ to, amount: usd(2_500_000n) });
+      const t = (await transfersOf(await makeObserver(), txHash)).find((x) => x.logIndex === logIndex);
+      expect(t).toBeDefined();
+      if (!t) return;
+      assertShape(t);
+      expect(t.txHash).toBe(txHash.toLowerCase());
+      expect(t.to).toBe(to);
+      expect(t.asset).toBe("USDC");
+      expect(t.amount).toBe(2_500_000n);
+    });
+
+    it("transfersInTx accepts an upper-case tx hash", async () => {
+      const { txHash } = await controls.emitTransfer({ to: randomAddress(), amount: usd(1n) });
+      const found = await transfersOf(await makeObserver(), `0x${txHash.slice(2).toUpperCase()}`);
+      expect(found.length).toBeGreaterThan(0);
+    });
+
+    it("reports the confirmations the controls arranged", async () => {
+      const { txHash, logIndex } = await controls.emitTransfer({ to: randomAddress(), amount: usd(1n) });
+      await controls.confirm(txHash, 12);
+      const t = (await transfersOf(await makeObserver(), txHash)).find((x) => x.logIndex === logIndex);
+      expect(t?.confirmations).toBe(12);
+    });
+
+    it("transfersTo matches addresses case-insensitively and lowercases results", async () => {
+      const to = randomAddress();
+      const { txHash } = await controls.emitTransfer({ to, amount: usd(3_000_000n) });
+      const mixed = `0x${to.slice(2).toUpperCase()}`;
+      const r = await (await makeObserver()).transfersTo("base", [mixed], 0n);
+      expect(r.kind).toBe("ok");
+      if (r.kind !== "ok") return;
+      const hit = r.value.transfers.filter((t) => t.txHash === txHash.toLowerCase());
+      expect(hit).toHaveLength(1);
+      const [t] = hit;
+      if (!t) return;
+      assertShape(t);
+      expect(t.to).toBe(to);
+      expect(typeof r.value.scannedTo).toBe("bigint");
+      expect(r.value.scannedTo >= t.blockNumber).toBe(true);
+    });
+
+    it("transfersTo excludes other addresses and blocks before fromBlock", async () => {
+      const to = randomAddress();
+      const { txHash } = await controls.emitTransfer({ to, amount: usd(1n) });
+      const obs = await makeObserver();
+      const other = await obs.transfersTo("base", [randomAddress()], 0n);
+      expect(other.kind === "ok" && other.value.transfers).toEqual([]);
+      const first = await obs.transfersTo("base", [to], 0n);
+      if (first.kind !== "ok") throw new Error("expected ok");
+      const mine = first.value.transfers.find((t) => t.txHash === txHash.toLowerCase());
+      if (!mine) throw new Error("emitted transfer not returned");
+      const after = await obs.transfersTo("base", [to], mine.blockNumber + 1n);
+      expect(after.kind === "ok" && after.value.transfers).toEqual([]);
+    });
+  });
+}
