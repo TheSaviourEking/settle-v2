@@ -1,8 +1,8 @@
 import { isSerial } from "@settle/domain";
-import type { ActivityItem, PublicReceipt, UnitOfWork } from "@settle/ports";
+import type { ActivityCursor, ActivityItem, PublicReceipt, UnitOfWork } from "@settle/ports";
 
 export type ReceiptDeps = { uow: UnitOfWork };
-export type { ActivityItem, PublicReceipt } from "@settle/ports";
+export type { ActivityCursor, ActivityItem, PublicReceipt } from "@settle/ports";
 
 /** Most recent receipts returned by one listActivity call. */
 export const ACTIVITY_LIMIT = 100;
@@ -26,11 +26,20 @@ export async function getReceipt(deps: ReceiptDeps, serial: string): Promise<Pub
 }
 
 /**
- * The user's credited deposits (one receipt each), at most ACTIVITY_LIMIT. Without `after`: the
- * newest, newest first. With `after`: those created strictly after it, oldest first, so a client
- * can page forward by passing the last item's `createdAt` without skipping anything.
+ * The user's credited deposits (one receipt each), at most `limit` (default and maximum ACTIVITY_LIMIT).
+ * Without `after`: the newest, by (createdAt, serial) descending. With `after`: those after that
+ * position, ascending, so a client pages forward by passing the last item's `{ at: createdAt, serial }`
+ * and never skips or repeats an item, even when several share a createdAt.
  */
-export async function listActivity(deps: ReceiptDeps, userId: string, after?: Date): Promise<ActivityItem[]> {
-  const rows = await deps.uow.run((r) => r.deposits.listReceipts(userId, { ...(after ? { after } : {}), limit: ACTIVITY_LIMIT }));
+export async function listActivity(
+  deps: ReceiptDeps,
+  userId: string,
+  after?: ActivityCursor,
+  limit: number = ACTIVITY_LIMIT,
+): Promise<ActivityItem[]> {
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("limit must be a positive integer");
+  const rows = await deps.uow.run((r) =>
+    r.deposits.listReceipts(userId, { ...(after ? { after } : {}), limit: Math.min(limit, ACTIVITY_LIMIT) }),
+  );
   return rows.map((i) => ({ serial: i.serial, amount: i.amount, payerName: i.payerName, createdAt: i.createdAt }));
 }

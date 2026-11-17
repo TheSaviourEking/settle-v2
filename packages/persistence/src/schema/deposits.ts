@@ -57,7 +57,7 @@ export const receipts = pgTable(
     depositStatus: text("deposit_status").$type<"credited">().notNull().default("credited"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("receipts_user_id_idx").on(t.userId, t.createdAt, t.id)],
+  (t) => [index("receipts_user_id_idx").on(t.userId, t.createdAt, t.serial)],
 );
 
 export const chainCursors = pgTable("chain_cursors", {

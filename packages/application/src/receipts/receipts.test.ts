@@ -104,8 +104,8 @@ describe("listActivity", () => {
       { serial: first, amount: parseUsd("1"), payerName: null, createdAt: NOW },
     ]);
     for (const item of all) expect(Object.keys(item).sort()).toEqual(["amount", "createdAt", "payerName", "serial"]);
-    expect((await listActivity({ uow: t.uow }, ADA, NOW)).map((i) => i.serial)).toEqual([second]);
-    expect(await listActivity({ uow: t.uow }, ADA, new Date(NOW.getTime() + 120_000))).toEqual([]);
+    expect((await listActivity({ uow: t.uow }, ADA, { at: NOW, serial: first })).map((i) => i.serial)).toEqual([second]);
+    expect(await listActivity({ uow: t.uow }, ADA, { at: new Date(NOW.getTime() + 120_000), serial: second })).toEqual([]);
     expect((await listActivity({ uow: t.uow }, BOB)).map((i) => i.amount)).toEqual([parseUsd("9")]);
   });
 
@@ -116,14 +116,42 @@ describe("listActivity", () => {
       await credit(ADA_ADDR, parseUsd(String(i + 1)));
       clock.advance(1000);
     }
-    const page1 = await listActivity({ uow: t.uow }, ADA, cursor);
+    const page1 = await listActivity({ uow: t.uow }, ADA, { at: cursor, serial: "STL-ZZZZ-9999" });
     expect(page1).toHaveLength(100);
     expect(page1.map((x) => x.amount)).toEqual(Array.from({ length: 100 }, (_, i) => parseUsd(String(i + 1))));
-    const page2 = await listActivity({ uow: t.uow }, ADA, page1[99]?.createdAt);
+    const last = page1[99];
+    if (!last) throw new Error("short page");
+    const page2 = await listActivity({ uow: t.uow }, ADA, { at: last.createdAt, serial: last.serial });
     expect(page2.map((x) => x.amount)).toEqual([parseUsd("101")]);
     // Without a cursor: newest first, capped.
     const latest = await listActivity({ uow: t.uow }, ADA);
     expect(latest).toHaveLength(100);
     expect(latest[0]?.amount).toBe(parseUsd("101"));
   }, 120_000);
+
+  it("pages through receipts that share a created_at exactly once each", async () => {
+    // Three transfers in one tx to the same user: credited with one `now`, so one created_at.
+    const txHash = `0x${randomBytes(32).toString("hex")}`;
+    for (const [i, amount] of ["1", "2", "3"].entries()) {
+      await chain.emit({ to: ADA_ADDR, amount: parseUsd(amount), txHash, logIndex: i, blockNumber: 5n });
+    }
+    await chain.confirm(txHash, 12);
+    expect(await handleDepositHint(deps(), { chain: "base", txHash, firstSeenAt: clock.now() })).toBe("credited");
+    const all = await t.owner<{ serial: string; created_at: Date }[]>`select serial, created_at from receipts order by serial`;
+    expect(all).toHaveLength(3);
+    expect(new Set(all.map((r) => r.created_at.getTime())).size).toBe(1);
+
+    const start = { at: new Date(NOW.getTime() - 1), serial: "STL-0000-0000" };
+    const page1 = await listActivity({ uow: t.uow }, ADA, start, 2);
+    expect(page1).toHaveLength(2);
+    const last = page1[1];
+    if (!last) throw new Error("short page");
+    const page2 = await listActivity({ uow: t.uow }, ADA, { at: last.createdAt, serial: last.serial }, 2);
+    expect([...page1, ...page2].map((i) => i.serial)).toEqual(all.map((r) => r.serial)); // ascending (created_at, serial)
+    // Newest first without a cursor: (created_at DESC, serial DESC).
+    expect((await listActivity({ uow: t.uow }, ADA, undefined, 2)).map((i) => i.serial)).toEqual(all.map((r) => r.serial).reverse().slice(0, 2));
+    // The page size is capped at ACTIVITY_LIMIT.
+    expect(await listActivity({ uow: t.uow }, ADA, start, 1000)).toHaveLength(3);
+    await expect(listActivity({ uow: t.uow }, ADA, start, 0)).rejects.toThrow(RangeError);
+  });
 });

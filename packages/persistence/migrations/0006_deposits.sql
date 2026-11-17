@@ -45,7 +45,7 @@ CREATE TABLE receipts (
   CHECK ((intent_id IS NULL) = (payer_name IS NULL)),
   CHECK (link_id IS NULL OR intent_id IS NOT NULL)
 );
-CREATE INDEX receipts_user_id_idx ON receipts (user_id, created_at DESC, id DESC);
+CREATE INDEX receipts_user_id_idx ON receipts (user_id, created_at, serial);
 
 -- Per-chain poll cursor: every transfer up to and including `block` has been hinted.
 CREATE TABLE chain_cursors (

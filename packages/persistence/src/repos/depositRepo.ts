@@ -1,6 +1,6 @@
 import { usd } from "@settle/contracts";
 import type { ActivityItem, DepositRepo } from "@settle/ports";
-import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { chainCursors, deposits, paymentLinks, payerIntents, receipts, users, walletAccounts, walletAddresses } from "../schema/index.js";
 
@@ -131,9 +131,15 @@ export function createDepositRepo(tx: Tx): DepositRepo {
       const rows = await tx
         .select({ serial: receipts.serial, amount: receipts.amount, payerName: receipts.payerName, createdAt: receipts.createdAt })
         .from(receipts)
-        .where(and(eq(receipts.userId, userId), after ? gt(receipts.createdAt, after) : undefined))
-        // Forward from a cursor: oldest first, so a page boundary never skips items. Otherwise newest first.
-        .orderBy(...(after ? [asc(receipts.createdAt), asc(receipts.id)] : [desc(receipts.createdAt), desc(receipts.id)]))
+        .where(
+          and(
+            eq(receipts.userId, userId),
+            // Row-value comparison: ties on created_at are broken by the unique serial, so no row is skipped or repeated.
+            after ? sql`(${receipts.createdAt}, ${receipts.serial}) > (${after.at.toISOString()}::timestamptz, ${after.serial}::text)` : undefined,
+          ),
+        )
+        // Forward from a cursor: ascending. Otherwise newest first.
+        .orderBy(...(after ? [asc(receipts.createdAt), asc(receipts.serial)] : [desc(receipts.createdAt), desc(receipts.serial)]))
         .limit(limit);
       return rows.map((r): ActivityItem => ({ ...r, amount: usd(r.amount) }));
     },

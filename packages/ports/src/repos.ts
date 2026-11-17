@@ -198,6 +198,8 @@ export type PublicReceipt = {
 };
 
 export type ActivityItem = { serial: string; amount: Usd; payerName: string | null; createdAt: Date };
+/** A position in a user's activity: the last item's `createdAt` and `serial` (serials are unique). */
+export type ActivityCursor = { at: Date; serial: string };
 
 /** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
 export interface DepositRepo {
@@ -220,8 +222,11 @@ export interface DepositRepo {
   /** False if the serial is taken (the caller retries with a new one). */
   insertReceipt(r: ReceiptRecord): Promise<boolean>;
   findReceipt(serial: string): Promise<PublicReceipt | null>;
-  /** Without `after`: newest first. With `after`: created strictly after it, oldest first (forward paging). */
-  listReceipts(userId: string, opts: { after?: Date; limit: number }): Promise<ActivityItem[]>;
+  /**
+   * Without `after`: newest first by (created_at DESC, serial DESC). With `after`: rows with
+   * (created_at, serial) > (after.at, after.serial), ascending, for forward paging without skips.
+   */
+  listReceipts(userId: string, opts: { after?: ActivityCursor; limit: number }): Promise<ActivityItem[]>;
   /** Every transfer up to and including this block has been hinted; null before the first poll. */
   cursor(chain: Chain): Promise<bigint | null>;
   /** Sets the cursor to max(current, block): it never moves backwards. */
