@@ -1,0 +1,13 @@
+{
+ "address": "0x330a38a5e312d42f1adc3ab04d6e81b8c5f00913",
+ "blockchain": "BASE",
+ "asset": "base:usdc",
+ "token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+ "decimals": 6,
+ "type": "receive",
+ "sender": "0x2804679b9399e318233b81beacfeb6e6bbbfcd2c",
+ "receiver": "0x330a38a5e312d42f1adc3ab04d6e81b8c5f00913",
+ "hash": "0x092f977b6cb4086f067a94695c1bda0cace53982df7afedfce6c8a16ad270e9b",
+ "amount": 3.899369,
+ "wallet": "f1aded0b6ae30b40e8ead185"
+}

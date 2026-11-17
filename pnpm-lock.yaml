@@ -52,7 +52,21 @@ importers:
         specifier: workspace:*
         version: link:../fakes
 
-  packages/adapter-onswitch: {}
+  packages/adapter-onswitch:
+    dependencies:
+      '@settle/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: 3.25.76
+        version: 3.25.76
+    devDependencies:
+      '@settle/fakes':
+        specifier: workspace:*
+        version: link:../fakes
 
   packages/application: {}
 
@@ -1372,6 +1386,9 @@ packages:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
     engines: {node: '>=10'}
 
+  zod@3.25.76:
+    resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
+
 snapshots:
 
   '@esbuild/aix-ppc64@0.28.2':
@@ -2421,3 +2438,5 @@ snapshots:
   word-wrap@1.2.5: {}
 
   yocto-queue@0.1.0: {}
+
+  zod@3.25.76: {}

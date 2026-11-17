@@ -88,3 +88,8 @@ export interface Notifier {
     data: Record<string, string>;
   }): Promise<Outcome<void>>;
 }
+
+/** A hint from a provider webhook: it says where to look, never what to credit. */
+export type ProviderHint =
+  | { kind: "deposit"; chain: Chain; txHash: string }
+  | { kind: "payment_status"; reference: string };

@@ -1,0 +1,151 @@
+{
+  "success": true,
+  "message": "Wallet balance fetched successfully",
+  "timestamp": "2026-11-16T12:42:04.734Z",
+  "data": {
+    "balance": 0.075942,
+    "balance_in_usd": 2.074667,
+    "breakdown": [
+      {
+        "id": "solana:usdc",
+        "balance": 0.036598,
+        "balance_in_usd": 0.036598
+      },
+      {
+        "id": "ethereum:usdt",
+        "balance": 0.026946,
+        "balance_in_usd": 0.026946
+      },
+      {
+        "id": "solana:sol",
+        "balance": 0.01174,
+        "balance_in_usd": 0.829277
+      },
+      {
+        "id": "ethereum:eth",
+        "balance": 0.000407,
+        "balance_in_usd": 0.730826
+      },
+      {
+        "id": "base:eth",
+        "balance": 0.000251,
+        "balance_in_usd": 0.45102
+      },
+      {
+        "id": "base:usdc",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "ethereum:usdc",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "polygon:usdc",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "polygon:usdt",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "bsc:usdc",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "bsc:usdt",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "arbitrum:usdc",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "arbitrum:usdt",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "optimism:usdc",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "optimism:usdt",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "gnosis:usdc",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "gnosis:usdt",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "monad:usdc",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "monad:usdt",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "plasma:usdt",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "linea:usdt",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "linea:usdc",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "hyperevm:usdt",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "berachain:usdt",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "berachain:usdc",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "sonic:usdc",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "solana:usdt",
+        "balance": 0,
+        "balance_in_usd": 0
+      },
+      {
+        "id": "mantle:usdt",
+        "balance": 0,
+        "balance_in_usd": 0
+      }
+    ]
+  }
+}
