@@ -13,12 +13,21 @@ import { findToken, toUsd } from "./tokens.js";
 export const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 export const MAX_BLOCK_RANGE = 2_000n;
 export const MAX_ADDRESSES = 50;
+/** The most blocks one `transfersTo` call scans, so a large backlog still advances within a poll's deadline. */
+export const DEFAULT_MAX_BLOCKS = 10_000n;
+/**
+ * The poller rescans the last REQUIRED_CONFIRMATIONS blocks (at most 32) on every call, so a window
+ * at or below that overlap would never move its cursor. 100 keeps every chain's cursor advancing.
+ */
+export const MIN_MAX_BLOCKS = 100n;
 
 export interface EvmObserverConfig {
   rpc: Partial<Record<Chain, string>>;
   fetch?: typeof fetch;
   /** Per-request deadline. Defaults to 10 seconds. */
   timeoutMs?: number;
+  /** The most blocks one `transfersTo` call scans. Defaults to DEFAULT_MAX_BLOCKS. */
+  maxBlocks?: bigint;
 }
 
 const HEX_QTY = /^0x[0-9a-fA-F]+$/;
@@ -121,6 +130,8 @@ const hex = (n: bigint) => `0x${n.toString(16)}`;
 export function createEvmObserver(cfg: EvmObserverConfig): ChainObserver {
   const fetchFn = cfg.fetch ?? globalThis.fetch;
   const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const maxBlocks = cfg.maxBlocks ?? DEFAULT_MAX_BLOCKS;
+  if (maxBlocks < MIN_MAX_BLOCKS) throw new RangeError(`maxBlocks must be at least ${MIN_MAX_BLOCKS}`);
   const clients = new Map<Chain, RpcClient>();
 
   function client(chain: Chain): RpcClient | undefined {
@@ -158,7 +169,8 @@ export function createEvmObserver(cfg: EvmObserverConfig): ChainObserver {
     },
 
     /**
-     * Scans `fromBlock..head` for Transfer logs to `addresses`.
+     * Scans `fromBlock..min(head, fromBlock + maxBlocks - 1)` for Transfer logs to `addresses`:
+     * a large backlog is worked through over several calls, each one advancing the cursor.
      *
      * `scannedTo` is the last block fully scanned and is never beyond the node's head.
      * It is NOT final: the head can reorg. Callers must rescan with an overlap of at least
@@ -183,10 +195,11 @@ export function createEvmObserver(cfg: EvmObserverConfig): ChainObserver {
       const groups: string[][] = [];
       for (let i = 0; i < recipients.length; i += MAX_ADDRESSES) groups.push(recipients.slice(i, i + MAX_ADDRESSES));
 
+      const last = fromBlock + maxBlocks - 1n < head ? fromBlock + maxBlocks - 1n : head;
       const transfers: ObservedTransfer[] = [];
       let scannedTo = fromBlock - 1n;
-      for (let start = fromBlock; start <= head; start += MAX_BLOCK_RANGE) {
-        const end = start + MAX_BLOCK_RANGE - 1n < head ? start + MAX_BLOCK_RANGE - 1n : head;
+      for (let start = fromBlock; start <= last; start += MAX_BLOCK_RANGE) {
+        const end = start + MAX_BLOCK_RANGE - 1n < last ? start + MAX_BLOCK_RANGE - 1n : last;
         for (const group of groups) {
           const r = await rpc.call("eth_getLogs", [
             { fromBlock: hex(start), toBlock: hex(end), topics: [TRANSFER_TOPIC, null, group.map(pad)] },

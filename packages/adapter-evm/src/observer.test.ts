@@ -326,6 +326,44 @@ describe("evm observer: transfersTo scanning", () => {
     expect([...covered].sort()).toEqual(["0-1999", "2000-3999", "4000-4500"]);
   });
 
+  it("scans at most maxBlocks per call (default 10,000) and the next call continues from scannedTo", async () => {
+    const c = new FakeChain();
+    c.head = 25_000n;
+    const to = addr(9);
+    const early = c.emitUsdc(to, usd(5n));
+    c.confirm(early.txHash, 20_001); // mined at block 5,000
+    const late = c.emitUsdc(to, usd(6n));
+    c.confirm(late.txHash, 2_001); // mined at block 23,000
+    const obs = createEvmObserver({ rpc: { base: RPC_URL }, fetch: c.fetch });
+
+    const first = await obs.transfersTo("base", [to], 100n);
+    if (first.kind !== "ok") throw new Error("expected ok");
+    expect(first.value.scannedTo).toBe(100n + 10_000n - 1n);
+    expect(first.value.transfers.map((x) => x.txHash)).toEqual([early.txHash]);
+    expect(c.getLogsCalls.every((x) => x.toBlock <= 10_099n)).toBe(true);
+
+    c.getLogsCalls = [];
+    const second = await obs.transfersTo("base", [to], first.value.scannedTo + 1n);
+    if (second.kind !== "ok") throw new Error("expected ok");
+    expect(second.value.scannedTo).toBe(20_099n);
+    expect(c.getLogsCalls[0]?.fromBlock).toBe(10_100n);
+
+    const third = await obs.transfersTo("base", [to], second.value.scannedTo + 1n);
+    if (third.kind !== "ok") throw new Error("expected ok");
+    expect(third.value.scannedTo).toBe(25_000n); // the head: never beyond it
+    expect(third.value.transfers.map((x) => x.txHash)).toEqual([late.txHash]);
+  });
+
+  it("maxBlocks is configurable and must stay above the poller's rescan overlap", async () => {
+    const c = new FakeChain();
+    const obs = createEvmObserver({ rpc: { base: RPC_URL }, fetch: c.fetch, maxBlocks: 500n });
+    const r = await obs.transfersTo("base", [addr(1)], 1_000n);
+    expect(r).toEqual({ kind: "ok", value: { transfers: [], scannedTo: 1_499n } });
+    for (const bad of [0n, 32n, 99n]) {
+      expect(() => createEvmObserver({ rpc: { base: RPC_URL }, fetch: c.fetch, maxBlocks: bad })).toThrow(/maxBlocks/);
+    }
+  });
+
   it("a failing chunk returns unknown, never a partial ok", async () => {
     const c = new FakeChain();
     c.head = 4_500n;
