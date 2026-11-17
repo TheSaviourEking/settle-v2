@@ -28,3 +28,6 @@ export function urlFor(database: string, user?: { name: string; password: string
   }
   return u.toString();
 }
+
+/** Cluster-wide advisory lock key serialising template builds and clones across packages and processes. */
+export const TEMPLATE_LOCK_ID = 7_401_032;

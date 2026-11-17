@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:17
+    command: ["postgres", "-c", "max_connections=300"]
     ports:
       - "54329:5432"
     environment:
