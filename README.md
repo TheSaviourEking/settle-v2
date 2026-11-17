@@ -88,6 +88,14 @@ packages/       contracts, domain, ports, application, persistence, adapter-*, f
 scripts/dev.sh  What `pnpm dev` runs
 ```
 
+## Branches
+
+- `main` is production. It only receives promotions from `staging`.
+- `staging` is the integration branch, and it deploys to the staging environment. Every feature or phase branch opens its PR against `staging`.
+- To promote, open a PR from `staging` into `main`.
+
+CI runs on every PR and on pushes to `main` and `staging`.
+
 ## Documents
 
 - Spec: [docs/superpowers/specs/2026-11-16-settle-v2-build-design.md](docs/superpowers/specs/2026-11-16-settle-v2-build-design.md)
