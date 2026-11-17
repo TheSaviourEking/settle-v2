@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Run the Phase 1 slice on real infrastructure, and safely: real OnSwitch wallets with keys escrowed under AWS KMS, real sign-in codes (ZeptoMail and Brevo email, Brevo SMS), Alchemy address webhooks as hints, Sentry with redaction, and staging and production on Vercel with Neon Postgres.
+**Goal:** Run the Phase 1 slice on real infrastructure, and safely: real OnSwitch wallets with keys escrowed under AWS KMS, real sign-in codes (ZeptoMail and Brevo email, Brevo SMS), Alchemy address webhooks as hints, Sentry with redaction, and staging and production on one self-managed server with backed-up Postgres.
 
 **Architecture:** Same modular monolith. New capabilities arrive as ports with their own adapter packages:
 - `KeyVault`, which exists, gets a real envelope-escrow adapter.
@@ -10,20 +10,20 @@
 - `AddressWatcher` is a new port, with an Alchemy adapter.
 - `ErrorReporter` is a new port, with a Sentry adapter.
 
-**Everything ships as one Vercel project:**
-- The Next app serves the pages and mounts the Hono api at `/api/v1/*` in-process.
-- Vercel Cron calls short worker "ticks" (outbox, chain poll, retention) every minute, and webhooks also wake the outbox through `waitUntil`.
-- Postgres is Neon from the Vercel Marketplace.
-- `staging` deploys to a Vercel custom environment named `staging`, and `main` deploys to production.
+**Everything runs on one self-managed Linux server (about $8 a month) under Docker Compose:**
+- Caddy, which terminates TLS and is the only public port
+- `web` (`next start`)
+- `api` (Hono)
+- `worker` (the long-running loop)
+- Postgres 16
 
-Only the composition roots name a vendor.
+Caddy routes `/api/*` straight to the api and everything else to web. Staging and production are two compose projects on the same box, each with its own database, secrets and subdomain. Postgres is backed up off the box continuously, and the restore is rehearsed. Only the composition roots name a vendor.
 
 **Tech Stack:** As Phase 1 (TypeScript, pnpm 10, Turborepo, Hono, Next.js 15.5, Postgres 16, Drizzle, postgres.js, zod, vitest, Playwright). New:
 - `node:crypto` for the escrow envelope and field encryption (no new crypto dependency)
 - `@aws-sdk/client-kms`, used only in the break-glass escrow tool
-- `@sentry/nextjs` for web, api routes and cron routes alike, and `@sentry/node` for local worker and api processes
-- `@vercel/functions` for `waitUntil`
-- `@vercel/config` for `vercel.ts`
+- `@sentry/node` for api and worker, and `@sentry/nextjs` for web
+- Docker Compose, Caddy 2, and WAL-G (Postgres backups to S3-compatible storage)
 - `viem`, used only to derive an address from a key at escrow time; `@settle/adapter-evm` uses it already, so check before adding it
 
 **Spec:** [docs/superpowers/specs/2026-11-16-settle-v2-build-design.md](../specs/2026-11-16-settle-v2-build-design.md). Also read:
@@ -40,21 +40,21 @@ Only the composition roots name a vendor.
 | D2 | **Before escrowing, the vault adapter checks that the key derives the wallet's EVM address**, and rejects with `ESCROW_KEY_MISMATCH` if not. | The app can never read escrow back, so a wrong key would only be discovered at the exit, too late. | One extra derivation per signup. |
 | D3 | **Email: ZeptoMail first, Brevo as fallback. SMS: Brevo.** A `routedNotifier` chooses an adapter by channel. On email, if ZeptoMail returns `unknown` or a provider-unavailable rejection, the same message is sent through Brevo. The copy is ours, from templates in `@settle/contracts`. | ZeptoMail is a transactional-only sender, and Brevo covers SMS and gives a second route for email. A duplicate sign-in email is harmless, since it carries the same code. | One extra adapter; the fallback can be turned off with `EMAIL_FALLBACK=none`. |
 | D4 | **AddressWatcher and chain webhooks use Alchemy** (Notify "Address Activity"), and the Base RPC is Alchemy too. | One vendor for RPC and address webhooks. Webhooks stay hints only (§15.3). | A new adapter; the poller still finds every deposit. |
-| D5 | **Hosting: one Vercel project, region `fra1`.** The Next app serves the pages and mounts the api in-process, from `app/api/v1/[[...route]]/route.ts` delegating to `@settle/api`'s Hono `fetch`. Mobile calls the same `https://{host}/api/v1`. Requires Vercel **Pro**, for per-minute cron and the custom `staging` environment. | One deployable, one domain, a first-party cookie, and no proxy hop. Hono runs natively on Vercel's Node runtime with Fluid Compute. | The api stays a standalone Hono app (`apps/api/src/main.ts` still runs locally), so moving it to a server later is a new entry point, not a rewrite. |
+| D5 | **Hosting is one self-managed VPS** with at least 2 vCPU, 4 GB RAM and 80 GB disk, in an EU region (for example a Hetzner CX22/CX32 or a DigitalOcean 4 GB droplet). It runs Docker Compose with Caddy, web, api, worker and Postgres 16. Staging and production are separate compose projects (`settle-staging`, `settle-prod`), each with its own Postgres container and volume, secrets file and subdomain. Only Caddy publishes ports (80 and 443); every other service is on an internal Docker network. | Fits the budget. The founder ruled out Vercel Pro and Neon, and Vercel Hobby forbids commercial use. A long-running host suits the worker (§14). | One box is a single point of failure, and the budget accepts that at current volume. Off-box backups (D13) bound data loss. Images are host-agnostic, so moving off later is a new compose target. |
 | D6 | **`SETTLE_ENV` (`local`, `ci`, `staging`, `production`) separates the deployment from `NODE_ENV`, which becomes build mode only.** The production gates key off `SETTLE_ENV=production`. | Staging must run `NODE_ENV=production` builds on fakes, which today's gate forbids. | An env rename. |
 | D7 | **Providers are chosen per capability:**<br>• `PROVIDERS` (`fake`, `real`): wallet, banks, observer and watcher<br>• `EMAIL_PROVIDER` (`zeptomail`, `brevo`, `fake`, `none`)<br>• `EMAIL_FALLBACK` (`brevo`, `none`)<br>• `SMS_PROVIDER` (`brevo`, `fake`, `none`)<br>Staging is `PROVIDERS=fake` with real email and SMS until a separate OnSwitch account exists (§15.1). | A staging site on fakes still needs real sign-in codes. | More knobs. |
 | D8 | **Test routes off production:** allowed when `SETTLE_ENV` ≠ `production`. On `staging` they also need header `x-settle-test-key` matching `TEST_ROUTES_KEY` (min 32 characters). | Staging is public, and `/_test/last-code` would otherwise hand out sign-in codes. | One more secret. |
-| D9 | **The client IP comes from Vercel's edge.** With the api in-process, every request (browser or mobile) enters through Vercel. With `CLIENT_IP_SOURCE=vercel`, the api takes `x-real-ip`, which Vercel sets from the TCP peer and overwrites, so clients can't forge it. ADR 0008 is rewritten for this. | One trusted edge, as ADR 0008 rule 1 wants. The two-edge problem disappears. | Confirm on staging with `/v1/_debug/ip` before production (Task 15). |
+| D9 | **Caddy is the single edge (ADR 0008 rule 1).** Caddy's `reverse_proxy` replaces any client-sent `X-Forwarded-For` with the real peer address, unless `trusted_proxies` is set (it never is), so the existing right-most-XFF rule (`TRUST_PROXY=true`) is correct as is. Browser and mobile both reach `https://{host}/api/v1/*`, which Caddy routes straight to the api (no Next hop). The Next rewrite stays only for `next dev`. | No proxy chain, so no forgery. The api and web containers are unreachable except through Caddy (rule 2). | Confirm on staging with `/v1/_debug/ip` (Task 15). |
 | D10 | **Wallet label becomes `settle-{userId}`**, and the OnSwitch adapter looks the wallet up by name before creating one. If it finds one, it re-fetches the key with `/wallet/export`. | `/wallet/create` has no idempotency, so a timed-out create would leave an orphan wallet holding a key we don't have. This closes the "cross-process wallet.provision duplication" deferral. | A recorded-shape test, plus a staging check once a separate account exists. |
 | D11 | **Bank account numbers are encrypted at rest** (AES-256-GCM, key from `PII_KEYS`, with a key id for rotation), with an HMAC blind index for equality lookups and `last4` for display. The migration refuses a non-empty table, because nothing is deployed yet and dev databases are recreated. | Carry-over T10 deferral; Phase 5 needs per-number lookups. | Rewriting rows if real data existed, but none does. |
-| D12 | **The worker runs as cron ticks on Vercel.** `@settle/worker` exports `outboxTick(deps, budgetMs)`, `pollTick(deps)` and `retentionTick(deps)`. Vercel Cron calls `/api/cron/outbox` and `/api/cron/poll` every minute, each with a 55 s budget, and `/api/cron/retention` daily. Webhook routes and sign-up also call `waitUntil(outboxTick(deps, 10_000))`, so hints and provisioning start within seconds. `apps/worker/src/main.ts` keeps the long-running loop for local development. | Vercel has no long-running processes. Outbox leases and fencing (Phase 1) already make overlapping ticks safe, and the Postgres outbox (ADR 0003) is unchanged. | Deposit latency without a webhook rises to at most about a minute plus confirmations. A server-hosted loop later is just `main.ts`. |
-| D13 | **Postgres is Neon** (Vercel Marketplace, `aws-eu-central-1`), with one project per environment. The app connects through Neon's **pooled** URL with `prepare: false`, and migrations use the **direct** owner URL. | Serverless functions need a pooler. Phase 1 app code uses only transaction-scoped advisory locks (`pg_advisory_xact_lock`), which work through a transaction pooler. The session lock is used only by the migrator, on the direct URL. | `DATABASE_URL` is portable; switching to Supabase only means changing the URLs. |
-| D14 | **Migrations run in GitHub Actions before each deploy, never in a Vercel build.** Vercel's Git auto-deploy is off for `staging` and `main` (`git.deploymentEnabled`), and Actions runs migrate, then `vercel build` and `vercel deploy --prebuilt`. PR preview deploys are off: they would have no database of their own. | A preview build must never migrate a shared database, and migrations must land before the code that needs them. | Previews can come back later with Neon branches. |
+| D12 | **The worker stays one long-running process per environment.** `docker compose` restarts it on failure. Each loop writes a heartbeat row, and the api's `/readyz` reports stale loops. | A server makes this the simplest correct option, with the Phase 1 outbox unchanged. | — |
+| D13 | **Postgres 16 runs in a container on the same box, backed up off-box with WAL-G.** WAL is archived continuously, and a base backup runs nightly to S3-compatible object storage (Cloudflare R2 by default: free egress, and a free tier that covers this size). Backups are encrypted with libsodium (`WALG_LIBSODIUM_KEY`). Retention: 14 daily base backups. A scripted restore drill restores into a scratch container and runs the ledger balance check. Postgres listens only on the internal network. | Self-hosting money data without tested backups is not acceptable. With WAL archiving, losing the box costs at most seconds of data, not a day. | R2 is the only extra cost, and it should stay $0 at this size. Any S3-compatible store works by changing four variables. |
+| D14 | **Deploys are a script over SSH:** `scripts/deploy.sh {staging,production}` connects as the non-root `deploy` user. It runs `git fetch` and a checkout of the branch's commit, `docker compose build`, the `migrate` one-off container (owner URL), then `docker compose up -d`, then waits for `/readyz`. GitHub Actions runs the same script on pushes to `staging` and `main` once Actions billing is fixed; until then the founder or I run it by hand. | Nothing to pay for, and one path for manual and CI deploys. Migrations always run before new code starts. | Building on the box uses its CPU for a minute or two per deploy. Moving to a registry later is a change inside the script. |
 
 ## Global Constraints
 
 - The dependency rule (`contracts ← domain ← application ← {persistence, adapters/*} ← apps/*`) stays enforced by dependency-cruiser. New adapters are infrastructure packages named `@settle/adapter-<name>`.
-- A provider name may appear only in its adapter package, in config env key names, in its webhook route path, and in the composition roots (ruling S9). `tools/providerNames.test.ts` gains `zeptomail`, `brevo`, `alchemy`, `neon` and `sentry` for `packages/domain`, `packages/application` and `apps/web`. The exceptions in `apps/web`: `instrumentation*.ts`, `sentry.*.config.ts` and `lib/server/runtime.ts` may name Sentry, and `next.config.ts` may call `withSentryConfig`.
+- A provider name may appear only in its adapter package, in config env key names, in its webhook route path, and in the composition roots (ruling S9). `tools/providerNames.test.ts` gains `zeptomail`, `brevo`, `alchemy` and `sentry` for `packages/domain`, `packages/application` and `apps/web`. The exceptions in `apps/web`: `instrumentation*.ts`, and `sentry.*.config.ts` may name Sentry, and `next.config.ts` may call `withSentryConfig`.
 - Every adapter call returns `Outcome` (`ok`, `rejected`, `unknown`) with a deadline of 10 s. A provider's own message text never crosses the port; rejections use scrubbed codes (the carry-over T13 V2 requirement).
 - No secret value is ever logged, echoed, put in a URL, or committed. That covers keys, tokens, codes, PEMs, API keys and account numbers. `.env.example` lists names only.
 - No test or tool calls a live provider. Contract tests replay recorded or documented shapes. A sandbox OnSwitch key is refused in **every** environment (§15.1).
@@ -68,7 +68,7 @@ Only the composition roots name a vendor.
 2. **An escrowed key that is wrong or corrupt.** It is rejected at write time, before the wallet is stored, and the break-glass tool proves an escrowed key re-derives its stored address (Tasks 4 and 12, tests `rejects a key that does not derive the wallet address` and `verify reports match without printing the key`).
 3. **A webhook replayed, re-serialised or carrying many activities for one transaction.** Signature checks run over raw bytes (a whitespace change fails), and one transaction gives one hint key (Task 7, test `one hint per tx hash; re-serialised body fails signature`).
 4. **The notification provider is down during sign-in.** The user sees the calm `PROVIDER_UNAVAILABLE` copy, the code is never logged, and no code is left valid (Task 6, test `a failed send leaves no usable code`).
-5. **A client that forges `x-forwarded-for` to pick its own rate-limit bucket.** Under `CLIENT_IP_SOURCE=vercel` it is ignored, and the bucket comes from `x-real-ip`. Separately, overlapping cron ticks and `waitUntil` kicks never handle a message twice (Tasks 9 and 11, tests `under vercel, x-real-ip is used and a client-sent x-forwarded-for is ignored` and `two concurrent outboxTicks never handle one message twice`).
+5. **A client that sends its own `X-Forwarded-For` to pick a rate-limit bucket, or reaches a container directly.** Caddy replaces the header, so the bucket is the real peer. No service but Caddy publishes a port. The compose stack is checked by `tools/deploy.test.ts`. (Tasks 9 and 13, tests `/_debug/ip returns the right-most XFF bucket` and `only the Caddy stack publishes ports`.)
 
 ---
 
@@ -85,8 +85,6 @@ Only the composition roots name a vendor.
   - `email: { primary: "zeptomail" | "brevo" | "fake" | "none"; fallback: "brevo" | "none" }`
   - `sms: "brevo" | "fake" | "none"`
   - `zeptomail: { token: string; host: string; fromEmail: string; fromName: string } | undefined`
-  - `cronSecret: string | undefined`
-  - `databaseAppPooled: boolean`
   - `publicApiOrigin: string` (used to build webhook callback URLs)
   - `testRoutesKey: string | undefined`
   - `escrow: { publicKeyPem: string; keyId: string } | undefined`
@@ -101,8 +99,6 @@ New env keys:
 - `SETTLE_ENV`: required, no default.
 - `EMAIL_PROVIDER` and `SMS_PROVIDER`: required, no default. `EMAIL_FALLBACK`: default `none`.
 - `ZEPTOMAIL_TOKEN`, `ZEPTOMAIL_HOST` (default `api.zeptomail.com`), `ZEPTOMAIL_FROM_EMAIL`, `ZEPTOMAIL_FROM_NAME` (default `Settle`)
-- `CRON_SECRET`: min 32 characters.
-- `DATABASE_APP_POOLED`: default `false`.
 - `DATABASE_URL` (owner): becomes optional for the api and worker at runtime; the migrator still requires it.
 - `PUBLIC_API_ORIGIN`
 - `TEST_ROUTES_KEY`
@@ -118,7 +114,6 @@ New env keys:
 - [ ] **Step 1: Write failing tests** in `env.test.ts`, one `it` per rule. Each asserts that `loadEnv` throws an error naming the variable:
   - `SETTLE_ENV=production` with `PROVIDERS=fake` → `PROVIDERS`.
   - `SETTLE_ENV=production` with `EMAIL_PROVIDER` or `SMS_PROVIDER` set to `fake` or `none` → the variable is named.
-  - `SETTLE_ENV` `staging` or `production` without `CRON_SECRET` (min 32), or with `DATABASE_APP_POOLED` not `true` → named.
   - `SETTLE_ENV=production` with `ENABLE_TEST_ROUTES=true` → `ENABLE_TEST_ROUTES`.
   - `SETTLE_ENV=staging`, `ENABLE_TEST_ROUTES=true` and `TEST_ROUTES_KEY` shorter than 32 characters → `TEST_ROUTES_KEY`.
   - `ONSWITCH_API_KEY=sandbox_x` in **any** `SETTLE_ENV` → `ONSWITCH_API_KEY`.
@@ -425,51 +420,41 @@ New env keys:
 - [ ] **Step 2:** Implement, and run `pnpm turbo build typecheck lint test`. Expected: pass.
 - [ ] **Step 3:** Commit `feat(watch): register new wallet addresses with the indexer`.
 
-### Task 9: Client IP from Vercel's edge (rewrites ADR 0008)
+### Task 9: Client IP behind Caddy, and the IP check route
 
 **Files:**
 - Modify:
   - `apps/api/src/middleware/clientIp.ts` (+ test)
-  - `packages/config/src/env.ts` (+ test)
   - `apps/api/src/routes/testing.ts`: add `/v1/_debug/ip`
-  - `docs/adr/0008-client-ip-trust.md`
+  - `packages/config/src/env.ts` (+ test)
+  - `docs/adr/0008-client-ip-trust.md`: add a "Deployment: Caddy" section
 
 **Interfaces:**
-- Env: `CLIENT_IP_SOURCE`: `socket` | `xff-rightmost` | `vercel`.
-  - It replaces `TRUST_PROXY`, and the old variable is refused with a message pointing at the new one.
-  - It must be `vercel` when `SETTLE_ENV` is `staging` or `production`.
-- API rule:
-  - Under `vercel`: `x-real-ip`. If it's missing, the request gets 400, which can't happen on Vercel.
-  - Under `xff-rightmost`: the right-most XFF entry, used by the local e2e.
-  - Under `socket`: the socket address.
-  - Normalisation (IPv4-mapped addresses, IPv6 bucketed by /64) is unchanged.
-- `GET /v1/_debug/ip` is a test route (D8 gating). It returns `{ bucket }` so the deploy runbook can confirm the derived bucket.
+- `TRUST_PROXY` stays, and is required to be `true` when `SETTLE_ENV` is `staging` or `production` (the api is always behind Caddy there).
+- `GET /v1/_debug/ip` is a test route (D8 gating). It returns `{ bucket }`, the normalised bucket the rate limiter would use.
 
 - [ ] **Step 1: Write failing tests:**
-  - under `vercel`, `x-real-ip` is used and a client-sent `x-forwarded-for` is ignored
-  - a missing `x-real-ip` gives 400
-  - `TRUST_PROXY` set → env error naming `CLIENT_IP_SOURCE`
-  - `SETTLE_ENV=production` with `CLIENT_IP_SOURCE=socket` → env error
-- [ ] **Step 2:** Implement. Rewrite ADR 0008 as version 2, covering:
-  - the single edge, Vercel
-  - the in-process api, so no proxy hop
-  - why `x-real-ip` is trusted: Vercel overwrites it. Cite Vercel's request-headers doc in the ADR.
-  - the staging check
-- [ ] **Step 3:** Run `pnpm turbo build typecheck lint test`, and the e2e (`pnpm e2e`). Expected: pass. The e2e switches from `TRUST_PROXY` to `CLIENT_IP_SOURCE=xff-rightmost`.
-- [ ] **Step 4:** Commit `feat(ip): client IP from Vercel's edge; ADR 0008 v2`.
+  - `SETTLE_ENV=production` with `TRUST_PROXY=false` → env error naming `TRUST_PROXY`.
+  - `/_debug/ip` returns the right-most XFF bucket, with IPv6 bucketed by /64.
+  - `/_debug/ip` is 404 in production and 401 on staging without `x-settle-test-key`.
+- [ ] **Step 2:** Implement. Add the ADR 0008 deployment section, covering:
+  - Caddy replaces client XFF by default.
+  - `trusted_proxies` must never be set.
+  - Only Caddy publishes ports.
+  - Run the staging check with `/_debug/ip` after every Caddy change.
+- [ ] **Step 3:** Run `pnpm turbo build typecheck lint test`. Expected: pass.
+- [ ] **Step 4:** Commit `feat(ip): debug route and Caddy deployment rules for client IP`.
 
 ### Task 10: Real composition roots and production-gate integration tests
 
 **Files:**
 - Modify:
   - `apps/api/src/compose.ts`, `apps/worker/src/compose.ts`, `apps/api/src/types.ts`, `apps/worker/src/types.ts`
-  - `packages/persistence/src/db.ts`: pooled option
   - `packages/persistence/src/migrate-cli.ts`: `--with-fakes`
 - Create: `apps/api/src/compose.test.ts`, `apps/worker/src/compose.test.ts`
 
 **Interfaces:**
 - Consumes: Tasks 1–9.
-- `createDb(url, opts: { max?: number; pooled?: boolean })`. With `pooled: true` it sets `prepare: false` and defaults `max` to 5. Env `DATABASE_APP_POOLED=true` turns it on, and it is required when `SETTLE_ENV` is `staging` or `production`.
 - `compose(env)` and `composeWorker(env)` wire by capability:
 
   | Capability | `PROVIDERS=fake` | `PROVIDERS=real` |
@@ -483,12 +468,11 @@ New env keys:
 
   Notifier: `createRoutedNotifier` built from `EMAIL_PROVIDER`, `EMAIL_FALLBACK` and `SMS_PROVIDER`; `fake` uses the fake notifier, and `none` uses the unconfigured senders.
 
-  Logger and reporter: `createLogger`, plus an `ErrorReporter` passed in by the caller (Task 13 gives the Next routes Sentry's). Without one, use `noopReporter`.
+  Logger and reporter: `createLogger`, plus `createSentryReporter` when `SENTRY_DSN` is set, else `noopReporter`.
 
   The cipher comes from `env.piiKeys`.
 - Remove both "PROVIDERS=real is not supported" guards. This restores the 2f37e10 wiring, extended.
-- **`compose` no longer runs `migrateFakes`.** The fake schema is created by `migrate --with-fakes`, which the dev scripts, the e2e and the staging deploy (while `PROVIDERS=fake`) pass, so runtime never needs the owner URL. `DATABASE_URL` becomes optional at runtime and required only by the migrator.
-- Both functions are safe to call once per serverless instance and cache their result, without opening a connection at import time.
+- **`compose` no longer runs `migrateFakes`.** The fake schema is created by `migrate --with-fakes`, which the dev scripts, the e2e and the staging deploy (while `PROVIDERS=fake`) pass. The api and worker containers then never get the owner URL: `DATABASE_URL` is set only on the `migrate` one-off service.
 
 - [ ] **Step 1: Write failing integration tests**, with an injected `fetch` that answers every provider host with canned 200s, plus the test DB:
   - `composes with PROVIDERS=real and every capability is the real adapter`: assert `wallet.manifest.provider === "onswitch"` and the vault type.
@@ -496,32 +480,23 @@ New env keys:
   - `test routes are not registered in production`: `GET /v1/_test/last-code` → 404.
   - `staging test routes need x-settle-test-key`: 401 without it, 200 with it.
   - `compose never connects as the owner`: a spy on `createDb` sees only the app URL.
-  - `pooled db disables prepared statements`.
   - The worker passes `maxBlocks` through: assert via a spy observer factory, or by exporting a `describeWiring()` used only by tests.
 - [ ] **Step 2:** Implement, and run `pnpm turbo build typecheck lint test` plus `pnpm e2e`. Expected: pass.
 - [ ] **Step 3:** Commit `feat(compose): real provider wiring per capability, with gate tests`.
 
-### Task 11: Worker as ticks, heartbeats, health and data retention
+### Task 11: Heartbeats, health and data retention
 
 **Files:**
-- Modify:
-  - `apps/worker/src/worker.ts`, `apps/worker/src/loops/outbox.ts`, `apps/worker/src/loops/chainPoll.ts`, `apps/worker/src/main.ts`
-  - `apps/worker/package.json`: export the tick API as `@settle/worker`
-  - `apps/api/src/app.ts`
+- Modify: `apps/api/src/app.ts`, `apps/worker/src/worker.ts`, `apps/worker/src/main.ts`
 - Create:
-  - `apps/worker/src/ticks.ts` (+ test)
   - `apps/worker/src/loops/retention.ts` (+ test)
+  - `apps/worker/src/health.ts` (+ test)
   - `packages/persistence/migrations/0011_heartbeats_and_retention.sql`
 
 **Interfaces:**
-- Produces from `@settle/worker`:
-  - `outboxTick(deps: WorkerDeps, budgetMs: number): Promise<{ handled: number }>`: claims and handles batches until the budget is spent or the queue is empty. It stops claiming at `budgetMs - handlerTimeoutMs`, so it never outlives its budget.
-  - `pollTick(deps): Promise<void>`: one poll pass per chain.
-  - `retentionTick(deps): Promise<{ deleted: Record<string, number> }>`
-  - `composeWorker` (Task 10), exported too.
-  - Each tick upserts `worker_heartbeats (name text PRIMARY KEY, at timestamptz)`.
-  - `main.ts` keeps the long-running loop for local use by calling the same ticks on intervals. There is one code path.
-- Retention runs as the app role, deleting in batches of 1,000:
+- Each worker loop (`outbox`, `poll`, `retention`) upserts `worker_heartbeats (name text PRIMARY KEY, at timestamptz)` after every pass.
+- Worker: an HTTP server on `WORKER_HEALTH_PORT` (default 4100), on the internal network only, used by the compose healthcheck. `/healthz` returns 503 if the outbox or poll loop hasn't ticked within 3× its interval.
+- Retention loop, hourly, as the app role, deleting in batches of 1,000:
   - `rate_events` older than 48 h
   - `sign_in_codes` expired more than 7 days ago
   - `sessions` revoked or expired more than 30 days ago
@@ -529,17 +504,15 @@ New env keys:
   - Ledger, outbox, deposit and webhook tables stay untouched.
 - API:
   - `GET /v1/healthz` → 200 `{ ok: true }`, with no DB call.
-  - `GET /v1/readyz` → 200 when `select 1` succeeds within 2 s **and** the `outbox` and `poll` heartbeats are under 3 minutes old, else 503 `{ ok: false, stale: string[] }`.
+  - `GET /v1/readyz` → 200 when `select 1` succeeds within 2 s **and** the `outbox` and `poll` heartbeats are under 2 minutes old, else 503 `{ ok: false, stale: string[] }`.
   - Neither is rate-limited, and neither reveals versions or env.
 
 - [ ] **Step 1: Write failing tests:**
-  - `outboxTick stops claiming before its budget`: with an injected clock, the handler takes 0 ms, and the budget runs out after 3 batches.
-  - `two concurrent outboxTicks never handle one message twice`: the existing fencing holds.
-  - pollTick advances the cursor once.
+  - With an injected clock, worker health turns 503 when the poll loop is stalled.
   - Retention deletes only rows past each cutoff, and `delete from journal_entries` is still denied.
   - readyz returns 503 with `stale: ["poll"]` when the poll heartbeat is old, and 503 when the db hangs.
-- [ ] **Step 2:** Implement, and run `pnpm turbo build typecheck lint test` plus `pnpm e2e`. Expected: pass.
-- [ ] **Step 3:** Commit `feat(worker): tick API, heartbeats, health and retention`.
+- [ ] **Step 2:** Implement, and run `pnpm turbo build typecheck lint test`. Expected: pass.
+- [ ] **Step 3:** Commit `feat(ops): heartbeats, health endpoints and retention`.
 
 ### Task 12: Break-glass escrow tool and the exit runbook
 
@@ -567,146 +540,174 @@ New env keys:
 - [ ] **Step 4:** Run `pnpm turbo build typecheck lint test`. Expected: pass.
 - [ ] **Step 5:** Commit `feat(escrow): break-glass verify tool and exit runbook`.
 
-### Task 13: Api and worker hosted in the Next app (route handlers and cron)
+### Task 13: Container images, Compose stacks and Caddy
 
 **Files:**
 - Create:
-  - `apps/web/app/api/v1/[[...route]]/route.ts`
-  - `apps/web/app/api/cron/outbox/route.ts`, `apps/web/app/api/cron/poll/route.ts`, `apps/web/app/api/cron/retention/route.ts`
-  - `apps/web/lib/server/runtime.ts`: the cached env, compose and reporter for each instance
-  - `apps/web/lib/server/cronAuth.ts` (+ test)
-  - `apps/web/instrumentation.ts`, `apps/web/sentry.server.config.ts`, `apps/web/sentry.client.config.ts`
-- Modify:
-  - `apps/api/package.json`: export `@settle/api` with `createApiFetch`
-  - `apps/api/src/app.ts`: base path
-  - `apps/web/next.config.ts`: drop the rewrite; wrap with `withSentryConfig`
-  - `apps/web/middleware.ts`: never match `/api/*`
-  - the depcruise config
-  - `apps/web/e2e/` harness: one web server instead of api plus web
-  - `tools/providerNames.test.ts`: the allowed-files exception for Sentry
-
-**Interfaces:**
-- `@settle/api` exports `createApiFetch(composed: Composed): (req: Request) => Promise<Response>`. It serves the existing routes under `/api/v1/*` (Hono `basePath("/api")` over the existing `/v1` routes).
-- `apps/api/src/main.ts` keeps serving the same app on 4000 for anyone who runs it standalone.
-- `route.ts` exports `GET`, `POST`, `PUT`, `PATCH` and `DELETE`, delegating to the cached fetch:
-  - `export const runtime = "nodejs"`, and no edge.
-  - `export const dynamic = "force-dynamic"`.
-  - `maxDuration = 30`.
-  - Webhook routes use the raw body unchanged. The Hono `rawBody` middleware reads `req.arrayBuffer()`, so the request must reach Hono untouched. Test it.
-- After a hook or sign-up request succeeds, the route calls `waitUntil(outboxTick(workerDeps, 10_000))` from `@vercel/functions`.
-- Cron routes:
-  - They require `Authorization: Bearer ${CRON_SECRET}`. Otherwise they return 401. Compare in constant time.
-  - `maxDuration = 60`.
-  - outbox runs `outboxTick(deps, 55_000)`, poll runs `pollTick`, and retention runs `retentionTick`.
-  - Each returns a small JSON summary with no ids or amounts.
-- Depcruise: only files under `apps/web/app/api/**` and `apps/web/lib/server/**` may import `@settle/api`, `@settle/worker`, `@settle/config` or `@settle/observability`. Nothing under `apps/web/app` outside `api/`, and nothing in `components`, may import them.
-- Sentry:
-  - `sendDefaultPii: false`
-  - `beforeSend` runs `redact` from `@settle/observability` and strips query strings from URLs (pay and receipt URLs carry amounts and notes)
-  - session replay off
-  - The `ErrorReporter` passed to compose wraps `Sentry.captureException`.
-
-- [ ] **Step 1: Write failing tests:**
-  - `cronAuth rejects a missing or wrong bearer and accepts CRON_SECRET`.
-  - A route-handler test calls `POST` with a signed Alchemy fixture and gets 200, which proves the raw body reaches the HMAC check intact.
-  - `GET /api/v1/healthz` returns 200 through the Next handler.
-  - The depcruise rule fails on a probe file `apps/web/components/__probe__.ts` importing `@settle/api` (pattern from Phase 1's violation probes).
-- [ ] **Step 2:** Implement. Run the whole Phase 1 e2e against the single Next server (`pnpm e2e`). Expected: all pass with no test changes beyond the harness.
-- [ ] **Step 3:** Run `pnpm turbo build typecheck lint test`. Expected: pass.
-- [ ] **Step 4:** Commit `feat(web): host the api and worker ticks in the Next app`.
-
-### Task 14: Vercel project config, Neon, and deploy workflows
-
-**Files:**
-- Create:
-  - `apps/web/vercel.ts`
-  - `.github/workflows/deploy.yml`
+  - `apps/api/Dockerfile`, `apps/worker/Dockerfile`, `apps/web/Dockerfile`, `.dockerignore`
+  - `deploy/compose.yml`: the base stack
+  - `deploy/compose.staging.yml`, `deploy/compose.production.yml`: overrides
+  - `deploy/Caddyfile`
+  - `deploy/env/staging.env.example`, `deploy/env/production.env.example`: names only
   - `tools/deploy.test.ts`
 - Modify:
-  - `.github/workflows/ci.yml`: add a `next build` with `SETTLE_ENV=ci`
-  - `.env.example`
+  - `apps/web/next.config.ts`: `output: "standalone"`; the rewrite is only active when `API_ORIGIN` is set
+  - `apps/web/instrumentation.ts`, `apps/web/sentry.server.config.ts`, `apps/web/sentry.client.config.ts`
 
 **Interfaces:**
-- `apps/web/vercel.ts` (`@vercel/config/v1`):
-  - framework `nextjs`
-  - `regions: ["fra1"]`
-  - `git.deploymentEnabled: { main: false, staging: false, "*": false }`, because Actions deploys
-  - crons:
+- Images:
+  - multi-stage, `node:24-slim`, `pnpm deploy --prod` of the app
+  - run as a non-root `node` user
+  - `NODE_ENV=production`
+  - no `.env*`, `docs/`, `**/fixtures/**` or tests inside
+  - The web image is Next's standalone output.
+  - The worker image also carries `packages/persistence/migrations` and the migrate CLI, and the compose `migrate` service reuses it.
+- `deploy/compose.yml` services:
 
-    | Path | Schedule |
-    |---|---|
-    | `/api/cron/outbox` | `* * * * *` |
-    | `/api/cron/poll` | `* * * * *` |
-    | `/api/cron/retention` | `17 3 * * *` |
+  | Service | Notes |
+  |---|---|
+  | `postgres` | `postgres:16`; volume `pgdata`; no published port; `archive_mode=on`; `archive_command` = WAL-G (Task 14) |
+  | `migrate` | profile `tools`; `restart: "no"`; the only service with `DATABASE_URL` (owner) |
+  | `api` | healthcheck `/v1/readyz` |
+  | `worker` | healthcheck `:4100/healthz` |
+  | `web` | — |
 
-  - The monorepo build command is `pnpm turbo build --filter=@settle/web...`.
-- `deploy.yml`, with two jobs:
-  - `staging`, on push to `staging`, GitHub environment `staging`:
-    1. `pnpm install`
-    2. `pnpm --filter @settle/persistence migrate` with `DATABASE_URL` = Neon **direct** owner URL, plus `--with-fakes` while staging is `PROVIDERS=fake`
-    3. `vercel pull --environment=staging`
-    4. `vercel build --target=staging`
-    5. `vercel deploy --prebuilt --target=staging`
-    6. the smoke test (Task 15)
-  - `production`, on push to `main`: environment `production` (reviewer required), the same steps without `--with-fakes` and without the smoke test, and `--prod`.
-  - Secrets come from GitHub environment secrets: `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `DATABASE_URL`, `DATABASE_APP_PASSWORD`. Runtime secrets live in Vercel project env vars per environment, never in the workflow.
-  - Third-party actions are pinned to full commit SHAs.
+  - All services: `restart: unless-stopped`, memory limits sized for a 4 GB box (`postgres` 1g, `api` 512m, `worker` 512m, `web` 768m), and env from `env/{environment}.env`, which is mode 600 and never committed.
+  - Caddy is a **separate** stack (`deploy/caddy/compose.yml`) shared by both environments. It joins each environment's network and is the only service publishing 80 and 443.
+- Caddyfile:
+  - `{$PROD_HOST}` and `{$STAGING_HOST}` each route `handle_path /api/*` → `api:4000` (stripping `/api`, so the api sees `/v1/...`), and everything else → `web:3000`.
+  - `encode zstd gzip`
+  - security headers: HSTS, `X-Content-Type-Options`, `Referrer-Policy strict-origin-when-cross-origin`, and frame-ancestors none
+  - request bodies capped at 1 MB
+  - no `trusted_proxies`
+- Web Sentry:
+  - `sendDefaultPii: false`
+  - `beforeSend` runs `redact` and strips query strings from URLs (pay and receipt URLs carry amounts and notes)
+  - session replay off
 
-- [ ] **Step 1: Write failing tests** in `tools/deploy.test.ts`:
-  - `deploy.yml` triggers on pushes to `staging` and `main` only.
-  - Each job names its GitHub `environment`.
-  - The migrate step runs before `vercel deploy`.
-  - Every `uses:` is pinned to a 40-hex SHA.
-  - No `env:` value in the workflow looks like a secret literal: matches `/[A-Za-z0-9_\-]{32,}/` outside `${{ secrets.* }}`.
-  - `vercel.ts` declares the three crons and `fra1`.
-- [ ] **Step 2:** Implement, and run `pnpm turbo build typecheck lint test`. Expected: pass.
-- [ ] **Step 3:** Commit `feat(deploy): Vercel config with crons, Neon migrations in Actions, deploy workflows`.
+- [ ] **Step 1: Write failing tests** in `tools/deploy.test.ts`. They parse the compose YAML and read the Dockerfiles and Caddyfile as text, and assert:
+  - Only the Caddy stack publishes ports.
+  - `postgres` has no `ports`.
+  - `DATABASE_URL` appears only on `migrate`.
+  - Every Dockerfile has a `USER` that isn't root.
+  - `.dockerignore` excludes `.env*`, `docs`, `**/fixtures` and `**/*.test.ts`.
+  - The Caddyfile contains no `trusted_proxies`, and routes `/api/*` with `handle_path`.
+  - The staging and production overrides differ only in project name, host, env file and `SETTLE_ENV`.
+- [ ] **Step 2:** Implement. Then `docker compose -f deploy/compose.yml -f deploy/compose.staging.yml config` validates, and the three images build locally.
+- [ ] **Step 3:** Bring the local stack up with fakes (`SETTLE_ENV=local`, Caddy on `localhost`) and run the Phase 1 e2e against `https://localhost`, with `E2E_BASE_URL` and Caddy's internal CA trusted for the run. Expected: PASS.
+- [ ] **Step 4:** Commit `feat(deploy): images, compose stacks and Caddy`.
 
-### Task 15: Staging smoke test, runbooks and ADR 0010
+### Task 14: Off-box Postgres backups with a rehearsed restore
 
 **Files:**
 - Create:
-  - `apps/web/e2e/smoke.staging.spec.ts`
-  - `docs/runbooks/deploy.md`, `docs/runbooks/restore.md`
-  - `docs/adr/0010-hosting-and-environments.md`
-- Modify: `apps/web/playwright.config.ts`, adding a `staging-smoke` project selected by `E2E_BASE_URL`
+  - `deploy/postgres/Dockerfile`: `postgres:16` plus the WAL-G binary at a pinned version, checksum-verified
+  - `deploy/postgres/backup.sh`, `deploy/postgres/restore-drill.sh`
+  - `deploy/postgres/balance-check.sql`
+  - `tools/backup.test.ts`
+- Modify: `deploy/compose.yml` (postgres image, archive settings, a nightly `backup` job)
 
 **Interfaces:**
-- `pnpm e2e:smoke` runs against `E2E_BASE_URL` with `x-settle-test-key` from `TEST_ROUTES_KEY`:
-  1. sign up a throwaway user named `smoke-{timestamp}`, reading the code from `/api/v1/_test/last-code`
+- WAL-G env, per environment:
+  - `WALG_S3_PREFIX` (`s3://settle-backups/{environment}`)
+  - `AWS_ENDPOINT` (the R2 endpoint), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
+  - `WALG_LIBSODIUM_KEY` (32 bytes, hex)
+  - `WALG_COMPRESSION_METHOD=zstd`
+- Postgres: `archive_mode=on`, `archive_command='wal-g wal-push %p'`, `archive_timeout=60`.
+- `backup.sh` runs nightly from the host's cron or a systemd timer: `wal-g backup-push`, then `wal-g delete retain FULL 14 --confirm`. It exits non-zero on failure, and a failure is reported to Sentry by a cron check-in (`SENTRY_DSN`, check-in slug `pg-backup-{environment}`).
+- `balance-check.sql` returns zero rows when:
+  - every journal entry's postings sum to zero per currency
+  - the balance projection equals the sum of postings per account
+- `restore-drill.sh {environment}`:
+  1. starts a throwaway `postgres` container
+  2. runs `wal-g backup-fetch LATEST`, then replays WAL to the latest point
+  3. runs `balance-check.sql` and prints row counts for `journal_entries`, `postings` and `users`
+  4. exits 0 only if the check returns zero rows
+  5. removes the container
+  - It never touches the live database.
+
+- [ ] **Step 1: Write a failing test** in `tools/backup.test.ts`. Against the Phase 1 test DB, `balance-check.sql`:
+  - returns zero rows on a ledger built through the use cases
+  - returns one row after the test, as owner with triggers disabled, plants an unbalanced posting
+- [ ] **Step 2: Write a failing test** that asserts the compose postgres service sets `archive_mode`, `archive_command` and `archive_timeout`, and that no WAL-G secret appears in any committed file.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4: Integration run.** Run `pnpm backup:e2e`: start MinIO plus the custom postgres image, write ledger entries, push a backup, write more, run the restore drill against MinIO, and see the post-backup entries present and the check pass. Wire it as a CI job that runs when `deploy/postgres/**` changes. Expected: PASS.
+- [ ] **Step 5:** Commit `feat(backup): WAL-G archiving to object storage and a restore drill`.
+
+### Task 15: Server bootstrap, deploy script, staging smoke test, runbooks and ADR 0010
+
+**Files:**
+- Create:
+  - `scripts/deploy.sh`
+  - `deploy/bootstrap.sh`
+  - `.github/workflows/deploy.yml`
+  - `apps/web/e2e/smoke.staging.spec.ts`
+  - `docs/runbooks/server.md`, `docs/runbooks/deploy.md`, `docs/runbooks/restore.md`
+  - `docs/adr/0010-hosting-and-environments.md`
+- Modify:
+  - `apps/web/playwright.config.ts`: a `staging-smoke` project selected by `E2E_BASE_URL`
+  - `tools/deploy.test.ts`
+
+**Interfaces:**
+- `deploy/bootstrap.sh` is idempotent and run once as root on a fresh Ubuntu 24.04 box:
+  1. creates a `deploy` user with SSH keys only
+  2. disables password and root SSH login
+  3. `ufw` allows 22, 80 and 443 only
+  4. installs `unattended-upgrades`, `fail2ban`, and Docker Engine with the compose plugin
+  5. creates `/srv/settle/{staging,production}` with mode 700, owned by `deploy`
+  6. installs the backup systemd timers
+- `scripts/deploy.sh {staging|production} [ref]`:
+  1. SSH as `deploy`, `git fetch`, and check out `ref` (default: the tip of `origin/staging` or `origin/main`)
+  2. `docker compose build`
+  3. `docker compose run --rm migrate` (plus `--with-fakes` while that environment's `PROVIDERS=fake`)
+  4. `docker compose up -d`
+  5. poll `https://{host}/api/v1/readyz` for up to 120 s
+  6. exit non-zero, and leave the previous containers running, if the build or migrate fails
+  - It refuses `production` unless the ref is on `origin/main`.
+- `deploy.yml`:
+  - runs `scripts/deploy.sh staging` on push to `staging`, then the smoke test
+  - runs `scripts/deploy.sh production` on push to `main`, with GitHub environment `production` requiring a reviewer
+  - the SSH key and host fingerprint come from environment secrets
+  - actions are pinned to full SHAs
+- `pnpm e2e:smoke` runs against `E2E_BASE_URL` with `x-settle-test-key`:
+  1. sign up `smoke-{timestamp}`, reading the code from `/api/v1/_test/last-code`
   2. create a link
   3. simulate a deposit through the fake chain test route
-  4. call `/api/cron/outbox` and `/api/cron/poll` with `CRON_SECRET`, instead of waiting for the schedule
-  5. see the receipt
-  6. check that `/api/v1/_debug/ip` returns the runner's own IP bucket
-- It refuses to run if `E2E_BASE_URL`'s host doesn't contain `staging` or `localhost`.
+  4. see the receipt
+  5. check that `/api/v1/_debug/ip` returns the runner's own IP bucket
+  - It refuses to run if the host doesn't contain `staging` or `localhost`.
 
-- [ ] **Step 1: Write the smoke spec**, reusing Phase 1 e2e helpers. Run it locally against `pnpm dev` with `SETTLE_ENV=local`. Expected: PASS.
-- [ ] **Step 2: Write `docs/runbooks/deploy.md`.** It covers what the founder sets up:
-  - **Vercel Pro:** the project from `apps/web`, a custom environment `staging` mapped to branch `staging`, and the domains `staging.settleme.cash` and `settleme.cash`.
-  - **Neon:** through the Vercel Marketplace, one project per environment in `aws-eu-central-1`. Use the direct URL for the migrator and the pooled URL for `DATABASE_APP_URL`.
-  - **AWS KMS:** a key per environment.
-  - **ZeptoMail:** a mail agent with a verified domain.
-  - **Brevo:** a sender, plus SMS credits.
-  - **Alchemy:** a Base app, and an Address Activity webhook to `https://{host}/api/v1/hooks/alchemy`.
-  - **Sentry:** a `settle-web` project.
-  - **OnSwitch:** the callback is `https://{host}/api/v1/hooks/onswitch`.
-  - The exact Vercel env var names from Task 1, for each environment.
-  - The first deploy, and promotion (PR `staging` → `main`).
-  - Rollback: `vercel rollback`. Migrations are forward-only, so a rollback must stay compatible with the newer schema. Every migration in this repo is additive-first; state that as a rule.
-- [ ] **Step 3: Write `docs/runbooks/restore.md`:**
-  - Use Neon point-in-time restore to a new branch.
-  - Then run the ledger balance check query (included) before pointing the app at it.
-  - For a `pg_restore`: the 0008 entry-txid triggers and the deferred balance trigger fire on COPY. Restore with `--disable-triggers` only from a dump of a consistent database, then run the balance check. This is the carry-over restore item.
+- [ ] **Step 1: Write failing tests** in `tools/deploy.test.ts`:
+  - `deploy.sh` runs migrate before `up -d`, and refuses production off `main`. Assert on the script text with a dry-run flag `DEPLOY_DRY_RUN=1` that echoes commands instead of running them.
+  - `deploy.yml` triggers on `staging` and `main` only, and its actions are SHA-pinned.
+  - `bootstrap.sh` sets `PasswordAuthentication no` and `PermitRootLogin no`.
+- [ ] **Step 2:** Implement. Run the smoke spec against the local Caddy stack from Task 13. Expected: PASS.
+- [ ] **Step 3: Write the runbooks:**
+  - `server.md`:
+    - choosing and creating the VPS (2 vCPU, 4 GB, 80 GB, EU, Ubuntu 24.04)
+    - DNS: `settleme.cash` and `staging.settleme.cash` A records
+    - running bootstrap
+    - creating the R2 bucket and its keys
+    - filling `env/{environment}.env` from the examples, with the exact names from Task 1
+    - the provider callbacks: OnSwitch `https://{host}/api/v1/hooks/onswitch`, Alchemy `https://{host}/api/v1/hooks/alchemy`
+  - `deploy.md`:
+    - first deploy, manual and CI deploys
+    - promotion: PR `staging` → `main`
+    - rollback: `scripts/deploy.sh production <previous sha>`. Migrations are forward-only and additive-first, so the previous code runs on the newer schema; state that as a rule for every migration.
+  - `restore.md`:
+    - disaster recovery onto a fresh box: bootstrap, `wal-g backup-fetch`, replay to the latest point, balance check, then start
+    - the monthly drill (`restore-drill.sh`)
+    - the note that the 0008 entry-txid and deferred balance triggers fire on COPY, so a `pg_dump` restore uses `--disable-triggers` only from a consistent dump, followed by the balance check. This is the carry-over restore item.
 - [ ] **Step 4:** Write ADR 0010, covering D5–D9 and D12–D14:
-  - Vercel hosting, with the api and worker in-process
+  - the single-VPS hosting and its accepted single point of failure
   - `SETTLE_ENV`
   - per-capability providers
-  - Neon and pooling
-  - migrations in Actions
+  - Caddy as the edge
+  - self-hosted Postgres with WAL-G
+  - SSH deploys
   - staging on fakes until a separate OnSwitch account exists
 - [ ] **Step 5:** Run `pnpm turbo build typecheck lint test`. Expected: pass.
-- [ ] **Step 6:** Commit `docs: deploy and restore runbooks, ADR 0010; staging smoke test`.
+- [ ] **Step 6:** Commit `feat(deploy): bootstrap, deploy script, smoke test, runbooks and ADR 0010`.
 
 ---
 
@@ -720,12 +721,13 @@ New env keys:
 None of these block Tasks 1–15; they block the first real deploy.
 
 1. Create accounts or projects for:
-   - **Vercel Pro:** link the repo, root `apps/web`, a custom environment `staging` mapped to branch `staging`, and the domains
-   - **Neon:** through the Vercel Marketplace, one project per environment
-   - **AWS:** a KMS `RSA_4096` key per environment, and the break-glass IAM role with MFA
-   - **ZeptoMail:** a mail agent with a verified sending domain
-   - **Brevo:** an API key, a verified sender as the email fallback, and SMS credits with a sender id
-   - **Alchemy:** a Base app and an Address Activity webhook per environment
-   - **Sentry:** a `settle-web` project
+   - **A VPS:** about $8 a month, with 2 vCPU, 4 GB RAM and 80 GB disk, in an EU region, on Ubuntu 24.04. Add my deploy SSH public key, or run `deploy/bootstrap.sh` yourself.
+   - **DNS:** A records for `settleme.cash` and `staging.settleme.cash` pointing at the box. Cut over production DNS only at the Phase 10 launch: V1 keeps the domain until then, so production can use a temporary host such as `v2.settleme.cash`.
+   - **Cloudflare R2:** a bucket `settle-backups` and an access key (free tier).
+   - **AWS:** a KMS `RSA_4096` key per environment, and the break-glass IAM role with MFA. KMS costs about $1 per key per month, and the app never calls it at runtime.
+   - **ZeptoMail:** a mail agent with a verified sending domain.
+   - **Brevo:** an API key, a verified sender as the email fallback, and SMS credits with a sender id.
+   - **Alchemy:** a Base app and an Address Activity webhook per environment (free tier).
+   - **Sentry:** projects for web, api and worker (free tier).
 2. Ask OnSwitch for a **separate staging account** (§15.1). Until it exists, staging stays on `PROVIDERS=fake`.
 3. Fix GitHub Actions billing, because CI didn't start on PR #1.
