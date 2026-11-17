@@ -59,26 +59,23 @@ export const handleNotFound: NotFoundHandler = (c) => c.json(body("NOT_FOUND", "
 
 export const tooLarge = (c: Context) => c.json(body("VALIDATION", "Request too large"), 413);
 
-/** What clients are told for an outcome's error code. Provider and use-case text is never forwarded. */
-const MESSAGES: Record<string, string> = {
-  VALIDATION: "That request was not valid",
-  USERNAME_INVALID: "Username must be 3-20 letters, digits or underscores, starting with a letter",
-  CODE_INVALID: "Invalid code",
-  CODE_EXPIRED: "Code expired",
-  UNAUTHENTICATED: "Sign in to continue",
-  FORBIDDEN: "Not allowed",
-  NOT_FOUND: "Not found",
-  CONFLICT: "That conflicts with the current state",
-  USERNAME_TAKEN: "Username is taken",
+/**
+ * Codes whose text may originate with a provider: clients get a fixed message and the original
+ * goes to the log. Every other code carries a message we wrote in application or domain code.
+ */
+const SCRUBBED: Record<string, string> = {
   BANK_ACCOUNT_UNRESOLVED: "Bank account could not be verified",
-  RATE_LIMITED: "Too many requests. Try again later.",
   PROVIDER_UNAVAILABLE: "Temporarily unavailable. Try again.",
+  PROVIDER_REJECTED: "The provider could not complete that request",
 };
 
-/** The value of an `ok` outcome; anything else becomes the matching client-visible error with a fixed message. */
+/** The value of an `ok` outcome; anything else becomes the matching client-visible error. */
 export function unwrap<T>(o: Outcome<T>): T {
   if (o.kind === "ok") return o.value;
-  if (o.kind === "rejected") throw new ApiError(o.code, MESSAGES[o.code] ?? "Something went wrong", o.message);
+  if (o.kind === "rejected") {
+    const fixed = SCRUBBED[o.code];
+    throw fixed === undefined ? new ApiError(o.code, o.message) : new ApiError(o.code, fixed, o.message);
+  }
   // `unknown` is evidence for logs, not for clients.
   throw new ApiError("PROVIDER_UNAVAILABLE", "Temporarily unavailable. Try again.", o.evidence);
 }

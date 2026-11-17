@@ -46,6 +46,12 @@ describe("links", () => {
     }
   });
 
+  it("forwards the application's own validation message", async () => {
+    const ada = await signUpUser(api, "ada");
+    const res = await api.call("POST", "/v1/links", { cookie: ada.token, json: { amount: "999999" } });
+    expect((await json(res))["error"]).toEqual({ code: "VALIDATION", message: "Amount must be at least $1" });
+  });
+
   it("closes own link; another user's link is 404", async () => {
     const ada = await signUpUser(api, "ada");
     const bob = await signUpUser(api, "bob");
