@@ -29,11 +29,14 @@ function twoDecimals(whole: bigint, hundredths: bigint): string {
   return `${group(whole)}.${hundredths.toString().padStart(2, "0")}`;
 }
 
-/** Formats micro-USD as "$1,234.50", rounding half up to cents. */
+/**
+ * Formats micro-USD as "$1,234.50", truncating toward zero to whole cents: a shown amount never
+ * exceeds what the ledger holds ($1.005 shows as "$1.00", a 5,000-micro dust credit as "$0.00").
+ */
 export function formatUsd(v: Usd): string {
   const negative = v < 0n;
   const abs = negative ? -v : v;
-  const cents = (abs + 5_000n) / 10_000n;
+  const cents = abs / 10_000n;
   const text = `$${twoDecimals(cents / 100n, cents % 100n)}`;
   return negative && cents > 0n ? `-${text}` : text;
 }

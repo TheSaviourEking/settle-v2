@@ -6,6 +6,7 @@ import type { ChainObserver, ObservedTransfer, RandomSource, UnitOfWork } from "
 import { randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createIntent } from "../links/intents.js";
+import { listActivity } from "../receipts/receipts.js";
 import { closeLink, createLink, listLinks } from "../links/links.js";
 import { pollDeposits, type PollDeps } from "./observe.js";
 import { DEPOSIT_HINT_TOPIC, enqueueDepositHint, handleDepositHint, parseDepositHint, type DepositDeps } from "./recordDeposit.js";
@@ -108,6 +109,26 @@ describe("handleDepositHint", () => {
     expect(await count("receipts")).toBe(3);
     const keys = await t.owner<{ idempotency_key: string }[]>`select idempotency_key from journal_entries order by 1`;
     expect(keys.map((k) => k.idempotency_key)).toEqual([1, 2, 3].map((i) => `deposit:base:${txHash}:${i}`));
+  });
+
+  it("credits dust below one cent to the ledger, with no receipt, notification or activity", async () => {
+    const before = await listActivity({ uow: t.uow }, ADA);
+    for (const micros of [1n, 9_999n]) {
+      const e = await confirmed(ADA_ADDR, usd(micros));
+      expect(await handleDepositHint(deps(), hint(e.txHash))).toBe("credited");
+    }
+    expect(await balance(ADA)).toBe(10_000n);
+    expect(await count("journal_entries")).toBe(2);
+    expect(await count("deposits where status = 'credited'")).toBe(2);
+    expect(await count("receipts")).toBe(0);
+    expect(await count("outbox where topic = 'notify.payment_received'")).toBe(0);
+    expect(await listActivity({ uow: t.uow }, ADA)).toEqual(before);
+    // One cent is a payment again: receipt, notification and activity.
+    const cent = await confirmed(ADA_ADDR, usd(10_000n));
+    expect(await handleDepositHint(deps(), hint(cent.txHash))).toBe("credited");
+    expect(await count("receipts")).toBe(1);
+    expect(await count("outbox where topic = 'notify.payment_received'")).toBe(1);
+    expect(await listActivity({ uow: t.uow }, ADA)).toHaveLength(before.length + 1);
   });
 
   it("waits for confirmations", async () => {

@@ -45,6 +45,10 @@ describe("amountParts", () => {
   it("splits sign, integer and cents", () => {
     expect(amountParts(usd(-1_234_560_000n))).toEqual({ sign: "-", int: "1,234", dec: "56" });
   });
+  it("truncates a balance to whole cents, never rounding it up", () => {
+    expect(amountParts(usd(1_999_999n))).toEqual({ sign: "", int: "1", dec: "99" });
+    expect(amountParts(usd(5_000n))).toEqual({ sign: "", int: "0", dec: "00" });
+  });
 });
 
 describe("<Button> and <Coin>", () => {

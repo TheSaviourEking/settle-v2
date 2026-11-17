@@ -18,9 +18,16 @@ describe("formatUsd", () => {
   it("formats with grouping and cents", () => {
     expect(formatUsd(usd(1_648_500_000n))).toBe("$1,648.50");
   });
-  it("rounds half up to cents", () => {
-    expect(formatUsd(usd(5_000n))).toBe("$0.01");
-    expect(formatUsd(usd(4_999n))).toBe("$0.00");
+  it("truncates toward zero: a shown amount never exceeds what was credited", () => {
+    expect(formatUsd(usd(5_000n))).toBe("$0.00");
+    expect(formatUsd(usd(1_005_000n))).toBe("$1.00");
+    expect(formatUsd(usd(9_999n))).toBe("$0.00");
+    expect(formatUsd(usd(1_999_999n))).toBe("$1.99");
+    expect(formatUsd(usd(10_000n))).toBe("$0.01");
+  });
+  it("truncates negatives toward zero and never shows -$0.00", () => {
+    expect(formatUsd(usd(-1_005_000n))).toBe("-$1.00");
+    expect(formatUsd(usd(-9_999n))).toBe("$0.00");
   });
 });
 
