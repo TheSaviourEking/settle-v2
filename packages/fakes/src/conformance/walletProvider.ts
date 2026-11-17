@@ -12,16 +12,16 @@ export function describeWalletProviderConformance(
       expect(w.manifest.receive.length).toBeGreaterThan(0);
     });
 
-    it("createAccount returns lowercased addresses on declared chains and a hidden key", async () => {
+    it("createAccount returns lowercased addresses covering every declared receive chain and a hidden key", async () => {
       const w = await makeWallet();
       const r = await w.createAccount({ userId: `u-${Math.random()}`, label: "main" });
       expect(r.kind).toBe("ok");
       if (r.kind !== "ok") return;
       expect(r.value.providerAccountId).toMatch(/\S/);
       expect(r.value.addresses.length).toBeGreaterThan(0);
-      const declared = new Set(w.manifest.receive.map((x) => x.chain));
+      const have = new Set(r.value.addresses.map((a) => a.chain));
+      for (const x of w.manifest.receive) expect(have.has(x.chain)).toBe(true);
       for (const a of r.value.addresses) {
-        expect(declared.has(a.chain)).toBe(true);
         if (a.chain !== "solana") expect(a.address).toBe(a.address.toLowerCase());
       }
       if (r.value.key) {

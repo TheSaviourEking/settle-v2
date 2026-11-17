@@ -84,7 +84,7 @@ export function createHttp(cfg: HttpConfig): Http {
 
   return {
     async request<T>(o: RequestOptions<T>): Promise<Outcome<T>> {
-      const code = o.rejectCode ?? "PROVIDER_REJECTED";
+      let code = o.rejectCode ?? "PROVIDER_REJECTED";
       const url = new URL(base + o.path);
       for (const [k, v] of Object.entries(o.query ?? {})) url.searchParams.set(k, v);
       await acquire();
@@ -102,6 +102,7 @@ export function createHttp(cfg: HttpConfig): Http {
             ...(o.body !== undefined ? { "content-type": "application/json" } : {}),
           },
           ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}),
+          redirect: "error",
           signal,
         });
         text = await res.text();
@@ -113,6 +114,11 @@ export function createHttp(cfg: HttpConfig): Http {
 
       const status = res.status;
       log.info("onswitch.response", { ...meta, status });
+      if (status === 401 || status === 403) {
+        // Our credentials are wrong: a provider fault, never a verdict about the account being looked up.
+        code = "PROVIDER_REJECTED";
+        log.error("onswitch.auth_failure", { ...meta, status });
+      }
       if (status >= 500 || status === 429 || status === 408) return unknown(`${o.method} ${o.path}: HTTP ${status}`);
 
       let parsed: unknown;

@@ -32,8 +32,7 @@ export function createWallet(http: Http, log: Logger): WalletProvider {
     receive: [{ chain: "base", assets: ["USDC"] }],
     createAccountRetrySafe: true,
   };
-  // The WalletProvider contract returns addresses only on chains the manifest declares.
-  const declared = new Set<Chain>(manifest.receive.map((x) => x.chain));
+  // Every modelled address is returned; the manifest only says which chains payers are shown.
   return {
     manifest,
 
@@ -45,7 +44,7 @@ export function createWallet(http: Http, log: Logger): WalletProvider {
       const addresses: ChainAddress[] = [];
       for (const [network, address] of Object.entries(r.value.address)) {
         const chain = NETWORKS[network];
-        if (chain && declared.has(chain) && address) addresses.push({ chain, address: normalizeAddress(chain, address) });
+        if (chain && address) addresses.push({ chain, address: normalizeAddress(chain, address) });
       }
       log.info("onswitch.wallet_created", { providerAccountId: r.value.id, chains: addresses.map((a) => a.chain) });
       return ok({ providerAccountId: r.value.id, addresses, key });

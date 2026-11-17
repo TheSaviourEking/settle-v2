@@ -82,6 +82,22 @@ describe("http", () => {
     expect(r2).toMatchObject({ kind: "rejected", code: "PROVIDER_REJECTED" });
   });
 
+  it("never follows redirects, so the service key cannot leave the origin", async () => {
+    const { banks, calls } = make();
+    await banks.banks();
+    expect(calls[0]?.init.redirect).toBe("error");
+  });
+
+  it("401 and 403 are PROVIDER_REJECTED even for lookups, and logged as errors", async () => {
+    for (const status of [401, 403]) {
+      const errors: string[] = [];
+      const logger: Logger = { info() {}, warn() {}, error: (m) => errors.push(m) };
+      const r = await make(() => json({ success: false, message: "bad key" }, status), { logger }).banks.resolveAccount(BAD_ACCT);
+      expect(r).toMatchObject({ kind: "rejected", code: "PROVIDER_REJECTED" });
+      expect(errors.length).toBe(1);
+    }
+  });
+
   it("a timeout maps to unknown", async () => {
     const h: Handler = (_u, init) =>
       new Promise((_res, rej) => init.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "TimeoutError"))));
@@ -123,8 +139,8 @@ describe("wallet", () => {
     expect(calls[0]?.url.pathname).toBe("/wallet/create");
     expect(JSON.parse(calls[0]?.init.body as string)).toEqual({ name: "Wallet for u1" });
     expect(r.value.providerAccountId).toBe(src.id);
-    // Only chains the manifest declares are returned; ETHEREUM/BSC/SOLANA/... are known but not enabled in Phase 1.
-    expect(r.value.addresses.map((a) => a.chain)).toEqual(["base"]);
+    expect(r.value.addresses.map((a) => a.chain).sort()).toEqual(["base", "bsc", "ethereum", "solana"]);
+    expect(r.value.addresses.find((a) => a.chain === "solana")?.address).toBe(src.address.SOLANA);
     const evm = r.value.addresses.find((a) => a.chain === "base");
     expect(evm?.address).toBe(src.address.BASE.toLowerCase());
     expect(src.address.BASE).not.toBe(evm?.address); // fixture really is mixed case
@@ -198,6 +214,11 @@ describe("webhooks", () => {
     expect(verifyOnSwitchWebhook(bytes(body), sig.toUpperCase(), "test_key")).toBe(true);
   });
 
+  it("rejects an empty key", () => {
+    const empty = createHmac("sha256", "").update(body).digest("hex");
+    expect(verifyOnSwitchWebhook(bytes(body), empty, "")).toBe(false);
+  });
+
   it("the stored signature really is HMAC-SHA256(test_key, bytes)", () => {
     expect(createHmac("sha256", "test_key").update(body).digest("hex")).toBe(sig);
   });
@@ -223,6 +244,11 @@ describe("webhooks", () => {
       '{"type":"receive","asset":"base:usdc"}',
       '{"type":"receive","asset":"base:usdc","hash":123}',
       '{"type":"receive","asset":"base:usdt","hash":"0x1"}',
+      '{"type":"receive","asset":"base:usdc","hash":"0x1"}',
+      `{"type":"receive","asset":"BASE:USDC","hash":"0x${"a".repeat(64)}"}`,
+      `{"type":"receive","asset":"base:usdc:x","hash":"0x${"a".repeat(64)}"}`,
+      `{"type":"receive","asset":"base:usdc","hash":"0x${"g".repeat(64)}"}`,
+      `{"type":"receive","asset":"base:usdc","hash":"${"a".repeat(64)}"}`,
       '{"reference":5,"status":"COMPLETED"}',
       '{"__proto__":{"type":"receive"}}',
       new Uint8Array([0xff, 0xfe, 0x00]),
