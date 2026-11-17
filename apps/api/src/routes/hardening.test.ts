@@ -7,10 +7,10 @@ import { freshIp, json, signUpUser, signupTicket, useApi } from "../testing/harn
 
 const bank = { bankCode: "058", accountNumber: "0123456789" };
 
-describe("public reads (any provider mode)", () => {
-  const api = useApi({ PROVIDERS: "real", ONSWITCH_API_KEY: "live_key_123", EVM_RPC_BASE: "http://127.0.0.1:1", ENABLE_TEST_ROUTES: "false" });
+describe("public reads", () => {
+  const api = useApi({ ENABLE_TEST_ROUTES: "false" });
 
-  // Real mode has no notifier, so sign-in is unavailable: seed the user and session directly.
+  // Seed the user and session directly: these tests are about the public reads, not sign-in.
   async function payee() {
     const id = newId();
     const token = randomBytes(32).toString("base64url");
@@ -21,7 +21,7 @@ describe("public reads (any provider mode)", () => {
     return { userId: id, token };
   }
 
-  it("intent status is public in real mode and returns only status", async () => {
+  it("intent status is public and returns only status", async () => {
     await payee();
     const made = await json(await api.call("POST", "/v1/public/ada/intents", { json: { payerName: "Chidi", amount: "10000000" }, ip: freshIp() }));
     const res = await api.call("GET", `/v1/public/intents/${String(made["intentId"])}`, { ip: freshIp() });

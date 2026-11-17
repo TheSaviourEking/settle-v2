@@ -51,6 +51,8 @@ export function hookRoutes(deps: AppDeps): Hono<AppEnv> {
     }
     const raw = c.get("rawBody");
     const body = parseWith(ChainHookBody, parseRawJson(raw));
+    // Only chains that are paid on: a hint for any other could never credit anything.
+    if (!deps.payable.some((p) => p.chain === body.chain)) throw new ApiError("VALIDATION", `Chain ${body.chain} is not supported`);
     const now = deps.clock.now();
     await deps.uow.run(async (r) => {
       const queued = await enqueueDepositHint(r.outbox, { source: "hook", chain: body.chain, txHash: body.txHash, firstSeenAt: now });

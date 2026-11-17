@@ -22,7 +22,7 @@ const prod = {
 describe("loadEnv", () => {
   it("parses a development environment with defaults", () => {
     const e = loadEnv(base);
-    expect(e).toMatchObject({ providers: "fake", nodeEnv: "development", apiPort: 4000, trustProxy: false, baseStartBlock: 0n });
+    expect(e).toMatchObject({ providers: "fake", nodeEnv: "development", apiPort: 4000, trustProxy: false, baseStartBlock: 1n });
     expect(e.webOrigin).toBe("http://localhost:3000");
   });
   it("parses TRUST_PROXY and BASE_START_BLOCK", () => {
@@ -31,6 +31,11 @@ describe("loadEnv", () => {
     expect(e.baseStartBlock).toBe(12345678901234567890n);
     expect(() => loadEnv({ ...base, TRUST_PROXY: "yes" })).toThrow();
     expect(() => loadEnv({ ...base, BASE_START_BLOCK: "-1" })).toThrow();
+  });
+  it("BASE_START_BLOCK is at least 1: block 0 is never a deploy block", () => {
+    expect(() => loadEnv({ ...base, BASE_START_BLOCK: "0" })).toThrow(/BASE_START_BLOCK/);
+    expect(() => loadEnv({ ...base, BASE_START_BLOCK: "000" })).toThrow(/BASE_START_BLOCK/);
+    expect(loadEnv({ ...base, BASE_START_BLOCK: "1" }).baseStartBlock).toBe(1n);
   });
   it("fails fast on missing or weak values", () => {
     expect(() => loadEnv({})).toThrow(/DATABASE_APP_URL/);

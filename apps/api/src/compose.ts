@@ -1,7 +1,6 @@
-import { createOnSwitch, onSwitchWebhookToHints, verifyOnSwitchWebhook } from "@settle/adapter-onswitch";
-import { createEvmObserver, TOKENS } from "@settle/adapter-evm";
+import { onSwitchWebhookToHints, verifyOnSwitchWebhook } from "@settle/adapter-onswitch";
+import { TOKENS } from "@settle/adapter-evm";
 import type { Env } from "@settle/config";
-import { rejected } from "@settle/contracts";
 import {
   createFakeBanks,
   createFakeChain,
@@ -11,7 +10,7 @@ import {
   migrateFakes,
 } from "@settle/fakes";
 import { createDb, createUnitOfWork, type Db } from "@settle/persistence";
-import type { BankDirectory, ChainObserver, Clock, Notifier, WalletProvider } from "@settle/ports";
+import type { Clock } from "@settle/ports";
 import type { Hono } from "hono";
 import { createApp } from "./app.js";
 import { systemClock, systemRandom } from "./system.js";
@@ -20,16 +19,7 @@ import type { AppDeps, AppEnv, Fakes } from "./types.js";
 export type Composed = {
   app: Hono<AppEnv>;
   services: AppDeps;
-  wallet: WalletProvider;
-  observer: ChainObserver;
   close(): Promise<void>;
-};
-
-/** No delivery channel is configured: fail closed rather than log a sign-in code anywhere. */
-const unconfiguredNotifier: Notifier = {
-  async send() {
-    return rejected("PROVIDER_UNAVAILABLE", "No notification channel is configured");
-  },
 };
 
 /**
@@ -38,33 +28,21 @@ const unconfiguredNotifier: Notifier = {
  */
 export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (message: string, err: unknown) => void } = {}): Promise<Composed> {
   if (env.nodeEnv === "production" && env.providers === "fake") throw new Error("PROVIDERS=fake is refused in production");
+  if (env.providers !== "fake") {
+    // Matches the worker: real wallets need a KeyVault adapter and sign-in needs a notification
+    // channel, and neither exists yet. Refuse to start rather than serve a half-wired API.
+    throw new Error("PROVIDERS=real is not supported until Phase 2 (no KeyVault adapter or notification channel yet); the api runs with PROVIDERS=fake only");
+  }
   const db = opts.db ?? createDb(env.databaseAppUrl);
   const uow = createUnitOfWork(db);
 
-  let wallet: WalletProvider;
-  let banks: BankDirectory;
-  let observer: ChainObserver;
-  let notifier: Notifier;
-  let fakes: Fakes | undefined;
-
-  if (env.providers === "fake") {
-    // The fake schema is dev/test only and is created with the owner connection.
-    await migrateFakes(env.databaseUrl);
-    const chain = createFakeChain({ db });
-    const fakeNotifier = createFakeNotifier({ db });
-    wallet = createFakeWallet({ db });
-    banks = createFakeBanks();
-    observer = chain;
-    notifier = fakeNotifier;
-    fakes = { chain, notifier: fakeNotifier, wallet, vault: createFakeVault({ db }) };
-  } else {
-    if (!env.onswitchApiKey || !env.evmRpcBase) throw new Error("PROVIDERS=real needs ONSWITCH_API_KEY and EVM_RPC_BASE");
-    const onswitch = createOnSwitch({ baseUrl: env.onswitchBaseUrl, apiKey: env.onswitchApiKey });
-    wallet = onswitch.wallet;
-    banks = onswitch.banks;
-    observer = createEvmObserver({ rpc: { base: env.evmRpcBase } });
-    notifier = unconfiguredNotifier;
-  }
+  // The fake schema is dev/test only and is created with the owner connection.
+  await migrateFakes(env.databaseUrl);
+  const chain = createFakeChain({ db });
+  const notifier = createFakeNotifier({ db });
+  const wallet = createFakeWallet({ db });
+  const banks = createFakeBanks();
+  const fakes: Fakes = { chain, notifier, wallet, vault: createFakeVault({ db }) };
 
   // Payers are only asked to pay on a chain/asset that is enabled AND that the wallet provider can receive.
   const payable = TOKENS.filter(
@@ -85,15 +63,13 @@ export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (m
       verifyOnSwitch: (raw, signature) => verifyOnSwitchWebhook(raw, signature, serviceKey),
       onSwitchHints: (raw) => onSwitchWebhookToHints(raw),
     },
-    ...(fakes ? { fakes } : {}),
+    fakes,
     ...(opts.log ? { log: opts.log } : {}),
   };
 
   return {
     app: createApp(services),
     services,
-    wallet,
-    observer,
     close: async () => {
       if (!opts.db) await db.$client.end();
     },

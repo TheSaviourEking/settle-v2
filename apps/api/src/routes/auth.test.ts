@@ -1,6 +1,6 @@
 import { MeResponse } from "@settle/contracts";
 import { describe, expect, it } from "vitest";
-import { cookieOf, freshIp, giveWallet, json, ORIGIN, signUpUser, useApi } from "../testing/harness.js";
+import { cookieOf, freshIp, giveWallet, json, ORIGIN, signUpUser, signupTicket, useApi } from "../testing/harness.js";
 
 const api = useApi();
 
@@ -86,6 +86,25 @@ describe("sessions", () => {
     const body = await json(res);
     expect(body["kind"]).toBe("session");
     expect(res.headers.get("set-cookie")).toBeNull();
+    expect((await api.call("GET", "/v1/me", { bearer: String(body["token"]) })).status).toBe(200);
+  });
+
+  it("signup never returns a user id, to the web or to mobile", async () => {
+    const web = await api.call("POST", "/v1/signup", {
+      json: { ticket: await signupTicket(api), username: "ada", bankCode: "058", accountNumber: "0123456789" },
+      ip: freshIp(),
+    });
+    expect(web.status).toBe(200);
+    expect(await json(web)).toEqual({ kind: "session" });
+    expect(cookieOf(web)).toBeTruthy();
+    const mobile = await api.call("POST", "/v1/signup", {
+      json: { ticket: await signupTicket(api), username: "bob", bankCode: "058", accountNumber: "0123456789" },
+      ip: freshIp(),
+      origin: null,
+      headers: { "x-settle-client": "mobile" },
+    });
+    const body = await json(mobile);
+    expect(Object.keys(body).sort()).toEqual(["kind", "token"]);
     expect((await api.call("GET", "/v1/me", { bearer: String(body["token"]) })).status).toBe(200);
   });
 

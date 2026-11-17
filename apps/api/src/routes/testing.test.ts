@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { json, useApi } from "../testing/harness.js";
+import { useTestDb } from "@settle/persistence/testing";
+import { compose } from "../compose.js";
+import { json, testEnv, useApi } from "../testing/harness.js";
 
 const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["POST", "/v1/_test/chain/emit"],
@@ -28,19 +30,16 @@ describe("test-only routes with PROVIDERS=fake", () => {
   });
 });
 
-describe("test-only routes are absent when PROVIDERS=real", () => {
-  const api = useApi({ PROVIDERS: "real", ONSWITCH_API_KEY: "live_key_123", EVM_RPC_BASE: "http://127.0.0.1:1" });
-  it.each(TEST_ROUTES)("%s %s is 404", async (method, path) => {
-    const res = await api.call(method, path, method === "POST" ? { json: {} } : {});
-    expect(res.status).toBe(404);
-  });
-  it("real mode wires no fakes", () => {
-    expect(api.composed.services.fakes).toBeUndefined();
+describe("PROVIDERS=real is refused at startup until Phase 2", () => {
+  const t = useTestDb();
+  it.each(["development", "test", "production"])("NODE_ENV=%s", async (nodeEnv) => {
+    const env = testEnv(t.ownerUrl, { NODE_ENV: nodeEnv, ENABLE_TEST_ROUTES: "false", PROVIDERS: "real", ONSWITCH_API_KEY: "live_key_123", EVM_RPC_BASE: "http://127.0.0.1:1" });
+    await expect(compose(env, { db: t.db })).rejects.toThrow(/PROVIDERS=real .*Phase 2/);
   });
 });
 
-describe("test-only routes are absent in production even if fakes were wired", () => {
-  const api = useApi({ NODE_ENV: "production", ENABLE_TEST_ROUTES: "false", PROVIDERS: "real", ONSWITCH_API_KEY: "live_key_123", EVM_RPC_BASE: "http://127.0.0.1:1" });
+describe("test-only routes are absent without ENABLE_TEST_ROUTES", () => {
+  const api = useApi({ ENABLE_TEST_ROUTES: "false" });
   it.each(TEST_ROUTES)("%s %s is 404", async (method, path) => {
     expect((await api.call(method, path, method === "POST" ? { json: {} } : {})).status).toBe(404);
   });

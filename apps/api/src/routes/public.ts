@@ -9,8 +9,10 @@ import type { AppDeps, AppEnv } from "../types.js";
 export function publicRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
+  const read = limitByIp(deps, RATE.publicRead);
+
   // Exactly the public fields; nothing about contacts, banks or wallets is read.
-  app.get("/public/:username", async (c) => {
+  app.get("/public/:username", read, async (c) => {
     const p = await getPublicProfile(deps, c.req.param("username"));
     if (!p) throw new ApiError("NOT_FOUND", "Payment page not found");
     return c.json({
@@ -39,8 +41,6 @@ export function publicRoutes(deps: AppDeps): Hono<AppEnv> {
       expiresAt: r.expiresAt.toISOString(),
     });
   });
-
-  const read = limitByIp(deps, RATE.publicRead);
 
   // What a payer's page needs to show a link: nothing about its owner beyond the username in the path.
   app.get("/public/:username/links/:slug", read, async (c) => {

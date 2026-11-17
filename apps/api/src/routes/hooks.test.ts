@@ -114,6 +114,17 @@ describe("POST /v1/hooks/chain", () => {
     }
   });
 
+  it("refuses a chain that is not payable (Phase 1: base only) and enqueues nothing", async () => {
+    for (const chain of ["ethereum", "bsc", "solana"]) {
+      const txHash = chain === "solana" ? "5".repeat(87) : HASH;
+      const res = await post("/v1/hooks/chain", JSON.stringify({ chain, txHash }), { "x-settle-hook": HOOK_SECRET });
+      expect(res.status, chain).toBe(400);
+      expect((await json(res))["error"]).toMatchObject({ code: "VALIDATION" });
+    }
+    expect(await hints()).toEqual([]);
+    expect(await hookRows()).toEqual([]);
+  });
+
   it("a client-supplied time is ignored", async () => {
     const withTime = JSON.stringify({ chain: "base", txHash: HASH, firstSeenAt: "2001-01-01T00:00:00Z" });
     expect((await post("/v1/hooks/chain", withTime, { "x-settle-hook": HOOK_SECRET })).status).toBe(200);

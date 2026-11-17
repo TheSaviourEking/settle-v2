@@ -119,7 +119,10 @@ export async function signUpUser(api: Api, username: string, email = `${username
   });
   const token = cookieOf(res);
   if (res.status !== 200 || !token) throw new Error(`signup failed ${res.status}`);
-  return { token, userId: String((await json(res))["userId"]), username, email };
+  // The response carries no user id; tests read it from the database.
+  const [row] = await api.t.owner<{ id: string }[]>`select id from users where username = ${username}`;
+  if (!row) throw new Error("signed-up user not found");
+  return { token, userId: row.id, username, email };
 }
 
 /** Provisions the user's fake wallet (the worker's job in production) and returns its base address. */

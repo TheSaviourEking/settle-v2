@@ -28,6 +28,23 @@ describe("public profile", () => {
   });
 });
 
+describe("public read limits", () => {
+  it("the profile and username availability share the public-read limit of 60 per minute per IP", async () => {
+    await signUpUser(api, "ada");
+    const ip = freshIp();
+    const statuses: number[] = [];
+    for (let i = 0; i < 61; i++) {
+      const path = i % 2 === 0 ? "/v1/public/ada" : "/v1/username/someone/available";
+      statuses.push((await api.call("GET", path, { ip })).status);
+    }
+    expect(statuses.slice(0, 60).every((s) => s === 200)).toBe(true);
+    expect(statuses[60]).toBe(429);
+    expect((await api.call("GET", "/v1/username/someone/available", { ip })).status).toBe(429);
+    // Another address has its own bucket.
+    expect((await api.call("GET", "/v1/public/ada", { ip: freshIp() })).status).toBe(200);
+  });
+});
+
 describe("intents", () => {
   it("takes a link's slug, never its id: a mismatched amount is VALIDATION, a closed link CONFLICT, an unknown slug NOT_FOUND", async () => {
     const ada = await signUpUser(api, "ada");

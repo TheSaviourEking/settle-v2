@@ -19,12 +19,13 @@ export function signupRoutes(deps: AppDeps): Hono<AppEnv> {
         { ...body, ip: ipOf(c, deps), userAgent: userAgentOf(c.req.header("user-agent")) },
       ),
     );
-    if (bodyToken) return c.json({ userId: r.userId, token: r.token });
+    // Like verify: the session and nothing else. No client needs, or may hold, a user id.
+    if (bodyToken) return c.json({ kind: "session" as const, token: r.token });
     setSessionCookie(c, r.token);
-    return c.json({ userId: r.userId });
+    return c.json({ kind: "session" as const });
   });
 
-  app.get("/username/:u/available", async (c) => c.json({ available: await usernameAvailable(deps, c.req.param("u")) }));
+  app.get("/username/:u/available", limitByIp(deps, RATE.publicRead), async (c) => c.json({ available: await usernameAvailable(deps, c.req.param("u")) }));
 
   return app;
 }

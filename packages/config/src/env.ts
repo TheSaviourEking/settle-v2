@@ -19,12 +19,13 @@ const schema = z
     ONSWITCH_BASE_URL: z.string().url().default("https://api.onswitch.xyz"),
     ONSWITCH_API_KEY: z.preprocess(empty, z.string().min(1).optional()),
     CHAIN_HOOK_SECRET: z.string().min(16, "must be at least 16 characters"),
-    /** First block the worker scans on a fresh database. */
+    /** First block the worker scans on a fresh database: the deploy block, so never 0. */
     BASE_START_BLOCK: z
       .string()
-      .regex(/^\d+$/, "must be a non-negative integer")
-      .default("0")
-      .transform((v) => BigInt(v)),
+      .regex(/^\d+$/, "must be a whole number")
+      .default("1")
+      .transform((v) => BigInt(v))
+      .refine((v) => v >= 1n, "must be at least 1 (the deploy block)"),
     /** Registers the fakes' HTTP surface (/_test/*). Needs PROVIDERS=fake; refused in production. */
     ENABLE_TEST_ROUTES: bool.default("false"),
     /** Trust the right-most x-forwarded-for entry. Only behind a proxy that sets it. */

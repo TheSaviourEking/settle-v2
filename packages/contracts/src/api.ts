@@ -60,7 +60,7 @@ export const VerifyResponse = z.union([
   z.object({ kind: z.literal("session"), token: z.string().optional() }),
   z.object({ kind: z.literal("signup"), ticket: z.string() }),
 ]);
-export const SignupResponse = z.object({ userId: Id, token: z.string().optional() });
+export const SignupResponse = z.object({ kind: z.literal("session"), token: z.string().optional() });
 export const AvailableResponse = z.object({ available: z.boolean() });
 export const BanksResponse = z.object({ banks: z.array(z.object({ code: z.string(), name: z.string() })) });
 export const ResolveResponse = z.object({ accountName: z.string() });
