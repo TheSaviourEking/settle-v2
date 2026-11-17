@@ -1,0 +1,65 @@
+# Settle V2: locked design language (read before designing anything)
+
+The source of truth is the existing prototypes. **Copy their tokens, CSS and helpers rather than reinventing them:**
+- settle-app.html: the app, all launch screens. It is the canonical implementation.
+- settle-admin.html: the desktop ops console.
+- settle-mark-v2.html: the brand, the Mark generator and the drawn coin.
+
+## Identity
+- **"Quiet Money + the Mark."** Restraint. The number is the main image. Hairlines and space. **No icons.**
+- **Black and white, no accent colour.** Emphasis comes from weight, size and motion, never hue. The primary button is solid ink.
+- **Light mode is "Paper":**
+  - ground #E3E1DC, surface #EAE8E3, raised #F1EFEA
+  - ink #1C1B18, ink-2 #55524B, ink-3 #66625A
+  - line #C9C5BC, line-soft #D8D4CC
+  - plus a fine grain overlay (opacity .3)
+- **Dark mode:**
+  - ground #0F1214, surface #15191C, raised #1C2125
+  - ink #E9ECED, ink-2 #A9B0B5, ink-3 #858D93
+- **The only colour is failure:** warn #A3342B in light, #F08A80 in dark, used sparingly.
+- **Type: Geist only** (Google Fonts). Money uses thin 200-weight numerals with tabular figures, and amounts roll like an odometer when they change.
+- **The Mark:** a deterministic hairline guilloche from `markPaths(seed,size)`.
+  - For people it is seeded by username and sits in a hairline circle; it replaces avatars.
+  - For payments it is seeded by the serial (e.g. STL-4Q7K-2291) and shown bare.
+  - It is the logo (seed "settle").
+  - It appears only where something is vouched for, never as decoration.
+- **The drawn coin:** a hairline circle plus a Mark that flips in 2D. It appears only on "Stage" moments: welcome, onboarding, money arrives, sign-up done.
+- **Motion:**
+  - Settle curve `cubic-bezier(.22,1.28,.36,1)` for moments
+  - Quiet curve `cubic-bezier(.2,0,0,1)` for everything else
+  - always honour prefers-reduced-motion
+- **Layout:** 4px grid. Mobile first.
+
+## Copy rules
+- Plain, calm and short. No exclamation marks, no jargon.
+- **No crypto words** (USDC, chain, wallet, gas, hash, blockchain, token) except behind "Paying from a crypto wallet?" on the payer side.
+- **Never name providers** (no OnSwitch or Switch) in user-facing UI.
+- **Every failure says where the money is,** what happens next, and that nothing is lost.
+- **Fees are stated as outcomes before confirming:** "You send $100, you get ₦141,673.70". Fee example: "0.8%, set by Settle". Values are admin-configurable; 0.8% is sample data.
+- **Domain:** settleme.cash. Payment links are `settleme.cash/<username>`; receipts are `settleme.cash/r/<serial>`. Never settle.me or dock.money.
+- **Identity is global:** Nigeria is the first market but nothing is Nigeria-coded in the brand.
+- **Sample people:** Ada (designer, Lagos), Hans Becker (Berlin client), Tunde (photographer). Sample serial STL-4Q7K-2291. Rates: payers buy at $1 = ₦1,428.85, cash-outs sell at $1 = ₦1,416.74 (real OnSwitch buy/sell gap, 2026-11-16).
+
+## Artifact contract
+- **Files:** one standalone .html file. No external resources except Google Fonts (Geist).
+- **Theming:** `<title>` of 2–4 words. Tokens on :root, with dark mode both under `@media (prefers-color-scheme: dark)` guarded by `:root:not([data-theme="light"])` and under `:root[data-theme="dark"]`. Body has an explicit background. Include a light/dark toggle.
+- **Layout:** works at 400px phone width with a 16px gutter and no horizontal scroll.
+- **Behaviour:** no alert, confirm or prompt. Respect reduced motion. Deep-linkable with hash routing (e.g. `#screen.dark`).
+- **Accessibility:** focus states, roles, labels; contrast ≥ 4.5:1 for text.
+
+## Product facts the designs must respect (verified 2026-11-16)
+- **Custody:** Settle doesn't hold money; each user has their own dollar wallet at a provider. Balances are USDC + USDT only.
+- **Speed and limits:**
+  - Cash-out to a Nigerian bank: median about 7 seconds end to end, rarely up to about 25 minutes.
+  - Minimum $1. Quotes last 5 minutes.
+- **Sends between Settle users** are on-chain and cost a small network fee, about $0.05. **The sender pays it** and sees it before confirming. Settle does not absorb it.
+- **Payers can pay:**
+  - (a) from a crypto wallet: USDC or USDT on supported networks only
+  - (b) by **naira bank transfer** into a 30-minute single-use account, landing as dollars, behind a flag
+  - (c) **"Pay with any other coin":** a payer-side conversion in the payer's own wallet, which delivers USDC. The provider is not chosen yet, so design it as a flagged option.
+- **Settle is a registered company. Tiered limits:**
+  - Tier 1 (bank name verified): low limits
+  - Tier 2 (BVN or NIN verified): higher limits
+  - Tier 3 (address or ID document): highest
+  - Limits are admin-configurable. Sample values: T1 $200/day, T2 $2,000/day, T3 $10,000/day.
+- **Mobile app is Expo (React Native);** web and mobile share one design language.

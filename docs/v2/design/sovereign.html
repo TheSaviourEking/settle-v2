@@ -1,0 +1,835 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Settle Sovereign</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500..900&family=Instrument+Sans:wght@400..700&family=Red+Hat+Mono:wght@400..600&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0}
+:root{
+  --paper:#E2EAED;--paper-2:#ECF1F3;--note:#F7FAFA;--ink:#11304C;--ink-2:#47607A;--ink-3:#73899B;
+  --line:#C3D0D8;--line-2:#D9E2E7;--on-ink:#F3F8F9;--hatch:#5B7389;
+  --green:#17685A;--green-wash:#D7EAE4;--rose:#A3324F;--rose-wash:#F2DFE4;
+  --ochre:#7F5410;--ochre-wash:#F0E5CC;--teal:#1E5D79;--teal-wash:#D6E7EF;
+  --g1:#2C7391;--g2:#17685A;--g3:#A3324F;--shadow:rgba(17,48,76,.18);
+  --fd:"Bodoni Moda","Bodoni MT",Didot,Georgia,serif;
+  --fu:"Instrument Sans","Helvetica Neue",Arial,sans-serif;
+  --fm:"Red Hat Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --paper:#0A1A29;--paper-2:#0F2335;--note:#153049;--ink:#E4EDF1;--ink-2:#ABBECB;--ink-3:#7C94A6;
+  --line:#2B4862;--line-2:#203B53;--on-ink:#0B1C2C;--hatch:#A3B7C5;
+  --green:#7FCDB8;--green-wash:#174043;--rose:#EE9DB1;--rose-wash:#40273B;
+  --ochre:#E3BF78;--ochre-wash:#3A3524;--teal:#8FC6DF;--teal-wash:#193B52;
+  --g1:#5FA7C5;--g2:#7FCDB8;--g3:#EE9DB1;--shadow:rgba(0,0,0,.45);color-scheme:dark}}
+:root[data-theme="dark"],.t-dark{
+  --paper:#0A1A29;--paper-2:#0F2335;--note:#153049;--ink:#E4EDF1;--ink-2:#ABBECB;--ink-3:#7C94A6;
+  --line:#2B4862;--line-2:#203B53;--on-ink:#0B1C2C;--hatch:#A3B7C5;
+  --green:#7FCDB8;--green-wash:#174043;--rose:#EE9DB1;--rose-wash:#40273B;
+  --ochre:#E3BF78;--ochre-wash:#3A3524;--teal:#8FC6DF;--teal-wash:#193B52;
+  --g1:#5FA7C5;--g2:#7FCDB8;--g3:#EE9DB1;--shadow:rgba(0,0,0,.45);color-scheme:dark}
+.t-light{
+  --paper:#E2EAED;--paper-2:#ECF1F3;--note:#F7FAFA;--ink:#11304C;--ink-2:#47607A;--ink-3:#73899B;
+  --line:#C3D0D8;--line-2:#D9E2E7;--on-ink:#F3F8F9;--hatch:#5B7389;
+  --green:#17685A;--green-wash:#D7EAE4;--rose:#A3324F;--rose-wash:#F2DFE4;
+  --ochre:#7F5410;--ochre-wash:#F0E5CC;--teal:#1E5D79;--teal-wash:#D6E7EF;
+  --g1:#2C7391;--g2:#17685A;--g3:#A3324F;--shadow:rgba(17,48,76,.18);color-scheme:light}
+html{-webkit-text-size-adjust:100%}
+body{background:var(--paper);color:var(--ink);font:400 15px/1.45 var(--fu);min-height:100vh;overflow-x:hidden}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0;text-align:inherit}
+:focus-visible{outline:2px solid var(--g1);outline-offset:2px;border-radius:3px}
+svg{display:block}
+.ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.g path{fill:none;stroke-width:.6}
+.g.fix path{vector-effect:non-scaling-stroke;stroke-width:.7px}
+.g .c1{stroke:var(--g1)}.g .c2{stroke:var(--g2)}.g .c3{stroke:var(--g3)}
+.num{font-variant-numeric:tabular-nums lining-nums}
+
+/* top bar */
+.bar{position:sticky;top:0;z-index:20;background:var(--paper);border-bottom:1px solid var(--line);
+  padding:10px max(16px,env(safe-area-inset-right,0px)) 10px max(16px,env(safe-area-inset-left,0px));
+  display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.brand{font:800 21px/1 var(--fd);letter-spacing:-.01em;display:flex;align-items:baseline;gap:8px}
+.brand small{font:500 12px var(--fu);color:var(--ink-2);letter-spacing:0}
+.tabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;flex:1 1 300px;min-width:0}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{padding:8px 11px;font-weight:500;font-size:13.5px;color:var(--ink-2);white-space:nowrap;border-bottom:2px solid transparent}
+.tabs button[aria-selected="true"]{color:var(--ink);border-color:var(--ink);font-weight:600}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.seg button{padding:6px 10px;font-size:12.5px;font-weight:500;color:var(--ink-2)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--on-ink)}
+.tog{display:flex;gap:8px}
+
+/* stage and frame */
+.stage{padding:22px max(16px,env(safe-area-inset-right,0px)) 56px max(16px,env(safe-area-inset-left,0px))}
+.frame{container-type:inline-size;background:var(--paper-2);margin:0 auto;position:relative;overflow:hidden;
+  border:1px solid var(--line);box-shadow:0 30px 60px -40px var(--shadow)}
+.frame[data-frame="phone"]{width:min(390px,100%);border-radius:34px;min-height:780px}
+.frame[data-frame="desktop"]{width:min(1120px,100%);border-radius:10px;min-height:680px}
+.screen{display:none;padding:22px 18px 30px}
+.screen.on{display:block}
+.step{display:none}.step.on{display:block}
+.stack>*+*{margin-top:16px}
+.stack-s>*+*{margin-top:8px}
+@container (min-width:720px){
+  .screen{padding:40px 48px 48px}
+  .cols{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:40px;align-items:start}
+  .cols>*{margin-top:0!important}
+  .narrow{max-width:440px;margin-left:0}
+  .h1{font-size:38px!important}
+}
+
+/* type */
+.h1{font:700 28px/1.1 var(--fd);letter-spacing:-.015em}
+.h2{font:600 17px/1.25 var(--fu)}
+.lede{color:var(--ink-2);max-width:46ch}
+.sm{font-size:13px;color:var(--ink-2)}
+.xs{font-size:12px;color:var(--ink-3)}
+.serial{font:500 11.5px/1 var(--fm);letter-spacing:.09em;color:var(--rose);white-space:nowrap}
+.micro{font:600 5.5px/1 var(--fu);letter-spacing:.14em;text-transform:uppercase;white-space:nowrap;overflow:hidden;color:var(--ink-3);user-select:none}
+.eng{font-family:var(--fd);font-weight:800;font-variant-numeric:lining-nums tabular-nums;letter-spacing:-.01em;line-height:.95;color:var(--ink);display:inline-block}
+@supports ((-webkit-background-clip:text) or (background-clip:text)){
+  .eng{background:repeating-linear-gradient(0deg,var(--ink) 0 1.5px,var(--hatch) 1.5px 2.3px);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent}}
+.eng sup{font-size:.42em;vertical-align:.95em;margin-left:.06em;letter-spacing:0}
+
+/* note: the banknote and receipt object */
+.note{background:var(--note);border:1px solid var(--line);border-radius:4px;position:relative;overflow:hidden;
+  box-shadow:0 1px 0 var(--line),0 18px 30px -22px var(--shadow)}
+.note>.pad{padding:16px;position:relative}
+.note .wm{position:absolute;right:-46px;top:-30px;width:230px;height:230px;opacity:.55;pointer-events:none}
+.note .band{width:100%;height:16px}
+.perf{height:14px;position:relative;background:radial-gradient(circle at 6px 50%,var(--paper-2) 3px,transparent 3.6px) 0 0/12px 100% repeat-x}
+.bandline{width:100%;height:14px;opacity:.9}
+.kv{display:flex;justify-content:space-between;gap:16px;align-items:baseline;padding:9px 0;border-top:1px solid var(--line-2)}
+.kv:first-child{border-top:0}
+.kv>span:first-child{color:var(--ink-2)}
+.kv>span:last-child{font-weight:600;text-align:right}
+
+/* seal avatar */
+.mark{width:40px;height:40px;position:relative;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--note);border:1px solid var(--line)}
+.mark svg{position:absolute;inset:1px;width:calc(100% - 2px);height:calc(100% - 2px)}
+.mark b{position:relative;font:700 12px var(--fu);background:var(--note);padding:1px 3px;border-radius:2px}
+.mark svg.ic{position:static;inset:auto;width:19px;height:19px;color:var(--ink-2)}
+.h1[tabindex="-1"]:focus{outline:0}
+.dots{letter-spacing:.14em}
+.mark.lg{width:60px;height:60px}.mark.lg b{font-size:15px}
+
+/* buttons */
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;padding:0 18px;border-radius:6px;
+  background:var(--ink);color:var(--on-ink);font-weight:600;font-size:16px;text-align:center;transition:transform .12s}
+.btn:active{transform:translateY(1px)}
+.btn[disabled]{opacity:.38;cursor:not-allowed}
+.btn.sec{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}
+.btn.quiet{background:transparent;color:var(--ink);min-height:44px;text-decoration:underline;text-underline-offset:3px;font-weight:500;font-size:15px}
+.btn.s{min-height:40px;font-size:14px;width:auto;padding:0 14px}
+.acts{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:8px}
+.acts .btn{flex-direction:column;gap:4px;min-height:68px;font-size:13.5px;padding:0 6px}
+.back{display:inline-flex;align-items:center;gap:4px;color:var(--ink-2);font-weight:500;font-size:14px;min-height:36px;margin-bottom:6px}
+
+/* chips are stamps */
+.chip{display:inline-block;font:600 11px/1 var(--fu);letter-spacing:.02em;padding:4px 6px;border-radius:2px;border:1px solid currentColor;white-space:nowrap}
+.chip.received{color:var(--green);background:var(--green-wash)}
+.chip.pending{color:var(--ochre);background:var(--ochre-wash);border-style:dashed}
+.chip.settled{color:var(--ink-2);background:transparent}
+.chip.failed{color:var(--rose);background:var(--rose-wash)}
+.chip.refunded{color:var(--teal);background:var(--teal-wash)}
+
+/* list rows */
+.rows{border-top:1px solid var(--line)}
+.row{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line-2);width:100%}
+.row .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .s{font-size:12.5px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .a{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.row .a .chip{margin-top:5px}
+.row .a.in{color:var(--green)}
+
+/* amount input */
+.amt{display:flex;align-items:baseline;gap:4px;font:800 54px/1 var(--fd);color:var(--ink)}
+.amt input{width:100%;min-width:0;border:0;background:transparent;font:inherit;font-variant-numeric:lining-nums tabular-nums;outline:0;padding:0;color:var(--ink)}
+.amt input::placeholder{color:var(--ink-3);opacity:.6}
+.amtwrap:focus-within .bandline{opacity:1;filter:saturate(1.5)}
+.quick{display:flex;gap:8px;flex-wrap:wrap}
+.quick button{padding:7px 12px;border:1px solid var(--line);border-radius:3px;font-weight:500;font-size:13.5px;background:var(--note)}
+.err{color:var(--rose);font-size:13px;min-height:18px}
+.otp{display:flex;gap:8px}
+.otp input{width:44px;height:54px;text-align:center;font:700 26px var(--fd);background:var(--note);border:1px solid var(--line);border-radius:4px;min-width:0;flex:1 1 0}
+.otp input:focus{border-color:var(--ink);outline:2px solid var(--g1);outline-offset:1px}
+.steps{display:flex;gap:6px;margin-bottom:18px;list-style:none;padding:0}
+.steps li{flex:1;font-size:11.5px;color:var(--ink-3);padding-top:7px;border-top:2px solid var(--line)}
+.steps li.did{border-color:var(--ink);color:var(--ink-2)}
+.steps li.now{border-color:var(--ink);color:var(--ink);font-weight:600}
+.proto{border:1px dashed var(--line);border-radius:4px;padding:10px 12px;font-size:12.5px;color:var(--ink-2);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.field{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:4px;background:var(--note);padding:6px 6px 6px 12px;min-width:0}
+.field code,.field input{font:500 13px var(--fm);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:none;color:var(--ink)}
+.toast{font-size:12.5px;color:var(--green);min-height:18px}
+
+/* chat preview */
+.chat{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:14px 12px;display:flex;flex-direction:column;gap:8px}
+.bub{max-width:86%;padding:8px 11px;border-radius:10px 10px 10px 2px;background:var(--note);border:1px solid var(--line-2);font-size:14px;align-self:flex-start}
+.bub.me{align-self:flex-end;border-radius:10px 10px 2px 10px;background:var(--teal-wash)}
+.bub.card{padding:0;overflow:hidden;width:86%;display:block}
+.bub .time{font-size:10.5px;color:var(--ink-3);margin-left:6px}
+.lp{padding:12px;position:relative;overflow:hidden}
+.lp .wm{position:absolute;right:-50px;top:-50px;width:170px;height:170px;opacity:.5}
+.lp-url{padding:8px 12px;border-top:1px solid var(--line-2);font-size:12px;color:var(--ink-2);display:flex;justify-content:space-between}
+.badge{display:flex;gap:8px;align-items:center;font-size:13.5px;font-weight:500}
+.badge .ic{color:var(--green);width:18px;height:18px}
+.opt{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--line);border-radius:4px;background:var(--note);cursor:pointer}
+.opt input{accent-color:var(--ink);width:17px;height:17px}
+.opt:has(input:checked){border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+details.cw{border-top:1px solid var(--line);padding-top:4px}
+details.cw summary{cursor:pointer;padding:10px 0;font-weight:500;color:var(--ink-2);list-style:none;display:flex;justify-content:space-between;align-items:center}
+details.cw summary::-webkit-details-marker{display:none}
+details.cw[open] summary .ic{transform:rotate(180deg)}
+.qr{width:132px;height:132px;background:#fff;padding:8px;border-radius:3px;border:1px solid var(--line);flex:none}
+.qr rect{fill:#11304C}
+
+/* the money-arrives moment */
+.notif{display:flex;gap:10px;align-items:flex-start;padding:12px;background:var(--note);border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 26px -18px var(--shadow);width:100%}
+.notif .app{width:34px;height:34px;border-radius:8px;background:var(--ink);color:var(--on-ink);display:grid;place-items:center;font:800 19px var(--fd);flex:none}
+.bill .amount{font-size:78px}
+.seal{position:absolute;right:14px;bottom:14px;width:78px;height:78px;color:var(--green)}
+.seal text{font:700 7.2px var(--fu);letter-spacing:.16em;fill:currentColor}
+.arr .notif{opacity:0;transform:translateY(-30px)}
+.arr .bill{opacity:0;transform:translateY(46px) rotate(-1.6deg)}
+.arr .draw path{stroke-dasharray:1;stroke-dashoffset:1}
+.arr .amount{clip-path:inset(0 100% 0 0)}
+.arr .seal{opacity:0;transform:scale(1.7) rotate(-14deg)}
+.arr .late{opacity:0;transform:translateY(8px)}
+.arr.play .notif{animation:drop .55s cubic-bezier(.2,.9,.3,1.15) forwards}
+.arr.play .bill{animation:rise .75s .55s cubic-bezier(.2,.8,.2,1) forwards}
+.arr.play .draw path{animation:draw 1.5s calc(.8s + var(--d,0s)) cubic-bezier(.4,0,.2,1) forwards}
+.arr.play .amount{animation:inkin .8s 1.35s cubic-bezier(.5,0,.2,1) forwards}
+.arr.play .seal{animation:stamp .34s 2.35s cubic-bezier(.3,1.5,.5,1) forwards}
+.arr.play .late{animation:late .5s 2.6s ease-out forwards}
+@keyframes drop{to{opacity:1;transform:none}}
+@keyframes rise{to{opacity:1;transform:none}}
+@keyframes draw{to{stroke-dashoffset:0}}
+@keyframes inkin{to{clip-path:inset(0 -4% 0 0)}}
+@keyframes stamp{60%{opacity:1;transform:scale(.94) rotate(-8deg)}to{opacity:1;transform:scale(1) rotate(-8deg)}}
+@keyframes late{to{opacity:1;transform:none}}
+@keyframes pulse{50%{opacity:.35}}
+.wait{animation:pulse 1.2s infinite}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001s!important;animation-delay:0s!important;animation-iteration-count:1!important;transition:none!important}}
+
+/* balance */
+.bal .veil{display:none;height:46px;width:210px;max-width:100%}
+.bal.masked .eng{display:none}.bal.masked .veil{display:block}
+.iconbtn{width:40px;height:40px;display:grid;place-items:center;border-radius:50%;color:var(--ink-2)}
+
+/* system panel */
+.sw{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+.sw div{border:1px solid var(--line);border-radius:3px;overflow:hidden;background:var(--note);font-size:10.5px;color:var(--ink-2)}
+.sw i{display:block;height:38px;border-bottom:1px solid var(--line)}
+.sw span{display:block;padding:4px 6px;font-family:var(--fm)}
+.themebox{background:var(--paper-2);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:14px}
+.scale>div{display:flex;align-items:baseline;gap:14px;padding:8px 0;border-top:1px solid var(--line-2)}
+.scale>div>span:first-child{width:74px;flex:none;font-size:11.5px;color:var(--ink-3)}
+.sp{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+.sp i{display:block;background:var(--g1);opacity:.75;height:12px}
+.rad{display:flex;gap:10px;flex-wrap:wrap}
+.rad div{width:64px;height:48px;border:1.5px solid var(--ink);display:grid;place-items:center;font-size:11px;color:var(--ink-2)}
+.sys h3{font:600 13px var(--fu);color:var(--ink-2);margin-bottom:10px}
+.sys section+section{margin-top:28px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></symbol>
+<symbol id="i-out" viewBox="0 0 24 24"><path d="M4 10h16M6 10v7m4-7v7m4-7v7m4-7v7M3 20h18M12 3l8 4H4z"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M5 12h14m0 0-5-5m5 5-5 5"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5.5c0 4.3 2.9 7.6 7 9.5 4.1-1.9 7-5.2 7-9.5V6z"/><path d="m9 12 2.2 2.2L15.2 10"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+</defs></svg>
+
+<header class="bar">
+  <div class="brand">Sovereign <small>Settle V2, the trust direction</small></div>
+  <nav class="tabs" role="tablist" aria-label="Screens">
+    <button role="tab" data-go="pay" aria-selected="true">Payment page</button>
+    <button role="tab" data-go="arrive" aria-selected="false">Money arrives</button>
+    <button role="tab" data-go="home" aria-selected="false">Home</button>
+    <button role="tab" data-go="cash" aria-selected="false">Cash out</button>
+    <button role="tab" data-go="send" aria-selected="false">Send</button>
+    <button role="tab" data-go="sys" aria-selected="false">Design language</button>
+  </nav>
+  <div class="tog">
+    <div class="seg" role="group" aria-label="Frame"><button data-frame-set="phone" aria-pressed="true">Phone</button><button data-frame-set="desktop" aria-pressed="false">Desktop</button></div>
+    <div class="seg" role="group" aria-label="Theme"><button data-theme-set="light" aria-pressed="true">Light</button><button data-theme-set="dark" aria-pressed="false">Dark</button></div>
+  </div>
+</header>
+
+<main class="stage">
+<div class="frame" id="frame" data-frame="phone">
+
+<!-- 1. PAYER -->
+<section class="screen on" data-screen="pay">
+  <div class="step on stack" data-s="chat">
+    <h1 class="h1">The link is already a payment</h1>
+    <p class="lede">Ada sends one link in a chat. Before Hans taps anything, he can see who is asking, for how much, and that her name and bank are verified.</p>
+    <div class="chat narrow">
+      <div class="bub">Logo files are in your inbox, Hans. Here is the link for the $400.<span class="time">11:52</span></div>
+      <button class="bub card" data-step="pay:page" aria-label="Open Ada's payment page">
+        <div class="lp">
+          <svg class="g wm" data-g="r" data-seed="ada" data-l="7" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
+          <div class="xs" style="position:relative">Payment request</div>
+          <div class="eng num" style="font-size:40px;margin:6px 0 4px;position:relative">$400</div>
+          <div style="font-weight:600;position:relative">Pay Ada Okafor for Logo design</div>
+          <div class="badge sm" style="margin-top:6px;position:relative"><svg class="ic"><use href="#i-shield"/></svg>Name and bank verified</div>
+        </div>
+        <svg class="g fix bandline" data-g="b" data-seed="ada" viewBox="0 0 400 16" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="lp-url"><span>settle.me/ada</span><span>Tap to pay</span></div>
+      </button>
+      <div class="bub me">Got them, they look great. Paying now.<span class="time">11:58</span></div>
+    </div>
+    <p class="xs">Tap the card to open what Hans sees. Sample conversation.</p>
+  </div>
+
+  <div class="step" data-s="page">
+    <button class="back" data-step="pay:chat"><svg class="ic"><use href="#i-back"/></svg>Chat</button>
+    <div class="cols stack">
+      <div class="stack">
+        <div class="field" style="padding:8px 12px"><svg class="ic" style="width:15px;height:15px;color:var(--green)"><use href="#i-lock"/></svg><code>settle.me/ada</code></div>
+        <div class="note">
+          <div class="micro" data-micro="Verified by Settle  Ada Okafor  Name matches bank record  "></div>
+          <div class="pad stack">
+            <div style="display:flex;gap:12px;align-items:center">
+              <div class="mark lg"><svg class="g fix" data-g="r" data-seed="ada" data-l="5" viewBox="-100 -100 200 200" aria-hidden="true"></svg><b>AO</b></div>
+              <div><div class="xs">You are paying</div><div class="h1" style="font-size:26px!important">Ada Okafor</div><div class="sm">@ada, designer in Lagos</div></div>
+            </div>
+            <div class="stack-s">
+              <div class="badge"><svg class="ic"><use href="#i-shield"/></svg>Name verified with her bank</div>
+              <div class="badge"><svg class="ic"><use href="#i-shield"/></svg>Bank account verified, Kuda</div>
+            </div>
+            <div>
+              <div class="kv"><span>Member since</span><span>March 2025</span></div>
+              <div class="kv"><span>Payments received</span><span class="num">127</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="stack">
+        <div>
+          <div class="xs">Ada asked for</div>
+          <div class="eng" style="font-size:66px;margin-top:4px">$400<sup>.00</sup></div>
+          <div class="h2" style="margin-top:6px">Logo design</div>
+          <p class="sm">Ada receives exactly $400.</p>
+        </div>
+        <div class="stack-s" role="radiogroup" aria-label="How to pay">
+          <label class="opt"><input type="radio" name="pm" checked><span><b>Card</b><br><span class="xs">Visa ending 4417, sample</span></span></label>
+          <label class="opt"><input type="radio" name="pm"><span><b>Bank transfer</b><br><span class="xs">From your bank app, about a minute</span></span></label>
+        </div>
+        <button class="btn" id="payBtn">Pay $400</button>
+        <details class="cw">
+          <summary>Paying from a crypto wallet?<svg class="ic"><use href="#i-chev"/></svg></summary>
+          <div class="stack" style="padding-bottom:6px">
+            <p class="sm">Send exactly <b>400 USDC</b> on the network you choose. We spot it on our own and tell you both, usually in under a minute.</p>
+            <div class="seg" role="group" aria-label="Network" id="nets"><button aria-pressed="true">Base</button><button aria-pressed="false">Solana</button><button aria-pressed="false">Ethereum</button><button aria-pressed="false">Polygon</button></div>
+            <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap">
+              <svg class="qr" id="qr" viewBox="0 0 29 29" role="img" aria-label="Sample payment code"></svg>
+              <div class="stack-s" style="flex:1;min-width:150px">
+                <div class="xs">Ada's address on <span id="netName">Base</span></div>
+                <div class="field"><code id="addr">0x7a3F91c2E84bD05a6C1f9B2e4d8A0c37F6e5B482</code><button class="btn s" data-copy="#addr" data-say="Address copied">Copy</button></div>
+                <div class="toast" aria-live="polite"></div>
+                <p class="xs">Sample address. Sending on a different network than the one selected can lose the payment.</p>
+              </div>
+            </div>
+          </div>
+        </details>
+        <p class="xs">You are protected by a receipt both of you can check. Sample data.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="step stack" data-s="done">
+    <div class="narrow stack">
+      <div class="chip received">Received</div>
+      <h1 class="h1">Payment received, thank you</h1>
+      <p class="lede">Ada has your $400 for Logo design. This is your receipt.</p>
+      <div class="note">
+        <div class="micro" data-micro="Settle receipt  Paid in full  Hans Becker to Ada Okafor  "></div>
+        <div class="pad">
+          <svg class="g wm" data-g="r" data-seed="SN4F27A9C1" data-l="10" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
+          <div style="display:flex;justify-content:space-between;align-items:center;position:relative"><b style="font:800 17px var(--fd)">Settle</b><span class="serial">SN 4F27 A9C1 0400</span></div>
+          <div class="eng" style="font-size:58px;margin-top:20px;position:relative">$400<sup>.00</sup></div>
+          <div style="margin-top:12px;position:relative">
+            <div class="kv"><span>Paid to</span><span>Ada Okafor, @ada</span></div>
+            <div class="kv"><span>From</span><span>Hans Becker</span></div>
+            <div class="kv"><span>For</span><span>Logo design</span></div>
+            <div class="kv"><span>When</span><span class="num">16 Nov 2026, 12:04</span></div>
+          </div>
+        </div>
+        <div class="perf"></div>
+        <div class="pad sm">Ada's copy carries the same serial and the same engraved pattern. If the two patterns match, it is the same payment.</div>
+      </div>
+      <div class="field"><code id="rlink">settle.me/r/4F27-A9C1-0400</code><button class="btn s" data-copy="#rlink" data-say="Receipt link copied">Copy</button></div>
+      <div class="toast" aria-live="polite"></div>
+      <button class="btn quiet" data-step="pay:chat">Start over</button>
+    </div>
+  </div>
+</section>
+
+<!-- 2. MONEY ARRIVES -->
+<section class="screen" data-screen="arrive">
+  <div class="arr cols stack" id="arr">
+    <div class="stack">
+      <div class="xs">On Ada's lock screen</div>
+      <div class="notif" role="status">
+        <div class="app" aria-hidden="true">S</div>
+        <div style="min-width:0;flex:1"><div style="display:flex;justify-content:space-between"><b>Settle</b><span class="xs">now</span></div>
+        <div style="font-weight:600">Hans paid you $400 · Logo design</div><div class="sm">Your dollars are in. Open to see your note.</div></div>
+      </div>
+      <div class="late stack">
+        <h1 class="h1">You got paid</h1>
+        <p class="lede">Every payment is issued to you as a note with its own serial and its own engraved pattern, drawn fresh from that serial. Nobody else has this one.</p>
+        <button class="btn sec s" id="replay">Replay the moment</button>
+      </div>
+    </div>
+    <div class="stack">
+      <div class="note bill">
+        <div class="micro" data-micro="Settle authenticated payment  Issued to Ada Okafor  "></div>
+        <div class="pad" style="min-height:236px">
+          <svg class="g wm draw" data-g="r" data-seed="SN4F27A9C1" data-l="10" data-draw="1" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
+          <div style="display:flex;justify-content:space-between;align-items:center;position:relative"><b style="font:800 17px var(--fd)">Settle</b><span class="serial">SN 4F27 A9C1 0400</span></div>
+          <p class="sm" style="margin-top:24px;position:relative">Hans Becker paid you</p>
+          <div class="eng amount" style="position:relative">$400<sup>.00</sup></div>
+          <p class="h2" style="position:relative">Logo design</p>
+          <p class="xs" style="position:relative">Today 12:04, from Berlin</p>
+          <div class="seal" data-seal aria-label="Authenticated"></div>
+        </div>
+        <div class="perf"></div>
+        <div class="pad late" style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+          <span class="sm">Your dollars</span>
+          <span><span class="xs num" style="text-decoration:line-through">$212.40</span> <b class="num" id="cnt" style="font:800 24px var(--fd)">$612.40</b></span>
+        </div>
+      </div>
+      <div class="late stack-s">
+        <button class="btn" data-go="cash">Cash out</button>
+        <button class="btn sec" data-go="home">Keep it in dollars</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 3. HOME -->
+<section class="screen" data-screen="home">
+  <div class="cols stack">
+    <div class="stack">
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="mark"><svg class="g fix" data-g="r" data-seed="ada" data-l="4" viewBox="-100 -100 200 200" aria-hidden="true"></svg><b>AO</b></div>
+        <div><div style="font-weight:600">Ada Okafor</div><div class="xs">@ada</div></div>
+      </div>
+      <div class="note">
+        <div class="micro" data-micro="Your dollars  Held safely in your name  Settle  "></div>
+        <div class="pad">
+          <svg class="g wm" data-g="r" data-seed="home" data-l="9" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
+          <div style="display:flex;justify-content:space-between;align-items:center;position:relative">
+            <span class="sm">Your dollars</span>
+            <button class="iconbtn" id="mask" aria-pressed="false" aria-label="Hide balance"><svg class="ic"><use href="#i-eye"/></svg></button>
+          </div>
+          <div class="bal" id="bal" style="position:relative;min-height:62px">
+            <div class="eng" style="font-size:60px">$512<sup>.40</sup></div>
+            <svg class="g fix veil" data-g="b" data-seed="veil" data-l="9" viewBox="0 0 400 46" preserveAspectRatio="none" role="img" aria-label="Balance hidden"></svg>
+          </div>
+          <p class="xs" style="position:relative;margin-top:6px">Yours to keep in dollars or cash out any time.</p>
+        </div>
+      </div>
+      <div class="acts">
+        <button class="btn" data-scroll="#sharecard"><svg class="ic"><use href="#i-share"/></svg>Share link</button>
+        <button class="btn sec" data-go="cash"><svg class="ic"><use href="#i-out"/></svg>Cash out</button>
+        <button class="btn sec" data-go="send"><svg class="ic"><use href="#i-send"/></svg>Send</button>
+      </div>
+      <div class="note" id="sharecard">
+        <div class="pad stack-s">
+          <div class="h2">Your link gets you paid</div>
+          <p class="sm">Send it to anyone, anywhere. They see your verified name before they pay.</p>
+          <div class="field"><code id="mylink">settle.me/ada</code><button class="btn s" data-copy="#mylink" data-say="Link copied">Copy</button></div>
+          <div class="toast" aria-live="polite"></div>
+          <button class="btn sec" data-go="pay">See how it looks in a chat</button>
+        </div>
+        <svg class="g fix bandline" data-g="b" data-seed="share" viewBox="0 0 400 16" preserveAspectRatio="none" aria-hidden="true"></svg>
+      </div>
+    </div>
+    <div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px"><h2 class="h2">Recent activity</h2><span class="xs">Sample data</span></div>
+      <div class="rows">
+        <button class="row" data-go="arrive">
+          <div class="mark"><svg class="g fix" data-g="r" data-seed="hans" data-l="4" viewBox="-100 -100 200 200" aria-hidden="true"></svg><b>HB</b></div>
+          <div><div class="t">Hans Becker paid you</div><div class="s">Logo design, today 12:04</div></div>
+          <div class="a in">+$400.00<br><span class="chip received">Received</span></div>
+        </button>
+        <div class="row">
+          <div class="mark"><svg class="g fix" data-g="r" data-seed="chidi" data-l="4" viewBox="-100 -100 200 200" aria-hidden="true"></svg><b>CE</b></div>
+          <div><div class="t">Chidi Eze is paying you</div><div class="s">Invoice 014, confirming now</div></div>
+          <div class="a">+$85.00<br><span class="chip pending">Pending</span></div>
+        </div>
+        <div class="row">
+          <div class="mark"><svg class="ic"><use href="#i-out"/></svg></div>
+          <div><div class="t">Cash out to Kuda <span class="dots">···</span>4821</div><div class="s">₦68,508.24 arrived in 38s</div></div>
+          <div class="a">−$50.00<br><span class="chip settled">Settled</span></div>
+        </div>
+        <div class="row">
+          <div class="mark"><svg class="g fix" data-g="r" data-seed="tunde" data-l="4" viewBox="-100 -100 200 200" aria-hidden="true"></svg><b>TB</b></div>
+          <div><div class="t">You sent to @tunde</div><div class="s">Photos, yesterday</div></div>
+          <div class="a">−$50.00<br><span class="chip settled">Settled</span></div>
+        </div>
+        <button class="row" data-go="cash" data-then="cash:failed">
+          <div class="mark"><svg class="ic"><use href="#i-out"/></svg></div>
+          <div><div class="t">Cash out didn't go through</div><div class="s">$120.00 is back in your balance</div></div>
+          <div class="a">$120.00<br><span class="chip refunded">Refunded</span></div>
+        </button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. CASH OUT -->
+<section class="screen" data-screen="cash">
+  <div class="narrow">
+  <ol class="steps" id="cashSteps"><li>Amount</li><li>Review</li><li>Code</li><li>Done</li></ol>
+
+  <div class="step on stack" data-s="amount">
+    <h1 class="h1">Cash out</h1>
+    <p class="sm">You have <b class="num">$512.40</b>. It goes to Kuda <span class="dots">···</span>4821.</p>
+    <div class="amtwrap">
+      <label class="xs" for="coAmt">Amount in dollars</label>
+      <div class="amt"><span aria-hidden="true">$</span><input id="coAmt" inputmode="decimal" autocomplete="off" placeholder="0" value="50" aria-describedby="coErr"></div>
+      <svg class="g fix bandline" data-g="b" data-seed="amt" viewBox="0 0 400 16" preserveAspectRatio="none" aria-hidden="true"></svg>
+    </div>
+    <div class="quick"><button data-q="50">$50</button><button data-q="100">$100</button><button data-q="250">$250</button><button data-q="512.40">All of it</button></div>
+    <div class="note"><div class="pad" style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><span class="sm">Kuda <span class="dots">···</span>4821 gets</span><b class="num" id="coGets" style="font:800 24px var(--fd)">₦68,508.24</b></div></div>
+    <div class="err" id="coErr" aria-live="polite"></div>
+    <button class="btn" id="coNext" data-step="cash:review">Review</button>
+  </div>
+
+  <div class="step stack" data-s="review">
+    <button class="back" data-step="cash:amount"><svg class="ic"><use href="#i-back"/></svg>Change amount</button>
+    <h1 class="h1">Check it before it goes</h1>
+    <div class="note">
+      <div class="micro" data-micro="Cash out order  Rate held while you confirm  Settle  "></div>
+      <div class="pad">
+        <svg class="g wm" data-g="r" data-seed="cashout" data-l="8" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
+        <div class="xs" style="position:relative">You cash out</div>
+        <div class="eng" id="rvUsd" style="font-size:44px;position:relative">$50.00</div>
+        <svg class="ic" style="margin:8px 0;color:var(--ink-3);transform:rotate(90deg)"><use href="#i-send"/></svg>
+        <div class="xs" style="position:relative">Kuda <span class="dots">···</span>4821 gets</div>
+        <div class="eng" id="rvNgn" style="font-size:44px;position:relative">₦68,508.24</div>
+        <div style="margin-top:14px;position:relative">
+          <div class="kv"><span>Fee, already taken off</span><span class="num" id="rvFee">$0.40</span></div>
+          <div class="kv"><span>Arrives</span><span>In under a minute</span></div>
+          <div class="kv"><span>Account name</span><span>Ada Okafor</span></div>
+        </div>
+      </div>
+    </div>
+    <p class="xs">The amount you see is the amount that lands. It is held for the next 60 seconds.</p>
+    <button class="btn" data-step="cash:code">Confirm and get a code</button>
+  </div>
+
+  <div class="step stack" data-s="code">
+    <button class="back" data-step="cash:review"><svg class="ic"><use href="#i-back"/></svg>Review</button>
+    <h1 class="h1">Enter your 6-digit code</h1>
+    <p class="sm">We sent it to the phone ending 0417. It keeps your money moving only when you say so.</p>
+    <div class="otp" id="otp" role="group" aria-label="6-digit code">
+      <input inputmode="numeric" maxlength="1" aria-label="Digit 1"><input inputmode="numeric" maxlength="1" aria-label="Digit 2"><input inputmode="numeric" maxlength="1" aria-label="Digit 3"><input inputmode="numeric" maxlength="1" aria-label="Digit 4"><input inputmode="numeric" maxlength="1" aria-label="Digit 5"><input inputmode="numeric" maxlength="1" aria-label="Digit 6">
+    </div>
+    <button class="btn quiet" id="otpFill" style="justify-content:flex-start;padding:0">Use the sample code 482 915</button>
+    <div class="proto"><span>Prototype control: this cash-out</span>
+      <div class="seg" id="outcome" role="group" aria-label="Outcome"><button aria-pressed="true" data-o="done">arrives</button><button aria-pressed="false" data-o="failed">fails</button></div></div>
+    <button class="btn" id="otpGo" disabled>Cash out <span id="otpAmt">$50.00</span></button>
+  </div>
+
+  <div class="step stack" data-s="done">
+    <div class="chip pending wait" id="doneChip">On its way</div>
+    <h1 class="h1" id="doneH"><span class="num" id="doneNgn">₦68,508.24</span> is on its way</h1>
+    <p class="lede" id="doneP">Heading to Kuda <span class="dots">···</span>4821 now. You can close this, we'll tell you when it lands.</p>
+    <div class="note">
+      <div class="micro" data-micro="Settle receipt  Cash out  Ada Okafor  Kuda  "></div>
+      <div class="pad">
+        <svg class="g wm" data-g="r" data-seed="SN81C3" data-l="8" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
+        <div style="display:flex;justify-content:space-between;position:relative"><b style="font:800 17px var(--fd)">Settle</b><span class="serial">SN 81C3 22D7 0050</span></div>
+        <div style="margin-top:14px;position:relative">
+          <div class="kv"><span>You cashed out</span><span class="num" id="dnUsd">$50.00</span></div>
+          <div class="kv"><span>Kuda <span class="dots">···</span>4821 got</span><span class="num" id="dnNgn">₦68,508.24</span></div>
+          <div class="kv"><span>Fee</span><span class="num" id="dnFee">$0.40</span></div>
+          <div class="kv"><span>Your dollars now</span><span class="num" id="dnBal">$462.40</span></div>
+        </div>
+      </div>
+    </div>
+    <button class="btn" data-go="home">Done</button>
+  </div>
+
+  <div class="step stack" data-s="failed">
+    <div class="chip refunded">Refunded</div>
+    <h1 class="h1">This cash-out didn't go through</h1>
+    <p class="lede"><b>Your <span class="num" id="flUsd">$50.00</span> is back in your balance.</b> Nothing left your account and nothing is owed.</p>
+    <div class="note"><div class="pad">
+      <div class="kv" style="display:block"><span class="xs">What happened</span><p style="margin-top:3px">Kuda didn't confirm the transfer in time, so we stopped it and returned your dollars straight away.</p></div>
+      <div class="kv" style="display:block"><span class="xs">What's next</span><p style="margin-top:3px">You can try again now. When a bank is slow like this it usually clears within the hour, and you don't need to contact anyone.</p></div>
+      <div class="kv"><span>Your dollars now</span><span class="num">$512.40</span></div>
+      <div class="kv"><span>Reference</span><span class="serial">SN 81C3 22D7 0050</span></div>
+    </div></div>
+    <button class="btn" data-step="cash:amount">Try again</button>
+    <button class="btn sec" data-go="home">Back to home</button>
+  </div>
+  </div>
+</section>
+
+<!-- 5. SEND -->
+<section class="screen" data-screen="send">
+  <div class="narrow">
+  <div class="step on stack" data-s="who">
+    <h1 class="h1">Send dollars</h1>
+    <div class="field" style="padding:10px 12px"><span class="sm">@</span><input id="who" placeholder="username" aria-label="Username" autocomplete="off" style="font:500 15px var(--fu)"></div>
+    <div class="rows" id="people">
+      <button class="row" data-p="tunde" data-n="Tunde Bakare" data-i="TB"><div class="mark"><svg class="g fix" data-g="r" data-seed="tunde" data-l="4" viewBox="-100 -100 200 200" aria-hidden="true"></svg><b>TB</b></div><div><div class="t">Tunde Bakare</div><div class="s">@tunde, name verified</div></div><div class="a xs">Recent</div></button>
+      <button class="row" data-p="ngozi" data-n="Ngozi Adeyemi" data-i="NA"><div class="mark"><svg class="g fix" data-g="r" data-seed="ngozi" data-l="4" viewBox="-100 -100 200 200" aria-hidden="true"></svg><b>NA</b></div><div><div class="t">Ngozi Adeyemi</div><div class="s">@ngozi, name verified</div></div><div class="a"></div></button>
+      <button class="row" data-p="kemi" data-n="Kemi Lawal" data-i="KL"><div class="mark"><svg class="g fix" data-g="r" data-seed="kemi" data-l="4" viewBox="-100 -100 200 200" aria-hidden="true"></svg><b>KL</b></div><div><div class="t">Kemi Lawal</div><div class="s">@kemi, name verified</div></div><div class="a"></div></button>
+    </div>
+    <p class="xs">Sample people. Sending to another Settle user is free and arrives right away.</p>
+  </div>
+  <div class="step stack" data-s="amount">
+    <button class="back" data-step="send:who"><svg class="ic"><use href="#i-back"/></svg>Someone else</button>
+    <div style="display:flex;gap:10px;align-items:center"><div class="mark"><svg class="g fix" data-g="r" data-seed="tunde" data-l="4" viewBox="-100 -100 200 200" aria-hidden="true"></svg><b class="sI">TB</b></div><div><div class="t" style="font-weight:600">To <span class="sN">Tunde Bakare</span></div><div class="xs">@<span class="sU">tunde</span></div></div></div>
+    <div class="amtwrap">
+      <label class="xs" for="sdAmt">Amount in dollars</label>
+      <div class="amt"><span aria-hidden="true">$</span><input id="sdAmt" inputmode="decimal" autocomplete="off" placeholder="0" value="50"></div>
+      <svg class="g fix bandline" data-g="b" data-seed="send" viewBox="0 0 400 16" preserveAspectRatio="none" aria-hidden="true"></svg>
+    </div>
+    <div class="field" style="padding:10px 12px"><input id="sdNote" value="Photos" aria-label="What it's for" placeholder="What's it for?" style="font:500 15px var(--fu)"></div>
+    <div class="err" id="sdErr" aria-live="polite"></div>
+    <button class="btn" id="sdNext" data-step="send:confirm">Review</button>
+  </div>
+  <div class="step stack" data-s="confirm">
+    <button class="back" data-step="send:amount"><svg class="ic"><use href="#i-back"/></svg>Change</button>
+    <h1 class="h1">Send <span class="num sA">$50.00</span> to <span class="sN">Tunde Bakare</span>?</h1>
+    <div class="note"><div class="pad">
+      <div class="kv"><span>To</span><span><span class="sN">Tunde Bakare</span>, @<span class="sU">tunde</span></span></div>
+      <div class="kv"><span>For</span><span class="sT">Photos</span></div>
+      <div class="kv"><span>Fee</span><span>None</span></div>
+      <div class="kv"><span>Arrives</span><span>Right away</span></div>
+    </div></div>
+    <button class="btn" data-step="send:done">Send <span class="sA">$50.00</span></button>
+  </div>
+  <div class="step stack" data-s="done">
+    <div class="chip settled">Settled</div>
+    <h1 class="h1"><span class="sN">Tunde Bakare</span> has your <span class="num sA">$50.00</span></h1>
+    <div class="note">
+      <div class="micro" data-micro="Settle receipt  Sent  Ada Okafor  "></div>
+      <div class="pad">
+        <svg class="g wm" data-g="r" data-seed="SN5E09" data-l="8" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
+        <div style="display:flex;justify-content:space-between;position:relative"><b style="font:800 17px var(--fd)">Settle</b><span class="serial">SN 5E09 B1F4 0050</span></div>
+        <div class="eng sA" style="font-size:50px;margin-top:18px;position:relative">$50.00</div>
+        <p class="sm" style="position:relative">To @<span class="sU">tunde</span> for <span class="sT">Photos</span>, just now</p>
+      </div>
+    </div>
+    <button class="btn" data-go="home">Done</button>
+    <button class="btn quiet" data-step="send:who">Send to someone else</button>
+  </div>
+  </div>
+</section>
+
+<!-- 6. DESIGN LANGUAGE -->
+<section class="screen sys" data-screen="sys">
+  <section class="stack">
+    <h1 class="h1">Money you can inspect</h1>
+    <p class="lede" style="max-width:68ch">Sovereign borrows the one visual language the whole world already trusts with money: security printing. Every payment is issued as a note with a serial number and an engraved line pattern computed from that serial, so the payer in Berlin and the person paid in Lagos hold two copies of the same object and can see that they match. The pattern is the proof, so it appears only where something is being vouched for: a person, a balance, a receipt. Everything else stays flat, quiet and fast, set in ink on cool paper.</p>
+  </section>
+  <section><h3>Color tokens</h3>
+    <div class="cols stack"><div class="themebox t-light"><div class="sm" style="margin-bottom:8px">Light, ink on cool paper</div><div class="sw" data-sw></div></div>
+    <div class="themebox t-dark"><div class="sm" style="margin-bottom:8px">Dark, the same note at night</div><div class="sw" data-sw></div></div></div>
+  </section>
+  <section><h3>Type</h3>
+    <div class="scale">
+      <div><span>Amount 78</span><span class="eng" style="font-size:60px">$400<sup>.00</sup></span></div>
+      <div><span>Title 28</span><span class="h1">You got paid</span></div>
+      <div><span>Heading 17</span><span class="h2">Recent activity</span></div>
+      <div><span>Body 15</span><span>Your dollars are yours to keep or cash out.</span></div>
+      <div><span>Small 13</span><span class="sm">Logo design, today 12:04</span></div>
+      <div><span>Serial 11.5</span><span class="serial">SN 4F27 A9C1 0400</span></div>
+      <div><span>Microprint</span><span class="micro" data-micro="Settle authenticated payment  " style="flex:1"></span></div>
+    </div>
+    <p class="xs" style="margin-top:8px">Bodoni Moda for amounts and titles, hatched like an engraving plate. Instrument Sans for everything you read. Red Hat Mono only for serial numbers.</p>
+  </section>
+  <section class="cols stack">
+    <div><h3>Spacing, a 4-point step</h3><div class="sp"><i style="width:4px"></i><i style="width:8px"></i><i style="width:12px"></i><i style="width:16px"></i><i style="width:24px"></i><i style="width:40px"></i><i style="width:48px"></i></div><p class="xs" style="margin-top:6px">4, 8, 12, 16, 24, 40, 48</p></div>
+    <div><h3>Corners follow the material</h3><div class="rad"><div style="border-radius:2px">2 stamp</div><div style="border-radius:4px">4 paper</div><div style="border-radius:6px">6 button</div><div style="border-radius:50%;width:48px">seal</div></div></div>
+  </section>
+  <section class="cols stack">
+    <div class="stack"><h3>Buttons</h3><button class="btn">Pay $400</button><button class="btn sec">Keep it in dollars</button><button class="btn quiet">Start over</button><button class="btn" disabled>Cash out $50.00</button>
+      <h3 style="margin-top:20px">Status stamps</h3><div style="display:flex;gap:8px;flex-wrap:wrap"><span class="chip received">Received</span><span class="chip pending">Pending</span><span class="chip settled">Settled</span><span class="chip failed">Failed</span><span class="chip refunded">Refunded</span></div>
+    </div>
+    <div class="stack"><h3>Amount input</h3>
+      <div class="amtwrap"><div class="amt"><span aria-hidden="true">$</span><input value="50" inputmode="decimal" aria-label="Sample amount"></div><svg class="g fix bandline" data-g="b" data-seed="sysamt" viewBox="0 0 400 16" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+      <h3 style="margin-top:20px">List row and seal</h3>
+      <div class="rows"><div class="row"><div class="mark"><svg class="g fix" data-g="r" data-seed="hans" data-l="4" viewBox="-100 -100 200 200" aria-hidden="true"></svg><b>HB</b></div><div><div class="t">Hans Becker paid you</div><div class="s">Logo design, today 12:04</div></div><div class="a in">+$400.00<br><span class="chip received">Received</span></div></div></div>
+      <h3 style="margin-top:20px">Guilloche, drawn from a serial</h3>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><svg class="g fix" id="demoG" data-g="r" data-seed="SN4F27A9C1" data-l="10" viewBox="-100 -100 200 200" width="120" height="120" aria-hidden="true"></svg>
+      <div class="stack-s" style="flex:1;min-width:150px"><div class="field"><input id="demoSeed" value="SN4F27A9C1" aria-label="Serial to draw" maxlength="16"></div><p class="xs">Type any serial. Same serial, same pattern, every time.</p></div></div>
+    </div>
+  </section>
+</section>
+
+</div>
+</main>
+<script>
+(function(){
+'use strict';
+var $=function(s,r){return (r||document).querySelector(s)},$$=function(s,r){return [].slice.call((r||document).querySelectorAll(s))};
+var reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- seeded guilloche ---------- */
+function rng(str){var h=1779033703^str.length;for(var i=0;i<str.length;i++){h=Math.imul(h^str.charCodeAt(i),3432918353);h=h<<13|h>>>19}
+  return function(){h=Math.imul(h^(h>>>16),2246822507);h=Math.imul(h^(h>>>13),3266489909);h^=h>>>16;return (h>>>0)/4294967296}}
+function pick(r,a){return a[Math.floor(r()*a.length)]}
+function ring(R,A,p,q,ph,N){var pts=[];for(var i=0;i<N;i++){var t=i/N*Math.PI*2,
+  r=R+A*Math.sin(p*t+ph)*(.62+.38*Math.cos(q*t));pts.push((r*Math.cos(t)).toFixed(1)+' '+(r*Math.sin(t)).toFixed(1))}
+  return 'M'+pts.join('L')+'Z'}
+function rosette(svg){var seed=svg.dataset.seed||'settle',L=+svg.dataset.l||8,draw=svg.dataset.draw,r=rng(seed);
+  var p=pick(r,[8,10,12,14,16,18]),q=pick(r,[2,3,4,5,6]),p2=pick(r,[5,6,7,8,9,11]),q2=pick(r,[2,3,4]),tw=r()*6.28;
+  var N=L>5?220:110,out='',k,n=0;
+  function add(d,c){out+='<path class="c'+c+'" d="'+d+'"'+(draw?' pathLength="1" style="--d:'+(n*.07).toFixed(2)+'s"':'')+'/>';n++}
+  for(k=0;k<L;k++)add(ring(70,24,p,q,tw+k/L*6.2832,N),k%4===3?3:1);
+  var L2=Math.max(3,Math.round(L*.6));
+  for(k=0;k<L2;k++)add(ring(30,13,p2,q2,k/L2*6.2832,N>>1),2);
+  if(L>5){add(ring(96,0,1,1,0,90),1);add(ring(11,3,p2*2,1,0,90),3)}
+  svg.innerHTML=out}
+function band(svg){var vb=svg.viewBox.baseVal,w=vb.width,h=vb.height,r=rng(svg.dataset.seed||'b'),L=+svg.dataset.l||6;
+  var f=pick(r,[7,8,9,10,12])*6.2832/w,g=pick(r,[1,1.5,2,3])*6.2832/w,ph=r()*6.28,out='';
+  for(var k=0;k<L;k++){var pts=[];for(var x=0;x<=w;x+=3){var y=h/2+(h/2-1)*Math.sin(x*f+k/L*6.2832)*(.55+.45*Math.sin(x*g+ph));pts.push(x+' '+y.toFixed(1))}
+    out+='<path class="c'+(k%3===2?2:1)+'" d="M'+pts.join('L')+'"/>'}
+  svg.innerHTML=out}
+function paint(root){$$('svg[data-g="r"]',root).forEach(rosette);$$('svg[data-g="b"]',root).forEach(band)}
+paint(document);
+
+$$('[data-micro]').forEach(function(el){el.setAttribute('aria-hidden','true');el.textContent=new Array(26).join(el.dataset.micro+' • ')});
+
+var sealN=0;
+$$('[data-seal]').forEach(function(el){var id='sealp'+(sealN++);
+  el.innerHTML='<svg viewBox="0 0 100 100" role="img" aria-label="Authenticated"><defs><path id="'+id+'" d="M50 50m-38 0a38 38 0 1 1 76 0a38 38 0 1 1-76 0"/></defs>'+
+  '<circle cx="50" cy="50" r="47" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="50" cy="50" r="29" fill="none" stroke="currentColor" stroke-width="1"/>'+
+  '<text><textPath href="#'+id+'" textLength="236">SETTLE • AUTHENTICATED • PAID IN FULL •</textPath></text>'+
+  '<path d="M37 51l9 9 18-20" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>'});
+
+(function(){var q=$('#qr'),r=rng('qr-sample'),o='',x,y;
+  function finder(a,b){return x>=a&&x<a+7&&y>=b&&y<b+7}
+  function fOn(a,b){var dx=x-a,dy=y-b;return dx===0||dx===6||dy===0||dy===6||(dx>1&&dx<5&&dy>1&&dy<5)}
+  for(y=0;y<29;y++)for(x=0;x<29;x++){var on;
+    if(finder(0,0))on=fOn(0,0);else if(finder(22,0))on=fOn(22,0);else if(finder(0,22))on=fOn(0,22);
+    else if((x<8&&y<8)||(x>20&&y<8)||(x<8&&y>20))on=false;else on=r()<.47;
+    if(on)o+='<rect x="'+x+'" y="'+y+'" width="1.02" height="1.02"/>'}
+  q.innerHTML=o})();
+
+var TOK=['paper','paper-2','note','ink','ink-2','ink-3','line','green','green-wash','rose','rose-wash','ochre','teal','g1'];
+$$('[data-sw]').forEach(function(box){var cs=getComputedStyle(box);
+  box.innerHTML=TOK.map(function(t){return '<div><i style="background:var(--'+t+')"></i><span>'+t+'<br>'+cs.getPropertyValue('--'+t).trim()+'</span></div>'}).join('')});
+
+/* ---------- navigation ---------- */
+var first={pay:'chat',cash:'amount',send:'who'},timers=[];
+function later(fn,ms){timers.push(setTimeout(fn,reduce?Math.min(ms,60):ms))}
+function step(group,name){var sc=$('.screen[data-screen="'+group+'"]');
+  $$('.step',sc).forEach(function(s){s.classList.toggle('on',s.dataset.s===name)});
+  if(group==='cash')cashStep(name);
+  if(group==='send'&&name!=='who')sendSync();
+  var h=$('.step.on .h1',sc);if(h){h.setAttribute('tabindex','-1');try{h.focus({preventScroll:true})}catch(e){}}
+  window.scrollTo(0,0)}
+function go(screen,then){timers.forEach(clearTimeout);timers=[];
+  $$('.tabs button').forEach(function(b){b.setAttribute('aria-selected',b.dataset.go===screen)});
+  $$('.screen').forEach(function(s){s.classList.toggle('on',s.dataset.screen===screen)});
+  if(then)step(screen,then.split(':')[1]);else if(first[screen])step(screen,first[screen]);
+  if(screen==='arrive')play();
+  window.scrollTo(0,0)}
+document.addEventListener('click',function(e){var t=e.target.closest('[data-go],[data-step],[data-copy],[data-scroll],[data-frame-set],[data-theme-set]');if(!t)return;
+  if(t.dataset.go)go(t.dataset.go,t.dataset.then);
+  else if(t.dataset.step){var a=t.dataset.step.split(':');step(a[0],a[1])}
+  else if(t.dataset.copy)copy(t);
+  else if(t.dataset.scroll){var el=$(t.dataset.scroll);el.scrollIntoView({behavior:reduce?'auto':'smooth',block:'center'});var c=$('[data-copy]',el);if(c)c.focus({preventScroll:true})}
+  else if(t.dataset.frameSet){$('#frame').dataset.frame=t.dataset.frameSet;press(t)}
+  else if(t.dataset.themeSet){document.documentElement.dataset.theme=t.dataset.themeSet;press(t);
+    $$('[data-sw]').forEach(function(b){})}});
+function press(btn){$$('button',btn.parentNode).forEach(function(b){b.setAttribute('aria-pressed',b===btn)})}
+if(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)press($('[data-theme-set="dark"]'));
+document.addEventListener('submit',function(e){e.preventDefault()});
+
+function copy(btn){var src=$(btn.dataset.copy),text=src.value||src.textContent,scope=btn.closest('.stack-s,.stack,.pad')||document,toast=$('.toast',scope);
+  function ok(){if(toast){toast.textContent=btn.dataset.say||'Copied';setTimeout(function(){toast.textContent=''},2200)}}
+  function fallback(){if(toast)toast.textContent='Copy didn’t work here. Press and hold the text to copy it.';
+    var r=document.createRange();r.selectNodeContents(src);var s=getSelection();s.removeAllRanges();s.addRange(r)}
+  try{navigator.clipboard.writeText(text).then(ok,fallback)}catch(err){fallback()}}
+
+/* ---------- payer ---------- */
+$('#payBtn').addEventListener('click',function(){var b=this;b.disabled=true;b.textContent='Confirming your payment';b.classList.add('wait');
+  later(function(){b.disabled=false;b.textContent='Pay $400';b.classList.remove('wait');step('pay','done')},1100)});
+$('#nets').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;press(b);$('#netName').textContent=b.textContent;
+  $('#addr').textContent=b.textContent==='Solana'?'7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU':'0x7a3F91c2E84bD05a6C1f9B2e4d8A0c37F6e5B482'});
+
+/* ---------- money arrives ---------- */
+var arr=$('#arr'),cnt=$('#cnt'),raf=0;
+function money(n){return '$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function naira(n){return '₦'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function play(){cancelAnimationFrame(raf);arr.classList.remove('play');void arr.offsetWidth;arr.classList.add('play');
+  if(reduce){cnt.textContent=money(612.4);return}
+  cnt.textContent=money(212.4);
+  later(function(){var t0=performance.now();(function tick(t){var k=Math.min(1,(t-t0)/900),e=1-Math.pow(1-k,3);
+    cnt.textContent=money(212.4+400*e);if(k<1)raf=requestAnimationFrame(tick)})(t0)},2700)}
+$('#replay').addEventListener('click',function(){timers.forEach(clearTimeout);timers=[];play()});
+
+/* ---------- home ---------- */
+$('#mask').addEventListener('click',function(){var on=$('#bal').classList.toggle('masked');this.setAttribute('aria-pressed',on);this.setAttribute('aria-label',on?'Show balance':'Hide balance')});
+
+/* ---------- cash out ---------- */
+var BAL=512.4,PER=68508.24/50,FEE=.008,co={amt:50,outcome:'done'};
+function parse(v){var n=parseFloat(String(v).replace(/[^0-9.]/g,''));return isFinite(n)?Math.round(n*100)/100:0}
+function check(n,errEl,btn,verb){var m='';if(n<=0)m='Enter an amount to '+verb+'.';else if(n>BAL)m='That is more than you have. You can '+verb+' up to '+money(BAL)+'.';
+  errEl.textContent=m;btn.disabled=!!m;return !m}
+var coAmt=$('#coAmt');
+function coSync(){co.amt=parse(coAmt.value);$('#coGets').textContent=naira(co.amt*PER);check(co.amt,$('#coErr'),$('#coNext'),'cash out')}
+coAmt.addEventListener('input',coSync);
+$$('.quick button').forEach(function(b){b.addEventListener('click',function(){coAmt.value=b.dataset.q;coSync()})});
+function cashStep(name){var i={amount:0,review:1,code:2,done:3,failed:3}[name];
+  $$('#cashSteps li').forEach(function(li,k){li.className=k<i?'did':k===i?'now':'';if(k===i)li.setAttribute('aria-current','step');else li.removeAttribute('aria-current')});
+  var u=money(co.amt),n=naira(co.amt*PER),f=money(co.amt*FEE);
+  $('#rvUsd').textContent=u;$('#rvNgn').textContent=n;$('#rvFee').textContent=f;$('#otpAmt').textContent=u;
+  $('#dnUsd').textContent=u;$('#dnNgn').textContent=n;$('#doneNgn').textContent=n;$('#dnFee').textContent=f;$('#dnBal').textContent=money(BAL-co.amt);$('#flUsd').textContent=u;
+  if(name==='code'){otps.forEach(function(o){o.value=''});otpCheck();otps[0].focus()}
+  if(name==='done'){var chip=$('#doneChip');chip.className='chip pending wait';chip.textContent='On its way';
+    $('#doneH').innerHTML='<span class="num">'+n+'</span> is on its way';$('#doneP').textContent='Heading to Kuda <span class="dots">···</span>4821 now. You can close this, we’ll tell you when it lands.';
+    later(function(){chip.className='chip settled';chip.textContent='Settled';$('#doneH').innerHTML='<span class="num">'+n+'</span> arrived in 38s';
+      $('#doneP').textContent='It is in Kuda <span class="dots">···</span>4821 now, at exactly the amount you were shown.'},1900)}}
+var otps=$$('#otp input'),otpGo=$('#otpGo');
+function otpCheck(){otpGo.disabled=!otps.every(function(o){return /^\d$/.test(o.value)})}
+otps.forEach(function(o,i){
+  o.addEventListener('input',function(){o.value=o.value.replace(/\D/g,'').slice(-1);if(o.value&&otps[i+1])otps[i+1].focus();otpCheck()});
+  o.addEventListener('keydown',function(e){if(e.key==='Backspace'&&!o.value&&otps[i-1])otps[i-1].focus()});
+  o.addEventListener('paste',function(e){var d=(e.clipboardData||window.clipboardData).getData('text').replace(/\D/g,'');if(!d)return;e.preventDefault();
+    otps.forEach(function(x,k){x.value=d[k]||''});otpCheck()})});
+$('#otpFill').addEventListener('click',function(){'482915'.split('').forEach(function(d,k){otps[k].value=d});otpCheck();otpGo.focus()});
+$('#outcome').addEventListener('click',function(e){var b=e.target.closest('button');if(b){press(b);co.outcome=b.dataset.o}});
+otpGo.addEventListener('click',function(){var lab=otpGo.innerHTML;otpGo.disabled=true;otpGo.textContent='Checking your code';otpGo.classList.add('wait');
+  later(function(){otpGo.innerHTML=lab;otpGo.classList.remove('wait');step('cash',co.outcome)},900)});
+
+/* ---------- send ---------- */
+var sd={u:'tunde',n:'Tunde Bakare',i:'TB'},sdAmt=$('#sdAmt');
+function sendSync(){var a=parse(sdAmt.value),set=function(c,v){$$('[data-screen="send"] .'+c).forEach(function(el){el.textContent=v})};
+  set('sN',sd.n);set('sU',sd.u);set('sI',sd.i);set('sA',money(a));set('sT',$('#sdNote').value.trim()||'No note');
+  check(a,$('#sdErr'),$('#sdNext'),'send')}
+$('#people').addEventListener('click',function(e){var b=e.target.closest('[data-p]');if(!b)return;sd={u:b.dataset.p,n:b.dataset.n,i:b.dataset.i};
+  var m=$('[data-screen="send"] [data-s="amount"] svg[data-g]');m.dataset.seed=sd.u;rosette(m);step('send','amount');sdAmt.focus()});
+sdAmt.addEventListener('input',sendSync);
+$('#who').addEventListener('input',function(){var v=this.value.toLowerCase().replace('@','');
+  $$('#people .row').forEach(function(r){r.style.display=(r.dataset.p+r.dataset.n.toLowerCase()).indexOf(v)>-1?'':'none'})});
+
+/* ---------- system ---------- */
+$('#demoSeed').addEventListener('input',function(){var g=$('#demoG');g.dataset.seed=this.value||'settle';rosette(g)});
+$('.amtwrap input[aria-label="Sample amount"]').addEventListener('input',function(){});
+})();
+</script>
+</body>
+</html>

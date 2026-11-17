@@ -1,0 +1,981 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Settle Comms</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..700&display=swap" rel="stylesheet">
+<style>
+:root{
+--ground:#E3E1DC;
+--surface:#EAE8E3;
+--raised:#F1EFEA;
+--ink:#1C1B18;
+--ink-2:#55524B;
+--ink-3:#66625A;
+--line:#C9C5BC;
+--line-soft:#D8D4CC;
+--accent:#1C1B18;
+--accent-ink:#FFFFFF;
+--accent-soft:rgba(28,27,24,.06);
+--warn:#A3342B;
+--bubble-in:#F1EFEA;
+--bubble-out:#D9D5CC;
+--chat-ground:#DFDCD6;
+--shadow:rgba(28,27,24,.16);
+--scrim:rgba(227,225,220,.88);
+--glass:rgba(241,239,234,.72);
+--sans:"Geist","SF Pro Display",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+--ease-settle:cubic-bezier(.22,1.28,.36,1);
+--ease-quiet:cubic-bezier(.2,0,0,1);
+color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+:root:not([data-theme="light"]){
+--ground:#0F1214;--surface:#15191C;--raised:#1C2125;--ink:#E9ECED;--ink-2:#A9B0B5;--ink-3:#858D93;
+--line:#2E3439;--line-soft:#22282C;--accent:#E9ECED;--accent-ink:#0F1214;--accent-soft:rgba(233,236,237,.08);
+--warn:#F08A80;--bubble-in:#1F2428;--bubble-out:#262A2D;--chat-ground:#121619;
+--shadow:rgba(0,0,0,.6);--scrim:rgba(15,18,20,.86);--glass:rgba(28,33,37,.78);
+color-scheme:dark;
+}
+}
+:root[data-theme="dark"]{
+--ground:#0F1214;--surface:#15191C;--raised:#1C2125;--ink:#E9ECED;--ink-2:#A9B0B5;--ink-3:#858D93;
+--line:#2E3439;--line-soft:#22282C;--accent:#E9ECED;--accent-ink:#0F1214;--accent-soft:rgba(233,236,237,.08);
+--warn:#F08A80;--bubble-in:#1F2428;--bubble-out:#262A2D;--chat-ground:#121619;
+--shadow:rgba(0,0,0,.6);--scrim:rgba(15,18,20,.86);--glass:rgba(28,33,37,.78);
+color-scheme:dark;
+}
+/* fixed palettes for things that live outside the page theme: emails, OG images, host apps */
+.th-l{--ground:#E3E1DC;--surface:#EAE8E3;--raised:#F1EFEA;--ink:#1C1B18;--ink-2:#55524B;--ink-3:#66625A;--line:#C9C5BC;--line-soft:#D8D4CC;--warn:#A3342B;--accent:#1C1B18;--accent-ink:#FFFFFF;--bubble-in:#F1EFEA;--bubble-out:#D9D5CC;--chat-ground:#DFDCD6;--glass:rgba(241,239,234,.72);color-scheme:light}
+.th-d{--ground:#0F1214;--surface:#15191C;--raised:#1C2125;--ink:#E9ECED;--ink-2:#A9B0B5;--ink-3:#858D93;--line:#2E3439;--line-soft:#22282C;--warn:#F08A80;--accent:#E9ECED;--accent-ink:#0F1214;--bubble-in:#1F2428;--bubble-out:#262A2D;--chat-ground:#121619;--glass:rgba(28,33,37,.78);color-scheme:dark}
+
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--ground);color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.45;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums lining-nums;overflow-x:hidden;transition:background-color .3s var(--ease-quiet)}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+p{margin:0}
+h1,h2,h3{margin:0;font-weight:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+code,.code{font-family:var(--sans);font-size:.92em;color:var(--ink-2);letter-spacing:.005em}
+
+/* ---------- presentation bar (from settle-app.html) ---------- */
+.bar{position:sticky;top:0;z-index:30;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px 20px;
+padding:10px max(16px,env(safe-area-inset-right,0px)) 10px max(16px,env(safe-area-inset-left,0px));
+background:var(--scrim);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line-soft)}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.brand b{font-weight:500;font-size:15px;letter-spacing:-.01em;line-height:1.25}
+.brand .sub{white-space:nowrap;font-size:12.5px;color:var(--ink-3)}
+@media (max-width:1100px){.brand .sub{display:none}}
+.screens{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;justify-content:center}
+.screens::-webkit-scrollbar{display:none}
+.screens button{font-size:13.5px;color:var(--ink-3);padding:7px 10px;border-radius:8px;white-space:nowrap;position:relative;transition:color .2s}
+.screens button:hover{color:var(--ink)}
+.screens button[aria-selected="true"]{color:var(--ink)}
+.screens button[aria-selected="true"]::after{content:"";position:absolute;left:10px;right:10px;bottom:2px;height:1px;background:var(--ink)}
+.toggles{display:flex;gap:8px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:2px;flex:none}
+.seg button{font-size:12.5px;padding:4px 10px;border-radius:999px;color:var(--ink-2);white-space:nowrap}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--ground)}
+@media (max-width:880px){
+.bar{grid-template-columns:1fr auto}
+.screens{grid-column:1/-1;order:3;justify-content:flex-start;margin:0 -6px}
+}
+@media (max-width:440px){
+.bar{gap:8px 10px}
+.seg button{padding:4px 8px;font-size:12px}
+.brand b{font-size:13.5px}
+}
+
+/* ---------- the Mark (from settle-app.html) ---------- */
+.mk{display:block;overflow:visible;flex:none}
+.mk path{fill:none;stroke:currentColor;stroke-width:.75;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+[data-mark]{display:inline-flex;flex:none;color:var(--ink)}
+.pmk{display:inline-grid;place-items:center;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line);color:var(--ink);flex:none}
+.amt{display:inline-flex;align-items:flex-start;white-space:nowrap;font-variant-numeric:tabular-nums lining-nums}
+.amt .cur{font-size:.36em;font-weight:300;letter-spacing:0;color:var(--ink-2);margin:.13em .08em 0 0}
+.amt .dec{font-size:.38em;font-weight:300;letter-spacing:-.01em;color:var(--ink-2);margin:.13em 0 0 .05em;display:inline-flex}
+
+/* ---------- page ---------- */
+.page{max-width:1380px;margin:0 auto;padding:36px max(16px,env(safe-area-inset-right,0px)) 96px max(16px,env(safe-area-inset-left,0px))}
+.sec{display:none}
+.sec.on{display:block;animation:viewIn .42s var(--ease-quiet)}
+@keyframes viewIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.sh{display:grid;gap:10px;max-width:760px;margin-bottom:28px}
+.sh .k{font-size:13px;color:var(--ink-3)}
+.sh h1{font-size:clamp(28px,5vw,40px);font-weight:500;letter-spacing:-.03em;line-height:1.08}
+.sh p{font-size:16px;color:var(--ink-2);line-height:1.55;max-width:64ch}
+.h2{font-size:20px;font-weight:500;letter-spacing:-.018em;margin:56px 0 6px}
+.h2+.lede{margin-bottom:22px}
+.lede{font-size:15px;color:var(--ink-2);line-height:1.55;max-width:70ch}
+.small{font-size:13px;color:var(--ink-3);line-height:1.5}
+.ctl-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin:0 0 22px}
+.ctl-row .lbl{font-size:13px;color:var(--ink-3)}
+
+/* chooser (like .states in the app) */
+.chooser{display:flex;flex-wrap:wrap;gap:2px 4px;margin:0 0 20px;padding:0;list-style:none}
+.chooser button{font-size:13.5px;color:var(--ink-3);padding:6px 10px;border-radius:8px;position:relative;transition:color .2s}
+.chooser button:hover{color:var(--ink)}
+.chooser button i{font-style:normal;opacity:.7;margin-right:6px;font-size:12px}
+.chooser button[aria-current="true"]{color:var(--ink)}
+.chooser button[aria-current="true"]::after{content:"";position:absolute;left:10px;right:10px;bottom:1px;height:1px;background:var(--ink)}
+.chooser .grp{font-size:11.5px;color:var(--ink-3);opacity:.75;padding:7px 6px 6px 14px;align-self:center}
+.chooser .grp:first-child{padding-left:0}
+
+/* notes */
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:0 40px;margin:28px 0 0}
+.notes>div{padding:14px 0;border-top:1px solid var(--line-soft)}
+.notes dt{font-size:14.5px;font-weight:500;margin-bottom:4px}
+.notes dd{margin:0;font-size:14px;color:var(--ink-2);line-height:1.55}
+.bnote{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:13.5px;color:var(--ink-2);line-height:1.55;padding:14px 0;border-top:1px solid var(--line-soft);max-width:1320px}
+.bnote b{font-weight:500;color:var(--ink)}
+@media (max-width:520px){.bnote{grid-template-columns:1fr}}
+
+/* ---------- 1. emails ---------- */
+.mailpair{display:flex;flex-wrap:wrap;gap:28px 24px;align-items:flex-start;margin-bottom:22px}
+.mcol{flex:1 1 560px;max-width:648px;min-width:0;display:flex;flex-direction:column;gap:10px}
+.mcol .cap{font-size:12.5px;color:var(--ink-3);display:flex;justify-content:space-between;gap:12px}
+.client{border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px var(--line),0 40px 80px -48px var(--shadow);container-type:inline-size;container-name:mail;font-family:var(--sans)}
+.client.cl-l{background:#FBFAF8;color:#1C1B18;--c-line:#DEDAD2;--c-ink2:#55524B;--c-ink3:#66625A}
+.client.cl-d{background:#1A1E21;color:#E9ECED;--c-line:#2E3439;--c-ink2:#A9B0B5;--c-ink3:#858D93}
+.c-top{display:flex;align-items:center;gap:8px;height:38px;padding:0 16px;border-bottom:1px solid var(--c-line);font-size:12px;color:var(--c-ink3)}
+.c-top span:nth-child(1),.c-top span:nth-child(2),.c-top span:nth-child(3){width:9px;height:9px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--c-line);flex:none}
+.c-top em{font-style:normal;margin-left:auto}
+.c-head{padding:18px 22px 16px;border-bottom:1px solid var(--c-line)}
+.c-subj{font-size:19px;font-weight:500;letter-spacing:-.015em;line-height:1.3;margin-bottom:14px}
+.c-from{display:grid;grid-template-columns:auto 1fr auto;gap:0 12px;align-items:center;font-size:13px}
+.c-from .bimi{width:38px;height:38px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--c-line);display:grid;place-items:center;color:currentColor}
+.c-from .bimi .mk path{stroke:currentColor}
+.c-from b{font-weight:500;font-size:14px}
+.c-from .ad{color:var(--c-ink3)}
+.c-from .tm{color:var(--c-ink3);font-size:12.5px;align-self:start}
+.c-pre{font-size:12.5px;color:var(--c-ink3);padding:9px 22px;border-bottom:1px solid var(--c-line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-pre i{font-style:normal;color:inherit;opacity:.8}
+
+/* the email itself: inline-styled tables, as it would ship */
+.em{font-family:Geist,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.em table{border-collapse:collapse}
+.em a{text-decoration:none}
+.eimg{display:inline-grid;place-items:center;vertical-align:middle;position:relative;flex:none}
+.eimg .mk path{stroke:currentColor}
+@container mail (max-width:560px){
+.em .ep{padding-left:22px!important;padding-right:22px!important}
+.em .eo{padding:12px 8px!important}
+.em .efig{font-size:52px!important}
+.em .ecode{font-size:44px!important}
+.em .ehd{font-size:22px!important}
+.em .ekv td{font-size:14px!important}
+}
+/* build view: show the table skeleton and image slots */
+.build .em td{outline:1px dashed rgba(128,128,128,.45);outline-offset:-1px}
+.build .eimg{outline:1px solid rgba(128,128,128,.9)}
+.build .eimg::after{content:attr(data-src);position:absolute;left:0;top:100%;margin-top:3px;font-size:10px;line-height:1.2;color:inherit;opacity:.8;white-space:nowrap;letter-spacing:0;font-weight:400}
+
+/* ---------- drawn phones ---------- */
+.phones{display:flex;flex-wrap:wrap;gap:36px 28px;align-items:flex-start}
+.pcol{display:flex;flex-direction:column;gap:12px;width:min(300px,100%)}
+.pcol .cap{font-size:12.5px;color:var(--ink-3)}
+.phone{position:relative;width:100%;aspect-ratio:300/620;border-radius:44px;background:var(--surface);overflow:hidden;color:var(--ink);
+box-shadow:0 0 0 1px var(--line),0 0 0 6px var(--raised),0 0 0 7px var(--line),0 40px 80px -40px var(--shadow);container-type:inline-size}
+.phone.and{border-radius:34px}
+.paper::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:6;opacity:.3;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");mix-blend-mode:multiply}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .paper:not(.th-l)::after{opacity:0}}
+:root[data-theme="dark"] .paper:not(.th-l)::after{opacity:0}
+.paper.th-d::after{opacity:0!important}
+.ps{position:absolute;top:0;left:0;right:0;height:40px;display:flex;align-items:center;justify-content:space-between;padding:4px 26px 0;font-size:12.5px;font-weight:550;z-index:3}
+.ps .batt{width:21px;height:10px;border:1px solid var(--ink-2);border-radius:3px;padding:1.5px;position:relative}
+.ps .batt::before{content:"";display:block;height:100%;width:72%;background:var(--ink);border-radius:1px}
+.ps .batt::after{content:"";position:absolute;right:-3px;top:2.5px;width:1.5px;height:3.5px;background:var(--ink-2);border-radius:1px}
+.and .ps{padding:4px 22px 0;font-weight:500}
+.island{position:absolute;top:10px;left:50%;width:84px;height:24px;margin-left:-42px;border-radius:14px;background:#0A0B0C;box-shadow:0 0 0 1px var(--line-soft);z-index:4}
+.punch{position:absolute;top:12px;left:50%;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:#0A0B0C;box-shadow:0 0 0 1px var(--line-soft);z-index:4}
+.lk-date{position:absolute;top:58px;left:0;right:0;text-align:center;font-size:15px;font-weight:500;letter-spacing:-.005em;color:var(--ink-2)}
+.lk-time{position:absolute;top:76px;left:0;right:0;text-align:center;font-size:84px;font-weight:200;letter-spacing:-.05em;line-height:1}
+.and .lk-time{top:70px;left:26px;text-align:left;font-size:92px;line-height:.9;letter-spacing:-.04em}
+.and .lk-date{top:262px;left:28px;text-align:left;font-size:13px}
+.homebar{position:absolute;bottom:8px;left:50%;width:110px;height:4px;margin-left:-55px;border-radius:3px;background:var(--ink);opacity:.8;z-index:4}
+.and .homebar{width:90px;margin-left:-45px;height:3px}
+.stack{position:absolute;left:10px;right:10px;bottom:30px;display:flex;flex-direction:column;gap:7px}
+.nt{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;padding:11px 12px;border-radius:20px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--line-soft);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.nt .ic{grid-row:span 2;align-self:center}
+.nt b{font-weight:550;font-size:13px;line-height:1.3;min-width:0}
+.nt .w{font-size:11.5px;color:var(--ink-3);white-space:nowrap}
+.nt .bd{grid-column:2/4;font-size:13px;line-height:1.32;color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.appic{width:34px;height:34px;border-radius:8px;background:var(--raised);box-shadow:inset 0 0 0 1px var(--line);display:grid;place-items:center;color:var(--ink)}
+.appic.sm{width:16px;height:16px;border-radius:50%}
+/* android card group */
+.agrp{position:absolute;left:10px;right:10px;bottom:28px;border-radius:24px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--line-soft);overflow:hidden}
+.an{padding:12px 16px 13px;border-top:1px solid var(--line-soft)}
+.an:first-child{border-top:0}
+.an .hd{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ink-3);margin-bottom:5px}
+.an b{display:block;font-weight:550;font-size:13.5px;line-height:1.3}
+.an p{font-size:13px;line-height:1.35;color:var(--ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.an .acts{display:flex;gap:18px;margin-top:10px;font-size:13px;font-weight:550}
+/* banner and heads-up over another app */
+.otherapp{position:absolute;inset:40px 0 0;padding:70px 22px 0;display:flex;flex-direction:column;gap:14px}
+.otherapp i{display:block;height:9px;border-radius:5px;background:var(--line-soft)}
+.otherapp i:nth-child(2n){width:72%}
+.otherapp i:nth-child(3n){width:54%}
+.otherapp .bl{height:120px;border-radius:14px;background:none;box-shadow:inset 0 0 0 1px var(--line-soft)}
+.banner{position:absolute;top:46px;left:8px;right:8px;z-index:5;animation:drop .7s var(--ease-settle) both;animation-delay:.25s}
+.banner .nt{box-shadow:inset 0 0 0 1px var(--line),0 18px 40px -18px var(--shadow);background:var(--raised)}
+.and .banner{top:42px}
+.and .banner .an{border-radius:22px;background:var(--raised);box-shadow:inset 0 0 0 1px var(--line),0 18px 40px -18px var(--shadow)}
+@keyframes drop{from{transform:translateY(-120%);opacity:0}to{transform:none;opacity:1}}
+
+/* copy table */
+.ctable{width:100%;border-collapse:collapse;font-size:14px;margin-top:8px}
+.ctable th{text-align:left;font-weight:450;font-size:12.5px;color:var(--ink-3);padding:0 16px 10px 0;vertical-align:bottom}
+.ctable td{padding:14px 16px 14px 0;border-top:1px solid var(--line-soft);vertical-align:top;line-height:1.45}
+.ctable td:first-child{font-weight:500;white-space:nowrap}
+.ctable .t{font-weight:500}
+.ctable .dl{color:var(--ink-2);word-break:break-all;font-size:13px}
+.ctable .wh{color:var(--ink-2);font-size:13.5px}
+.ctable .hid{color:var(--ink-3);font-size:13px}
+@media (max-width:860px){
+.ctable thead{display:none}
+.ctable,.ctable tbody,.ctable tr,.ctable td{display:block;width:100%}
+.ctable tr{border-top:1px solid var(--line-soft);padding:12px 0}
+.ctable td{border:0;padding:3px 0}
+.ctable td[data-h]::before{content:attr(data-h);display:block;font-size:11.5px;color:var(--ink-3);font-weight:400}
+.ctable td:first-child{font-size:15px;margin-bottom:4px}
+}
+
+/* ---------- 3. SMS ---------- */
+.thread{position:absolute;inset:40px 0 0;display:flex;flex-direction:column}
+.th-head{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 0 12px;border-bottom:1px solid var(--line-soft);font-size:11.5px;color:var(--ink-3)}
+.th-head .av{width:40px;height:40px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line);display:grid;place-items:center;font-size:16px;font-weight:500;color:var(--ink-2)}
+.th-head b{font-weight:500;color:var(--ink);font-size:12.5px}
+.th-body{flex:1;padding:14px 12px;display:flex;flex-direction:column;gap:6px}
+.th-body .day{align-self:center;font-size:10.5px;color:var(--ink-3);margin:2px 0 6px}
+.bub{max-width:84%;padding:9px 12px;border-radius:18px;background:var(--bubble-in);box-shadow:inset 0 0 0 1px var(--line-soft);font-size:13.5px;line-height:1.38;white-space:pre-wrap;word-break:break-word;align-self:flex-start;border-bottom-left-radius:6px}
+.bub u{text-decoration-thickness:1px;text-underline-offset:2px}
+.bub .cd{font-weight:600}
+.and .bub{border-radius:20px;border-bottom-left-radius:6px}
+.signin{position:absolute;inset:40px 0 0;padding:26px 22px 0}
+.signin .t{font-size:20px;font-weight:500;letter-spacing:-.018em}
+.signin .s{font-size:13px;color:var(--ink-2);margin-top:6px}
+.boxes{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:22px}
+.boxes span{aspect-ratio:3/4;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);display:grid;place-items:center;font-size:22px;font-weight:300}
+.boxes span.cur{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.kb{position:absolute;left:0;right:0;bottom:0;height:46%;background:var(--raised);border-top:1px solid var(--line-soft);display:flex;flex-direction:column}
+.qt{height:44px;display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--line-soft);font-size:12px;color:var(--ink-3);text-align:center;line-height:1.2}
+.qt b{display:block;color:var(--ink);font-weight:550;font-size:14px;letter-spacing:.02em}
+.keys{flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px 8px 24px}
+.keys span{border-radius:7px;box-shadow:inset 0 0 0 1px var(--line-soft);display:grid;place-items:center;font-size:18px;font-weight:300}
+.sheet{position:absolute;left:0;right:0;bottom:0;padding:22px 20px 30px;border-radius:26px 26px 0 0;background:var(--raised);box-shadow:0 -1px 0 var(--line),0 -30px 60px -30px var(--shadow);z-index:5}
+.sheet .t{font-size:15px;font-weight:550;line-height:1.35}
+.sheet .m{margin-top:14px;padding:12px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line-soft);font-size:12.5px;line-height:1.4;color:var(--ink-2);white-space:pre-wrap}
+.sheet .acts{display:flex;justify-content:flex-end;gap:20px;margin-top:18px;font-size:13.5px;font-weight:550}
+.dim{position:absolute;inset:0;background:#000;opacity:.2;z-index:4}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .dim{opacity:.5}}
+:root[data-theme="dark"] .dim{opacity:.5}
+.smsspec{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:20px;margin-top:8px}
+.smsc{padding:18px 20px;border-radius:14px;box-shadow:inset 0 0 0 1px var(--line);background:var(--raised)}
+.smsc .lbl{font-size:12.5px;color:var(--ink-3);display:flex;justify-content:space-between;gap:10px}
+.smsc pre{margin:10px 0 12px;font-family:var(--sans);font-size:15px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.smsc dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0;font-size:13px;border-top:1px solid var(--line-soft);padding-top:12px}
+.smsc dt{color:var(--ink-3)}
+.smsc dd{margin:0;color:var(--ink-2)}
+
+/* ---------- 4. previews ---------- */
+.fit{position:relative;width:100%;overflow:hidden}
+.fit>.cv{position:absolute;left:0;top:0;transform-origin:0 0;transform:scale(var(--k,.25))}
+.cv{background:var(--ground);color:var(--ink);overflow:hidden;font-family:var(--sans);font-variant-numeric:tabular-nums lining-nums}
+.cv .mk path{stroke-width:.9}
+.ogwall{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(520px,100%),1fr));gap:24px}
+.ogwall figure,.sharewall figure{margin:0;display:flex;flex-direction:column;gap:10px;min-width:0}
+.ogwall figcaption,.sharewall figcaption{font-size:12.5px;color:var(--ink-3);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ogwall .fit,.sharewall .fit{border-radius:10px;box-shadow:0 0 0 1px var(--line)}
+.build .fit .safe{display:block}
+.safe{display:none;position:absolute;pointer-events:none;z-index:8;border:2px dashed rgba(128,128,128,.8)}
+.safe span{position:absolute;left:8px;top:6px;font-size:22px;color:rgba(128,128,128,1)}
+
+/* OG canvas internals, all in 1200x630 pixel space */
+.og{width:1200px;height:630px;position:relative;padding:52px 64px 56px;display:flex;flex-direction:column;align-items:center}
+.og-bar{position:absolute;top:48px;left:64px;right:64px;display:flex;justify-content:space-between;align-items:center;font-size:26px;color:var(--ink-3)}
+.og-logo{display:inline-flex;align-items:center;gap:12px;color:var(--ink);font-size:30px;font-weight:500;letter-spacing:-.01em}
+.og-bar .r{color:var(--ink-3)}
+.og-bar .r.v{color:var(--ink);font-weight:500}
+.og-main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;text-align:center;padding-top:44px}
+.og .ring{display:grid;place-items:center;border-radius:50%;box-shadow:inset 0 0 0 2px var(--line);color:var(--ink)}
+.og .nm{font-size:58px;font-weight:500;letter-spacing:-.03em;line-height:1.1;margin-top:26px}
+.og .hn{font-size:28px;color:var(--ink-2);margin-top:8px}
+.og .btn{margin-top:30px;display:inline-flex;align-items:center;justify-content:center;height:76px;padding:0 46px;border-radius:20px;background:var(--ink);color:var(--ground);font-size:30px;font-weight:500;letter-spacing:-.01em}
+.og .who{display:flex;align-items:center;gap:20px;font-size:30px;font-weight:500;letter-spacing:-.02em}
+.og .who span{color:var(--ink-2);font-weight:400}
+.og .fig{font-size:150px;font-weight:200;letter-spacing:-.05em;line-height:1;margin-top:18px}
+.og .fig.s{font-size:118px;margin-top:22px}
+.og .for{font-size:30px;color:var(--ink-2);margin-top:12px}
+.og .meta{font-size:24px;color:var(--ink-3);margin-top:12px;letter-spacing:.01em}
+.og .meta b{color:var(--ink);font-weight:450;letter-spacing:.04em}
+
+/* share cards */
+.sharewall{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:24px;align-items:start}
+.sq{width:1080px;height:1080px;position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;padding:88px}
+.st{width:1080px;height:1920px;position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;padding:250px 96px 340px}
+.sc-bar{width:100%;display:flex;justify-content:space-between;align-items:center;font-size:32px;color:var(--ink-3)}
+.sc-bar .og-logo{font-size:36px;gap:14px}
+.sc-main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.sc-main .ring{display:grid;place-items:center;border-radius:50%;box-shadow:inset 0 0 0 2px var(--line);color:var(--ink)}
+.sc-main .nm{font-size:76px;font-weight:500;letter-spacing:-.03em;line-height:1.1;margin-top:44px}
+.sc-main .hn{font-size:36px;color:var(--ink-2);margin-top:10px}
+.sc-main .rule{width:120px;height:2px;background:var(--line);margin:56px 0 44px}
+.sc-main .pm{font-size:34px;color:var(--ink-3)}
+.sc-main .lk{font-size:92px;font-weight:200;letter-spacing:-.04em;line-height:1.1;margin-top:10px;white-space:nowrap}
+.sc-main .lk b{font-weight:200;color:var(--ink-2)}
+.sc-foot{font-size:30px;color:var(--ink-3);line-height:1.4}
+.st .sc-main .nm{font-size:92px;margin-top:64px}
+.st .sc-main .hn{font-size:42px}
+.st .sc-main .lk{font-size:100px}
+.st .sc-main .rule{margin:88px 0 64px}
+.st .sc-bar{font-size:34px}
+.st .sc-foot{font-size:34px;margin-top:40px}
+
+/* host frames: drawn, neutral, no host colour */
+.frames{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));gap:28px 24px;align-items:start}
+.frame{display:flex;flex-direction:column;gap:10px;min-width:0}
+.frame .cap{font-size:12.5px;color:var(--ink-3)}
+.host{border-radius:16px;overflow:hidden;box-shadow:0 0 0 1px var(--line);color:var(--ink);font-size:14px;line-height:1.4}
+.wa{background:var(--chat-ground);padding:14px 12px 16px;display:flex;flex-direction:column;gap:8px}
+.wa .hdr{display:flex;align-items:center;gap:10px;padding:0 4px 12px;margin:0 -12px 6px;padding-left:16px;border-bottom:1px solid var(--line-soft);font-size:13.5px;font-weight:500}
+.wa .hdr .av{width:30px;height:30px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line)}
+.wa .hdr span{display:block;font-size:11.5px;color:var(--ink-3);font-weight:400}
+.wa .b{align-self:flex-end;width:min(300px,92%);background:var(--bubble-out);border-radius:10px;border-top-right-radius:3px;padding:4px 4px 6px}
+.wa .pv{border-radius:7px;overflow:hidden;background:var(--accent-soft,rgba(0,0,0,.05));box-shadow:inset 0 0 0 1px var(--line-soft)}
+.th-l .wa .pv,.wa.th-l .pv{background:rgba(28,27,24,.05)}
+.th-d .wa .pv,.wa.th-d .pv{background:rgba(233,236,237,.05)}
+.wa .pv .tx{padding:8px 10px 9px}
+.wa .pv b{display:block;font-weight:550;font-size:13.5px}
+.wa .pv p{font-size:12.5px;color:var(--ink-2);margin-top:1px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.wa .pv em{display:block;font-style:normal;font-size:11.5px;color:var(--ink-3);margin-top:3px}
+.wa .msg{padding:6px 6px 0;font-size:14px}
+.wa .msg u,.im u,.sl u,.xx u{text-decoration-thickness:1px;text-underline-offset:2px}
+.wa .tm{display:block;text-align:right;font-size:10.5px;color:var(--ink-3);padding:0 4px}
+.im{background:var(--surface);padding:16px 14px 18px;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+.im .card{width:min(270px,88%);border-radius:18px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--line-soft)}
+.im .card .fit{border-radius:0}
+.im .cap2{background:var(--bubble-out);padding:9px 13px 10px}
+.im .cap2 b{display:block;font-weight:550;font-size:13.5px;line-height:1.3}
+.im .cap2 span{display:block;font-size:12px;color:var(--ink-3)}
+.im .dl{font-size:10.5px;color:var(--ink-3)}
+.im .sent{align-self:flex-end;max-width:80%;background:var(--bubble-out);border-radius:18px;padding:8px 13px;font-size:14px}
+.xx{background:var(--surface);padding:16px;display:grid;grid-template-columns:auto 1fr;gap:0 12px}
+.xx .av{width:38px;height:38px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line)}
+.xx .hd{font-size:13.5px}
+.xx .hd b{font-weight:600}
+.xx .hd span{color:var(--ink-3)}
+.xx .tx{font-size:14px;margin-top:2px}
+.xx .card{margin-top:10px;border-radius:16px;overflow:hidden;box-shadow:0 0 0 1px var(--line);position:relative}
+.xx .card .dom{position:absolute;left:10px;bottom:10px;z-index:9;font-size:11.5px;padding:2px 6px;border-radius:4px;background:rgba(15,18,20,.72);color:#E9ECED}
+.xx .from{font-size:12px;color:var(--ink-3);margin-top:6px}
+.sl{background:var(--surface);padding:16px;display:grid;grid-template-columns:auto 1fr;gap:0 10px}
+.sl .av{width:36px;height:36px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--line)}
+.sl .hd{font-size:14px}
+.sl .hd b{font-weight:650}
+.sl .hd span{color:var(--ink-3);font-size:11.5px;margin-left:6px}
+.sl .att{margin-top:8px;padding:2px 0 2px 12px;border-left:4px solid var(--line);display:flex;flex-direction:column;gap:3px;max-width:380px}
+.sl .att .site{font-size:12.5px;font-weight:650;display:flex;align-items:center;gap:6px}
+.sl .att .tl{font-size:14px;font-weight:650;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+.sl .att p{font-size:13.5px;color:var(--ink-2)}
+.sl .att .fit{margin-top:6px;border-radius:8px;box-shadow:0 0 0 1px var(--line-soft);max-width:360px}
+
+/* ---------- 5. preferences ---------- */
+.pref{width:100%;border-collapse:collapse;font-size:14px}
+.pref th{text-align:left;font-weight:450;font-size:12.5px;color:var(--ink-3);padding:0 14px 10px 0;vertical-align:bottom}
+.pref td{padding:12px 14px 12px 0;border-top:1px solid var(--line-soft);vertical-align:top}
+.pref td:first-child{font-weight:500;min-width:180px}
+.pref td:first-child span{display:block;font-weight:400;font-size:12.5px;color:var(--ink-3);margin-top:2px}
+.pref .gr td{border-top:0;padding:26px 0 6px;font-size:12.5px;color:var(--ink-3);font-weight:450}
+.pref .c{color:var(--ink-3);font-size:13.5px}
+.pref .c.first{color:var(--ink);font-weight:550}
+.pref .c.rec{color:var(--ink-2)}
+.pref .c.sec{color:var(--ink);font-weight:550}
+.pref .flag{font-size:12.5px;color:var(--ink-3)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 24px;font-size:13px;color:var(--ink-2);margin:6px 0 18px}
+.legend b{font-weight:550;color:var(--ink)}
+@media (max-width:860px){
+.pref thead{display:none}
+.pref,.pref tbody,.pref tr,.pref td{display:block;width:100%}
+.pref tr{border-top:1px solid var(--line-soft);padding:10px 0 12px;display:grid;grid-template-columns:repeat(4,1fr);gap:4px 10px}
+.pref .gr{border-top:0;display:block}
+.pref td{border:0;padding:0}
+.pref td:first-child{grid-column:1/-1;margin-bottom:4px}
+.pref td.flag{grid-column:1/-1;margin-top:6px}
+.pref td[data-h]::before{content:attr(data-h);display:block;font-size:11px;color:var(--ink-3);font-weight:400}
+}
+
+@media (prefers-reduced-motion: reduce){
+*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0ms!important;scroll-behavior:auto!important}
+.sec.on{animation:none}
+}
+</style>
+</head>
+<body>
+<header class="bar">
+<div class="brand"><span data-mark="settle" data-size="24"></span><b>Settle Comms</b><span class="sub">Emails, push, SMS and link previews</span></div>
+<nav class="screens" role="tablist" aria-label="Sections">
+<button role="tab" data-sec="emails" aria-controls="s-emails">Emails</button>
+<button role="tab" data-sec="push" aria-controls="s-push">Push</button>
+<button role="tab" data-sec="sms" aria-controls="s-sms">SMS</button>
+<button role="tab" data-sec="previews" aria-controls="s-previews">Link previews</button>
+<button role="tab" data-sec="prefs" aria-controls="s-prefs">Channels</button>
+</nav>
+<div class="toggles">
+<div class="seg" role="group" aria-label="Theme"><button data-theme-btn="light">Light</button><button data-theme-btn="dark">Dark</button></div>
+</div>
+</header>
+
+<main class="page">
+
+<!-- 1. EMAILS -->
+<section class="sec" id="s-emails" data-sec="emails" role="tabpanel" aria-label="Emails">
+<div class="sh">
+<p class="k">1 of 5</p>
+<h1>Emails</h1>
+<p>Each email is the record of one thing that happened. One sentence says what, the number or code is the image, a few hairline rows hold the details, and there is at most one button. They're drawn at real size, 600 pixels wide, as table-built HTML with inline styles, so what you see here is what ships.</p>
+</div>
+<div class="chooser" id="emailNav" role="group" aria-label="Choose an email"></div>
+<div class="ctl-row"><span class="lbl">View</span><div class="seg" role="group" aria-label="Email view"><button data-build="0" aria-pressed="true">Design</button><button data-build="1" aria-pressed="false">Build</button></div><span class="small">Build outlines every table cell and labels each image slot.</span></div>
+<div class="mailpair" id="mailpair"></div>
+<div id="emailNote"></div>
+<dl class="notes">
+<div><dt>Built for real inboxes</dt><dd>Nested tables with <code>role="presentation"</code>, inline styles only, <code>bgcolor</code> set as attributes as well as styles. Buttons are table cells holding a link, so they render in Outlook. Nothing depends on flexbox, grid, custom properties or web fonts.</dd></div>
+<div><dt>Type</dt><dd>Geist is requested first, then <code>-apple-system, "Segoe UI", Roboto, Helvetica, Arial</code>. Where no thin cut exists the amounts render at 400, which still reads as Settle because size and space carry the hierarchy.</dd></div>
+<div><dt>The Mark</dt><dd>The Mark is always a PNG at 2x, rendered by the same <code>markPaths</code> code that runs in the app: <code>settleme.cash/m/&lt;seed&gt;.png?s=&lt;px&gt;&amp;t=l|d</code>. Each PNG carries its own opaque ground, so it survives clients that force dark mode. The alt text names whose Mark it is.</dd></div>
+<div><dt>Dark mode</dt><dd>A <code>&lt;style&gt;</code> block with <code>@media (prefers-color-scheme: dark)</code> swaps the palette and the Mark images in Apple Mail, iOS Mail, Outlook.com and Hey. Gmail strips that block, so the light version is designed to survive Gmail's forced colour change: ink on paper, with no tinted panels to go wrong.</dd></div>
+<div><dt>Sender</dt><dd><code>Settle &lt;hello@settleme.cash&gt;</code> for everything. Security mail goes from the same address so nobody learns to trust a second one. BIMI shows the Settle Mark as the sender picture once DMARC is enforced.</dd></div>
+<div><dt>Every email has a plain-text part</dt><dd>It mirrors the HTML line by line, with links written out in full. Codes and amounts always appear in the subject or the preheader, so the inbox list alone tells you what happened.</dd></div>
+</dl>
+</section>
+
+<!-- 2. PUSH -->
+<section class="sec" id="s-push" data-sec="push" role="tabpanel" aria-label="Push notifications">
+<div class="sh">
+<p class="k">2 of 5</p>
+<h1>Push notifications</h1>
+<p>The notification title says who and how much, and the body says what happens next. Each one opens the exact screen it's about. Money notifications can't be turned off, but the amounts can be hidden from the lock screen.</p>
+</div>
+<div class="ctl-row"><span class="lbl">Lock screen amounts</span><div class="seg" role="group" aria-label="Lock screen amounts"><button data-amts="show" aria-pressed="true">Shown</button><button data-amts="hide" aria-pressed="false">Hidden</button></div></div>
+<div class="phones" id="phones"></div>
+<h2 class="h2">Copy</h2>
+<p class="lede">Titles stay under 40 characters so iOS doesn't truncate them, and bodies stay under 90 so Android's collapsed view shows them in full. Deep links are universal links on <code>app.settleme.cash</code>, which the Expo app claims. Without the app they open the same screen on the web.</p>
+<table class="ctable" id="pushTable">
+<thead><tr><th>Moment</th><th>Title</th><th>Body</th><th>Opens</th><th>Sent when</th><th>Amounts hidden</th></tr></thead>
+<tbody></tbody>
+</table>
+<dl class="notes">
+<div><dt>One notification per moment</dt><dd>A cash-out sends one push when it lands. A "taking longer" push goes only after 2 minutes, never as a progress feed. If the money comes back, that replaces the earlier notification (same <code>thread-id</code> / tag) so the lock screen never shows two versions of the same cash-out.</dd></div>
+<div><dt>Grouping</dt><dd>iOS <code>thread-id</code> and Android channel are set per kind: Money, People, Security, Limits. People can mute People or Limits, but not Money or Security.</dd></div>
+<div><dt>Android actions</dt><dd>These are text-only actions: "View receipt" on payments, "Pay" on requests and "It wasn't me" on sign-ins. iOS shows the same actions on a long press.</dd></div>
+<div><dt>Priority</dt><dd>Sign-in and recovery notifications use time-sensitive / high priority, so they break through Focus. Money notifications use active priority, and limits use passive.</dd></div>
+</dl>
+</section>
+
+<!-- 3. SMS -->
+<section class="sec" id="s-sms" data-sec="sms" role="tabpanel" aria-label="SMS">
+<div class="sh">
+<p class="k">3 of 5</p>
+<h1>SMS</h1>
+<p>Settle only texts for two reasons: codes and security. Each message fits in one segment and uses only the basic SMS character set, so the ₦ sign never splits a message in two. Neither ever contains an amount.</p>
+</div>
+<div class="phones" id="smsPhones"></div>
+<h2 class="h2">Messages</h2>
+<p class="lede">The code is written as 482 913 so a person can read it, and repeated as #482913 on the last line, bound to <code>@settleme.cash</code>. iOS and Android browsers fill the code only on settleme.cash, and the app gets it through its associated domain.</p>
+<div class="smsspec" id="smsSpec"></div>
+<dl class="notes">
+<div><dt>iOS</dt><dd>The app's code field is <code>textContentType="oneTimeCode"</code>. With <code>webcredentials:settleme.cash</code> in the app's associated domains, the domain-bound line makes QuickType offer the code with one tap. On the web, <code>autocomplete="one-time-code"</code> does the same in Safari.</dd></div>
+<div><dt>Android</dt><dd>The app uses the SMS User Consent API, which needs no app hash in the message. Android shows its own sheet and the code fills when the person taps Allow. In Chrome, WebOTP reads the bound line on settleme.cash.</dd></div>
+<div><dt>Sender</dt><dd>Where the network allows it, the sender is the alphanumeric ID <b>Settle</b>. Otherwise it's a registered short code. The sender is never a long number, because a long number looks like a person.</dd></div>
+<div><dt>Never by SMS</dt><dd>Amounts, names of payers, links to pay, or anything that asks for a reply. If a text from "Settle" asks for money or a code, it isn't from us, and the sign-in screen says so.</dd></div>
+</dl>
+</section>
+
+<!-- 4. PREVIEWS -->
+<section class="sec" id="s-previews" data-sec="previews" role="tabpanel" aria-label="Link previews and share cards">
+<div class="sh">
+<p class="k">4 of 5</p>
+<h1>Link previews</h1>
+<p>Most people meet Settle as a link someone pasted into a chat. The preview has to say three things before anyone taps: who gets the money, that it's really them, and what to do. Everything that matters sits in the centre square, so it survives every crop, from WhatsApp's thumbnail to X's wide card.</p>
+</div>
+<div class="ctl-row">
+<span class="lbl">Link</span>
+<div class="seg" role="group" aria-label="Which link" id="kindSeg"><button data-kind="pay">Payment link</button><button data-kind="invoice">With amount</button><button data-kind="receipt">Receipt</button></div>
+<span class="lbl">Card</span>
+<div class="seg" role="group" aria-label="Card theme" id="cardSeg"><button data-card="l" aria-pressed="true">Paper</button><button data-card="d" aria-pressed="false">Dark</button></div>
+<div class="seg" role="group" aria-label="Preview view"><button data-build="0" aria-pressed="true">Design</button><button data-build="1" aria-pressed="false">Safe areas</button></div>
+</div>
+<div class="ogwall" id="ogWall"></div>
+<p class="small" id="ogUrl" style="margin-top:12px"></p>
+
+<h2 class="h2">In the places people paste it</h2>
+<p class="lede">These are drawn in neutral ink rather than each app's own colours, so you judge the card and not the chrome around it. Each layout follows its host: WhatsApp puts a large preview inside the bubble, iMessage shows a captioned card, X lays the domain over the image and Slack unfurls beside a rule.</p>
+<div class="frames" id="frames"></div>
+
+<h2 class="h2">Share my link</h2>
+<p class="lede">The Share button in the app offers these two images alongside the link. The square fits a feed or a chat, and the story size keeps clear of the 250 px at the top and 340 px at the bottom where Instagram and WhatsApp draw their own controls. Your Mark goes in its circle, with your link written large enough to read from across a room.</p>
+<div class="sharewall" id="shareWall"></div>
+
+<h2 class="h2">How they render</h2>
+<dl class="notes">
+<div><dt>One image route</dt><dd><code>GET settleme.cash/og/&lt;kind&gt;/&lt;id&gt;.png</code> is an edge route that returns an <code>ImageResponse</code> (JSX to PNG). <code>kind</code> is <code>u</code> for a person, <code>r</code> for a receipt or <code>share</code>. It's the same layout code as this page, with sizes in pixels.</dd></div>
+<div><dt>What's dynamic</dt><dd><b>Person:</b> display name, @username, the one-line bio, the Mark seeded by the username, and "Pay {first name}". <b>With amount:</b> also the amount and the note, from a signed request token, so nobody can mint a fake "$5,000" preview by editing the URL. <b>Receipt:</b> amount, payer, recipient, date, serial and the payment's Mark seeded by the serial. Everything else is fixed.</dd></div>
+<div><dt>The Mark server-side</dt><dd><code>markPaths</code> lives in a shared package used by the app, the web and the image route. The route turns its output into SVG paths at a 1.5 px stroke, so the preview and the app always show the same face.</dd></div>
+<div><dt>Fonts and grain</dt><dd>The route loads Geist 200, 400 and 500 as TTF buffers. The paper grain is a pre-rendered 180 px PNG tile, because the renderer has no SVG filters. The Dark theme drops the grain, just like the app.</dd></div>
+<div><dt>Caching</dt><dd>Receipts never change, so their images are cached as <code>immutable</code> forever. Person images are keyed by a profile version: <code>og:image</code> carries <code>?v=&lt;hash of name, bio, theme&gt;</code>, so a renamed account gets a fresh preview even in WhatsApp, which caches hard.</dd></div>
+<div><dt>Tags</dt><dd><code>og:title</code>, <code>og:description</code>, <code>og:image</code> with <code>og:image:width/height</code> (1200×630) and <code>og:image:alt</code>, plus <code>twitter:card=summary_large_image</code>. Slack reads the same tags. Pages with an amount are <code>noindex</code>.</dd></div>
+<div><dt>Privacy</dt><dd>A person preview never shows a balance, a bank or a country flag. A receipt preview exists only once someone on the payment shares it, and an unshared receipt URL returns a generic card. The person decides whether their card is Paper or Dark in Settings, under Your link. Paper is the default.</dd></div>
+</dl>
+</section>
+
+<!-- 5. PREFS -->
+<section class="sec" id="s-prefs" data-sec="prefs" role="tabpanel" aria-label="Notification channels">
+<div class="sh">
+<p class="k">5 of 5</p>
+<h1>Channels</h1>
+<p>Push comes first because it's instant. Email is the record, so anything that moved money also lands in the inbox. SMS is only for codes and security, because a text is the one channel that still reaches someone who has lost their phone or their email.</p>
+</div>
+<div class="legend"><span><b>First</b> sent the moment it happens</span><span><b>Record</b> always sent as the written record</span><span><b>Fallback</b> sent if push isn't delivered within 2 minutes</span><span><b>Security</b> sent on every channel at once</span></div>
+<table class="pref" id="prefTable">
+<thead><tr><th>Event</th><th>Push</th><th>Email</th><th>SMS</th><th>Can turn off</th><th>Admin flag</th></tr></thead>
+<tbody></tbody>
+</table>
+<dl class="notes">
+<div><dt>The first channel is a flag</dt><dd>Each event reads <code>comms.first.&lt;event&gt;</code> from the admin console. It can be <code>push</code> or <code>email</code>, and <code>sms</code> is allowed only for codes and security events, which the console enforces. Changing a flag affects only new events, so nothing already sent gets sent again.</dd></div>
+<div><dt>Fallback</dt><dd>If push is first and the device doesn't acknowledge it within 2 minutes, or the person has no device signed in, or they've turned off notifications at the OS level, the email goes out as the first channel. A money event that already sends a record email doesn't send it twice.</dd></div>
+<div><dt>Codes go where you asked</dt><dd>A sign-in code goes to whatever you typed, email or phone, and nowhere else. Settle never sends a code by push, because a push can show on a lock screen in someone else's hand.</dd></div>
+<div><dt>Security goes everywhere</dt><dd>Recovery started and new sign-ins go to every channel the account has at that moment, including the old email and phone during a recovery. The person being recovered has to be able to say "It wasn't me" from whichever device they still hold.</dd></div>
+<div><dt>What people control</dt><dd>Settings, Notifications lets people turn off Requests, Limits, the monthly statement and news. Money in and out and security stay on and are shown as locked switches, as the app already does. Hiding amounts on the lock screen is a separate switch.</dd></div>
+</dl>
+</section>
+</main>
+
+<script>
+(function(){
+"use strict";
+var $=function(s,r){return (r||document).querySelector(s)};
+var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
+var root=document.documentElement;
+function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
+
+/* ---------- sample data (LOCKED.md) ---------- */
+var RATE=1416.74,FEEF=0.008;
+function f2(v){return v.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})}
+function r2(v){return Math.round(v*100)/100}
+var CO_USD=400,CO_GROSS=r2(CO_USD*RATE),CO_FEE=r2(CO_GROSS*FEEF),CO_NET=r2(CO_GROSS-CO_FEE);
+
+/* ---------- the Mark (verbatim from settle-app.html) ---------- */
+function rng(str){var h=1779033703^str.length;for(var i=0;i<str.length;i++){h=Math.imul(h^str.charCodeAt(i),3432918353);h=h<<13|h>>>19}
+return function(){h=Math.imul(h^(h>>>16),2246822507);h=Math.imul(h^(h>>>13),3266489909);h^=h>>>16;return (h>>>0)/4294967296}}
+function pick(r,a){return a[Math.floor(r()*a.length)]}
+var TAU=Math.PI*2;
+function curve(fn,N,turns){var o=[],T=turns||1;for(var i=0;i<N;i++){var p=fn(i/N*TAU*T);o.push(p[0].toFixed(1)+" "+p[1].toFixed(1))}return "M"+o.join("L")+"Z"}
+function polar(rf){return function(t){var r=rf(t);return [r*Math.cos(t),r*Math.sin(t)]}}
+/* same seed gives the same geometry at every size; small sizes only drop rings and details */
+function markPaths(seed,size){
+var r=rng(String(seed||"settle").trim().toLowerCase());
+var fam=pick(r,[0,1,2]),p=pick(r,[5,6,7,8,9,10,11,12,14,16]),q=pick(r,[2,3,4,5]),
+Lb=pick(r,[4,5,6,7,8,9]),amp=.18+r()*.2,tw=r()*TAU,p2=pick(r,[3,4,5,6,7]),inner=r()>.35,bezel=r()>.45,alt=r()>.5,gap=40+r()*16;
+var tiny=size<44,L=size<26?3:tiny?Math.min(Lb,4):size<90?Math.min(Lb,6):Lb,N=tiny?150:size<90?240:360,out=[],k;
+if(fam===0){ /* interlaced guilloche band */
+for(k=0;k<L;k++)(function(ph){out.push(curve(polar(function(t){return 66+66*amp*Math.sin(p*t+ph)*(.62+.38*Math.cos(q*t))}),N))})(tw+k/L*TAU);
+}else if(fam===1){ /* spirograph: hypotrochoids sharing an outer edge */
+var a=1-1/p,rr=1/p;
+for(k=0;k<L;k++)(function(d,rot){var s=86/(a+d);
+out.push(curve(function(t){var u=t+rot;return [s*(a*Math.cos(u)+d*Math.cos((a/rr)*u)),s*(a*Math.sin(u)-d*Math.sin((a/rr)*u))]},N))
+})(rr*(.35+1.9*(k+1)/L),k%2?Math.PI/p:0);
+}else{ /* nested petals, like a dial's chapter rings */
+for(k=0;k<L;k++)(function(R,ph){out.push(curve(polar(function(t){return R*(1+amp*.3*Math.cos(p*t+ph)*(.8+.2*Math.cos(q*t+tw)))}),N))})(88-k*(gap/L),alt&&k%2?Math.PI/p:0);
+}
+if(!tiny&&inner){var L2=size<90?2:3;for(k=0;k<L2;k++)(function(ph){out.push(curve(polar(function(t){return 17+6*Math.sin(p2*t+ph)}),Math.max(90,N>>1)))})(k/L2*TAU)}
+if(!tiny&&bezel)out.push(curve(polar(function(){return 96}),120));
+out.bz=!tiny&&bezel;
+return out;
+}
+function markSVG(seed,size,draw){var ps=markPaths(seed,size);
+return '<svg class="mk" viewBox="-100 -100 200 200" width="'+size+'" height="'+size+'" aria-hidden="true" focusable="false">'+
+ps.map(function(d,i){return '<path d="'+d+'"'+(draw?' pathLength="1" style="--i:'+i+'"':'')+'/>'}).join("")+'</svg>'}
+function paintMark(el){var n=+el.dataset.size||32,inC=el.classList.contains("pmk");
+if(inC){el.style.width=el.style.height=n+"px"}
+el.innerHTML=markSVG(el.dataset.mark,inC?Math.round(n*.84):n,el.hasAttribute("data-draw"))}
+function paintMarks(scope){$$("[data-mark]",scope).forEach(paintMark)}
+/* a Mark in its hairline circle, for people */
+function ringMark(seed,n,cls){return '<span class="ring '+(cls||"")+'" style="width:'+n+'px;height:'+n+'px">'+markSVG(seed,Math.round(n*.84))+'</span>'}
+
+/* =====================================================================
+   1. EMAILS: every email is a function of a palette, emitting the
+   table + inline-style HTML that would actually be sent.
+   ===================================================================== */
+var PL={t:"l",bg:"#E3E1DC",card:"#EAE8E3",raised:"#F1EFEA",ink:"#1C1B18",ink2:"#55524B",ink3:"#66625A",line:"#C9C5BC",soft:"#D8D4CC",warn:"#A3342B",btn:"#1C1B18",btnInk:"#FFFFFF"};
+var PD={t:"d",bg:"#0F1214",card:"#15191C",raised:"#1C2125",ink:"#E9ECED",ink2:"#A9B0B5",ink3:"#858D93",line:"#2E3439",soft:"#22282C",warn:"#F08A80",btn:"#E9ECED",btnInk:"#0F1214"};
+var FF="Geist,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+function TB(inner,extra){return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"'+(extra||"")+'>'+inner+'</table>'}
+function sp(n){return '<div style="height:'+n+'px;line-height:'+n+'px;font-size:1px">&nbsp;</div>'}
+function eimg(P,seed,n,ring,alt){
+var src="settleme.cash/m/"+encodeURIComponent(seed.toLowerCase())+".png?s="+(n*2)+"&t="+P.t;
+return '<span class="eimg" data-src="'+esc(src)+'" role="img" aria-label="'+esc(alt)+'" style="width:'+n+'px;height:'+n+'px;color:'+P.ink+';background:'+P.card+';'+(ring?'border-radius:50%;box-shadow:inset 0 0 0 1px '+P.line+';':'')+'">'+markSVG(seed,ring?Math.round(n*.84):n)+'</span>'}
+function eamt(P,sym,v,size){var s=f2(v).split(".");var sm='font-size:.36em;font-weight:300;color:'+P.ink2+';vertical-align:1.2em;letter-spacing:0;';
+return '<span style="'+sm+'margin-right:.06em">'+sym+'</span>'+s[0]+'<span style="'+sm+'margin-left:.04em">.'+s[1]+'</span>'}
+function efig(P,html,size){size=size||64;return '<div class="efig" style="font-family:'+FF+';font-size:'+size+'px;font-weight:200;letter-spacing:-.04em;line-height:1.05;color:'+P.ink+';white-space:nowrap">'+html+'</div>'}
+function eyebrow(P,t){return '<p style="margin:0 0 14px;font-family:'+FF+';font-size:15px;line-height:1.5;color:'+P.ink2+'">'+t+'</p>'}
+function ehd(P,t){return '<p class="ehd" style="margin:0;font-family:'+FF+';font-size:26px;font-weight:500;letter-spacing:-.02em;line-height:1.25;color:'+P.ink+'">'+t+'</p>'}
+function elede(P,t,top){return '<p style="margin:'+(top==null?14:top)+'px 0 0;font-family:'+FF+';font-size:16px;line-height:1.55;color:'+P.ink2+'">'+t+'</p>'}
+function esmall(P,t,top){return '<p style="margin:'+(top==null?16:top)+'px 0 0;font-family:'+FF+';font-size:13.5px;line-height:1.55;color:'+P.ink3+'">'+t+'</p>'}
+function ekv(P,rows,top){return '<div style="height:'+(top==null?28:top)+'px"></div>'+TB(rows.map(function(r,i){var st=r[2]==="strong";
+return '<tr><td style="padding:12px 0;border-top:1px solid '+P.soft+';font-family:'+FF+';font-size:14.5px;color:'+(st?P.ink:P.ink2)+(st?';font-weight:500':'')+'">'+r[0]+'</td><td align="right" style="padding:12px 0 12px 16px;border-top:1px solid '+P.soft+';font-family:'+FF+';font-size:14.5px;color:'+P.ink+';text-align:right'+(st?';font-weight:500':'')+'">'+r[1]+'</td></tr>'}).join("")+'<tr><td colspan="2" style="border-top:1px solid '+P.soft+';font-size:1px;line-height:1px">&nbsp;</td></tr>',' class="ekv"')}
+function ebtn(P,label,href){return '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="'+P.btn+'" style="border-radius:12px;background:'+P.btn+'"><a href="https://'+href+'" style="display:inline-block;padding:15px 26px;font-family:'+FF+';font-size:16px;font-weight:500;line-height:1.2;color:'+P.btnInk+';text-decoration:none;border-radius:12px" data-href="'+esc(href)+'">'+label+'</a></td></tr></table>'}
+function elink(P,label,href){return '<a href="https://'+href+'" style="font-family:'+FF+';font-size:15px;color:'+P.ink+';text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px">'+label+'</a>'}
+function esteps(P,rows){return '<div style="height:26px"></div>'+TB(rows.map(function(r,i){var last=i===rows.length-1;
+return '<tr><td width="64" valign="top" style="width:64px;padding:7px 0;font-family:'+FF+';font-size:13.5px;color:'+P.ink3+'">'+r[0]+'</td><td valign="top" style="padding:7px 0;font-family:'+FF+';font-size:14.5px;color:'+(r[2]?P.ink:P.ink2)+(r[2]?';font-weight:500':'')+'">'+r[1]+'</td></tr>'}).join(""))}
+function eseal(P,serial,n,why){return '<div style="height:28px"></div>'+TB('<tr><td width="'+(n+20)+'" valign="middle" style="width:'+(n+20)+'px">'+eimg(P,serial,n,false,"Payment mark for "+serial)+'</td><td valign="middle" style="font-family:'+FF+'"><p style="margin:0;font-size:12px;color:'+P.ink3+'">Receipt</p><p style="margin:2px 0 0;font-size:14px;font-weight:500;letter-spacing:.04em;color:'+P.ink+'">'+serial+'</p><p style="margin:6px 0 0;font-size:13px;line-height:1.45;color:'+P.ink2+'">'+why+'</p></td></tr>')}
+
+function eshell(P,body,foot){
+var logo=TB('<tr><td width="28" style="width:28px">'+eimg(P,"settle",20,false,"Settle")+'</td><td style="font-family:'+FF+';font-size:15px;font-weight:500;letter-spacing:-.01em;color:'+P.ink+'">Settle</td></tr>',' style="width:auto"');
+return '<div class="em" style="background:'+P.bg+'">'+
+TB('<tr><td class="eo" align="center" bgcolor="'+P.bg+'" style="padding:32px 16px 36px;background:'+P.bg+'">'+
+'<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px">'+
+'<tr><td bgcolor="'+P.card+'" style="background:'+P.card+';border:1px solid '+P.soft+';border-radius:16px">'+
+TB('<tr><td class="ep" style="padding:28px 44px 0">'+logo+'</td></tr><tr><td class="ep" style="padding:44px 44px 44px">'+body+'</td></tr>')+
+'</td></tr>'+
+'<tr><td class="ep" style="padding:22px 44px 0;font-family:'+FF+';font-size:12.5px;line-height:1.6;color:'+P.ink3+'">'+foot+
+'<p style="margin:10px 0 0">Settle will never ask for your sign-in code. '+elinkS(P,"settleme.cash")+'</p></td></tr>'+
+'</table></td></tr>')+'</div>'}
+function elinkS(P,t){return '<a href="https://'+t+'" style="color:'+P.ink3+';text-decoration:underline;text-decoration-thickness:1px">'+t+'</a>'}
+var FOOT_MONEY="You get emails about money in and out so nothing moves without you knowing. They can't be turned off.";
+var FOOT_SEC="Security emails can't be turned off.";
+
+var EMAILS=[
+{id:"signin",g:"Account",label:"Sign-in code",subject:"Your Settle code is 482 913",pre:"It expires in 10 minutes. If you didn't ask for it, you can ignore this email.",to:"ada@okafor.studio",time:"21:40",
+body:function(P){return eyebrow(P,"Use this code to sign in to Settle.")+
+'<div class="ecode" style="font-family:'+FF+';font-size:56px;font-weight:200;letter-spacing:.06em;line-height:1.05;color:'+P.ink+';white-space:nowrap">482 913</div>'+
+elede(P,"It expires in 10 minutes and works once.",18)+
+ekv(P,[["Asked for","21:40 WAT, 16 Nov 2026"],["From","Safari on a Mac, near Lagos"]])+
+esmall(P,"If this wasn't you, ignore this email. Nobody can get in without the code, and your money stays where it is.",20)},
+foot:"You asked to sign in with this email address.",
+note:"Code in the subject so iOS and macOS Mail offer it with one tap. There's no button on purpose, because a sign-in email with a button teaches people to click sign-in emails. The code is set in Geist 200 and falls back to the system thin cut. The plain-text part leads with the code."},
+
+{id:"welcome",g:"Account",label:"Welcome",subject:"Your link is ready: settleme.cash/ada",pre:"Anyone, anywhere can pay you with it. Money lands as dollars, and you can cash out in seconds.",to:"ada@okafor.studio",time:"21:46",
+body:function(P){return eimg(P,"ada",72,true,"Ada's Mark")+'<div style="height:24px"></div>'+
+ehd(P,"Welcome, Ada. Your link is ready.")+
+'<div style="height:22px"></div><div style="font-family:'+FF+';font-size:30px;font-weight:300;letter-spacing:-.02em;line-height:1.2;color:'+P.ink+'">settleme.cash/<span style="font-weight:500">ada</span></div>'+
+elede(P,"Anyone, anywhere can pay you with it. The money lands in your balance as dollars, and you can cash out to your bank whenever you like. Most cash-outs arrive in seconds.",16)+
+esteps(P,[["1","Put your link in your bio, invoices and chats."],["2","Someone pays it. You get a notification and a receipt."],["3","Keep it in dollars, or cash out to your bank."]])+
+'<div style="height:28px"></div>'+ebtn(P,"Share my link","app.settleme.cash/share")+
+esmall(P,"That circle is your Mark. It's drawn from your username, so it's yours alone, and it appears beside your name wherever you get paid.",22)},
+foot:"You created a Settle account with this email address.",
+note:"The person's Mark goes in its circle as a 144 px PNG with an opaque ground. The link is live text, not an image, so it can be copied, and the username is set at 500 to make it stand out. The button opens the share sheet in the app or the web share page on desktop."},
+
+{id:"paid",g:"Money",label:"You got paid",subject:"Hans Becker paid you $400.00",pre:"For Logo design. It's in your balance now. Receipt STL-4Q7K-2291.",to:"ada@okafor.studio",time:"12:04",
+body:function(P){return eyebrow(P,"Hans Becker paid you")+efig(P,eamt(P,"$",400))+
+elede(P,"for Logo design",10)+
+eseal(P,"STL-4Q7K-2291",88,"Hans's copy shows this exact mark. That's how you both know it's the same payment.")+
+ekv(P,[["From","Hans Becker, Berlin"],["Note","Logo design"],["Paid","16 Nov 2026, 12:04 WAT"],["Balance now","$1,648.50","strong"]])+
+'<div style="height:30px"></div>'+ebtn(P,"View receipt","settleme.cash/r/STL-4Q7K-2291")},
+foot:FOOT_MONEY,
+note:"The amount is at 64 px, weight 200, with the $ and cents raised by <code>vertical-align</code>, which every client supports. The payment's Mark is a bare 88 px PNG seeded by the serial, the same image Hans's receipt email uses. \"View receipt\" goes to the public receipt URL, which works signed out."},
+
+{id:"cashout",g:"Money",label:"Cash-out complete",subject:"₦"+f2(CO_NET)+" is in your Kuda account",pre:"Arrived in 7 seconds at Kuda ···4821. You sent $400.00.",to:"ada@okafor.studio",time:"18:02",
+body:function(P){return eyebrow(P,"Cashed out to Kuda ···4821")+efig(P,eamt(P,"₦",CO_NET),56)+
+elede(P,"It arrived in 7 seconds.",12)+
+ekv(P,[["You sent","$400.00"],["Rate","$1 = ₦1,416.74"],["Fee, 0.8% set by Settle","₦"+f2(CO_FEE)],["You got","₦"+f2(CO_NET),"strong"],["Arrived","16 Nov 2026, 18:02 WAT"],["Left in your balance","$1,248.50"]])+
+eseal(P,"STL-9M2C-0448",64,"Your bank statement shows this receipt number.")+
+'<div style="height:30px"></div>'+ebtn(P,"View receipt","settleme.cash/r/STL-9M2C-0448")},
+foot:FOOT_MONEY,
+note:"Naira amounts are 56 px so a 9-digit figure fits 320 px phones without wrapping. The fee is written as an outcome, exactly as the confirm screen showed it. The receipt number is also the narration on the bank transfer, so the two records can be matched."},
+
+{id:"slow",g:"Money",label:"Cash-out taking longer",subject:"Your cash-out is taking a little longer",pre:"₦"+f2(CO_NET)+" to Kuda ···4821 is on its way. Your money is safe either way.",to:"ada@okafor.studio",time:"18:04",
+body:function(P){return eyebrow(P,"On its way to Kuda ···4821")+efig(P,eamt(P,"₦",CO_NET),56)+
+elede(P,"Most cash-outs land in seconds. This one is waiting for the bank to confirm, which can take up to 25 minutes.",14)+
+esteps(P,[["18:02","Cash-out started"],["18:02","Sent to Kuda"],["now","Waiting for Kuda to confirm",true]])+
+ekv(P,[["Where your money is","Held for this transfer"],["If the bank says no","Back in your balance, in full"]],24)+
+esmall(P,"Either way nothing is lost. We'll email you the moment it lands, or the moment it's back. You don't need to do anything.",20)+
+'<div style="height:28px"></div>'+elink(P,"See the status","app.settleme.cash/activity/STL-9M2C-0448")},
+foot:FOOT_MONEY,
+note:"Sent only after 2 minutes without the bank's confirmation, never sooner. No button, just a quiet link, because there's nothing to do. The \"now\" row is the only bold line. Both possible outcomes are stated before they happen, so neither one comes as a surprise."},
+
+{id:"failed",g:"Money",label:"Cash-out failed",subject:"$400.00 is back in your balance",pre:"Your cash-out to Kuda ···4821 didn't go through. Nothing is lost.",to:"ada@okafor.studio",time:"18:04",
+body:function(P){return '<p style="margin:0 0 14px;font-family:'+FF+';font-size:15px;line-height:1.5;color:'+P.warn+'">Your cash-out to Kuda ···4821 didn\'t go through.</p>'+efig(P,eamt(P,"$",400))+
+'<p style="margin:12px 0 0;font-family:'+FF+';font-size:22px;font-weight:500;letter-spacing:-.018em;color:'+P.ink+'">is back in your balance.</p>'+
+elede(P,"The bank didn't confirm the transfer in time, so we returned the money straight away. Nothing left your account and nothing is lost.",16)+
+esteps(P,[["18:02","Cash-out started"],["18:04","Transfer not confirmed by Kuda"],["18:04","Returned to your balance, $400.00",true]])+
+esmall(P,"You can try again now. Most retries arrive within a minute. If this one doesn't, we'll look into it and message you. You don't need to contact us.",20)+
+'<div style="height:28px"></div>'+ebtn(P,"Try again","app.settleme.cash/cash-out?retry=STL-9M2C-0448")},
+foot:FOOT_MONEY,
+note:"The subject leads with where the money is, not with the failure. The warn colour is used once, on the first line, and nowhere else. The copy is the same as the app's failed screen, word for word, so the email and the app never disagree."},
+
+{id:"sent",g:"People",label:"Sent money",subject:"You sent Tunde $50.05",pre:"$50.00 for Photos, plus a $0.05 network fee. It arrived instantly.",to:"ada@okafor.studio",time:"10:15",
+body:function(P){return eyebrow(P,"You sent Tunde Bakare")+efig(P,eamt(P,"$",50))+
+elede(P,"for Photos",10)+
+eseal(P,"STL-7H3D-5120",64,"Tunde's copy shows this exact mark.")+
+ekv(P,[["To",'Tunde Bakare, <span style="color:'+P.ink3+'">@tunde</span>'],["Network fee","$0.05"],["Total","$50.05","strong"],["Arrived","16 Nov 2026, 10:15 WAT"],["Balance now","$1,598.45"]])+
+'<div style="height:30px"></div>'+ebtn(P,"View receipt","settleme.cash/r/STL-7H3D-5120")},
+foot:FOOT_MONEY,
+note:"The sender pays the network fee and saw it before confirming. It's itemised here and included in the subject's total, so the email matches the balance. The person's name is in the copy and the payment carries the Mark."},
+
+{id:"received",g:"People",label:"Received money",subject:"Tunde sent you $60.00",pre:"For Second shooter, Saturday. It's in your balance now.",to:"ada@okafor.studio",time:"16:22",
+body:function(P){return '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding-right:14px">'+eimg(P,"tunde",44,true,"Tunde's Mark")+'</td><td style="font-family:'+FF+';font-size:15px;line-height:1.35;color:'+P.ink2+'"><span style="color:'+P.ink+';font-weight:500">Tunde Bakare</span><br>@tunde sent you</td></tr></table><div style="height:18px"></div>'+
+efig(P,eamt(P,"$",60))+elede(P,"for Second shooter, Saturday",10)+
+ekv(P,[["Arrived","16 Nov 2026, 16:22 WAT"],["Receipt",'<span style="letter-spacing:.04em">STL-2P8V-7731</span>'],["Balance now","$1,708.50","strong"]])+
+'<div style="height:30px"></div>'+ebtn(P,"Say thanks","app.settleme.cash/@tunde")+
+'<div style="height:14px"></div>'+elink(P,"View receipt","settleme.cash/r/STL-2P8V-7731")},
+foot:FOOT_MONEY,
+note:"Between people the person's Mark leads, in its circle at 44 px, because who sent it matters more than the serial. \"Say thanks\" opens the conversation with Tunde, and the receipt is the secondary link."},
+
+{id:"request",g:"People",label:"Payment request",subject:"Ada Okafor requested $400.00 for Logo design",pre:"Pay from anywhere. Ada gets dollars, and you get a receipt.",to:"hans@becker.studio",time:"09:30",
+body:function(P){return '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding-right:14px">'+eimg(P,"ada",52,true,"Ada's Mark")+'</td><td style="font-family:'+FF+';font-size:15px;line-height:1.35;color:'+P.ink2+'"><span style="color:'+P.ink+';font-weight:500">Ada Okafor</span><br>Designer, Lagos. Name and bank verified.</td></tr></table><div style="height:24px"></div>'+
+eyebrow(P,"Ada is asking for")+efig(P,eamt(P,"$",400))+elede(P,"for Logo design",10)+
+'<div style="height:30px"></div>'+ebtn(P,"Pay Ada","settleme.cash/ada?req=K7Q2")+
+ekv(P,[["Requested","16 Nov 2026"],["Pay at",'settleme.cash/ada']],26)+
+esmall(P,"You'll pay on settleme.cash and nowhere else. Settle never asks you to pay through a reply, a phone call or another site.",18)},
+foot:"Ada Okafor sent this request to hans@becker.studio through Settle. You don't need a Settle account to pay. <a href=\"#\" style=\"color:inherit\">Don't send me requests</a>",
+note:"This goes to a payer who may never have heard of Settle, so who's asking, and that they're verified, comes before the amount. The button URL carries a signed request token, so the amount can't be edited. The anti-phishing line names the only domain."},
+
+{id:"limit",g:"Limits",label:"Limit reached",subject:"You've reached today's limit",pre:"Your money is safe. Verify your NIN or BVN to raise it to $2,000 a day.",to:"ada@okafor.studio",time:"15:10",
+body:function(P){return eyebrow(P,"You've moved")+efig(P,eamt(P,"$",200))+
+elede(P,"today, the most Tier 1 allows. Your balance of $1,648.50 is safe, and the limit resets at midnight, Lagos time.",12)+
+'<div style="height:12px"></div>'+esmall(P,"Getting paid isn't affected. People can keep paying your link, and the money lands in your balance as usual.",8)+
+ekv(P,[["Tier 1, bank name verified","$200 a day"],["Tier 2, NIN or BVN","$2,000 a day","strong"],["Tier 3, ID document","$10,000 a day"]])+
+'<div style="height:30px"></div>'+ebtn(P,"Raise my limit","app.settleme.cash/settings/verify")+
+esmall(P,"It takes about two minutes. We check your number against your name and never store a copy of the card.",16)},
+foot:"You get limit emails so a payment is never turned away without you knowing. Turn them off in Settings, Notifications.",
+note:"The limit values come from admin config (sample values here). The next tier's row is bold and is what the button delivers. Where the money is comes second, before the upsell. In other markets, the national ID names change and the layout stays the same."},
+
+{id:"verified",g:"Limits",label:"Identity verified",subject:"You're verified. Your limit is now $2,000 a day",pre:"Your NIN matched your name. Tier 2 starts now.",to:"ada@okafor.studio",time:"15:14",
+body:function(P){return eimg(P,"ada",72,true,"Ada's Mark")+'<div style="height:24px"></div>'+
+eyebrow(P,"Tier 2. You can now move up to")+efig(P,eamt(P,"$",2000))+
+elede(P,"a day. Your NIN matched the name on your bank account, so payers now see <span style=\"color:"+P.ink+"\">Identity verified</span> on your link.",12)+
+ekv(P,[["Verified","16 Nov 2026, 15:14 WAT"],["Daily limit","$2,000","strong"],["Next","Add an ID document for $10,000 a day"]])+
+'<div style="height:30px"></div>'+ebtn(P,"Open Settle","app.settleme.cash")},
+foot:FOOT_SEC,
+note:"This is the one place a tier is celebrated, quietly: the person's Mark, the new number, and what payers now see. The next tier is offered as a row, not a second button."},
+
+{id:"recovery",g:"Security",label:"Recovery started",subject:"Someone started recovering your Settle account",pre:"If this wasn't you, tap It wasn't me. No money can leave while recovery is pending.",to:"ada@okafor.studio",time:"21:14",
+body:function(P){return ehd(P,"Someone started recovering your Settle account.")+
+elede(P,"They asked to move @ada to a new phone number. If that was you, there's nothing to do and recovery finishes on 17 Nov at 21:14 WAT.",16)+
+ekv(P,[["Started","16 Nov 2026, 21:14 WAT"],["From","iPhone, near Abuja"],["New contact","+234 ··· ··· 7710"],["Finishes","17 Nov 2026, 21:14 WAT"]])+
+'<div style="height:22px"></div>'+TB('<tr><td style="padding:14px 16px;border-radius:12px;background:'+P.raised+';border:1px solid '+P.soft+';font-family:'+FF+';font-size:14.5px;line-height:1.5;color:'+P.ink+'">Your $1,648.50 stays in your balance. No money can leave the account until recovery finishes or you stop it.</td></tr>')+
+'<div style="height:28px"></div>'+ebtn(P,"It wasn't me","settleme.cash/x/3QF8-ZK1M")+
+esmall(P,"This stops the recovery straight away and works without signing in. We sent the same notice to your phone.",16)},
+foot:"We sent this to the email that was on your account before the recovery started. "+FOOT_SEC,
+note:"Sent to the old email and phone, and by push to every signed-in device, all at once. \"It wasn't me\" is a signed single-use link that's valid for the full 24 hours and needs no sign-in. The panel saying where the money is is the only tinted block in any email."},
+
+{id:"device",g:"Security",label:"New device sign-in",subject:"New sign-in to Settle on a Pixel 8",pre:"Near Lagos, 21:40 WAT. If this wasn't you, sign it out.",to:"ada@okafor.studio",time:"21:41",
+body:function(P){return ehd(P,"Your account was opened on a new device.")+
+ekv(P,[["Device","Pixel 8, Settle app"],["Where","Near Lagos, Nigeria"],["When","16 Nov 2026, 21:40 WAT"]])+
+elede(P,"If this was you, there's nothing to do.",22)+
+elede(P,"If it wasn't, sign that device out now. Money can't leave without a fresh code, so your balance is safe.",8)+
+'<div style="height:28px"></div>'+ebtn(P,"It wasn't me","settleme.cash/x/7DM2-QW4P")},
+foot:FOOT_SEC,
+note:"Location is approximate from the IP address and labelled \"near\". The button signs out that one device and opens a short review. It doesn't lock the whole account, because most of these turn out to be the person themselves."},
+
+{id:"statement",g:"Records",label:"Monthly statement",subject:"Your October statement",pre:"$3,240.00 in, $2,815.05 out. Closing balance $1,848.45.",to:"ada@okafor.studio",time:"1 Nov",
+body:function(P){return eyebrow(P,"October 2026. Closing balance")+efig(P,eamt(P,"$",1848.45))+
+ekv(P,[["Opening balance, 1 Oct","$1,423.50"],["Paid to you, 14 payments","+$3,240.00"],["Cashed out, 6 times","−$2,790.00"],["Sent to people, 1 time","−$25.00"],["Network fees","−$0.05"],["Closing balance, 31 Oct","$1,848.45","strong"]])+
+esmall(P,"Cash-out fees came to ₦31,621.64 (0.8%, set by Settle), taken from the naira you received, not your dollars.",14)+
+'<div style="height:30px"></div><p style="margin:0 0 4px;font-family:'+FF+';font-size:13px;color:'+P.ink3+'">Largest payments</p>'+
+TB([["hans","Hans Becker","Logo design","$400.00"],["tunde","Tunde Bakare","Second shooter","$60.00"],["chioma","Chioma Eze","Menu redesign","$350.00"]].map(function(r){
+return '<tr><td width="40" style="width:40px;padding:10px 0;border-top:1px solid '+P.soft+'">'+eimg(P,r[0],28,true,r[1]+"'s Mark")+'</td><td style="padding:10px 0;border-top:1px solid '+P.soft+';font-family:'+FF+';font-size:14.5px;color:'+P.ink+'">'+r[1]+'<br><span style="font-size:13px;color:'+P.ink3+'">'+r[2]+'</span></td><td align="right" style="padding:10px 0;border-top:1px solid '+P.soft+';font-family:'+FF+';font-size:14.5px;color:'+P.ink+'">'+r[3]+'</td></tr>'}).join(""))+
+'<div style="height:30px"></div>'+ebtn(P,"Download PDF","app.settleme.cash/statements/2026-10.pdf")},
+foot:"You get this on the 1st of each month. <a href=\"#\" style=\"color:inherit\">Turn off statements</a>",
+note:"The statement reconciles: opening + in − out = closing, and each row links to the filtered activity. The PDF is generated on request, not attached, so the email stays light and the PDF always reflects corrections. The figures are sample values."}
+];
+
+var curEmail="paid",build=false;
+function emailNav(){var h="",g="";EMAILS.forEach(function(e,i){if(e.g!==g){g=e.g;h+='<span class="grp">'+g+'</span>'}
+h+='<button type="button" data-email="'+e.id+'" aria-current="'+(e.id===curEmail)+'"><i>'+String(i+1).padStart(2,"0")+'</i>'+e.label+'</button>'});$("#emailNav").innerHTML=h}
+function clientFrame(e,P,dark){
+return '<div class="mcol"><p class="cap"><span>'+(dark?"Dark mode, as Apple Mail renders it":"Light")+'</span><span>600 px</span></p>'+
+'<div class="client '+(dark?"cl-d":"cl-l")+'" role="region" aria-label="'+esc(e.label)+' email, '+(dark?"dark":"light")+'">'+
+'<div class="c-top" aria-hidden="true"><span></span><span></span><span></span><em>Inbox</em></div>'+
+'<div class="c-head"><p class="c-subj">'+esc(e.subject)+'</p><div class="c-from"><span class="bimi">'+markSVG("settle",24)+'</span><span><b>Settle</b> <span class="ad">&lt;hello@settleme.cash&gt;</span><br><span class="ad">to '+esc(e.to)+'</span></span><span class="tm">'+e.time+'</span></div></div>'+
+'<p class="c-pre"><i>Preheader:</i> '+esc(e.pre)+'</p>'+
+eshell(P,e.body(P),e.foot)+'</div></div>'}
+function showEmail(id){var e=EMAILS.filter(function(x){return x.id===id})[0]||EMAILS[2];curEmail=e.id;
+$("#mailpair").innerHTML=clientFrame(e,PL,false)+clientFrame(e,PD,true);
+$("#emailNote").innerHTML='<p class="bnote"><b>Build notes</b><span>'+e.note+'</span></p>';
+$$("#emailNav button").forEach(function(b){b.setAttribute("aria-current",String(b.dataset.email===e.id))})}
+$("#emailNav").addEventListener("click",function(ev){var b=ev.target.closest("[data-email]");if(!b)return;showEmail(b.dataset.email);saveHash()});
+$("#mailpair").addEventListener("click",function(ev){if(ev.target.closest("a"))ev.preventDefault()});
+
+/* build toggles (shared by emails and previews) */
+$$("[data-build]").forEach(function(b){b.addEventListener("click",function(){build=b.dataset.build==="1";document.body.classList.toggle("build",build);
+$$("[data-build]").forEach(function(x){x.setAttribute("aria-pressed",String((x.dataset.build==="1")===build))})})});
+
+/* =====================================================================
+   2. PUSH
+   ===================================================================== */
+var PUSH=[
+{id:"paid",m:"Paid",t:"Hans Becker paid you $400.00",b:"For Logo design. It's in your balance now.",ht:"You got paid",hb:"Open Settle to see who and how much.",dl:"app.settleme.cash/activity/STL-4Q7K-2291",w:"The payment is confirmed and in the balance. Never on \"pending\".",act:"View receipt"},
+{id:"cashout",m:"Cash-out complete",t:"₦"+f2(CO_NET)+" is in Kuda ···4821",b:"Arrived in 7 seconds. You sent $400.00.",ht:"Your cash-out arrived",hb:"Open Settle for the details.",dl:"app.settleme.cash/activity/STL-9M2C-0448",w:"The bank confirms the transfer."},
+{id:"back",m:"Cash-out back in balance",t:"$400.00 is back in your balance",b:"Your cash-out to Kuda ···4821 didn't go through. Nothing is lost. Tap to try again.",ht:"Your cash-out didn't go through",hb:"The money is back in your balance. Nothing is lost.",dl:"app.settleme.cash/activity/STL-9M2C-0448",w:"The transfer is reversed and the balance is credited. Replaces the \"taking longer\" push."},
+{id:"tunde",m:"Received from @tunde",t:"Tunde sent you $60.00",b:"@tunde · Second shooter, Saturday",ht:"Tunde sent you money",hb:"Open Settle to see how much.",dl:"app.settleme.cash/activity/STL-2P8V-7731",w:"The send between Settle users lands, which is instant."},
+{id:"request",m:"Request",t:"Tunde requested $25.00",b:"For Prints. Tap to review and pay.",ht:"Tunde sent you a request",hb:"Open Settle to review it.",dl:"app.settleme.cash/requests/K9X4",w:"Someone on Settle sends you a request. A paid request you sent uses \"Paid\".",act:"Pay"},
+{id:"signin",m:"Sign-in from new device",t:"New sign-in on a Pixel 8",b:"Near Lagos, 21:40. If this wasn't you, tap to sign it out.",ht:"New sign-in on a Pixel 8",hb:"Near Lagos, 21:40. If this wasn't you, tap to sign it out.",dl:"app.settleme.cash/settings/security/devices",w:"The account opens on a device it hasn't seen. Sent to every other device.",act:"It wasn't me"},
+{id:"limit",m:"Limit almost reached",t:"$20 left of today's $200",b:"Verify your NIN or BVN to raise it to $2,000 a day.",ht:"You're close to today's limit",hb:"Verify your ID to raise it.",dl:"app.settleme.cash/settings/verify",w:"90% of the daily limit is used. Once a day at most."}
+];
+var hideAmts=false;
+function P_(id){return PUSH.filter(function(p){return p.id===id})[0]}
+function pt(p){return hideAmts?p.ht:p.t}
+function pb(p){return hideAmts?p.hb:p.b}
+var ICON='<span class="appic">'+markSVG("settle",26)+'</span>';
+var ICONS='<span class="appic sm">'+markSVG("settle",14)+'</span>';
+function iosNt(p,w){return '<div class="nt">'+'<span class="ic">'+ICON+'</span><b>'+esc(pt(p))+'</b><span class="w">'+(w||"now")+'</span><span class="bd">'+esc(pb(p))+'</span></div>'}
+function andNt(p,w,acts){return '<div class="an"><p class="hd">'+ICONS+'Settle · '+(w||"now")+'</p><b>'+esc(pt(p))+'</b><p>'+esc(pb(p))+'</p>'+(acts&&p.act?'<div class="acts"><span>'+p.act+'</span>'+(p.id==="request"?'<span>Not now</span>':'')+'</div>':'')+'</div>'}
+var BATT='<span class="batt" aria-hidden="true"></span>';
+function phones(){
+var ios='<div class="pcol"><p class="cap">iOS lock screen</p><div class="phone paper" role="img" aria-label="iPhone lock screen with four Settle notifications"><span class="island"></span><div class="ps"><span></span>'+BATT+'</div>'+
+'<p class="lk-date">Monday 16 November</p><p class="lk-time">21:41</p>'+
+'<div class="stack">'+iosNt(P_("signin"),"now")+iosNt(P_("cashout"),"18:02")+iosNt(P_("tunde"),"16:22")+iosNt(P_("paid"),"12:04")+'</div><span class="homebar"></span></div></div>';
+var iosB='<div class="pcol"><p class="cap">iOS banner, in another app</p><div class="phone paper" role="img" aria-label="iPhone banner notification over another app"><span class="island"></span><div class="ps"><span>9:41</span>'+BATT+'</div>'+
+'<div class="otherapp" aria-hidden="true"><i></i><i></i><i></i><i class="bl"></i><i></i><i></i><i></i><i></i></div>'+
+'<div class="banner">'+iosNt(P_("request"),"now")+'</div><span class="homebar"></span></div></div>';
+var and='<div class="pcol"><p class="cap">Android lock screen</p><div class="phone and paper" role="img" aria-label="Android lock screen with three Settle notifications"><span class="punch"></span><div class="ps"><span></span>'+BATT+'</div>'+
+'<p class="lk-time">21<br>41</p><p class="lk-date">Mon, 16 Nov</p>'+
+'<div class="agrp">'+andNt(P_("limit"),"15:02")+andNt(P_("back"),"18:04")+andNt(P_("tunde"),"16:22")+'</div><span class="homebar"></span></div></div>';
+var andH='<div class="pcol"><p class="cap">Android heads-up, with an action</p><div class="phone and paper" role="img" aria-label="Android heads-up notification with a View receipt action"><span class="punch"></span><div class="ps"><span>12:04</span>'+BATT+'</div>'+
+'<div class="otherapp" aria-hidden="true"><i></i><i></i><i class="bl"></i><i></i><i></i><i></i><i></i><i></i></div>'+
+'<div class="banner">'+andNt(P_("paid"),"now",true)+'</div><span class="homebar"></span></div></div>';
+$("#phones").innerHTML=ios+iosB+and+andH;
+$("#pushTable tbody").innerHTML=PUSH.map(function(p){return '<tr><td>'+p.m+'</td><td data-h="Title" class="t">'+esc(p.t)+'</td><td data-h="Body">'+esc(p.b)+'</td><td data-h="Opens" class="dl">'+p.dl+'</td><td data-h="Sent when" class="wh">'+esc(p.w)+(p.act?' Action: '+p.act+'.':'')+'</td><td data-h="Amounts hidden" class="hid">'+esc(p.ht)+'. '+esc(p.hb)+'</td></tr>'}).join("");
+}
+$$("[data-amts]").forEach(function(b){b.addEventListener("click",function(){hideAmts=b.dataset.amts==="hide";$$("[data-amts]").forEach(function(x){x.setAttribute("aria-pressed",String(x===b))});phones()})});
+
+/* =====================================================================
+   3. SMS
+   ===================================================================== */
+var SMS_CODE="Your Settle code is 482 913. It expires in 10 minutes. Don't share it with anyone. settleme.cash\n\n@settleme.cash #482913";
+var SMS_REC="Settle: someone started recovering @ada at 21:14. Not you? Stop it at settleme.cash/x/3QF8-ZK1M. No money can leave until it's resolved.";
+var GSM=/^[A-Za-z0-9 \n\r@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ!"#¤%&'()*+,\-.\/:;<=>?¡ÄÖÑÜ§¿äöñüà]*$/;
+function smsSpec(txt){var g=GSM.test(txt),n=txt.length,seg=g?(n<=160?1:Math.ceil(n/153)):(n<=70?1:Math.ceil(n/67));return {gsm:g,n:n,seg:seg}}
+function linkify(t){return esc(t).replace(/(settleme\.cash\/x\/[A-Z0-9-]+)/g,"<u>$1</u>").replace(/(482 913)/,'<span class="cd">$1</span>')}
+function sms(){
+var a='<div class="pcol"><p class="cap">iOS Messages, sign-in code</p><div class="phone paper" role="img" aria-label="iPhone Messages thread with the Settle sign-in code"><span class="island"></span><div class="ps"><span>21:40</span>'+BATT+'</div>'+
+'<div class="thread"><div class="th-head"><span class="av">S</span><b>Settle</b></div><div class="th-body"><p class="day">Text Message · Today 21:40</p><div class="bub">'+linkify(SMS_CODE)+'</div></div></div><span class="homebar"></span></div></div>';
+var b='<div class="pcol"><p class="cap">iOS, the code offered by QuickType</p><div class="phone paper" role="img" aria-label="Settle code screen with the keyboard suggesting 482913 from Messages"><span class="island"></span><div class="ps"><span>21:40</span>'+BATT+'</div>'+
+'<div class="signin"><p class="t">Enter the code</p><p class="s">We texted it to +234 ··· ··· 2290.</p><div class="boxes"><span class="cur"></span><span></span><span></span><span></span><span></span><span></span></div></div>'+
+'<div class="kb"><div class="qt"><span>From Messages<b>482913</b></span></div><div class="keys" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span></span><span>0</span><span></span></div></div></div></div>';
+var c='<div class="pcol"><p class="cap">Android, the code read with consent</p><div class="phone and paper" role="img" aria-label="Android consent sheet asking to let Settle read the code message"><span class="punch"></span><div class="ps"><span>21:40</span>'+BATT+'</div>'+
+'<div class="signin"><p class="t">Enter the code</p><p class="s">We texted it to +234 ··· ··· 2290.</p><div class="boxes"><span class="cur"></span><span></span><span></span><span></span><span></span><span></span></div></div>'+
+'<div class="dim"></div><div class="sheet"><p class="t">Allow Settle to read the message below and enter the code?</p><p class="m">'+esc(SMS_CODE)+'</p><div class="acts"><span style="color:var(--ink-2)">Deny</span><span>Allow</span></div></div></div></div>';
+var d='<div class="pcol"><p class="cap">Android Messages, recovery notice</p><div class="phone and paper" role="img" aria-label="Android Messages thread with the Settle recovery notice"><span class="punch"></span><div class="ps"><span>21:14</span>'+BATT+'</div>'+
+'<div class="thread"><div class="th-head"><span class="av">S</span><b>Settle</b></div><div class="th-body"><p class="day">Today · 21:14</p><div class="bub">'+linkify(SMS_REC)+'</div></div></div><span class="homebar"></span></div></div>';
+$("#smsPhones").innerHTML=a+b+c+d;
+function card(title,txt,rows){var s=smsSpec(txt);return '<div class="smsc"><p class="lbl"><span>'+title+'</span><span>'+s.n+' characters · '+(s.gsm?"GSM-7":"Unicode")+' · '+s.seg+' segment'+(s.seg>1?"s":"")+'</span></p><pre>'+esc(txt)+'</pre><dl>'+rows.map(function(r){return '<dt>'+r[0]+'</dt><dd>'+r[1]+'</dd>'}).join("")+'</dl></div>'}
+$("#smsSpec").innerHTML=card("Sign-in code",SMS_CODE,[["Sent when","Someone signs in or signs up with a phone number. Never by push."],["Expires","10 minutes, single use. 5 wrong tries ends it."],["Resend","Allowed after 30 s, up to 3 times an hour. Resending makes the old code invalid."],["Bound line","Must be the last line, exactly <code>@settleme.cash #482913</code>, with no trailing text."]])+
+card("Recovery notice",SMS_REC,[["Sent to","The phone number on the account before recovery started."],["Link","A signed, single-use <code>settleme.cash/x/</code> link, valid 24 hours. It opens the \"It wasn't me\" page with no sign-in."],["Also sent","The email to the old address and a push to every signed-in device, all at the same moment."],["Never","An amount, a code, or a reason to reply."]]);
+}
+
+/* =====================================================================
+   4. LINK PREVIEWS: canvases at true pixel size, scaled to fit
+   ===================================================================== */
+var kind="pay",card="l";
+function logoOG(n){return '<span class="og-logo">'+markSVG("settle",n||34)+'Settle</span>'}
+function ogCanvas(k,th){var inner;
+if(k==="pay"){inner='<div class="og-bar">'+logoOG()+'<span class="r">settleme.cash/ada</span></div>'+
+'<div class="og-main">'+ringMark("ada",196)+'<p class="nm">Ada Okafor</p><p class="hn">@ada · Designer, Lagos</p><span class="btn">Pay Ada</span></div>'}
+else if(k==="invoice"){inner='<div class="og-bar">'+logoOG()+'<span class="r">settleme.cash/ada</span></div>'+
+'<div class="og-main"><div class="who">'+ringMark("ada",84)+'<p>Ada Okafor <span>· @ada</span></p></div><p class="fig"><span class="amt"><span class="cur">$</span>400<span class="dec">.00</span></span></p><p class="for">for Logo design</p><span class="btn">Pay Ada</span></div>'}
+else{inner='<div class="og-bar">'+logoOG()+'<span class="r v">Verified receipt</span></div>'+
+'<div class="og-main" style="padding-top:36px"><span style="color:var(--ink)">'+markSVG("STL-4Q7K-2291",176)+'</span><p class="fig s"><span class="amt"><span class="cur">$</span>400<span class="dec">.00</span></span></p><p class="for" style="color:var(--ink)">Hans Becker paid Ada Okafor</p><p class="meta">16 Nov 2026 · <b>STL-4Q7K-2291</b></p></div>'}
+return '<div class="cv og paper th-'+th+'">'+inner+'</div>'}
+function fit(w,h,inner,safe){return '<div class="fit" data-w="'+w+'" style="aspect-ratio:'+w+'/'+h+'">'+inner+(safe||"")+'</div>'}
+var SAFE_OG='<span class="safe" style="left:'+(285/1200*100)+'%;width:'+(630/1200*100)+'%;top:0;bottom:0"><span>Square crop, 630 × 630</span></span>';
+var META={
+pay:{title:"Pay Ada Okafor",desc:"Designer, Lagos. Name and bank verified. Pay from anywhere, Ada gets dollars.",url:"settleme.cash/ada",msg:"Here's my link for the deposit: ",alt:"Ada Okafor's Mark, with Pay Ada"},
+invoice:{title:"Pay Ada Okafor $400.00 for Logo design",desc:"Name and bank verified. Pay from anywhere, Ada gets dollars.",url:"settleme.cash/ada?req=K7Q2",msg:"Invoice for the logo, thank you: ",alt:"$400.00 for Logo design, requested by Ada Okafor"},
+receipt:{title:"Receipt: $400.00 to Ada Okafor",desc:"Hans Becker paid Ada Okafor on 16 Nov 2026. Verified by Settle, STL-4Q7K-2291.",url:"settleme.cash/r/STL-4Q7K-2291",msg:"Paid, here's the receipt: ",alt:"Receipt STL-4Q7K-2291 with the payment's Mark"}};
+function hostFrames(){var m=META[kind],img=function(){return fit(1200,630,ogCanvas(kind,card))};
+var wa=function(th,lab){return '<div class="frame"><p class="cap">WhatsApp, '+lab+'</p><div class="host th-'+th+'"><div class="wa"><div class="hdr"><span class="av"></span><p>'+(kind==="receipt"?"Ada Okafor":"Hans Becker")+'<span>online</span></p></div>'+
+'<div class="b"><div class="pv">'+img()+'<div class="tx"><b>'+esc(m.title)+'</b><p>'+esc(m.desc)+'</p><em>settleme.cash</em></div></div><p class="msg">'+esc(m.msg)+'<u>https://'+esc(m.url)+'</u></p><span class="tm">12:04</span></div></div></div></div>'};
+var im='<div class="frame"><p class="cap">iMessage</p><div class="host"><div class="im"><div class="card">'+img()+'<div class="cap2"><b>'+esc(m.title)+'</b><span>settleme.cash</span></div></div><span class="dl">Delivered</span></div></div></div>';
+var xx='<div class="frame"><p class="cap">X</p><div class="host"><div class="xx"><span class="av"></span><div><p class="hd"><b>Ada Okafor</b> <span>@adaokafor · 2h</span></p><p class="tx">'+(kind==="receipt"?"First international client paid in under a minute. ":"Taking on two more brand projects in December. Clients anywhere can pay me here: ")+'<u>'+esc(m.url)+'</u></p><div class="card">'+img()+'<span class="dom">settleme.cash</span></div><p class="from">From settleme.cash</p></div></div></div></div>';
+var sl='<div class="frame"><p class="cap">Slack</p><div class="host"><div class="sl"><span class="av"></span><div><p class="hd"><b>Hans Becker</b><span>12:04</span></p><p>'+esc(m.msg)+'<u>https://'+esc(m.url)+'</u></p><div class="att"><span class="site">'+markSVG("settle",14)+'Settle</span><span class="tl">'+esc(m.title)+'</span><p>'+esc(m.desc)+'</p>'+img()+'</div></div></div></div></div>';
+$("#frames").innerHTML=wa("l","light")+wa("d","dark")+im+xx+sl;
+}
+function ogWall(){var m=META[kind];
+$("#ogWall").innerHTML=["l","d"].map(function(th){return '<figure><figcaption><span>'+(th==="l"?"Paper":"Dark")+'</span><span>1200 × 630</span></figcaption>'+fit(1200,630,ogCanvas(kind,th),SAFE_OG)+'</figure>'}).join("");
+$("#ogUrl").innerHTML='Image: <code>settleme.cash/og/'+(kind==="receipt"?"r/STL-4Q7K-2291":"u/ada"+(kind==="invoice"?"?req=K7Q2":""))+'.png</code> · og:title “'+esc(m.title)+'” · og:image:alt “'+esc(m.alt)+'”';
+hostFrames();fitAll()}
+function shareCanvas(f,th){var big=f==="st";
+return '<div class="cv '+(big?"st":"sq")+' paper th-'+th+'"><div class="sc-bar">'+logoOG(big?40:36)+'<span>settleme.cash</span></div>'+
+'<div class="sc-main">'+ringMark("ada",big?440:300)+'<p class="nm">Ada Okafor</p><p class="hn">Designer, Lagos</p><span class="rule"></span><p class="pm">Pay me at</p><p class="lk"><b>settleme.cash/</b>ada</p></div>'+
+'<p class="sc-foot">Dollars from anywhere. Name and bank verified.</p></div>'}
+var SAFE_ST='<span class="safe" style="left:0;right:0;top:0;height:'+(250/1920*100)+'%"><span>250 px, app controls</span></span><span class="safe" style="left:0;right:0;bottom:0;height:'+(340/1920*100)+'%"><span>340 px, reply bar</span></span>';
+function shareWall(){$("#shareWall").innerHTML=
+'<figure><figcaption><span>Square, Paper</span><span>1080 × 1080</span></figcaption>'+fit(1080,1080,shareCanvas("sq","l"))+'</figure>'+
+'<figure><figcaption><span>Square, Dark</span><span>1080 × 1080</span></figcaption>'+fit(1080,1080,shareCanvas("sq","d"))+'</figure>'+
+'<figure><figcaption><span>Story, Paper</span><span>1080 × 1920</span></figcaption>'+fit(1080,1920,shareCanvas("st","l"),SAFE_ST)+'</figure>'+
+'<figure><figcaption><span>Story, Dark</span><span>1080 × 1920</span></figcaption>'+fit(1080,1920,shareCanvas("st","d"),SAFE_ST)+'</figure>';fitAll()}
+function fitOne(f){var w=+f.dataset.w,c=f.firstElementChild;if(!c||!f.clientWidth)return;c.style.setProperty("--k",(f.clientWidth/w).toFixed(5))}
+function fitAll(){$$(".fit").forEach(function(f){fitOne(f);if(RO)RO.observe(f)})}
+var RO=window.ResizeObserver?new ResizeObserver(function(es){es.forEach(function(e){fitOne(e.target)})}):null;
+if(!RO)window.addEventListener("resize",function(){$$(".fit").forEach(fitOne)});
+function setKind(k){kind=META[k]?k:"pay";$$("#kindSeg button").forEach(function(b){b.setAttribute("aria-pressed",String(b.dataset.kind===kind))});ogWall()}
+$$("#kindSeg button").forEach(function(b){b.addEventListener("click",function(){setKind(b.dataset.kind);saveHash()})});
+$$("#cardSeg button").forEach(function(b){b.addEventListener("click",function(){card=b.dataset.card;$$("#cardSeg button").forEach(function(x){x.setAttribute("aria-pressed",String(x===b))});hostFrames();fitAll()})});
+
+/* =====================================================================
+   5. CHANNELS
+   ===================================================================== */
+var F="First",R="Record",FB="Fallback",S="Security",N="—";
+var PREF=[
+["Money"],
+["Paid","Payment link, request or invoice",F,R,N,"No","paid"],
+["Received from a person","Send between Settle users",F,R,N,"No","received"],
+["Sent to a person","Confirmed on screen first",N,R,N,"No","sent"],
+["Cash-out complete","",F,R,N,"No","cashout_done"],
+["Cash-out taking longer","After 2 minutes",F,FB,N,"No","cashout_slow"],
+["Cash-out back in balance","",F,R,N,"No","cashout_returned"],
+["People"],
+["Request received","Email if the payer isn't on Settle",F,FB,N,"Yes","request"],
+["Your request was paid","Same as Paid",F,R,N,"No","request_paid"],
+["Account"],
+["Sign-in code","Goes where you typed it",N,"First if email",S+" if phone","No","code"],
+["Welcome, your link is ready","",N,F,N,"No","welcome"],
+["Limit almost reached","At 90%, once a day",F,N,N,"Yes","limit_near"],
+["Limit reached","",F,FB,N,"Yes","limit_hit"],
+["Identity verified","Tier up",F,R,N,"No","tier_up"],
+["Monthly statement","1st of the month",N,F,N,"Yes","statement"],
+["Security"],
+["New device sign-in","Push to every other device",S,S,N,"No","new_device"],
+["Recovery started","To old and new contacts",S,S,S,"No","recovery"]
+];
+function cls(v){return v===F||/^First/.test(v)?"first":v===R?"rec":/^Security/.test(v)?"sec":""}
+function prefs(){$("#prefTable tbody").innerHTML=PREF.map(function(r){if(r.length===1)return '<tr class="gr"><td colspan="6">'+r[0]+'</td></tr>';
+return '<tr><td>'+r[0]+(r[1]?'<span>'+r[1]+'</span>':'')+'</td>'+[2,3,4].map(function(i,j){return '<td data-h="'+["Push","Email","SMS"][j]+'" class="c '+cls(r[i])+'">'+r[i]+'</td>'}).join("")+'<td data-h="Can turn off" class="c">'+r[5]+'</td><td data-h="Admin flag" class="flag"><code>comms.first.'+r[6]+'</code></td></tr>'}).join("")}
+
+/* =====================================================================
+   routing + theme. Hash: #section[.sub][.light|.dark]
+   ===================================================================== */
+var SECS=["emails","push","sms","previews","prefs"],cur="emails";
+var darkMQ=window.matchMedia("(prefers-color-scheme: dark)");
+function effTheme(){return root.dataset.theme||(darkMQ.matches?"dark":"light")}
+function syncTheme(){var t=effTheme();$$("[data-theme-btn]").forEach(function(b){b.setAttribute("aria-pressed",b.dataset.themeBtn===t?"true":"false")})}
+$$("[data-theme-btn]").forEach(function(b){b.addEventListener("click",function(){root.dataset.theme=b.dataset.themeBtn;syncTheme();saveHash()})});
+if(darkMQ.addEventListener)darkMQ.addEventListener("change",syncTheme);
+function subOf(s){return s==="emails"?curEmail:s==="previews"?kind:""}
+function saveHash(){try{var p=[cur],s=subOf(cur);if(s)p.push(s);if(root.dataset.theme)p.push(root.dataset.theme);history.replaceState(null,"","#"+p.join("."))}catch(e){}}
+function go(s,sub){cur=SECS.indexOf(s)>=0?s:"emails";
+$$(".sec").forEach(function(x){x.classList.toggle("on",x.dataset.sec===cur)});
+$$(".screens [data-sec]").forEach(function(b){b.setAttribute("aria-selected",String(b.dataset.sec===cur));b.tabIndex=b.dataset.sec===cur?0:-1});
+if(cur==="emails")showEmail(sub||curEmail);
+if(cur==="previews"){setKind(sub||kind);shareWall()}
+fitAll()}
+function readHash(){var parts=(location.hash||"").replace(/^#/,"").split(".").filter(Boolean);
+var last=parts[parts.length-1];if(last==="light"||last==="dark"){root.dataset.theme=parts.pop()}
+syncTheme();go(parts[0]||"emails",parts[1])}
+$$(".screens [data-sec]").forEach(function(b){b.addEventListener("click",function(){go(b.dataset.sec);saveHash();window.scrollTo(0,0)})});
+$(".screens").addEventListener("keydown",function(e){if(e.key!=="ArrowRight"&&e.key!=="ArrowLeft")return;var i=SECS.indexOf(cur)+(e.key==="ArrowRight"?1:-1);i=(i+SECS.length)%SECS.length;go(SECS[i]);saveHash();$('.screens [data-sec="'+SECS[i]+'"]').focus()});
+window.addEventListener("hashchange",readHash);
+
+paintMarks(document);
+emailNav();phones();sms();prefs();
+readHash();
+})();
+</script>
+</body>
+</html>

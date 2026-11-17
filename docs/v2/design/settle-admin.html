@@ -1,0 +1,1393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Settle Admin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..700&display=swap" rel="stylesheet">
+<style>
+/* ---------- tokens: verbatim from Settle Mark v2, with the accessible --ink-3 ---------- */
+:root{
+  --ground:#E3E1DC;
+  --surface:#EAE8E3;
+  --raised:#F1EFEA;
+  --ink:#1C1B18;
+  --ink-2:#55524B;
+  --ink-3:#66625A;
+  --line:#C9C5BC;
+  --line-soft:#D8D4CC;
+  --accent:#1C1B18;
+  --accent-ink:#FFFFFF;
+  --accent-soft:rgba(28,27,24,.06);
+  --warn:#A3342B;
+  --shadow:rgba(28,27,24,.16);
+  --scrim:rgba(227,225,220,.88);
+  --veil:rgba(28,27,24,.16);
+  --grain:.3;
+  --sans:"Geist","SF Pro Display",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+  --ease-quiet:cubic-bezier(.2,0,0,1);
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --ground:#0F1214;--surface:#15191C;--raised:#1C2125;--ink:#E9ECED;--ink-2:#A9B0B5;--ink-3:#858D93;
+    --line:#2E3439;--line-soft:#22282C;--accent:#E9ECED;--accent-ink:#0F1214;--accent-soft:rgba(233,236,237,.06);
+    --warn:#F08A80;--shadow:rgba(0,0,0,.6);--scrim:rgba(15,18,20,.86);--veil:rgba(0,0,0,.5);--grain:0;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --ground:#0F1214;--surface:#15191C;--raised:#1C2125;--ink:#E9ECED;--ink-2:#A9B0B5;--ink-3:#858D93;
+  --line:#2E3439;--line-soft:#22282C;--accent:#E9ECED;--accent-ink:#0F1214;--accent-soft:rgba(233,236,237,.06);
+  --warn:#F08A80;--shadow:rgba(0,0,0,.6);--scrim:rgba(15,18,20,.86);--veil:rgba(0,0,0,.5);--grain:0;
+  color-scheme:dark;
+}
+
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--ground);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums lining-nums;overflow-x:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+a{color:inherit;text-decoration:none}
+p{margin:0}
+h1,h2,h3{margin:0;font-weight:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* paper: the print grain sits over everything in light, none in dark */
+body::after{content:'';position:fixed;inset:0;pointer-events:none;z-index:90;opacity:var(--grain);background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");mix-blend-mode:multiply}
+
+/* ---------- the Mark (verbatim) ---------- */
+.mk{display:block;overflow:visible;flex:none}
+.mk path{fill:none;stroke:currentColor;stroke-width:.75;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+[data-mark]{display:inline-flex;flex:none;color:var(--ink)}
+.logo{display:inline-flex;align-items:center;gap:8px;color:var(--ink)}
+.logo .wm{font-weight:500;letter-spacing:-.01em}
+.pmk{display:inline-grid;place-items:center;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line);color:var(--ink);flex:none}
+.sn{font-size:13px;letter-spacing:.03em;color:var(--ink);font-variant-numeric:tabular-nums;font-weight:450;white-space:nowrap}
+
+/* ---------- type ---------- */
+.amt{display:inline-flex;align-items:flex-start;white-space:nowrap;font-variant-numeric:tabular-nums lining-nums}
+.amt .cur{font-size:.42em;font-weight:300;letter-spacing:0;color:var(--ink-2);margin:.12em .08em 0 0}
+.amt .dec{font-size:.42em;font-weight:300;letter-spacing:-.01em;color:var(--ink-2);margin:.12em 0 0 .04em}
+.small{font-size:12.5px;color:var(--ink-3);line-height:1.45}
+.muted{color:var(--ink-3)}
+.ink2{color:var(--ink-2)}
+.strong{font-weight:500}
+
+/* ---------- buttons (v2 kit, plus the compact admin size) ---------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:54px;padding:0 22px;border-radius:14px;font-size:16px;font-weight:500;letter-spacing:-.005em;transition:transform .15s var(--ease-quiet),opacity .2s,background-color .2s;position:relative;white-space:nowrap}
+.btn:active{transform:scale(.985)}
+.btn[disabled]{opacity:.35;cursor:not-allowed;transform:none}
+.btn-primary{background:var(--accent);color:var(--accent-ink)}
+.btn-ink{background:var(--ink);color:var(--ground)}
+.btn-line{color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.btn-line:hover{box-shadow:inset 0 0 0 1px var(--ink-3)}
+.btn-quiet{height:auto;padding:6px 0;font-weight:450;color:var(--ink-2);border-radius:4px}
+.btn-quiet:hover{color:var(--ink)}
+.btn.sm{height:32px;padding:0 12px;border-radius:8px;font-size:13.5px}
+.btn.sm.btn-quiet{height:32px;padding:0 4px}
+.link{color:var(--ink);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px;font-weight:450}
+.link:hover{text-decoration-color:var(--ink)}
+
+/* ---------- status: weight, filled versus hollow dots, and text ---------- */
+.chip{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ink-2);white-space:nowrap}
+.chip::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.chip.settled,.chip.active,.chip.on,.chip.ok{color:var(--ink)}
+.chip.pending,.chip.waitlist,.chip.off,.chip.scheduled{color:var(--ink-3)}
+.chip.pending::before,.chip.waitlist::before,.chip.off::before,.chip.scheduled::before{background:none;box-shadow:inset 0 0 0 1px currentColor}
+.chip.stuck,.chip.suspended{color:var(--ink);font-weight:600}
+.chip.stuck::before,.chip.suspended::before{background:none;box-shadow:inset 0 0 0 1.5px currentColor}
+.chip.failed{color:var(--warn);font-weight:500}
+.chip.refunded{color:var(--ink-2)}
+.chip.refunded::before{background:none;box-shadow:inset 0 0 0 1px currentColor,inset 0 0 0 2px var(--ground),inset 0 0 0 6px currentColor}
+.sev{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;white-space:nowrap}
+.sev::before{content:"";width:7px;height:7px;border-radius:50%;flex:none}
+.sev.critical{color:var(--warn);font-weight:600}
+.sev.critical::before{background:currentColor}
+.sev.warn{color:var(--ink);font-weight:500}
+.sev.warn::before{background:currentColor}
+.sev.info{color:var(--ink-2)}
+.sev.info::before{box-shadow:inset 0 0 0 1px currentColor}
+
+/* ---------- shell ---------- */
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.nav{position:sticky;top:0;height:100vh;border-right:1px solid var(--line-soft);padding:16px 12px 16px;display:flex;flex-direction:column;overflow-y:auto;background:var(--ground);z-index:31}
+.nav .logo{justify-content:flex-start;height:32px;padding:0 8px;font-size:15px;margin-bottom:16px}
+.nav .logo .ad{font-weight:400;color:var(--ink-3)}
+.navg{font-size:12px;color:var(--ink-3);padding:16px 8px 4px}
+.nav a{display:flex;justify-content:space-between;align-items:center;height:32px;padding:0 8px;border-radius:8px;font-size:13.5px;color:var(--ink-2);gap:8px}
+.nav a:hover{color:var(--ink);background:var(--accent-soft)}
+.nav a[aria-current="page"]{color:var(--ink);font-weight:500;background:var(--accent-soft)}
+.nav a .n{font-size:12px;color:var(--ink-3);font-weight:400}
+.nav a .n.crit{color:var(--warn);font-weight:600}
+.navfoot{margin-top:auto;padding:16px 8px 0;font-size:12px;color:var(--ink-3);line-height:1.5}
+.top{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:16px;height:56px;padding:0 max(24px,env(safe-area-inset-right,0px)) 0 24px;border-bottom:1px solid var(--line-soft);background:var(--scrim);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.menu-btn{display:none;height:32px;padding:0 8px;margin-left:-8px;font-size:13.5px;color:var(--ink-2);border-radius:8px}
+.search{position:relative;flex:1;max-width:520px}
+.search input{width:100%;height:34px;border:1px solid var(--line);border-radius:8px;background:var(--raised);padding:0 36px 0 12px;font-size:13.5px;outline:none;transition:border-color .2s var(--ease-quiet)}
+.search input::placeholder{color:var(--ink-3)}
+.search input:focus{border-color:var(--ink-3)}
+.search kbd{position:absolute;right:8px;top:8px;height:18px;min-width:18px;display:grid;place-items:center;font:inherit;font-size:11.5px;color:var(--ink-3);box-shadow:inset 0 0 0 1px var(--line);border-radius:4px}
+.sres{position:absolute;left:0;right:0;top:40px;background:var(--raised);box-shadow:0 0 0 1px var(--line),0 24px 48px -24px var(--shadow);border-radius:10px;padding:4px 0;display:none;max-height:min(420px,70vh);overflow:auto}
+.sres.on{display:block}
+.sres h4{margin:0;font-size:11.5px;font-weight:450;color:var(--ink-3);padding:8px 12px 4px}
+.sres a{display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center;min-height:40px;padding:4px 12px;font-size:13.5px}
+.sres a span.s{font-size:12px;color:var(--ink-3)}
+.sres a[aria-selected="true"],.sres a:hover{background:var(--accent-soft)}
+.sres .none{padding:12px;font-size:13px;color:var(--ink-3)}
+.top-r{display:flex;align-items:center;gap:16px;margin-left:auto}
+.env{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;height:24px;padding:0 10px 0 8px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--ink)}
+.env::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ink)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:2px}
+.seg button{font-size:12.5px;padding:3px 10px;border-radius:999px;color:var(--ink-2)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--ground)}
+.me{display:flex;align-items:center;gap:10px;border-radius:999px;padding:2px 2px 2px 2px;position:relative}
+.me .nm{display:flex;flex-direction:column;line-height:1.2;text-align:left}
+.me .nm b{font-weight:500;font-size:13px}
+.me .nm span{font-size:11.5px;color:var(--ink-3)}
+.pop{position:absolute;right:0;top:44px;width:260px;background:var(--raised);box-shadow:0 0 0 1px var(--line),0 24px 48px -24px var(--shadow);border-radius:10px;padding:12px;display:none;z-index:35}
+.pop.on{display:block}
+.pop p{font-size:12.5px;color:var(--ink-3);margin-bottom:8px}
+.pop .roles{display:flex;flex-direction:column}
+.pop .roles button{display:flex;justify-content:space-between;height:32px;align-items:center;padding:0 8px;border-radius:6px;font-size:13.5px;color:var(--ink-2)}
+.pop .roles button[aria-pressed="true"]{color:var(--ink);font-weight:500;background:var(--accent-soft)}
+.pop .roles button:hover{background:var(--accent-soft)}
+
+.main{padding:24px max(32px,env(safe-area-inset-right,0px)) 72px 32px;min-width:0;max-width:1480px}
+.kill-banner{display:none;align-items:center;gap:16px;flex-wrap:wrap;padding:12px 0;margin-bottom:16px;border-top:1px solid var(--ink);border-bottom:1px solid var(--line-soft);font-size:13.5px}
+.kill-banner.on{display:flex}
+.kill-banner b{font-weight:600}
+
+/* page header */
+.ph{display:flex;align-items:flex-end;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;margin-bottom:20px}
+.ph h1{font-size:22px;font-weight:500;letter-spacing:-.018em;line-height:1.2}
+.ph .sub{font-size:13px;color:var(--ink-3);margin-top:4px;max-width:72ch}
+.ph .acts{display:flex;gap:8px;flex-wrap:wrap}
+.back{display:inline-flex;gap:6px;font-size:13px;color:var(--ink-3);margin-bottom:12px}
+.back:hover{color:var(--ink)}
+.sect{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:32px 0 8px;flex-wrap:wrap}
+.sect h2{font-size:15px;font-weight:500;letter-spacing:-.01em}
+.sect .small a{color:var(--ink)}
+
+/* toolbar */
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-bottom:12px}
+.in{height:32px;border:1px solid var(--line);border-radius:8px;background:var(--raised);padding:0 10px;font-size:13.5px;outline:none;min-width:0;transition:border-color .2s var(--ease-quiet)}
+.in:focus{border-color:var(--ink-3)}
+.in::placeholder{color:var(--ink-3)}
+textarea.in{height:auto;min-height:64px;padding:8px 10px;resize:vertical;line-height:1.45;width:100%}
+.sel{position:relative;display:inline-flex}
+.sel select{appearance:none;-webkit-appearance:none;height:32px;border:1px solid var(--line);border-radius:8px;background:var(--raised);padding:0 28px 0 10px;font-size:13.5px;outline:none;cursor:pointer}
+.sel::after{content:"\25BE";position:absolute;right:10px;top:7px;font-size:11px;color:var(--ink-3);pointer-events:none}
+.tabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;max-width:100%}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{height:32px;padding:0 10px;border-radius:8px;font-size:13.5px;color:var(--ink-3);white-space:nowrap;position:relative}
+.tabs button:hover{color:var(--ink)}
+.tabs button[aria-pressed="true"],.tabs button[aria-selected="true"]{color:var(--ink);font-weight:500}
+.tabs button[aria-pressed="true"]::after,.tabs button[aria-selected="true"]::after{content:"";position:absolute;left:10px;right:10px;bottom:2px;height:1px;background:var(--ink)}
+.tabs button .c{color:var(--ink-3);font-weight:400;margin-left:6px}
+.count{font-size:12.5px;color:var(--ink-3);margin-left:auto}
+
+/* ---------- table: hairline, dense, sticky head, decimal-aligned money ---------- */
+.tw{overflow:auto;max-height:calc(100vh - 220px);border-top:1px solid var(--line);overscroll-behavior:contain;scrollbar-width:thin}
+.tw.free{max-height:none}
+.t{width:100%;border-collapse:separate;border-spacing:0;font-size:13.5px}
+.t th{position:sticky;top:0;z-index:2;background:var(--ground);text-align:left;font-weight:450;color:var(--ink-3);font-size:12px;height:36px;padding:0 12px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
+.t td{height:44px;padding:0 12px;border-bottom:1px solid var(--line-soft);white-space:nowrap;vertical-align:middle}
+.t th:first-child,.t td:first-child{padding-left:8px}
+.t th:last-child,.t td:last-child{padding-right:8px}
+.t .r{text-align:right}
+.t .num{text-align:right;font-weight:300;font-size:14px;letter-spacing:-.005em}
+.t .num.neg{color:var(--ink)}
+.t .num .z{color:var(--ink-3)}
+.t tbody tr[data-href]{cursor:pointer}
+.t tbody tr[data-href]:hover td,.t tbody tr.is-sel td{background:var(--accent-soft)}
+.t tbody tr[data-href]:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.t .who{display:flex;align-items:center;gap:10px;min-width:0}
+.t .who b{font-weight:450}
+.t .two{display:flex;flex-direction:column;line-height:16px;font-size:12.5px}
+.t .two span:last-child{color:var(--ink-3)}
+.t .legs{display:grid;grid-template-columns:auto auto;gap:0 6px;font-size:12.5px;line-height:16px}
+.t .legs i{font-style:normal;color:var(--ink-3)}
+.t .trunc{max-width:28ch;overflow:hidden;text-overflow:ellipsis}
+.t .act{color:var(--ink-2);font-size:13px}
+.t tr.exp td{height:auto;padding-top:12px;padding-bottom:16px;white-space:normal;background:var(--accent-soft)}
+.t.lite td{height:40px}
+.t .empty td{height:auto;padding:48px 8px;white-space:normal;text-align:left}
+.empty-b{max-width:44ch}
+.empty-b b{display:block;font-weight:500;font-size:15px;margin-bottom:4px}
+.empty-b p{color:var(--ink-2);font-size:13.5px;margin-bottom:12px}
+.sk{display:block;height:8px;border:1px solid var(--line);border-radius:2px}
+.diff s{color:var(--ink-3);text-decoration-thickness:1px}
+.diff .ar{color:var(--ink-3);margin:0 6px}
+
+/* ---------- overview ---------- */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line);border-bottom:1px solid var(--line-soft)}
+.kpi{padding:16px 20px 20px;min-width:0}
+.kpi+.kpi{border-left:1px solid var(--line-soft)}
+.kpi:first-child{padding-left:0}
+.kpi h3{font-size:13px;color:var(--ink-2);font-weight:450;margin-bottom:12px}
+.kpi .fig{font-size:36px;font-weight:200;letter-spacing:-.035em;line-height:1}
+.kpi .lbl{font-size:12px;color:var(--ink-3);margin-top:6px}
+.kpi .wk{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--line-soft);font-size:12.5px;color:var(--ink-3)}
+.kpi .wk b{font-size:17px;font-weight:300;color:var(--ink);letter-spacing:-.01em}
+.grid2{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:0 48px}
+.held{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;gap:4px 40px;margin:12px 0 16px}
+.held .k{font-size:12.5px;color:var(--ink-3)}
+.held .v{font-size:24px;font-weight:200;letter-spacing:-.03em}
+.spark{width:100%;height:96px;display:block;overflow:visible}
+.spark .base{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.spark .tol{stroke:var(--line);stroke-width:1;stroke-dasharray:2 3;vector-effect:non-scaling-stroke}
+.spark .ln{fill:none;stroke:var(--ink);stroke-width:1;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.spark .pt{fill:var(--ink)}
+.sparkax{display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-3);margin-top:4px}
+.sevlist .row,.health .row{display:grid;grid-template-columns:1fr auto auto;gap:16px;align-items:center;height:44px;border-bottom:1px solid var(--line-soft);font-size:13.5px}
+.sevlist{border-top:1px solid var(--line)}
+.sevlist .n{font-size:20px;font-weight:300;min-width:2ch;text-align:right}
+.health{border-top:1px solid var(--line)}
+.health .row{grid-template-columns:minmax(0,1fr) auto;height:auto;min-height:56px;padding:8px 0}
+.health .row b{font-weight:450;display:block}
+.health .row .small{display:block}
+.health .mini{width:120px;height:28px}
+
+/* ---------- user detail ---------- */
+.uhead{display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-bottom:20px}
+.uhead h1{font-size:24px;font-weight:500;letter-spacing:-.02em;line-height:1.15}
+.uhead .meta{display:flex;gap:4px 16px;flex-wrap:wrap;font-size:13px;color:var(--ink-3);margin-top:6px}
+.uacts{display:flex;gap:8px;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line-soft)}
+.ugrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:0 56px}
+.kv{display:grid;grid-template-columns:minmax(0,1fr) auto;font-size:13.5px;margin:0}
+.kv>div{display:contents}
+.kv dt,.kv dd{padding:10px 0;border-bottom:1px solid var(--line-soft);margin:0;min-width:0}
+.kv dt{color:var(--ink-2)}
+.kv dd{text-align:right;padding-left:16px;font-variant-numeric:tabular-nums}
+.kv dd.num{font-weight:300;font-size:14px}
+.kv .tot dt,.kv .tot dd{color:var(--ink);font-weight:500;border-bottom:1px solid var(--ink);border-top:1px solid var(--line)}
+.kv .tot dd{font-weight:400;font-size:15px}
+.kv.kt{border-top:1px solid var(--line)}
+.kv.left dd{text-align:left}
+.bigbal{font-size:48px;font-weight:200;letter-spacing:-.04em;line-height:1;margin:8px 0 6px}
+details.wal{border-bottom:1px solid var(--line-soft)}
+details.wal summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;height:40px;font-size:13.5px;color:var(--ink-2)}
+details.wal summary::-webkit-details-marker{display:none}
+details.wal summary::after{content:"+";color:var(--ink-3);font-weight:300;font-size:16px}
+details.wal[open] summary::after{content:"\2212"}
+details.wal .addr{font-size:12.5px;word-break:break-all;padding:0 0 12px;color:var(--ink);line-height:1.5}
+.notes .note{padding:12px 0;border-bottom:1px solid var(--line-soft)}
+.notes .note p{font-size:13.5px;max-width:60ch}
+.notes .note .by{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3);margin-top:6px}
+
+/* ---------- in-page confirm ---------- */
+.confirm{display:grid;grid-template-rows:0fr;transition:grid-template-rows .32s var(--ease-quiet)}
+.confirm>div{overflow:hidden}
+.confirm.on{grid-template-rows:1fr}
+.cf{border-top:1px solid var(--ink);border-bottom:1px solid var(--line-soft);padding:16px 0 16px;margin:0 0 8px;display:grid;gap:12px;max-width:640px}
+.cf h3{font-size:15px;font-weight:500}
+.cf .why{font-size:13.5px;color:var(--ink-2);max-width:60ch}
+.cf label{display:grid;gap:6px;font-size:12.5px;color:var(--ink-2)}
+.cf .row{display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap}
+.cf .row .small{margin-left:auto}
+.t td .confirm{white-space:normal}
+.hint-err{font-size:12.5px;color:var(--warn)}
+
+/* ---------- drawer ---------- */
+.veil{position:fixed;inset:0;background:var(--veil);opacity:0;pointer-events:none;transition:opacity .28s var(--ease-quiet);z-index:40}
+.veil.on{opacity:1;pointer-events:auto}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(540px,100vw);background:var(--surface);box-shadow:-1px 0 0 var(--line),-32px 0 64px -48px var(--shadow);transform:translateX(102%);visibility:hidden;transition:transform .34s var(--ease-quiet),visibility 0s .34s;z-index:41;display:flex;flex-direction:column}
+.drawer.on{transform:none;visibility:visible;transition:transform .34s var(--ease-quiet),visibility 0s}
+.dhead{display:flex;align-items:center;justify-content:space-between;gap:12px;height:56px;padding:0 24px;border-bottom:1px solid var(--line-soft);flex:none}
+.dhead .small{font-size:13px}
+.dbody{overflow-y:auto;padding:24px 24px 48px;flex:1;overscroll-behavior:contain}
+.dseal{display:grid;grid-template-columns:auto 1fr;gap:20px;align-items:center;margin-bottom:24px}
+.dseal .fig{font-size:40px;font-weight:200;letter-spacing:-.04em;line-height:1;margin:6px 0}
+.tl{list-style:none;margin:8px 0 0;padding:0;position:relative}
+.tl::before{content:"";position:absolute;left:3px;top:12px;bottom:12px;width:1px;background:var(--line)}
+.tl li{display:grid;grid-template-columns:16px 104px minmax(0,1fr);gap:0 8px;padding:8px 0;font-size:13px;position:relative}
+.tl li::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--ground);box-shadow:inset 0 0 0 1px var(--ink);margin-top:6px;position:relative;z-index:1}
+.tl li.done::before{background:var(--ink)}
+.tl li.bad::before{background:var(--warn);box-shadow:none}
+.tl li.wait::before{box-shadow:inset 0 0 0 1px var(--ink-3)}
+.tl time{color:var(--ink-3);font-size:12.5px;padding-top:1px}
+.tl b{font-weight:450;display:block}
+.tl .d{color:var(--ink-3);font-size:12.5px;display:block;overflow-wrap:anywhere}
+.tl li.bad b{color:var(--warn)}
+.copy{font-size:12.5px;color:var(--ink-2);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px;margin-left:8px}
+.journal{width:100%;border-collapse:collapse;font-size:13px;margin-top:4px}
+.journal th{font-weight:450;font-size:12px;color:var(--ink-3);text-align:left;height:32px;border-bottom:1px solid var(--line)}
+.journal td{height:36px;border-bottom:1px solid var(--line-soft)}
+.journal .num{text-align:right;font-weight:300;font-size:13.5px;width:96px}
+.journal tfoot td{border-top:1px solid var(--line);border-bottom:1px solid var(--ink);font-weight:500}
+.journal tfoot .num{font-weight:400}
+.dfoot{display:flex;gap:8px;flex-wrap:wrap;padding:12px 24px;border-top:1px solid var(--line-soft);flex:none}
+.ba{display:grid;grid-template-columns:1fr 1fr;gap:0;margin:12px 0}
+.ba>div{padding:12px 0}
+.ba>div+div{padding-left:20px;border-left:1px solid var(--line-soft)}
+.ba h4{margin:0 0 8px;font-size:12.5px;font-weight:450;color:var(--ink-3)}
+
+/* ---------- reconciliation run timeline (horizontal on wide screens) ---------- */
+.run{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));margin:12px 0 0;border-top:1px solid var(--line)}
+.run li{list-style:none;position:relative;padding:16px 16px 0 0;font-size:13px}
+.run li::before{content:"";position:absolute;top:-4px;left:0;width:7px;height:7px;border-radius:50%;background:var(--ink)}
+.run li.hollow::before{background:var(--ground);box-shadow:inset 0 0 0 1px var(--ink)}
+.run time{display:block;font-size:12px;color:var(--ink-3)}
+.run b{display:block;font-weight:450;margin-top:2px}
+.run span{display:block;color:var(--ink-3);font-size:12.5px}
+.runp{padding:0;margin:0}
+
+/* ---------- fees ---------- */
+.corr{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line-soft);margin-bottom:0}
+.corr .tabs button{height:40px}
+.corr .tabs button[aria-selected="true"]::after{bottom:-1px}
+.notlive{font-size:12px;color:var(--ink-3);font-weight:400}
+.ro{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;padding:12px 0;margin-bottom:16px;border-top:1px solid var(--ink);border-bottom:1px solid var(--line-soft);font-size:13.5px}
+.ro b{font-weight:500}
+.ro::before{content:"";width:7px;height:7px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--ink);margin-top:6px;grid-row:span 2}
+.ro p{color:var(--ink-2);max-width:72ch;grid-column:2}
+.fpanel{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 56px;margin-top:8px}
+.fpanel h2{font-size:15px;font-weight:500;margin:24px 0 4px}
+.fpanel .lead{font-size:13px;color:var(--ink-3);margin-bottom:12px;max-width:56ch}
+.form{display:grid;gap:16px;max-width:520px}
+.field{display:grid;gap:6px}
+.field>span{font-size:12.5px;color:var(--ink-2)}
+.field .help{font-size:12px;color:var(--ink-3)}
+.unit{display:inline-flex;align-items:center;height:44px;border-bottom:1px solid var(--line);gap:4px;width:220px;max-width:100%}
+.unit:focus-within{border-bottom:2px solid var(--ink)}
+.unit input{border:0;background:transparent;font-size:28px;font-weight:200;letter-spacing:-.02em;width:100%;padding:0;outline:none;font-variant-numeric:tabular-nums}
+.unit em{font-style:normal;font-size:15px;color:var(--ink-3);font-weight:300}
+.when{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.impact{border-top:1px solid var(--line-soft);padding-top:12px;font-size:13.5px;color:var(--ink-2);max-width:60ch;display:grid;gap:6px}
+.impact b{color:var(--ink);font-weight:500}
+.review{border-top:1px solid var(--ink);padding-top:16px;max-width:640px}
+.review h3{font-size:15px;font-weight:500}
+.oldnew{display:grid;grid-template-columns:1fr 1fr;margin:16px 0;border-bottom:1px solid var(--line-soft)}
+.oldnew>div{padding:16px 0 16px}
+.oldnew>div+div{padding-left:24px;border-left:1px solid var(--line-soft)}
+.oldnew .k{font-size:12.5px;color:var(--ink-3)}
+.oldnew .v{font-size:48px;font-weight:200;letter-spacing:-.04em;line-height:1;margin:10px 0 8px}
+.oldnew .old .v{color:var(--ink-3)}
+.oldnew .s{font-size:12.5px;color:var(--ink-2)}
+.typeconf{display:grid;gap:6px;margin:16px 0 12px}
+.typeconf input{width:220px;max-width:100%;letter-spacing:.08em}
+.done-line{display:flex;gap:10px;align-items:baseline;padding:12px 0;border-top:1px solid var(--ink);font-size:13.5px}
+
+/* ---------- flags ---------- */
+.fkey{font-weight:500;letter-spacing:-.005em}
+.fhead{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:20px}
+.fhead h1{font-size:22px;font-weight:500;letter-spacing:-.018em}
+.fhead p{color:var(--ink-2);margin-top:4px;max-width:64ch}
+.kill{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 24px;align-items:center;padding:16px 0;border-top:1px solid var(--ink);border-bottom:1px solid var(--line-soft);margin-bottom:8px}
+.kill h2{font-size:15px;font-weight:600}
+.kill p{font-size:13.5px;color:var(--ink-2);max-width:64ch}
+.kill .state{font-size:28px;font-weight:200;letter-spacing:-.03em;line-height:1}
+.rules{counter-reset:r;border-top:1px solid var(--line)}
+.rule{display:grid;grid-template-columns:24px minmax(0,1fr);gap:0 12px;padding:16px 0;border-bottom:1px solid var(--line-soft)}
+.rule::before{counter-increment:r;content:counter(r);font-size:12.5px;color:var(--ink-3);padding-top:1px}
+.rule h3{font-size:14px;font-weight:500;margin-bottom:4px}
+.rule .small{max-width:60ch}
+.named{display:flex;flex-wrap:wrap;gap:8px 16px;margin:12px 0}
+.named span.u{display:inline-flex;align-items:center;gap:8px;font-size:13.5px}
+.named button{color:var(--ink-3);font-size:15px;line-height:1;padding:2px 4px;border-radius:4px}
+.named button:hover{color:var(--ink)}
+.rng{display:grid;grid-template-columns:minmax(0,1fr) 72px;gap:16px;align-items:center;margin-top:12px;max-width:560px}
+.rng output{font-size:28px;font-weight:200;letter-spacing:-.03em;text-align:right}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:24px;background:transparent;margin:0;--p:25%}
+input[type=range]::-webkit-slider-runnable-track{height:1px;background:linear-gradient(var(--ink),var(--ink)) 0 0/var(--p) 100% no-repeat,var(--line)}
+input[type=range]::-moz-range-track{height:1px;background:var(--line)}
+input[type=range]::-moz-range-progress{height:1px;background:var(--ink)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--ground);box-shadow:inset 0 0 0 1px var(--ink);margin-top:-6.5px;cursor:grab}
+input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;background:var(--ground);border:1px solid var(--ink);cursor:grab}
+input[type=range]:focus-visible{outline:none}
+input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:inset 0 0 0 1px var(--ink),0 0 0 3px var(--accent-soft),0 0 0 4px var(--ink)}
+.ticks{display:flex;justify-content:space-between;font-size:11px;color:var(--ink-3);margin-top:2px}
+.tryu{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:13.5px}
+
+/* ---------- team ---------- */
+.matrix td.c,.matrix th.c{text-align:center;width:104px}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ink)}
+.dash{color:var(--ink-3)}
+.matrix tr.money td{font-weight:500}
+
+/* ---------- states page ---------- */
+.stgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 48px}
+.banner{display:grid;grid-template-columns:auto 1fr auto;gap:4px 12px;align-items:start;padding:12px 0;border-top:1px solid var(--warn);border-bottom:1px solid var(--line-soft);font-size:13.5px;margin-bottom:16px}
+.banner::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);margin-top:6px;grid-row:span 2}
+.banner b{font-weight:500}
+.banner p{color:var(--ink-2);grid-column:2}
+.banner .acts{grid-row:1/3;grid-column:3;display:flex;gap:8px;align-self:center}
+.pat{border-top:1px solid var(--line);padding:16px 0}
+.pat h3{font-size:14px;font-weight:500;margin-bottom:4px}
+.pat p{font-size:13.5px;color:var(--ink-2);max-width:64ch}
+
+/* toast */
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,12px);opacity:0;pointer-events:none;background:var(--ink);color:var(--ground);padding:10px 16px;border-radius:10px;font-size:13.5px;transition:opacity .24s var(--ease-quiet),transform .32s var(--ease-quiet);z-index:60;max-width:calc(100vw - 32px)}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
+.view{animation:vin .24s var(--ease-quiet)}
+@keyframes vin{from{opacity:0}to{opacity:1}}
+
+/* ---------- responsive ---------- */
+@media (max-width:1180px){
+  .grid2,.ugrid,.fpanel{grid-template-columns:minmax(0,1fr)}
+  .run{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:16px}
+  .me .nm{display:none}
+}
+@media (max-width:960px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  .nav{position:fixed;left:0;top:0;bottom:0;width:260px;transform:translateX(-102%);visibility:hidden;transition:transform .32s var(--ease-quiet),visibility 0s .32s;box-shadow:1px 0 0 var(--line),32px 0 64px -48px var(--shadow);z-index:42}
+  .nav.on{transform:none;visibility:visible;transition:transform .32s var(--ease-quiet),visibility 0s}
+  .menu-btn{display:inline-flex;align-items:center}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kpi:nth-child(3){border-left:0;padding-left:0}
+  .kpi:nth-child(n+3){border-top:1px solid var(--line-soft)}
+  .stgrid{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:720px){
+  .top{flex-wrap:wrap;height:auto;padding:8px max(16px,env(safe-area-inset-right,0px)) 8px max(16px,env(safe-area-inset-left,0px));gap:8px 12px}
+  .search{order:5;flex:1 1 100%;max-width:none}
+  .top-r{gap:10px}
+  .main{padding:20px max(16px,env(safe-area-inset-right,0px)) 64px max(16px,env(safe-area-inset-left,0px))}
+  .tw{max-height:70vh}
+  .t .hide-s{display:none}
+  .run{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .held{grid-template-columns:repeat(2,auto);gap:4px 24px}
+  .oldnew .v{font-size:36px}
+  .ba{grid-template-columns:minmax(0,1fr)}
+  .ba>div+div{padding-left:0;border-left:0;border-top:1px solid var(--line-soft)}
+  .dhead,.dbody,.dfoot{padding-left:16px;padding-right:16px}
+  .kill{grid-template-columns:minmax(0,1fr)}
+  .banner{grid-template-columns:auto 1fr}
+  .banner .acts{grid-row:auto;grid-column:2}
+}
+@media (max-width:440px){
+  .kpis{grid-template-columns:minmax(0,1fr)}
+  .kpi,.kpi+.kpi{border-left:0;padding-left:0;padding-right:0}
+  .kpi+.kpi{border-top:1px solid var(--line-soft)}
+  .env{padding:0 8px 0 7px;font-size:12px}
+  .seg button{padding:3px 8px;font-size:12px}
+  .tl li{grid-template-columns:16px 84px minmax(0,1fr)}
+  .tl time{font-size:11.5px}
+  .oldnew>div+div{padding-left:16px}
+}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0ms!important;scroll-behavior:auto!important}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="nav" id="nav" aria-label="Console">
+    <a class="logo" href="#overview" aria-label="Settle Admin, overview"><span data-mark="settle" data-size="20"></span><span class="wm">Settle</span><span class="ad">Admin</span></a>
+    <a href="#overview" data-nav="overview">Overview</a>
+    <a href="#users" data-nav="users">Users <span class="n" id="nUsers"></span></a>
+    <a href="#ledger" data-nav="ledger">Money movements</a>
+    <a href="#recon" data-nav="recon">Reconciliation <span class="n crit" id="nRecon"></span></a>
+    <div class="navg">Settings</div>
+    <a href="#fees" data-nav="fees">Fees and limits</a>
+    <a href="#flags" data-nav="flags">Feature flags</a>
+    <div class="navg">Governance</div>
+    <a href="#audit" data-nav="audit">Audit log</a>
+    <a href="#team" data-nav="team">Team and roles</a>
+    <a href="#states" data-nav="states">States and patterns</a>
+    <div class="navfoot">Sample data. Times in WAT, Lagos.<br>Build 2.0.0-rc.4</div>
+  </nav>
+  <div style="min-width:0">
+    <header class="top">
+      <button class="menu-btn" id="menuBtn" aria-expanded="false" aria-controls="nav">Menu</button>
+      <div class="search" role="search">
+        <label class="sr" for="q">Search users, payments and provider references</label>
+        <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Search users, payments, provider refs" aria-controls="sres" aria-expanded="false">
+        <kbd aria-hidden="true">/</kbd>
+        <div class="sres" id="sres" role="listbox" aria-label="Search results"></div>
+      </div>
+      <div class="top-r">
+        <span class="env" title="You are changing live money settings">Production</span>
+        <div class="seg" role="group" aria-label="Theme">
+          <button data-theme-set="light" aria-pressed="true">Light</button><button data-theme-set="dark" aria-pressed="false">Dark</button>
+        </div>
+        <div style="position:relative">
+          <button class="me" id="meBtn" aria-expanded="false" aria-controls="mePop">
+            <span class="pmk" data-mark="ifeoma" data-size="30"></span>
+            <span class="nm"><b>Ifeoma Nwosu</b><span id="meRole">Operations</span></span>
+          </button>
+          <div class="pop" id="mePop">
+            <p>Preview the console as another role. Your real role is Operations.</p>
+            <div class="roles" id="roleBtns"></div>
+          </div>
+        </div>
+      </div>
+    </header>
+    <main class="main" id="main" tabindex="-1">
+      <div class="kill-banner" id="killBanner" role="status"></div>
+      <div id="view"></div>
+    </main>
+  </div>
+</div>
+<div class="veil" id="veil"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dTitle">
+  <div class="dhead"><span class="small" id="dTitle">Details</span><button class="btn sm btn-line" id="dClose">Close <span class="muted" aria-hidden="true">Esc</span></button></div>
+  <div class="dbody" id="dBody"></div>
+  <div class="dfoot" id="dFoot"></div>
+</aside>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+(function(){
+"use strict";
+var $=function(s,r){return (r||document).querySelector(s)};
+var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
+var root=document.documentElement;
+function esc(t){return String(t==null?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
+function f2(v){return Math.abs(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})}
+function usd(v){return (v<0?"−":"")+"$"+f2(v)}
+function ngn(v){return "₦"+f2(v)}
+function r2(v){return Math.round(v*100)/100}
+function int(v){return v.toLocaleString("en-US")}
+function bigAmt(v,sym){var s=f2(v).split(".");return '<span class="amt">'+(v<0?"−":"")+'<span class="cur">'+(sym||"$")+'</span>'+s[0]+'<span class="dec">.'+s[1]+'</span></span>'}
+
+/* ---------- the Mark: verbatim generator from Settle Mark v2 ---------- */
+function rng(str){var h=1779033703^str.length;for(var i=0;i<str.length;i++){h=Math.imul(h^str.charCodeAt(i),3432918353);h=h<<13|h>>>19}
+  return function(){h=Math.imul(h^(h>>>16),2246822507);h=Math.imul(h^(h>>>13),3266489909);h^=h>>>16;return (h>>>0)/4294967296}}
+function pick(r,a){return a[Math.floor(r()*a.length)]}
+var TAU=Math.PI*2;
+function curve(fn,N,turns){var o=[],T=turns||1;for(var i=0;i<N;i++){var p=fn(i/N*TAU*T);o.push(p[0].toFixed(1)+" "+p[1].toFixed(1))}return "M"+o.join("L")+"Z"}
+function polar(rf){return function(t){var r=rf(t);return [r*Math.cos(t),r*Math.sin(t)]}}
+function markPaths(seed,size){
+  var r=rng(String(seed||"settle").trim().toLowerCase());
+  var fam=pick(r,[0,1,2]),p=pick(r,[5,6,7,8,9,10,11,12,14,16]),q=pick(r,[2,3,4,5]),
+      Lb=pick(r,[4,5,6,7,8,9]),amp=.18+r()*.2,tw=r()*TAU,p2=pick(r,[3,4,5,6,7]),inner=r()>.35,bezel=r()>.45,alt=r()>.5,gap=40+r()*16;
+  var tiny=size<44,L=size<26?3:tiny?Math.min(Lb,4):size<90?Math.min(Lb,6):Lb,N=tiny?150:size<90?240:360,out=[],k;
+  if(fam===0){
+    for(k=0;k<L;k++)(function(ph){out.push(curve(polar(function(t){return 66+66*amp*Math.sin(p*t+ph)*(.62+.38*Math.cos(q*t))}),N))})(tw+k/L*TAU);
+  }else if(fam===1){
+    var a=1-1/p,rr=1/p;
+    for(k=0;k<L;k++)(function(d,rot){var s=86/(a+d);
+      out.push(curve(function(t){var u=t+rot;return [s*(a*Math.cos(u)+d*Math.cos((a/rr)*u)),s*(a*Math.sin(u)-d*Math.sin((a/rr)*u))]},N))
+    })(rr*(.35+1.9*(k+1)/L),k%2?Math.PI/p:0);
+  }else{
+    for(k=0;k<L;k++)(function(R,ph){out.push(curve(polar(function(t){return R*(1+amp*.3*Math.cos(p*t+ph)*(.8+.2*Math.cos(q*t+tw)))}),N))})(88-k*(gap/L),alt&&k%2?Math.PI/p:0);
+  }
+  if(!tiny&&inner){var L2=size<90?2:3;for(k=0;k<L2;k++)(function(ph){out.push(curve(polar(function(t){return 17+6*Math.sin(p2*t+ph)}),Math.max(90,N>>1)))})(k/L2*TAU)}
+  if(!tiny&&bezel)out.push(curve(polar(function(){return 96}),120));
+  out.bz=!tiny&&bezel;
+  return out;
+}
+var MK={};
+function markSVG(seed,size){var key=seed+"|"+size;if(MK[key])return MK[key];var ps=markPaths(seed,size);
+  return MK[key]='<svg class="mk" viewBox="-100 -100 200 200" width="'+size+'" height="'+size+'" aria-hidden="true" focusable="false">'+
+    ps.map(function(d){return '<path d="'+d+'"/>'}).join("")+'</svg>'}
+function paintMark(el){var n=+el.dataset.size||32,inC=el.classList.contains("pmk");
+  if(inC){el.style.width=el.style.height=n+"px"}
+  el.innerHTML=markSVG(el.dataset.mark,inC?Math.round(n*.84):n)}
+function paintMarks(scope){$$("[data-mark]",scope).forEach(function(el){if(!el.firstChild)paintMark(el)})}
+/* a person: Mark in a hairline circle. A payment: bare Mark with its serial. */
+function pm(u,size){return '<span class="pmk" data-mark="'+esc(u)+'" data-size="'+(size||28)+'" aria-hidden="true"></span>'}
+function paym(sn,size){return '<span data-mark="'+esc(sn)+'" data-size="'+(size||24)+'" aria-hidden="true"></span>'}
+
+/* ---------- sample data ---------- */
+var NOW_LABEL="Mon 16 Nov, 14:32 WAT";
+var RATE=1381.20;
+var COUNTRY={NG:"Nigeria",GH:"Ghana",KE:"Kenya",ZA:"South Africa",GB:"United Kingdom",DE:"Germany",BR:"Brazil",IN:"India",ES:"Spain",VN:"Vietnam",SN:"Senegal",TR:"Turkey",PH:"Philippines",EG:"Egypt",MX:"Mexico"};
+var U=[
+ ["Ada Okafor","ada","NG","active",1648.50,"12 Mar 2025","Kuda","4821"],
+ ["Tunde Bakare","tunde","NG","active",212.00,"2 Apr 2025","GTBank","0917"],
+ ["Kemi Adeyemi","kemi","NG","active",3410.75,"14 Apr 2025","Access","3312"],
+ ["Chinedu Eze","chinedu","NG","suspended",0.00,"20 Apr 2025","Opay","7740"],
+ ["Ngozi Umeh","ngozi","NG","active",25.00,"3 May 2025","Zenith","1186"],
+ ["Ibrahim Musa","ibrahim","NG","active",940.20,"9 May 2025","Moniepoint","5501"],
+ ["Funmilayo Adeola","funmi","NG","active",77.10,"28 May 2025","Kuda","6032"],
+ ["Emeka Obi","emeka","NG","active",15.40,"2 Jun 2025","UBA","2249"],
+ ["Halima Bello","halima","NG","active",1210.00,"11 Jun 2025","Access","8075"],
+ ["Segun Afolabi","segun","NG","suspended",-12.40,"19 Jun 2025","Opay","4410"],
+ ["Zainab Yusuf","zainab","NG","active",388.62,"1 Jul 2025","GTBank","3368"],
+ ["Oluwaseun Ojo","seun","NG","active",5022.00,"6 Jul 2025","Zenith","9021"],
+ ["Blessing Nwankwo","blessing","NG","active",64.00,"30 Jul 2025","Kuda","1550"],
+ ["Yetunde Coker","yetunde","NG","active",702.35,"8 Aug 2025","First Bank","6604"],
+ ["Aisha Mohammed","aisha","NG","active",15.00,"21 Aug 2025","Moniepoint","2287"],
+ ["Chioma Obi","chioma","NG","active",2875.90,"2 Sep 2025","Access","3049"],
+ ["Babatunde Lawal","bayo","NG","active",0.00,"17 Sep 2025","UBA","5813"],
+ ["Nkechi Okonkwo","nkechi","NG","active",431.00,"4 Oct 2025","Kuda","7362"],
+ ["Femi Oladipo","femi","NG","active",128.75,"19 Oct 2025","Wema","4498"],
+ ["Hassan Abdullahi","hassan","NG","active",56.20,"2 Nov 2025","Opay","1209"],
+ ["Amaka Igwe","amaka","NG","active",990.00,"13 Nov 2025","GTBank","8834"],
+ ["Kwame Asante","kwame","GH","waitlist",0,"21 Jan 2026"],
+ ["Akosua Boateng","akosua","GH","waitlist",0,"30 Jan 2026"],
+ ["Wanjiru Kamau","wanjiru","KE","waitlist",0,"14 Feb 2026"],
+ ["Otieno Odhiambo","otieno","KE","waitlist",0,"2 Mar 2026"],
+ ["Thandiwe Dlamini","thandi","ZA","waitlist",0,"19 Mar 2026"],
+ ["Mariana Costa","mariana","BR","waitlist",0,"4 Apr 2026"],
+ ["Arjun Mehta","arjun","IN","waitlist",0,"22 May 2026"],
+ ["Lucía Fernández","lucia","ES","waitlist",0,"9 Jun 2026"],
+ ["Nguyen Thi Lan","lan","VN","waitlist",0,"30 Jul 2026"],
+ ["Fatou Ndiaye","fatou","SN","waitlist",0,"18 Sep 2026"],
+ ["Mehmet Yılmaz","mehmet","TR","waitlist",0,"7 Oct 2026"],
+ ["Maria Santos","mariasantos","PH","waitlist",0,"3 Nov 2026"],
+ ["Omar Hassan","omar","EG","waitlist",0,"12 Nov 2026"]
+].map(function(a){return {name:a[0],u:a[1],cc:a[2],status:a[3],bal:a[4],joined:a[5],bank:a[6]||null,acct:a[7]||null,lockout:false}});
+var UBY={};U.forEach(function(x){UBY[x.u]=x});
+UBY.tunde.lockout=true;UBY.blessing.lockout=true;
+function first(u){return (UBY[u]?UBY[u].name:u).split(" ")[0]}
+
+var ADMINS=[
+ {name:"Daniel Mensah",u:"daniel",email:"daniel@settleme.cash",role:"Owner",last:"12 min ago",tfa:"Security key"},
+ {name:"Ifeoma Nwosu",u:"ifeoma",email:"ifeoma@settleme.cash",role:"Operations",last:"Now",tfa:"Security key",me:true},
+ {name:"Lukas Novák",u:"lukas",email:"lukas@settleme.cash",role:"Operations",last:"1 h ago",tfa:"Authenticator"},
+ {name:"Sofia Marques",u:"sofia",email:"sofia@settleme.cash",role:"Support",last:"4 min ago",tfa:"Authenticator"},
+ {name:"Amara Diallo",u:"amara",email:"amara@settleme.cash",role:"Support",last:"Yesterday",tfa:"Authenticator"},
+ {name:"Kenji Watanabe",u:"kenji",email:"kenji@settleme.cash",role:"Read-only",last:"3 days ago",tfa:"Security key"},
+ {name:"Priya Raman",u:"priya",email:"priya@settleme.cash",role:"Read-only",last:"Invited, not yet joined",tfa:"",invited:true}
+];
+var ABY={};ADMINS.forEach(function(a){ABY[a.u]=a});
+
+/* ledger */
+var SNR=rng("serials");var SNA="ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+function serial(){var s="";for(var i=0;i<4;i++)s+=SNA[Math.floor(SNR()*SNA.length)];return "STL-"+s+"-"+String(1000+Math.floor(SNR()*9000))}
+function oref(){var s="";for(var i=0;i<8;i++)s+="0123456789abcdef"[Math.floor(SNR()*16)];return "osw_"+s}
+var PAYERS=["Hans Becker, Berlin","Sarah Mitchell, Toronto","Studio Nord GmbH, Hamburg","Yuki Tanaka, Osaka","Carlos Mendes, Lisbon","Olivia Brown, London","Ahmed Al-Farsi, Dubai","Emma Johansson, Stockholm","Rahul Verma, Bengaluru","Grace Kim, Seoul","Lena Fischer, Vienna","Diego Ramírez, Mexico City"];
+var TYPE_LABEL={deposit:"Deposit",cashout:"Cash-out",transfer:"Transfer",refund:"Refund",fee:"Fee",adjustment:"Adjustment"};
+var STATUS_LABEL={settled:"Settled",pending:"Pending",failed:"Failed",refunded:"Refunded",stuck:"Stuck"};
+function clock(min,sec,ms){var t=14*60+32-min;var h=Math.floor(t/60),m=t%60;if(h<0){h+=24}
+  return (h<10?"0":"")+h+":"+(m<10?"0":"")+m+(sec!=null?":"+(sec<10?"0":"")+sec+(ms!=null?"."+String(ms).padStart(3,"0"):""):"")}
+function acct(kind,u){return kind==="user"?"user:@"+u+"/available":kind}
+var L=[];
+function addL(o){o.sn=o.sn||serial();o.ref=o.ref===undefined?oref():o.ref;L.push(o);return o}
+/* hand-written rows the story depends on */
+addL({type:"cashout",u:"emeka",amt:120,status:"stuck",min:52,bank:"UBA ···2249"});
+addL({type:"cashout",u:"ngozi",amt:25,status:"failed",min:34,bank:"Zenith ···1186",refundPending:true});
+addL({type:"deposit",u:"ada",amt:400,status:"settled",min:28,cp:"Hans Becker, Berlin",note:"Logo design",sn:"STL-4Q7K-2291"});
+addL({type:"cashout",u:"ada",amt:50,status:"settled",min:21,bank:"Kuda ···4821"});
+addL({type:"fee",u:"ada",amt:.40,status:"settled",min:21,ref:null});
+addL({type:"transfer",u:"ada",from:"tunde",amt:50,status:"settled",min:17,note:"Photos",ref:null,sn:"STL-7H3D-1180"});
+addL({type:"adjustment",u:"zainab",amt:.42,status:"settled",min:15,ref:null,why:"Auto-fix, balance variance under $1.00 (REC-1116-1415)"});
+addL({type:"cashout",u:"ibrahim",amt:300,status:"pending",min:2,bank:"Moniepoint ···5501"});
+addL({type:"refund",u:"funmi",amt:80,status:"settled",min:96,ref:null,why:"Cash-out failed, bank declined"});
+addL({type:"cashout",u:"funmi",amt:80,status:"refunded",min:101,bank:"Kuda ···6032"});
+addL({type:"deposit",u:"halima",amt:75,status:"pending",min:65,cp:"Olivia Brown, London",note:"Illustration deposit"});
+(function(){var R=rng("ledger-rows"),act=U.filter(function(x){return x.status==="active"}).map(function(x){return x.u});
+  var types=["deposit","deposit","deposit","cashout","cashout","transfer","fee","deposit","cashout","transfer"];
+  var notes=["Logo design","Brand refresh","Video edit","Consulting, October","Website build","Translation","Retainer","Product photos","Podcast mix","Pitch deck"];
+  for(var i=0;i<26;i++){var ty=types[Math.floor(R()*types.length)],u=act[Math.floor(R()*act.length)],min=6+Math.floor(i*14+R()*12);
+    var amt=ty==="fee"?r2(5+R()*200)*.008:ty==="deposit"?Math.round(40+R()*1400):ty==="cashout"?Math.round(20+R()*600):Math.round(5+R()*150);
+    var o={type:ty,u:u,amt:r2(amt),status:"settled",min:min};
+    if(ty==="deposit"){o.cp=PAYERS[Math.floor(R()*PAYERS.length)];o.note=notes[Math.floor(R()*notes.length)]}
+    if(ty==="cashout"){o.bank=UBY[u].bank+" ···"+UBY[u].acct}
+    if(ty==="transfer"){var f=act[Math.floor(R()*act.length)];if(f===u)f="ada";o.from=f;o.ref=null;o.note=notes[Math.floor(R()*notes.length)]}
+    if(ty==="fee")o.ref=null;
+    addL(o)}
+})();
+L.sort(function(a,b){return a.min-b.min});
+L.forEach(function(o){
+  var u=o.u,a=o.amt;
+  if(o.type==="deposit")o.legs=[["provider:onswitch/wallet",a,0],[acct("user",u),0,a]];
+  else if(o.type==="cashout")o.legs=[[acct("user",u),a,0],["clearing:payouts",0,a]];
+  else if(o.type==="fee")o.legs=[["clearing:payouts",a,0],["revenue:fees/cashout",0,a]];
+  else if(o.type==="transfer")o.legs=[[acct("user",o.from),a,0],[acct("user",u),0,a]];
+  else if(o.type==="refund")o.legs=[["clearing:payouts",a,0],[acct("user",u),0,a]];
+  else o.legs=[["suspense:adjustments",a,0],[acct("user",u),0,a]];
+  o.time=clock(o.min);
+  o.day=o.min<14*60+32?"Today":"Yesterday";
+});
+var LBY={};L.forEach(function(o){LBY[o.sn]=o});
+/* the fee row belongs to Ada's cash-out */
+(function(){var c=L.filter(function(o){return o.type==="cashout"&&o.u==="ada"})[0],f=L.filter(function(o){return o.type==="fee"&&o.u==="ada"})[0];if(c&&f){f.of=c.sn;c.feeSn=f.sn}})();
+(function(){var c=L.filter(function(o){return o.type==="cashout"&&o.u==="funmi"})[0],f=L.filter(function(o){return o.type==="refund"&&o.u==="funmi"})[0];if(c&&f){f.of=c.sn;c.refundSn=f.sn}})();
+
+/* reconciliation */
+var ISSUES=[
+ {id:"D-2291",sev:"critical",type:"Negative balance",u:"segun",drift:-12.40,age:"2 h 14 min",detail:"Ledger balance is −$12.40 after a reversed deposit. Account is suspended.",ledger:-12.40,wallet:0.00,fix:false},
+ {id:"D-2290",sev:"critical",type:"Balance variance",u:"kemi",drift:250.00,age:"38 min",detail:"Ledger says $3,410.75, provider wallet holds $3,160.75. Above the $1.00 auto-fix limit.",ledger:3410.75,wallet:3160.75,fix:false},
+ {id:"D-2288",sev:"warn",type:"Stuck settlement",u:"emeka",drift:120.00,age:"52 min",detail:"Cash-out payout initiated, no status from OnSwitch after 15 minutes.",sn:null,ledger:15.40,wallet:15.40,fix:false},
+ {id:"D-2287",sev:"warn",type:"Missing deposit",u:"halima",drift:75.00,age:"1 h 05 min",detail:"Deposit confirmed by OnSwitch but no ledger credit. Webhook may have been missed.",ledger:1210.00,wallet:1285.00,fix:true},
+ {id:"D-2284",sev:"warn",type:"Stuck settlement",u:"ibrahim",drift:40.00,age:"3 h 02 min",detail:"Incoming payment completed at the provider, credit missed on our side.",ledger:940.20,wallet:980.20,fix:true},
+ {id:"D-2292",sev:"info",type:"Balance variance",u:"nkechi",drift:0.38,age:"12 min",detail:"Rounding drift from a rate quote. Under the $1.00 auto-fix limit.",ledger:431.00,wallet:431.38,fix:true},
+ {id:"D-2279",sev:"info",type:"Orphaned session",u:"blessing",drift:0,age:"6 h 40 min",detail:"Checkout session open for 6 hours with no payment. Safe to close.",ledger:64.00,wallet:64.00,fix:true},
+ {id:"D-2271",sev:"info",type:"Stuck settlement",u:"aisha",drift:15.00,age:"1 d 2 h",detail:"Incoming payment window expired at the provider. Nothing was charged.",ledger:15.00,wallet:15.00,fix:true}
+];
+var IBY={};ISSUES.forEach(function(d){IBY[d.id]=d;d.state="open"});
+ISSUES[2].sn=L.filter(function(o){return o.u==="emeka"&&o.status==="stuck"})[0].sn;
+var RUNS=[
+ ["REC-1116-1430","14:30:00","Scheduled",43,1284,8,1,"ok"],
+ ["REC-1116-1415","14:15:00","Scheduled",41,1283,8,2,"ok"],
+ ["REC-1116-1400","14:00:00","Scheduled",39,1281,6,0,"ok"],
+ ["REC-1116-1352","13:52:18","Manual, Lukas Novák",44,1281,6,0,"ok"],
+ ["REC-1116-1345","13:45:00","Scheduled",40,1281,6,1,"ok"],
+ ["REC-1116-1330","13:30:00","Scheduled",120,912,4,0,"failed"],
+ ["REC-1116-1315","13:15:00","Scheduled",38,1279,5,0,"ok"],
+ ["REC-1116-1300","13:00:00","Scheduled",37,1279,5,1,"ok"],
+ ["REC-1116-1245","12:45:00","Scheduled",39,1278,6,0,"ok"],
+ ["REC-1116-1230","12:30:00","Scheduled",36,1278,6,2,"ok"],
+ ["REC-1116-1215","12:15:00","Scheduled",38,1276,7,0,"ok"],
+ ["REC-1116-1200","12:00:00","Scheduled",37,1276,7,1,"ok"]
+];
+
+/* fees */
+var CORR=[{id:"NG",name:"Nigeria",cur:"NGN",live:true},{id:"GH",name:"Ghana",cur:"GHS"},{id:"KE",name:"Kenya",cur:"KES"},{id:"ZA",name:"South Africa",cur:"ZAR"}];
+var SETTINGS=[
+ {k:"cashout_fee",label:"Cash-out fee",unit:"%",min:0,max:5,step:.05,help:"Taken from the amount cashed out. Shown to users as an amount."},
+ {k:"min_cashout",label:"Minimum cash-out",unit:"$",min:1,max:100,step:1,help:"Smallest cash-out a user can start."},
+ {k:"daily_limit",label:"Daily cash-out limit",unit:"$",min:100,max:50000,step:50,help:"Per user, resets at 00:00 WAT."},
+ {k:"transfer_fee",label:"Transfer fee",unit:"%",min:0,max:2,step:.05,help:"Charged on sends between Settle users."}
+];
+var SBY={};SETTINGS.forEach(function(s){SBY[s.k]=s});
+function H(v,val,from,by,why){return {v:v,val:val,from:from,by:by,why:why}}
+var FEES={
+ NG:{cashout_fee:[H(4,.8,"1 Oct 2026, 00:00","daniel","Match launch pricing after payout cost review PC-07."),H(3,1,"15 Jul 2026, 00:00","daniel","Cover weekend payout cost while volume is low."),H(2,.75,"1 May 2026, 09:00","lukas","Beta pricing for the first 500 users."),H(1,.5,"1 Mar 2026, 09:00","daniel","Initial private beta.")],
+     min_cashout:[H(2,5,"1 May 2026, 09:00","lukas","Payouts under $5 cost more than they earn."),H(1,1,"1 Mar 2026, 09:00","daniel","Initial private beta.")],
+     daily_limit:[H(3,5000,"1 Sep 2026, 00:00","daniel","Raised after the first fraud review cleared."),H(2,2000,"1 May 2026, 09:00","lukas","Beta limit."),H(1,500,"1 Mar 2026, 09:00","daniel","Initial private beta.")],
+     transfer_fee:[H(1,0,"1 Mar 2026, 09:00","daniel","Sends between Settle users are free.")]},
+ GH:{cashout_fee:[H(1,1,"Draft","daniel","Draft for Ghana launch review.")],min_cashout:[H(1,5,"Draft","daniel","Draft.")],daily_limit:[H(1,2000,"Draft","daniel","Draft.")],transfer_fee:[H(1,0,"Draft","daniel","Draft.")]},
+ KE:{cashout_fee:[H(1,1,"Draft","lukas","Draft, M-Pesa payout costs pending.")],min_cashout:[H(1,5,"Draft","lukas","Draft.")],daily_limit:[H(1,2000,"Draft","lukas","Draft.")],transfer_fee:[H(1,0,"Draft","lukas","Draft.")]},
+ ZA:{cashout_fee:[H(1,1.2,"Draft","lukas","Draft.")],min_cashout:[H(1,10,"Draft","lukas","Draft.")],daily_limit:[H(1,3000,"Draft","lukas","Draft.")],transfer_fee:[H(1,0,"Draft","lukas","Draft.")]}
+};
+var SCHED=[{id:"SC-31",cc:"NG",k:"daily_limit",from:5000,to:7500,at:"20 Nov 2026, 00:00",by:"lukas",why:"Raise for verified users after limits review LR-14."}];
+function fmtVal(k,v){var s=SBY[k];if(k==="transfer_fee"&&+v===0)return "Free";return s.unit==="%"?(+v).toFixed(2)+"%":"$"+f2(+v)}
+
+/* flags */
+var FLAGS=[
+ {key:"payouts.enabled",desc:"Allow cash-outs to banks.",type:"bool",def:true,named:[],pct:100,kill:true,by:"daniel",when:"2 days ago",ops:true,killText:"Turns cash-outs off for everyone, overriding every rule. Payouts already sent finish. New cash-outs show “Cash-outs are paused, your money is safe in your balance.”"},
+ {key:"deposits.enabled",desc:"Accept incoming payments on payment pages.",type:"bool",def:true,named:[],pct:100,kill:true,by:"daniel",when:"9 days ago",ops:true,killText:"Turns incoming payments off for everyone. Payment pages say the person can’t receive payments right now. Money already on its way is still credited."},
+ {key:"reconciliation.autofix",desc:"Let reconciliation fix small drifts on its own.",type:"bool",def:true,named:[],pct:100,kill:true,by:"lukas",when:"5 days ago",ops:true,killText:"Stops all automatic fixes. Every discrepancy waits for a person."},
+ {key:"reconciliation.autofix_max_usd",desc:"Largest drift auto-fix may correct, in dollars.",type:"number",def:1,named:[],pct:0,by:"lukas",when:"5 days ago"},
+ {key:"cashout.quote_ttl_seconds",desc:"How long a cash-out quote holds its rate and fee.",type:"number",def:60,named:[],pct:0,by:"daniel",when:"3 weeks ago"},
+ {key:"send.enabled",desc:"Send dollars to another Settle user by username.",type:"bool",def:false,rv:true,named:["ada","tunde"],pct:25,by:"ifeoma",when:"Yesterday"},
+ {key:"request.enabled",desc:"Ask someone for money with a link.",type:"bool",def:false,rv:true,named:["ada","kemi","seun"],pct:0,by:"sofia",when:"4 days ago"},
+ {key:"payment_page.trust_profile",desc:"Show member since and payments received on payment pages.",type:"bool",def:false,rv:true,named:[],pct:0,by:"daniel",when:"2 weeks ago"},
+ {key:"receipts.share_format",desc:"What a shared receipt looks like.",type:"choice",options:["link","image","both"],def:"link",rv:"image",named:["chioma"],pct:10,by:"ifeoma",when:"6 days ago"},
+ {key:"notifications.first_channel",desc:"Where “You got paid” goes first.",type:"choice",options:["push","email","whatsapp"],def:"push",rv:"whatsapp",named:[],pct:5,by:"lukas",when:"1 week ago"},
+ {key:"signup.open_countries",desc:"Countries that can sign up instead of joining the waitlist.",type:"choice",options:["NG","NG+GH","NG+GH+KE"],def:"NG",named:[],pct:0,by:"daniel",when:"1 month ago"},
+ {key:"cashout.instant_limit_usd",desc:"Cash-outs up to this amount skip the manual review queue.",type:"number",def:2000,rv:5000,named:["seun"],pct:0,by:"daniel",when:"3 weeks ago"}
+];
+var FBY={};FLAGS.forEach(function(f){FBY[f.key]=f;f.on=true});
+function fv(f,v){return f.type==="bool"?(v?"On":"Off"):f.type==="number"?String(v):String(v)}
+function targeting(f){
+  if(f.type==="bool"&&f.def===true&&!f.named.length)return "Everyone";
+  var parts=[];if(f.named.length)parts.push(f.named.length+(f.named.length===1?" user":" users"));if(f.pct)parts.push(f.pct+"% rollout");
+  return parts.length?parts.join(", "):(f.type==="bool"?"Nobody":"Everyone");
+}
+var FHIST={
+ "send.enabled":[["Yesterday 16:04","ifeoma","Rollout 10% → 25%","No send failures in 48 h at 10%."],["12 Nov, 11:20","ifeoma","Rollout 0% → 10%","Start rollout after QA sign-off."],["10 Nov, 09:02","daniel","Added @ada, @tunde","Internal testers."]],
+ "payouts.enabled":[["14 Nov, 02:11","daniel","Off → On","OnSwitch incident INC-88 resolved."],["14 Nov, 01:37","daniel","On → Off (kill switch)","OnSwitch payouts returning 502s."]]
+};
+
+/* audit */
+var AUD=[
+ ["14:21","lukas","Ran auto-fix","D-2293, @zainab","Balance $388.20","$388.62","Under $1.00 drift, previewed.","REC"],
+ ["14:09","sofia","Unlocked code lockout","@yetunde","Locked, 5 failed codes","Unlocked","User confirmed identity on a call, ticket S-4471.","USR"],
+ ["13:58","ifeoma","Added internal note","@chinedu","","“Chargeback dispute open with payer.”","Context for support.","USR"],
+ ["13:52","lukas","Started reconciliation run","All users","","REC-1116-1352","Checking after the 13:30 timeout.","REC"],
+ ["13:31","ifeoma","Escalated discrepancy","D-2290, @kemi","Open","Escalated to Daniel Mensah","Variance above $100 needs an Owner.","REC"],
+ ["12:47","daniel","Suspended user","@segun","Active","Suspended","Negative balance after a reversed deposit. Hold until resolved.","USR"],
+ ["12:10","sofia","Resent wallet provisioning","@amaka","Provisioning failed","Provisioning queued","Wallet creation timed out at sign-up.","USR"],
+ ["11:42","ifeoma","Changed feature flag","receipts.share_format","Rollout 5%","Rollout 10%","Image receipts render correctly on Android.","FLG"],
+ ["Yesterday 16:04","ifeoma","Changed feature flag","send.enabled","Rollout 10%","Rollout 25%","No send failures in 48 h at 10%.","FLG"],
+ ["Yesterday 15:30","lukas","Scheduled fee change","Daily cash-out limit, NG","$5,000.00","$7,500.00 from 20 Nov","Raise for verified users after limits review LR-14.","FEE"],
+ ["Yesterday 11:15","amara","Unlocked code lockout","@funmi","Locked, 5 failed codes","Unlocked","New phone, codes went to the old one.","USR"],
+ ["Yesterday 10:02","daniel","Changed role","Kenji Watanabe","Support","Read-only","Moving to finance audit.","TEAM"],
+ ["Yesterday 09:40","daniel","Invited admin","priya@settleme.cash","","Read-only","External auditor for Q4.","TEAM"],
+ ["14 Nov, 02:11","daniel","Used kill switch","payouts.enabled","Off","On","OnSwitch incident INC-88 resolved.","FLG"],
+ ["14 Nov, 01:37","daniel","Used kill switch","payouts.enabled","On","Off","OnSwitch payouts returning 502s.","FLG"],
+ ["13 Nov, 17:20","lukas","Resolved discrepancy","D-2266, @bayo","Open","Resolved","Duplicate webhook, ledger already correct.","REC"],
+ ["13 Nov, 14:05","sofia","Added internal note","@ada","","“Asked about invoice links, sent help article.”","Support context.","USR"],
+ ["13 Nov, 10:48","ifeoma","Reinstated user","@chinedu","Suspended","Active","Dispute closed in our favour.","USR"],
+ ["12 Nov, 11:20","ifeoma","Changed feature flag","send.enabled","Rollout 0%","Rollout 10%","Start rollout after QA sign-off.","FLG"],
+ ["12 Nov, 09:14","lukas","Posted adjustment","@ibrahim","$900.20","$940.20","Missed credit from provider, ref osw_4be19a20.","REC"],
+ ["11 Nov, 18:30","daniel","Changed feature flag","cashout.instant_limit_usd","1500","2000","Fraud review cleared for Q4.","FLG"],
+ ["10 Nov, 09:02","daniel","Changed feature flag","send.enabled","No named users","@ada, @tunde","Internal testers.","FLG"],
+ ["9 Nov, 15:44","amara","Resent wallet provisioning","@hassan","Provisioning failed","Provisioning queued","Stuck at sign-up for 2 hours.","USR"],
+ ["8 Nov, 12:00","sofia","Suspended user","@chinedu","Active","Suspended","Payer opened a chargeback dispute.","USR"],
+ ["6 Nov, 08:15","lukas","Changed feature flag","reconciliation.autofix_max_usd","0.50","1.00","Most rounding drift sits between $0.50 and $1.00.","FLG"],
+ ["1 Oct, 00:00","daniel","Fee change took effect","Cash-out fee, NG","1.00%","0.80%","Match launch pricing after payout cost review PC-07.","FEE"],
+ ["30 Sep, 17:12","daniel","Scheduled fee change","Cash-out fee, NG","1.00%","0.80% from 1 Oct","Match launch pricing after payout cost review PC-07.","FEE"],
+ ["1 Sep, 00:00","daniel","Limit change took effect","Daily cash-out limit, NG","$2,000.00","$5,000.00","Raised after the first fraud review cleared.","FEE"]
+].map(function(a,i){return {id:"AUD-"+(8840-i),t:a[0],by:a[1],what:a[2],target:a[3],before:a[4],after:a[5],why:a[6],cat:a[7]}});
+var audN=8841;
+function audit(what,target,before,after,why,cat){var a={id:"AUD-"+(audN++),t:"Just now",by:"ifeoma",what:what,target:target,before:before,after:after,why:why,cat:cat};AUD.unshift(a);return a}
+
+/* roles */
+var ROLES=["Owner","Operations","Support","Read-only"];
+var PERMS=[
+ ["See users, money movements and reconciliation",[1,1,1,1]],
+ ["Read the audit log",[1,1,1,1]],
+ ["Add internal notes",[1,1,1,0]],
+ ["Unlock code lockouts",[1,1,1,0]],
+ ["Resend wallet provisioning",[1,1,1,0]],
+ ["Escalate discrepancies",[1,1,1,0]],
+ ["Suspend or reinstate users",[1,1,0,0]],
+ ["Resolve discrepancies and run auto-fix",[1,1,0,0]],
+ ["Post ledger adjustments",[1,1,0,0]],
+ ["Change fees and limits",[1,1,0,0],1],
+ ["Change feature flags",[1,1,0,0],1],
+ ["Use kill switches",[1,1,0,0],1],
+ ["Invite admins and change roles",[1,0,0,0]]
+];
+var S={role:"Operations",theme:"light",userQ:"",userStatus:"all",userCountry:"all",ledType:"all",ledStatus:"all",ledDate:"7d",audQ:"",audBy:"all",audCat:"all",corr:"NG",feeSel:"cashout_fee",feeStep:"idle",feeForm:null,flagEdit:{},openAud:null,error:false,recRunning:false};
+function can(i){return PERMS[i][1][ROLES.indexOf(S.role)]===1}
+var P={notes:2,lockout:3,provision:4,escalate:5,suspend:6,resolve:7,fees:9,flags:10,kill:11,team:12};
+
+/* ---------- shared UI ---------- */
+var toastT;
+function toast(msg){var t=$("#toast");t.textContent=msg;t.classList.add("on");clearTimeout(toastT);toastT=setTimeout(function(){t.classList.remove("on")},3600)}
+function chip(st,label){return '<span class="chip '+st+'">'+esc(label||STATUS_LABEL[st]||st)+'</span>'}
+function sev(s){return '<span class="sev '+s+'">'+({critical:"Critical",warn:"Warn",info:"Info"})[s]+'</span>'}
+function adminCell(u,size){var a=ABY[u]||{name:u};return '<span class="who">'+pm(u,size||24)+'<span>'+esc(a.name)+'</span></span>'}
+function userCell(u,size){var x=UBY[u]||{name:u};return '<span class="who">'+pm(u,size||28)+'<span class="two"><span style="font-size:13.5px;color:var(--ink)">'+esc(x.name)+'</span><span>@'+esc(u)+'</span></span></span>'}
+function num(v,opt){opt=opt||{};if(v===0&&opt.zero)return '<td class="num"><span class="z">'+opt.zero+'</span></td>';return '<td class="num">'+usd(v)+'</td>'}
+function tableWrap(head,body,cls){return '<div class="tw '+(cls||"")+'"><table class="t"><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>'}
+function th(l,r){return '<th scope="col"'+(r?' class="r"':'')+'>'+l+'</th>'}
+function emptyRow(cols,title,body,action){return '<tr class="empty"><td colspan="'+cols+'"><div class="empty-b"><b>'+title+'</b><p>'+body+'</p>'+(action||'')+'</div></td></tr>'}
+function skRows(cols,n,widths){var o="";for(var i=0;i<n;i++){o+="<tr>";for(var c=0;c<cols;c++){var w=widths[c]||60;o+='<td'+(c===cols-1?' class="r"':'')+'><span class="sk" style="width:'+(w-(i*7+c*11)%22)+'%;'+(c===cols-1?'margin-left:auto':'')+'"></span></td>'}o+="</tr>"}return o}
+
+/* in-page confirm: a reason is always required, and the action is audit-logged */
+var CF={};
+function confirmBlock(id,o){CF[id]=o;
+  return '<div class="confirm" id="cf-'+id+'"><div><div class="cf" role="group" aria-labelledby="cft-'+id+'">'+
+    '<h3 id="cft-'+id+'">'+o.title+'</h3>'+(o.why?'<p class="why">'+o.why+'</p>':'')+(o.extra||'')+
+    '<label>Reason, saved to the audit log<textarea class="in" data-cf-reason="'+id+'" rows="2" placeholder="'+esc(o.ph||"What happened, and the ticket or incident if there is one")+'"></textarea></label>'+
+    '<p class="hint-err" data-cf-err="'+id+'" hidden>Add a reason. Every change in the console says why.</p>'+
+    '<div class="row"><button class="btn sm btn-ink" data-cf-go="'+id+'">'+o.btn+'</button><button class="btn sm btn-quiet" data-cf-cancel="'+id+'">Cancel</button><span class="small">Logged as Ifeoma Nwosu, '+esc(S.role)+'</span></div>'+
+    '</div></div></div>'}
+function openCf(id){$$(".confirm.on").forEach(function(c){if(c.id!=="cf-"+id)c.classList.remove("on")});var c=$("#cf-"+id);if(!c)return;c.classList.add("on");var ta=$("[data-cf-reason='"+id+"']");setTimeout(function(){ta&&ta.focus({preventScroll:false})},60)}
+
+/* drawer */
+var lastFocus=null,drawerClose=null;
+function openDrawer(title,body,foot,onClose){lastFocus=document.activeElement;$("#dTitle").innerHTML=title;$("#dBody").innerHTML=body;$("#dFoot").innerHTML=foot||"";$("#dFoot").hidden=!foot;
+  paintMarks($("#drawer"));$("#drawer").classList.add("on");$("#veil").classList.add("on");drawerClose=onClose||null;$("#dBody").scrollTop=0;setTimeout(function(){$("#dClose").focus()},40)}
+function closeDrawer(silent){if(!$("#drawer").classList.contains("on"))return;$("#drawer").classList.remove("on");$("#veil").classList.remove("on");
+  var f=drawerClose;drawerClose=null;if(f&&!silent)f();if(lastFocus&&lastFocus.focus)try{lastFocus.focus()}catch(e){}}
+
+function spark(vals,o){o=o||{};var w=o.w||600,h=o.h||96,pad=6,mn=Math.min.apply(null,vals.concat(o.lo!=null?[o.lo]:[])),mx=Math.max.apply(null,vals.concat(o.hi!=null?[o.hi]:[]));if(mx===mn)mx=mn+1;
+  var y=function(v){return pad+(h-2*pad)*(1-(v-mn)/(mx-mn))},x=function(i){return i/(vals.length-1)*w};
+  var pts=vals.map(function(v,i){return x(i).toFixed(1)+","+y(v).toFixed(1)}).join(" ");
+  var g='<svg class="'+(o.cls||"spark")+'" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none" role="img" aria-label="'+esc(o.label||"")+'">';
+  if(o.zero!=null)g+='<line class="base" x1="0" x2="'+w+'" y1="'+y(o.zero)+'" y2="'+y(o.zero)+'"/>';
+  if(o.hi!=null&&o.band)g+='<line class="tol" x1="0" x2="'+w+'" y1="'+y(o.hi)+'" y2="'+y(o.hi)+'"/><line class="tol" x1="0" x2="'+w+'" y1="'+y(o.lo)+'" y2="'+y(o.lo)+'"/>';
+  g+='<polyline class="ln" points="'+pts+'"/>';
+  return g+'</svg>'}
+
+/* ---------- 1. Overview ---------- */
+function vOverview(p){
+  var crit=ISSUES.filter(function(d){return d.state==="open"&&d.sev==="critical"}).length,warn=ISSUES.filter(function(d){return d.state==="open"&&d.sev==="warn"}).length,info=ISSUES.filter(function(d){return d.state==="open"&&d.sev==="info"}).length;
+  var variance=[-2.1,0.4,1.2,-0.6,0.0,3.4,2.2,-1.1,0.3,-0.2,0.8,-4.6,-9.8,-14.25];
+  var lat=[180,176,190,201,185,174,182,240,388,412,260,190,184,182,179,183,188,186,181,182];
+  var queue=L.filter(function(o){return o.status==="stuck"||(o.status==="failed"&&o.refundPending)||(o.status==="pending"&&o.type==="cashout")});
+  var h='<div class="view">'+(p==="error"||S.error?errBanner():'')+
+  '<div class="ph"><div><h1>Overview</h1><p class="sub">'+NOW_LABEL+'. Refreshed 20 seconds ago.</p></div><div class="acts"><a class="btn sm btn-line" href="#recon">Open reconciliation</a></div></div>'+
+  '<div class="kpis">'+
+   kpi("Users","1,284",false,"+23 signed up today","+164","7 days, +14% on the week before")+
+   kpi("Money in",48210.00,true,"Today, 212 payments","$301,446.80","7 days, +9%")+
+   kpi("Cashed out",31904.50,true,"Today, 148 cash-outs","$182,400.00","7 days, +6%")+
+   kpi("Fee revenue",255.24,true,"Today, at 0.80%","$1,459.20","7 days, +6%")+
+  '</div>'+
+  '<div class="grid2">'+
+   '<section><div class="sect"><h2>Money held against provider wallets</h2><span class="small">Tolerance $50.00</span></div>'+
+    '<div class="held"><span class="k">Held for users, from the ledger</span><span class="k">OnSwitch wallets, total</span><span class="k">Variance</span>'+
+    '<span class="v">'+bigAmt(1284112.40)+'</span><span class="v">'+bigAmt(1284098.15)+'</span><span class="v">'+bigAmt(-14.25)+'</span></div>'+
+    spark(variance,{zero:0,hi:50,lo:-50,band:true,label:"Variance over 14 days, between minus 14 dollars 25 and plus 3 dollars 40"})+
+    '<div class="sparkax"><span>3 Nov</span><span>Dashed lines: ±$50.00 tolerance</span><span>Today, −$14.25</span></div>'+
+    '<p class="small" style="margin-top:8px">Within tolerance in total. Per user it is not: 8 open discrepancies add up to $512.78 of drift, the largest Kemi Adeyemi’s $250.00 (D-2290), escalated.</p>'+
+   '</section>'+
+   '<section><div class="sect"><h2>Open reconciliation issues</h2><a class="small link" href="#recon">All '+(crit+warn+info)+'</a></div>'+
+    '<div class="sevlist">'+
+     '<a class="row" href="#recon"><span>'+sev("critical")+'</span><span class="small">oldest 2 h 14 min</span><span class="n">'+crit+'</span></a>'+
+     '<a class="row" href="#recon"><span>'+sev("warn")+'</span><span class="small">oldest 3 h 02 min</span><span class="n">'+warn+'</span></a>'+
+     '<a class="row" href="#recon"><span>'+sev("info")+'</span><span class="small">oldest 1 d 2 h</span><span class="n">'+info+'</span></a>'+
+    '</div>'+
+    '<div class="sect"><h2>Provider health</h2><span class="small">Last 60 minutes</span></div>'+
+    '<div class="health">'+
+     '<div class="row"><span><b>OnSwitch API: healthy</b><span class="small">p50 182 ms, p95 640 ms. A spike to 412 ms at 13:40.</span></span>'+spark(lat,{cls:"spark mini",w:120,h:28,label:"API latency, last hour"})+'</div>'+
+     '<div class="row"><span><b>OnSwitch webhooks: lagging</b><span class="small">p95 lag 6.1 s, normal is under 10 s. Last received 12 s ago.</span></span>'+spark([2,2.4,2.1,3,4.2,5.1,6.1,5.8,6.1],{cls:"spark mini",w:120,h:28,label:"Webhook lag, last hour"})+'</div>'+
+     '<div class="row"><span><b>OnSwitch payouts: healthy</b><span class="small">Median payout 38 s. 1 stuck over 15 min.</span></span><span class="chip ok">Up</span></div>'+
+     '<div class="row"><span><b>Bank name lookup: healthy</b><span class="small">p95 1.2 s, 0 errors.</span></span><span class="chip ok">Up</span></div>'+
+    '</div>'+
+   '</section>'+
+  '</div>'+
+  '<div class="sect"><h2>Needs attention</h2><span class="small">Stuck cash-outs, and failed cash-outs with a refund pending</span></div>'+
+  tableWrap(th("Payment")+th("User")+th("Amount",1)+th("State")+th("Age")+th("Bank")+th("Next step"),
+    queue.map(function(o){return '<tr data-href="#ledger/'+o.sn+'" tabindex="0"><td><span class="who">'+paym(o.sn)+'<span class="sn">'+o.sn+'</span></span></td><td>'+userCell(o.u,24)+'</td>'+num(o.amt)+
+      '<td>'+(o.refundPending?chip("failed","Failed, refund pending"):chip(o.status))+'</td><td>'+o.min+' min</td><td class="ink2">'+esc(o.bank||"")+'</td><td class="act">'+(o.status==="stuck"?"Check status with OnSwitch":o.refundPending?"Refund posts when OnSwitch confirms":"Waiting on provider")+'</td></tr>'}).join(""),"free")+
+  '</div>';
+  return h;
+  function kpi(t,v,money,lbl,wk,wkl){return '<div class="kpi"><h3>'+t+'</h3><div class="fig">'+(money?bigAmt(v):v)+'</div><p class="lbl">'+lbl+'</p><div class="wk"><span>'+wkl+'</span><b>'+wk+'</b></div></div>'}
+}
+function errBanner(){return '<div class="banner" role="alert"><b>Couldn’t load provider wallet balances</b><p>OnSwitch returned 503 at 14:31. Variance below uses balances from 14:26. Nothing has moved; reconciliation retries on its own in 3 minutes.</p><div class="acts"><button class="btn sm btn-line" data-act="retry">Retry now</button></div></div>'}
+
+/* ---------- 2. Users ---------- */
+function filteredUsers(){var q=S.userQ.trim().toLowerCase().replace(/^@/,"");
+  return U.filter(function(x){return (S.userStatus==="all"||x.status===S.userStatus)&&(S.userCountry==="all"||x.cc===S.userCountry)&&(!q||x.name.toLowerCase().indexOf(q)>-1||x.u.indexOf(q)>-1)})}
+function vUsers(){
+  var cs={};U.forEach(function(x){cs[x.cc]=1});
+  var counts={all:U.length};U.forEach(function(x){counts[x.status]=(counts[x.status]||0)+1});
+  return '<div class="view"><div class="ph"><div><h1>Users</h1><p class="sub">Everyone with a Settle account or a waitlist place. Balances are derived from the ledger.</p></div></div>'+
+  '<div class="tools"><label class="sr" for="uq">Filter users</label><input class="in" id="uq" placeholder="Name or @username" value="'+esc(S.userQ)+'" style="width:220px">'+
+  '<div class="tabs" role="group" aria-label="Status">'+["all","active","suspended","waitlist"].map(function(s){return '<button data-ustatus="'+s+'" aria-pressed="'+(S.userStatus===s)+'">'+(s==="all"?"All":s[0].toUpperCase()+s.slice(1))+'<span class="c">'+(counts[s]||0)+'</span></button>'}).join("")+'</div>'+
+  '<span class="sel"><label class="sr" for="ucc">Country</label><select id="ucc"><option value="all">All countries</option>'+Object.keys(cs).map(function(c){return '<option value="'+c+'"'+(S.userCountry===c?" selected":"")+'>'+COUNTRY[c]+'</option>'}).join("")+'</select></span>'+
+  '<span class="count" id="ucount"></span></div>'+
+  '<div id="utable"></div></div>'}
+function fillUsers(){var rows=filteredUsers();$("#ucount").textContent=rows.length+" of "+U.length;
+  var body=rows.length?rows.map(function(x){return '<tr data-href="#users/'+x.u+'" tabindex="0"><td>'+pm(x.u,28)+'</td><td><b style="font-weight:450">'+esc(x.name)+'</b></td><td class="ink2">@'+x.u+'</td><td class="ink2 hide-s">'+COUNTRY[x.cc]+'</td><td>'+chip(x.status,x.status[0].toUpperCase()+x.status.slice(1))+'</td>'+
+    (x.status==="waitlist"?'<td class="num"><span class="z">–</span></td>':num(x.bal))+'<td class="ink2 hide-s">'+x.joined+'</td></tr>'}).join("")
+    :emptyRow(7,"No users match “"+esc(S.userQ||"these filters")+"”",(S.userStatus!=="all"?"Showing "+S.userStatus+" users only. ":"")+"Search covers names and usernames. Try fewer letters, or clear the filters.",'<button class="btn sm btn-line" data-act="uclear">Clear filters</button>');
+  $("#utable").innerHTML=tableWrap('<th scope="col" style="width:44px"><span class="sr">Mark</span></th>'+th("Name")+th("Username")+'<th scope="col" class="hide-s">Country</th>'+th("Status")+th("Balance",1)+'<th scope="col" class="hide-s">Joined</th>',body);
+  paintMarks($("#utable"))}
+
+/* user detail */
+function vUser(u,sub){var x=UBY[u];if(!x)return notFound("No user called @"+esc(u));
+  var mine=L.filter(function(o){return o.u===u||o.from===u});
+  var rec=x.status==="waitlist"?0:x.bal;
+  var br=x.status==="waitlist"?null:breakdown(x);
+  var susp=x.status==="suspended";
+  var h='<div class="view"><a class="back" href="#users">← Users</a>'+
+  '<div class="uhead">'+pm(u,64)+'<div><h1>'+esc(x.name)+'</h1><div class="meta"><span>@'+u+'</span><span>'+COUNTRY[x.cc]+'</span><span>Joined '+x.joined+'</span>'+chip(x.status,x.status[0].toUpperCase()+x.status.slice(1))+(x.lockout?'<span class="chip stuck">Code lockout</span>':'')+'</div></div></div>'+
+  '<div class="uacts">'+
+   act("suspend",susp?"Reinstate user":"Suspend user",P.suspend)+act("lockout","Unlock code lockout",P.lockout,!x.lockout)+act("provision","Resend wallet provisioning",P.provision)+act("note","Add internal note",P.notes)+
+   (S.role==="Read-only"?'<span class="small" style="align-self:center">Read-only. Actions need Support or above.</span>':'')+
+  '</div>'+
+  confirmBlock("suspend",{title:susp?"Reinstate "+esc(x.name)+"?":"Suspend "+esc(x.name)+"?",why:susp?"They can sign in, get paid and cash out again.":"They can’t sign in, cash out or send. Incoming payments are still credited and held. Their payment page says they can’t receive payments right now.",btn:susp?"Reinstate user":"Suspend user",run:function(r){var b=x.status;x.status=susp?"active":"suspended";audit(susp?"Reinstated user":"Suspended user","@"+u,cap(b),cap(x.status),r,"USR");return susp?"Reinstated":"Suspended"}})+
+  confirmBlock("lockout",{title:"Unlock code lockout for "+esc(x.name)+"?",why:"They were locked out after 5 wrong sign-in codes. Unlocking lets them request a new code now instead of in 30 minutes. Confirm who you spoke to.",btn:"Unlock",run:function(r){x.lockout=false;audit("Unlocked code lockout","@"+u,"Locked, 5 failed codes","Unlocked",r,"USR");return "Unlocked"}})+
+  confirmBlock("provision",{title:"Resend wallet provisioning?",why:"Asks OnSwitch to create the deposit addresses again. Existing addresses keep working; nothing is moved.",btn:"Resend provisioning",run:function(r){audit("Resent wallet provisioning","@"+u,"Provisioned","Provisioning queued",r,"USR");return "Provisioning queued"}})+
+  confirmBlock("note",{title:"Add an internal note",why:"Only admins see notes. Users never do.",btn:"Add note",ph:"The note, for example: Called about a missing payment, ticket S-4480",run:function(r){NOTES.unshift({u:u,by:"ifeoma",t:"Just now",text:r});audit("Added internal note","@"+u,"","“"+r+"”","Note","USR");return "Note added"}})+
+  '<div class="ugrid"><div>'+
+   '<div class="sect"><h2>Balance</h2><span class="small">Derived from '+(mine.length+41)+' ledger entries</span></div>'+
+   (br?'<p class="bigbal">'+bigAmt(rec)+'</p><p class="small">'+(Math.abs(rec-br.tot)<.005?"Matches the OnSwitch wallet at 14:30.":"")+'</p>'+
+   '<dl class="kv kt" style="margin-top:12px">'+br.rows.map(function(r){return '<div><dt>'+r[0]+'</dt><dd class="num">'+usd(r[1])+'</dd></div>'}).join("")+'<div class="tot"><dt>Balance</dt><dd>'+usd(br.tot)+'</dd></div></dl>':'<p class="small" style="padding:12px 0;border-top:1px solid var(--line)">On the waitlist. No ledger account until '+COUNTRY[x.cc]+' goes live.</p>')+
+   '<div class="sect"><h2>Activity</h2><a class="small link" href="#ledger">All money movements</a></div>'+
+   (mine.length?tableWrap(th("Payment")+th("Time")+th("Type")+th("Amount",1)+th("Status"),mine.map(function(o){var inc=o.type==="deposit"||o.type==="refund"||o.type==="adjustment"||(o.type==="transfer"&&o.u===u);
+     return '<tr data-href="#ledger/'+o.sn+'" tabindex="0"><td><span class="who">'+paym(o.sn)+'<span class="sn">'+o.sn+'</span></span></td><td class="ink2">'+o.time+'</td><td>'+TYPE_LABEL[o.type]+(o.type==="transfer"?(o.u===u?" from @"+o.from:" to @"+o.u):"")+'</td><td class="num">'+(inc?"+":"−")+usd(o.amt)+'</td><td>'+(o.refundPending?chip("failed","Failed, refund pending"):chip(o.status))+'</td></tr>'}).join(""),"free"):'<p class="small" style="padding:12px 0;border-top:1px solid var(--line)">No money movements yet.</p>')+
+  '</div><div>'+
+   '<div class="sect"><h2>Profile</h2></div><dl class="kv kt">'+
+    kv("Name verified with bank",x.bank?esc(x.name):"Not yet")+kv("Email",x.u+"@"+(x.cc==="NG"?"gmail.com":"outlook.com"))+kv("Phone",x.cc==="NG"?"+234 80·· ··· "+(x.acct||"0000").slice(0,2)+"14":"Not given")+kv("Payment page","settleme.cash/"+x.u)+kv("User ID","usr_"+markPaths(x.u,20)[0].slice(1,9).replace(/[^0-9]/g,"").padEnd(8,"7"))+'</dl>'+
+   '<div class="sect"><h2>Verified bank accounts</h2></div>'+(x.bank?'<dl class="kv kt">'+kv(x.bank+" ···"+x.acct,"Primary, verified "+x.joined)+'</dl>':'<p class="small" style="padding:10px 0;border-top:1px solid var(--line)">None.</p>')+
+   '<div class="sect"><h2>Wallet addresses</h2><span class="small">For support with payers only</span></div>'+
+   (x.status==="waitlist"?'<p class="small" style="padding:10px 0;border-top:1px solid var(--line)">Not provisioned.</p>':'<div style="border-top:1px solid var(--line)">'+["Base","Solana","Ethereum"].map(function(n,i){var r=rng(u+n),hx="";for(var k=0;k<(n==="Solana"?44:40);k++)hx+=(n==="Solana"?"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz":"0123456789abcdef")[Math.floor(r()*(n==="Solana"?58:16))];return '<details class="wal"><summary>'+n+'</summary><p class="addr">'+(n==="Solana"?"":"0x")+hx+'</p></details>'}).join("")+'</div>')+
+   '<div class="sect"><h2>Sessions</h2></div>'+tableWrap(th("Device")+th("Where")+th("Last seen"),
+    [["iPhone, Settle app","Lagos, NG","4 min ago"],["Chrome on macOS","Lagos, NG","Yesterday"],["Android, Settle app","Abuja, NG","9 Nov"]].slice(0,x.status==="waitlist"?0:3).map(function(s){return '<tr><td>'+s[0]+'</td><td class="ink2">'+s[1]+'</td><td class="ink2">'+s[2]+'</td></tr>'}).join("")||emptyRow(3,"No sessions","Waitlist users can’t sign in yet."),"free")+
+   '<div class="sect"><h2>Notes</h2><span class="small">Admins only</span></div><div class="notes" style="border-top:1px solid var(--line)">'+
+    (NOTES.filter(function(n){return n.u===u}).map(function(n){return '<div class="note"><p>'+esc(n.text)+'</p><p class="by">'+pm(n.by,18)+esc(ABY[n.by].name)+', '+n.t+'</p></div>'}).join("")||'<p class="small" style="padding:12px 0">No notes yet.</p>')+'</div>'+
+  '</div></div></div>';
+  return h;
+  function act(id,l,perm,disabled){var ok=can(perm);if(!ok)return "";return '<button class="btn sm btn-line" data-cf-open="'+id+'"'+(disabled?' disabled title="Not locked out"':'')+'>'+l+'</button>'}
+  function kv(k,v){return '<div><dt>'+k+'</dt><dd>'+v+'</dd></div>'}
+}
+function cap(s){return s[0].toUpperCase()+s.slice(1)}
+var NOTES=[{u:"ada",by:"sofia",t:"13 Nov",text:"Asked about invoice links, sent help article."},{u:"chinedu",by:"ifeoma",t:"Today 13:58",text:"Chargeback dispute open with payer."},{u:"segun",by:"daniel",t:"Today 12:47",text:"Negative balance after a reversed deposit. Do not reinstate until D-2291 is resolved."}];
+function breakdown(x){var b=x.bal,r=rng("bd"+x.u),out=Math.round(r()*40)*25+(b>0?50:0),fees=r2(out*.008),tin=x.u==="ada"?50:Math.round(r()*4)*10,tout=Math.round(r()*3)*10,refunds=x.u==="funmi"?80:0,adj=x.u==="zainab"?.42:0;
+  var recv=r2(b+out+fees-tin+tout-refunds-adj);
+  return {tot:b,rows:[["Payments received",recv],["Transfers in",tin],["Transfers out",-tout],["Cash-outs",-out],["Cash-out fees",-fees],["Refunds",refunds],["Adjustments",adj]]}}
+function notFound(t){return '<div class="view"><div class="ph"><div><h1>'+t+'</h1><p class="sub">Check the link, or search from the top bar.</p></div></div></div>'}
+
+/* ---------- 3. Money movements ---------- */
+function vLedger(){
+  var tc={all:L.length};L.forEach(function(o){tc[o.type]=(tc[o.type]||0)+1});
+  return '<div class="view"><div class="ph"><div><h1>Money movements</h1><p class="sub">Every money event as a balanced journal entry. Debits equal credits on every row; nothing is ever edited, only reversed.</p></div></div>'+
+  '<div class="tools"><div class="tabs" role="group" aria-label="Type">'+["all","deposit","cashout","transfer","refund","fee","adjustment"].map(function(t){return '<button data-ltype="'+t+'" aria-pressed="'+(S.ledType===t)+'">'+(t==="all"?"All":TYPE_LABEL[t])+'<span class="c">'+(tc[t]||0)+'</span></button>'}).join("")+'</div>'+
+  '<span class="sel"><label class="sr" for="lst">Status</label><select id="lst">'+[["all","Any status"],["settled","Settled"],["pending","Pending"],["stuck","Stuck"],["failed","Failed"],["refunded","Refunded"]].map(function(o){return '<option value="'+o[0]+'"'+(S.ledStatus===o[0]?" selected":"")+'>'+o[1]+'</option>'}).join("")+'</select></span>'+
+  '<span class="sel"><label class="sr" for="ldt">Date</label><select id="ldt">'+[["today","Today"],["7d","Last 7 days"],["30d","Last 30 days"]].map(function(o){return '<option value="'+o[0]+'"'+(S.ledDate===o[0]?" selected":"")+'>'+o[1]+'</option>'}).join("")+'</select></span>'+
+  '<span class="count" id="lcount"></span></div><div id="ltable"></div></div>'}
+function fillLedger(sel){
+  var rows=L.filter(function(o){return (S.ledType==="all"||o.type===S.ledType)&&(S.ledStatus==="all"||o.status===S.ledStatus)});
+  $("#lcount").textContent=rows.length+" entries, all balanced";
+  var body=rows.length?rows.map(function(o){
+    return '<tr data-href="#ledger/'+o.sn+'" tabindex="0"'+(sel===o.sn?' class="is-sel"':'')+'><td><span class="who">'+paym(o.sn)+'<span class="sn">'+o.sn+'</span></span></td><td class="ink2">'+o.time+'</td><td>'+TYPE_LABEL[o.type]+'</td>'+
+    '<td><span class="legs"><i>Dr</i><span>'+esc(o.legs[0][0])+'</span><i>Cr</i><span>'+esc(o.legs[1][0])+'</span></span></td>'+num(o.amt)+
+    '<td>'+(o.refundPending?chip("failed","Failed, refund pending"):chip(o.status))+'</td><td class="ink2">'+(o.ref||'<span class="muted">Internal</span>')+'</td></tr>'}).join("")
+    :emptyRow(7,"No money movements match","Nothing of this type and status in the selected dates. Widen the date range or clear the filters.",'<button class="btn sm btn-line" data-act="lclear">Clear filters</button>');
+  $("#ltable").innerHTML=tableWrap(th("Payment")+th("Time")+th("Type")+th("Journal legs")+th("Amount",1)+th("Status")+th("Provider ref"),body);
+  paintMarks($("#ltable"))}
+function timeline(o){var t=[],m=o.min,s=function(dm,sec,ms){return clock(m-dm,sec,ms)};
+  if(o.type==="deposit"){t=[["done",s(0,11,204),"Webhook received","OnSwitch deposit.confirmed, "+o.ref],["done",s(0,11,231),"Matched to @"+o.u+"’s wallet","Base network, 1 confirmation"],["done",s(0,11,260),"Ledger posted","2 legs, balanced"],["done",s(0,11,402),"Receipt issued, "+o.sn,"Payer and receiver copies carry the same Mark"],["done",s(0,12,10),"Notified @"+o.u,"“"+first(o.cp?o.cp.split(" ")[0]:"Someone")+" paid you "+usd(o.amt)+"”"]];
+    if(o.status==="pending")t=[["done",s(0,11,204),"Webhook received","OnSwitch deposit.pending, "+o.ref],["wait",s(-65,0,0),"Waiting for confirmation","No deposit.confirmed in 65 min. Flagged as D-2287."]];}
+  else if(o.type==="cashout"){var g=r2(o.amt*RATE),fee=r2(g*.008);
+    t=[["done",s(0,2,118),"Quote locked","$1 = ₦1,381.20, fee 0.80%, expires in 60 s. Quote Q-"+o.sn.slice(4,8)],["done",s(0,9,640),"Code confirmed","Sign-in code, 6 digits"],["done",s(0,9,702),"Ledger posted","Funds moved to clearing:payouts"],["done",s(0,10,15),"Payout initiated","OnSwitch payout.create, "+o.ref+", "+ngn(r2(g-fee))+" to "+o.bank]];
+    if(o.status==="settled")t=t.concat([["done",s(0,14,880),"Provider status: processing",""],["done",s(0,47,301),"Provider status: successful","Bank confirmed credit"],["done",s(0,47,330),"Fee recognised",usd(r2(o.amt*.008))+" to revenue:fees/cashout"+(o.feeSn?", "+o.feeSn:"")],["done",s(0,47,410),"Notified @"+o.u,"“"+ngn(r2(g-fee))+" arrived in 38 s”"]]);
+    else if(o.status==="stuck")t=t.concat([["done",s(0,14,880),"Provider status: processing",""],["bad",s(-37,0,0),"No status change for 52 min","Flagged as D-2288 after 15 min. Polling every 60 s."]]);
+    else if(o.status==="failed")t=t.concat([["done",s(0,14,880),"Provider status: processing",""],["bad",s(-1,2,77),"Provider status: failed","Beneficiary bank unavailable (code 91)"],["wait",s(-1,2,140),"Refund queued","Posts when OnSwitch confirms the reversal. User told their money is safe."]]);
+    else if(o.status==="refunded")t=t.concat([["bad",s(-4,30,5),"Provider status: failed","Bank declined credit (code 57)"],["done",s(-5,0,12),"Refunded",(o.refundSn||"")+", "+usd(o.amt)+" back in balance"]]);
+    else t=t.concat([["wait",s(0,14,880),"Provider status: processing","Usually under a minute"]]);}
+  else if(o.type==="transfer")t=[["done",s(0,3,9),"Requested by @"+o.from,"“"+o.note+"”"],["done",s(0,3,40),"Code confirmed",""],["done",s(0,3,52),"Ledger posted","Internal, no provider involved"],["done",s(0,4,0),"Notified both","@"+o.from+" and @"+o.u]];
+  else if(o.type==="fee")t=[["done",s(0,47,330),"Fee recognised","On payout success"+(o.of?" of "+o.of:"")]];
+  else if(o.type==="refund")t=[["bad",s(5,0,0),"Cash-out failed",o.why||""],["done",s(0,0,12),"Refund posted","Back in @"+o.u+"’s balance"],["done",s(0,0,90),"Notified @"+o.u,"“Cash-out failed, your money is back”"]];
+  else t=[["done",s(0,0,0),"Discrepancy found",o.why||""],["done",s(0,0,410),"Adjustment posted","Approved by reconciliation.autofix"]];
+  return t}
+function ledgerDrawer(sn){var o=LBY[sn];if(!o)return;
+  var g=r2(o.amt*RATE),fee=r2(g*.008),tot=o.legs.reduce(function(a,l){return a+l[1]},0);
+  var b='<div class="dseal">'+paym(o.sn,88)+'<div><p class="sn">'+o.sn+'</p><p class="fig">'+bigAmt(o.amt)+'</p>'+(o.refundPending?chip("failed","Failed, refund pending"):chip(o.status))+'</div></div>'+
+  '<dl class="kv kt">'+
+   kv("Type",TYPE_LABEL[o.type])+kv(o.type==="transfer"?"To":"User",'<a class="link" href="#users/'+o.u+'">@'+o.u+'</a>')+
+   (o.from?kv("From",'<a class="link" href="#users/'+o.from+'">@'+o.from+'</a>'):"")+(o.cp?kv("Payer",esc(o.cp)):"")+(o.note?kv("Note",esc(o.note)):"")+
+   (o.type==="cashout"?kv("Quote","$1 = ₦1,381.20, fee 0.80% locked")+kv("Bank gets",ngn(r2(g-fee))+" to "+esc(o.bank)):"")+
+   kv("Provider ref",o.ref?o.ref+'<button class="copy" data-copy="'+o.ref+'">Copy</button>':'<span class="muted">Internal</span>')+kv("Posted","Today, "+o.time+" WAT")+
+  '</dl>'+
+  '<div class="sect"><h2>Journal</h2><span class="small">Balanced</span></div>'+
+  '<table class="journal"><thead><tr><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody>'+
+   o.legs.map(function(l){return '<tr><td>'+esc(l[0])+'</td><td class="num">'+(l[1]?usd(l[1]):"")+'</td><td class="num">'+(l[2]?usd(l[2]):"")+'</td></tr>'}).join("")+
+  '</tbody><tfoot><tr><td>Total</td><td class="num">'+usd(tot)+'</td><td class="num">'+usd(tot)+'</td></tr></tfoot></table>'+
+  '<div class="sect"><h2>Timeline</h2><span class="small">WAT, to the millisecond</span></div>'+
+  '<ol class="tl">'+timeline(o).map(function(e){return '<li class="'+e[0]+'"><time>'+e[1]+'</time><span><b>'+esc(e[2])+'</b>'+(e[3]?'<span class="d">'+esc(e[3])+'</span>':'')+'</span></li>'}).join("")+'</ol>';
+  var f=o.status==="stuck"?'<button class="btn sm btn-ink" data-act="poll">Check status with OnSwitch</button><a class="btn sm btn-line" href="#recon/D-2288">Open D-2288</a>':
+    o.refundPending?'<button class="btn sm btn-line" data-act="poll">Check refund status</button>':'';
+  openDrawer('Payment <span class="sn" style="margin-left:6px">'+o.sn+'</span>',b,f,function(){if(/^#ledger\//.test(location.hash))nav("#ledger",true)});
+  function kv(k,v){return '<div><dt>'+k+'</dt><dd>'+v+'</dd></div>'}
+}
+
+/* ---------- 4. Reconciliation ---------- */
+var recSev="all";
+function vRecon(){
+  var open=ISSUES.filter(function(d){return d.state==="open"||d.state==="escalated"});
+  var c={all:open.length};open.forEach(function(d){c[d.sev]=(c[d.sev]||0)+1});
+  return '<div class="view"><div class="ph"><div><h1>Reconciliation</h1><p class="sub">Every 15 minutes the ledger is checked against OnSwitch for each user: balance variance, stuck settlements, missing deposits, orphaned sessions and negative balances.</p></div>'+
+  '<div class="acts">'+(can(P.resolve)?'<button class="btn sm btn-ink" data-act="runnow"'+(S.recRunning?' disabled':'')+'>'+(S.recRunning?"Running":"Run now")+'</button>':'')+'</div></div>'+
+  '<div class="sect" style="margin-top:8px"><h2>Last run, REC-1116-1430</h2><span class="small">43 s, 1,284 users, 4 shards</span></div>'+
+  '<ol class="run runp">'+
+   [["14:30:00.004","Started","Scheduled, 4 shards"],["14:30:02.118","Balances read","1,284 users from the ledger"],["14:30:29.540","Provider checked","1,284 wallets, 6 pending payouts from OnSwitch"],["14:30:41.902","Found 8","2 critical, 3 warn, 3 info. 1 new"],["14:30:42.310","Auto-fixed 1","@zainab, $0.42 under the $1.00 limit",1],["14:30:43.006","Finished","Next run 14:45"]].map(function(e){return '<li'+(e[3]?' class="hollow"':'')+'><time>'+e[0]+'</time><b>'+e[1]+'</b><span>'+e[2]+'</span></li>'}).join("")+'</ol>'+
+  '<div class="sect"><h2>Open discrepancies</h2><div class="tabs" role="group" aria-label="Severity">'+["all","critical","warn","info"].map(function(s){return '<button data-rsev="'+s+'" aria-pressed="'+(recSev===s)+'">'+(s==="all"?"All":cap(s))+'<span class="c">'+(c[s]||0)+'</span></button>'}).join("")+'</div></div>'+
+  '<div id="rtable"></div>'+
+  '<div class="sect"><h2>Runs</h2><span class="small">Today</span></div>'+
+  tableWrap(th("Run")+th("Started")+th("Trigger")+th("Duration",1)+th("Users",1)+th("Found",1)+th("Auto-fixed",1)+th("Result"),
+   RUNS.map(function(r){return '<tr><td>'+r[0]+'</td><td class="ink2">'+r[1]+'</td><td class="ink2">'+r[2]+'</td><td class="num">'+r[3]+' s</td><td class="num">'+int(r[4])+'</td><td class="num">'+r[5]+'</td><td class="num">'+r[6]+'</td><td>'+(r[7]==="ok"?chip("settled","Completed"):chip("failed","Timed out at shard 3 of 4"))+'</td></tr>'}).join(""),"free")+
+  '</div>'}
+function fillRecon(sel){var rows=ISSUES.filter(function(d){return (d.state==="open"||d.state==="escalated")&&(recSev==="all"||d.sev===recSev)});
+  var body=S.recRunning?skRows(7,6,[50,60,70,40,30,50,40]):rows.length?rows.map(function(d){return '<tr data-href="#recon/'+d.id+'" tabindex="0"'+(sel===d.id?' class="is-sel"':'')+'><td>'+sev(d.sev)+'</td><td>'+d.id+'</td><td>'+d.type+'</td><td>'+userCell(d.u,24)+'</td><td class="num">'+(d.drift?usd(d.drift):'<span class="z">$0.00</span>')+'</td><td class="ink2">'+d.age+'</td><td>'+(d.state==="escalated"?chip("stuck","Escalated"):'<span class="act">'+(d.fix?"Auto-fix available":"Needs a person")+'</span>')+'</td></tr>'}).join("")
+    :emptyRow(7,"Nothing open"+(recSev!=="all"?" at "+recSev:""),"The ledger matches OnSwitch for every user checked in the last run.");
+  $("#rtable").innerHTML=tableWrap(th("Severity")+th("ID")+th("Type")+th("User")+th("Drift",1)+th("Age")+th("State"),body,"free");paintMarks($("#rtable"))}
+function reconDrawer(id,mode){var d=IBY[id];if(!d)return;var x=UBY[d.u];
+  var after=d.wallet,fixAmt=r2(d.wallet-d.ledger);
+  var b='<div class="dseal">'+pm(d.u,56)+'<div><p>'+sev(d.sev)+'</p><p style="font-size:20px;font-weight:500;letter-spacing:-.015em;margin-top:4px">'+d.type+'</p><p class="small">'+d.id+', open '+d.age+'</p></div></div>'+
+  '<p style="font-size:14px;max-width:56ch">'+esc(d.detail)+'</p>'+
+  '<dl class="kv kt" style="margin-top:16px"><div><dt>User</dt><dd><a class="link" href="#users/'+d.u+'">'+esc(x.name)+', @'+d.u+'</a></dd></div><div><dt>Ledger balance</dt><dd class="num">'+usd(d.ledger)+'</dd></div><div><dt>OnSwitch wallet</dt><dd class="num">'+usd(d.wallet)+'</dd></div><div class="tot"><dt>Drift</dt><dd>'+usd(d.drift)+'</dd></div>'+(d.sn?'<div><dt>Payment</dt><dd><a class="link" href="#ledger/'+d.sn+'">'+d.sn+'</a></dd></div>':'')+'</dl>'+
+  '<div id="dry" '+(mode==="preview"?'':'hidden')+'><div class="sect"><h2>Auto-fix preview</h2><span class="small">Dry run. Nothing has been posted.</span></div>'+
+   (d.fix?'<div class="ba"><div><h4>Before</h4><dl class="kv"><div><dt>Ledger</dt><dd class="num">'+usd(d.ledger)+'</dd></div><div><dt>Wallet</dt><dd class="num">'+usd(d.wallet)+'</dd></div><div><dt>Drift</dt><dd class="num">'+usd(d.drift)+'</dd></div></dl></div><div><h4>After</h4><dl class="kv"><div><dt>Ledger</dt><dd class="num">'+usd(after)+'</dd></div><div><dt>Wallet</dt><dd class="num">'+usd(d.wallet)+'</dd></div><div><dt>Drift</dt><dd class="num">$0.00</dd></div></dl></div></div>'+
+    '<p class="small">'+(d.type==="Orphaned session"?"Closes the checkout session. No journal entry.":fixAmt?"Posts one adjustment: Dr suspense:adjustments "+usd(Math.abs(fixAmt))+", Cr user:@"+d.u+"/available "+usd(Math.abs(fixAmt))+". The user is not notified.":"Marks the provider window as expired. No journal entry.")+'</p>'+
+    (can(P.resolve)?'<div style="margin-top:12px"><button class="btn sm btn-ink" data-cf-open="fix">Apply fix</button></div>'+confirmBlock("fix",{title:"Apply this fix?",why:"Posts the entry shown above, balanced and reversible.",btn:"Apply fix",run:function(r){d.state="resolved";audit("Ran auto-fix",d.id+", @"+d.u,"Drift "+usd(d.drift),"Drift $0.00",r,"REC");closeDrawer();return "Fixed"}}):'')
+   :'<p class="small" style="padding:12px 0;border-top:1px solid var(--line)">No safe automatic fix. '+(Math.abs(d.drift)>1?"The drift is above the $1.00 auto-fix limit (reconciliation.autofix_max_usd).":"")+' Resolve with a note after investigating, or escalate.</p>')+'</div>'+
+  '<div class="sect"><h2>History</h2></div><ol class="tl"><li class="done"><time>'+(d.id==="D-2290"?"13:52:04":"14:30:41")+'</time><span><b>Found by '+(d.id==="D-2290"?"REC-1116-1352":"REC-1116-1430")+'</b></span></li>'+(d.state==="escalated"||d.id==="D-2290"?'<li class="wait"><time>13:31:20</time><span><b>Escalated to Daniel Mensah</b><span class="d">Variance above $100 needs an Owner.</span></span></li>':'')+'</ol>'+
+  '<div style="margin-top:16px">'+
+  confirmBlock("resolve",{title:"Resolve "+d.id+"?",why:"Closes the discrepancy without posting anything. Use when the ledger is already right.",btn:"Resolve",run:function(r){d.state="resolved";audit("Resolved discrepancy",d.id+", @"+d.u,"Open","Resolved",r,"REC");closeDrawer();return "Resolved"}})+
+  confirmBlock("escalate",{title:"Escalate "+d.id+"?",why:"Assigns it to the Owner on call, Daniel Mensah, and pages them if it is critical.",btn:"Escalate",run:function(r){d.state="escalated";audit("Escalated discrepancy",d.id+", @"+d.u,"Open","Escalated to Daniel Mensah",r,"REC");closeDrawer();return "Escalated"}})+'</div>';
+  var f=(d.fix&&can(P.resolve)?'<button class="btn sm btn-ink" data-act="dry">Preview auto-fix</button>':'')+(can(P.resolve)?'<button class="btn sm btn-line" data-cf-open="resolve">Resolve with note</button>':'')+(can(P.escalate)?'<button class="btn sm btn-line" data-cf-open="escalate">Escalate</button>':'')||'<span class="small">Read-only. Ask Operations to act on this.</span>';
+  openDrawer(d.id+", "+d.type,b,f,function(){if(/^#recon\//.test(location.hash))nav("#recon",true)});
+}
+
+/* ---------- 5. Fees and limits ---------- */
+function cur(cc,k){return FEES[cc][k][0]}
+function nextSched(cc,k){return SCHED.filter(function(s){return s.cc===cc&&s.k===k})[0]}
+function whenLabel(f){if(f.when==="now")return "now";var d=new Date(f.date+"T"+f.time+":00");if(isNaN(d))return "the chosen time";
+  var today=f.date==="2026-11-16",tm=f.time;return tm+" WAT "+(today?"today":"on "+d.toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"}))}
+function whenShort(f){if(f.when==="now")return "Now";var d=new Date(f.date+"T00:00:00");return (isNaN(d)?f.date:d.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}))+", "+f.time}
+function impactText(cc,k,f){var s=SBY[k],c=cur(cc,k).val,nv=parseFloat(f.val),live=CORR.filter(function(x){return x.id===cc})[0].live;
+  if(isNaN(nv))return '<p>Enter a new value to see what changes.</p>';
+  if(nv<s.min||nv>s.max)return '<p class="hint-err">'+s.label+' must be between '+fmtVal(k,s.min)+' and '+fmtVal(k,s.max)+'.</p>';
+  if(nv===c)return '<p>That is the current value. Nothing would change.</p>';
+  var w=f.when==="now"?"the moment you confirm":whenLabel(f);
+  if(!live)return '<p>'+CORR.filter(function(x){return x.id===cc})[0].name+' is not live, so this changes the draft only. No user sees it until launch.</p>';
+  var o="";
+  if(k==="cashout_fee"||k==="transfer_fee"){
+    o+='<p>Applies to quotes created after <b>'+w+'</b>. Quotes already shown keep <b>'+fmtVal(k,c)+'</b> until they expire (60 s).</p>';
+    if(k==="cashout_fee"){var d=r2(182400*(nv-c)/100);o+='<p>At the last 7 days’ volume ($182,400.00 cashed out), fee revenue would change by <b>'+(d>=0?"+":"−")+"$"+f2(d)+'</b> a week. On a $50 cash-out the user pays '+usd(r2(.5*nv))+' instead of '+usd(r2(.5*c))+'.</p>'}
+    else o+='<p>'+(nv>0?'Sends between Settle users stop being free. Users see the fee before they confirm.':'Sends become free again.')+'</p>';
+  }else if(k==="min_cashout"){o+='<p>Applies to cash-outs started after <b>'+w+'</b>. '+(nv>c?'Cash-outs under '+fmtVal(k,nv)+' will be blocked with “The smallest cash-out is '+fmtVal(k,nv)+'”. Last 7 days, 211 cash-outs were under that.':'Smaller cash-outs become possible.')+'</p>'}
+  else{o+='<p>Applies from <b>'+w+'</b>. Today’s totals carry over, so a user who has cashed out '+fmtVal(k,Math.min(c,nv)-100)+' today can cash out '+fmtVal(k,nv-Math.min(c,nv)+100)+' more.</p><p>'+(nv>c?"38 users hit the current limit in the last 7 days.":"Users above the new limit today can’t cash out again until 00:00 WAT.")+'</p>'}
+  return o}
+function feeValid(cc,k,f){var s=SBY[k],nv=parseFloat(f.val);return !isNaN(nv)&&nv>=s.min&&nv<=s.max&&nv!==cur(cc,k).val&&(f.reason||"").trim().length>=4&&(f.when==="now"||(f.date&&f.time))}
+function vFees(p){
+  var parts=(p||"").split("/");if(parts[0]==="readonly"){S.role="Support";syncRole()}
+  else if(parts[0]&&SBY[parts[0]]){if(S.feeSel!==parts[0]||S.feeStep==="idle"||!S.feeForm){S.feeSel=parts[0];S.feeForm={val:"",when:"at",date:"2026-11-16",time:"18:00",reason:""};S.feeStep="form"}
+    if(parts[1]==="review"){S.feeForm={val:parts[0]==="cashout_fee"?"0.90":String(cur(S.corr,parts[0]).val*1.5),when:"at",date:"2026-11-16",time:"18:00",reason:"Payout cost up 0.1 pt since OnSwitch’s November price change, ref PC-09."};S.feeStep="review"}}
+  var ro=!can(P.fees),cc=S.corr,co=CORR.filter(function(x){return x.id===cc})[0];
+  var h='<div class="view"><div class="ph"><div><h1>Fees and limits</h1><p class="sub">Every value is versioned and effective-dated. A quote locks the fee and rate the user saw, and each ledger entry records the fee actually applied.</p></div></div>'+
+  (ro?'<div class="ro" role="note"><b>You don’t have permission to change fees</b><p>Fees and limits need Owner or Operations. You’re viewing as '+S.role+'. Ask Daniel Mensah (Owner) or Lukas Novák (Operations) to make a change.</p></div>':'')+
+  '<div class="corr"><div class="tabs" role="tablist" aria-label="Country or corridor">'+CORR.map(function(c){return '<button role="tab" data-corr="'+c.id+'" aria-selected="'+(c.id===cc)+'">'+c.name+', '+c.cur+(c.live?'':' <span class="notlive">not live</span>')+'</button>'}).join("")+'</div>'+
+   '<span class="small" style="padding-bottom:10px">'+(co.live?"Live since 1 Mar 2026":"Not live. Values are drafts and apply at launch.")+'</span></div>'+
+  tableWrap(th("Setting")+th("Current",1)+th("Version")+th("In effect since")+th("Scheduled")+(ro?"":'<th scope="col"><span class="sr">Action</span></th>'),
+   SETTINGS.map(function(s){var c=cur(cc,s.k),n=nextSched(cc,s.k);return '<tr data-href="#fees/'+s.k+'" tabindex="0"'+(S.feeSel===s.k?' class="is-sel"':'')+'><td><b style="font-weight:'+(S.feeSel===s.k?500:450)+'">'+s.label+'</b></td><td class="num"'+(co.live?'':' style="color:var(--ink-3)"')+'>'+fmtVal(s.k,c.val)+'</td><td class="ink2">v'+c.v+'</td><td class="ink2">'+c.from+(co.live&&c.from!=="Draft"?" WAT":"")+'</td><td>'+(n?'<span class="diff">'+fmtVal(s.k,n.to)+' from '+n.at.split(",")[0]+'</span>':'<span class="muted">–</span>')+'</td>'+(ro?"":'<td class="r"><span class="link">Change</span></td>')+'</tr>'}).join(""),"free")+
+  '<div class="fpanel"><div id="feeForm">'+feeLeft(ro)+'</div><div>'+feeHistory()+'</div></div>'+
+  '<div class="sect"><h2>Scheduled changes</h2><span class="small">All corridors</span></div>'+
+  tableWrap(th("Setting")+th("Corridor")+th("Change")+th("Takes effect")+th("Set by")+th("Reason")+(ro?"":'<th scope="col"><span class="sr">Action</span></th>'),
+   SCHED.length?SCHED.map(function(s){return '<tr><td>'+SBY[s.k].label+'</td><td class="ink2">'+s.cc+'</td><td class="diff"><s>'+fmtVal(s.k,s.from)+'</s><span class="ar">→</span>'+fmtVal(s.k,s.to)+'</td><td>'+s.at+' WAT</td><td>'+adminCell(s.by)+'</td><td class="trunc ink2" title="'+esc(s.why)+'">'+esc(s.why)+'</td>'+(ro?"":'<td class="r"><button class="btn sm btn-quiet" data-cf-open="cancel-'+s.id+'">Cancel</button></td>')+'</tr>'+
+     (ro?"":'<tr><td colspan="7" style="height:0;padding:0;border:0">'+confirmBlock("cancel-"+s.id,{title:"Cancel the scheduled change to "+SBY[s.k].label+"?",why:"It stays at "+fmtVal(s.k,s.from)+". Lukas Novák is told it was cancelled.",btn:"Cancel scheduled change",run:function(r){SCHED=SCHED.filter(function(z){return z.id!==s.id});audit("Cancelled scheduled change",SBY[s.k].label+", "+s.cc,fmtVal(s.k,s.to)+" from "+s.at.split(",")[0],"Cancelled",r,"FEE");return "Scheduled change cancelled"}})+'</td></tr>')}).join("")
+   :emptyRow(7,"No scheduled changes","Changes set for a later date and time show here until they take effect."),"free")+
+  '</div>';
+  return h}
+function feeLeft(ro){var cc=S.corr,k=S.feeSel,s=SBY[k],c=cur(cc,k),f=S.feeForm;
+  if(ro||S.feeStep==="idle")return '<h2>'+s.label+'</h2><p class="lead">'+s.help+'</p><p class="bigbal">'+feeBig(k,c.val)+'</p><p class="small">v'+c.v+', since '+c.from+'</p>'+(ro?'':'<div style="margin-top:16px"><a class="btn sm btn-ink" href="#fees/'+k+'">Schedule a change</a></div>');
+  if(S.feeStep==="done")return '<h2>'+s.label+'</h2><div class="done-line" role="status"><span class="chip settled">'+(S.feeDone.when==="now"?"Applied":"Scheduled")+'</span><span>'+S.feeDone.msg+'</span></div><p class="bigbal" style="margin-top:12px">'+feeBig(k,cur(cc,k).val)+'</p><div style="margin-top:16px;display:flex;gap:8px"><a class="btn sm btn-line" href="#audit">See audit entry</a><button class="btn sm btn-quiet" data-act="feeagain">Done</button></div>';
+  if(S.feeStep==="review"){var nv=parseFloat(f.val);
+    return '<h2>Review change</h2><p class="lead">'+s.label+', '+CORR.filter(function(x){return x.id===cc})[0].name+'. Check both columns, then type CONFIRM.</p>'+
+    '<div class="review"><div class="oldnew"><div class="old"><p class="k">Now, v'+c.v+'</p><p class="v">'+feeBig(k,c.val)+'</p><p class="s">Since '+c.from+'</p></div><div><p class="k">After, v'+(c.v+1)+'</p><p class="v">'+feeBig(k,nv)+'</p><p class="s">'+(f.when==="now"?"From the moment you confirm":"From "+whenLabel(f))+'</p></div></div>'+
+    '<dl class="kv left" style="grid-template-columns:72px minmax(0,1fr)"><div><dt>Reason</dt><dd>'+esc(f.reason)+'</dd></div><div><dt>Set by</dt><dd>Ifeoma Nwosu, Operations</dd></div></dl>'+
+    '<div class="impact" style="margin-top:12px;border:0;padding:0">'+impactText(cc,k,f)+'</div>'+
+    '<label class="typeconf"><span class="small">Type CONFIRM to '+(f.when==="now"?"apply":"schedule")+' this change</span><input class="in" id="feeConfirm" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="CONFIRM"></label>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm btn-ink" id="feeApply" disabled>'+(f.when==="now"?"Apply change":"Schedule change")+'</button><button class="btn sm btn-quiet" data-act="feeback">Back to edit</button></div></div>'}
+  return '<h2>Schedule a change to '+s.label.toLowerCase()+'</h2><p class="lead">'+s.help+' Now '+fmtVal(k,c.val)+', v'+c.v+'.</p>'+
+  '<form class="form" id="feeF" novalidate>'+
+   '<label class="field"><span>New value</span><span class="unit">'+(s.unit==="$"?'<em>$</em>':'')+'<input id="fv" inputmode="decimal" value="'+esc(f.val)+'" placeholder="'+(s.unit==="%"?(+c.val).toFixed(2):c.val)+'" aria-describedby="fvh">'+(s.unit==="%"?'<em>%</em>':'')+'</span><span class="help" id="fvh">Between '+fmtVal(k,s.min)+' and '+fmtVal(k,s.max)+'.</span></label>'+
+   '<div class="field"><span id="whenl">Takes effect</span><div class="when"><div class="seg" role="group" aria-labelledby="whenl"><button type="button" data-when="now" aria-pressed="'+(f.when==="now")+'">Now</button><button type="button" data-when="at" aria-pressed="'+(f.when==="at")+'">At a date and time</button></div>'+
+   '<span id="whenAt" '+(f.when==="at"?'':'hidden')+' style="display:'+(f.when==="at"?"inline-flex":"none")+';gap:8px;align-items:center"><label class="sr" for="fd">Date</label><input class="in" type="date" id="fd" value="'+f.date+'" min="2026-11-16"><label class="sr" for="ft">Time</label><input class="in" type="time" id="ft" value="'+f.time+'" step="900"><span class="small">WAT</span></span></div></div>'+
+   '<label class="field"><span>Reason, required</span><textarea class="in" id="fr" rows="3" placeholder="Why this value, with the review or incident it comes from">'+esc(f.reason)+'</textarea></label>'+
+   '<div class="impact" id="impact" aria-live="polite">'+impactText(cc,k,f)+'</div>'+
+   '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm btn-ink" id="feeReview" type="submit"'+(feeValid(cc,k,f)?'':' disabled')+'>Review change</button><a class="btn sm btn-quiet" href="#fees" data-act="feecancel">Cancel</a></div>'+
+  '</form>'}
+function feeBig(k,v){if(k==="transfer_fee"&&+v===0)return "Free";var s=SBY[k];if(s.unit==="%"){return '<span class="amt">'+(+v).toFixed(2)+'<span class="dec">%</span></span>'}return bigAmt(+v)}
+function feeHistory(){var k=S.feeSel,hs=FEES[S.corr][k];
+  return '<h2>History</h2><p class="lead">'+SBY[k].label+', newest first. Versions are never edited.</p>'+tableWrap(th("Version")+th("Value",1)+th("Effective from")+th("Set by")+th("Reason"),
+   hs.map(function(x,i){return '<tr><td>v'+x.v+(i===0?' <span class="small">current</span>':'')+'</td><td class="num">'+fmtVal(k,x.val)+'</td><td class="ink2">'+x.from+'</td><td>'+adminCell(x.by)+'</td><td class="trunc ink2" title="'+esc(x.why)+'">'+esc(x.why)+'</td></tr>'}).join(""),"free")}
+function applyFee(){var cc=S.corr,k=S.feeSel,f=S.feeForm,c=cur(cc,k),nv=parseFloat(f.val),a;
+  if(f.when==="now"){FEES[cc][k].unshift(H(c.v+1,nv,"16 Nov 2026, 14:32","ifeoma",f.reason.trim()));a=audit("Changed fee",SBY[k].label+", "+cc,fmtVal(k,c.val),fmtVal(k,nv),f.reason.trim(),"FEE");
+    S.feeDone={when:"now",msg:SBY[k].label+" is now "+fmtVal(k,nv)+". Quotes already shown keep "+fmtVal(k,c.val)+". Logged as "+a.id+"."}}
+  else{SCHED.unshift({id:"SC-"+(32+SCHED.length),cc:cc,k:k,from:c.val,to:nv,at:whenShort(f),by:"ifeoma",why:f.reason.trim()});a=audit("Scheduled fee change",SBY[k].label+", "+cc,fmtVal(k,c.val),fmtVal(k,nv)+" from "+whenShort(f),f.reason.trim(),"FEE");
+    S.feeDone={when:"at",msg:SBY[k].label+" changes to "+fmtVal(k,nv)+" at "+whenLabel(f)+". You can cancel it until then. Logged as "+a.id+"."}}
+  S.feeStep="done";toast(S.feeDone.when==="now"?"Fee change applied":"Fee change scheduled");render()}
+
+/* ---------- 6. Feature flags ---------- */
+function vFlags(){var ro=!can(P.flags);
+  return '<div class="view"><div class="ph"><div><h1>Feature flags</h1><p class="sub">Typed settings evaluated on the server; apps receive resolved values. Flags roll out finished work and switch operations off in an emergency. They never hide half-built features.</p></div></div>'+
+  tableWrap(th("Key")+th("Description")+th("Type")+th("Default")+th("Targeting")+th("Last changed"),
+   FLAGS.map(function(f){var st=f.type==="bool"?(f.kill&&!f.on?chip("failed","Off, kill switch"):chip(f.def?"on":"off",f.def?"On":"Off")):'<span>'+esc(fv(f,f.def))+'</span>';
+    return '<tr data-href="#flags/'+f.key+'" tabindex="0"><td><span class="fkey">'+f.key+'</span>'+(f.kill?' <span class="small">kill switch</span>':'')+'</td><td class="ink2 trunc" style="max-width:36ch">'+esc(f.desc)+'</td><td class="ink2">'+({bool:"On/off",number:"Number",choice:"Choice"})[f.type]+'</td><td>'+st+'</td><td>'+(f.kill&&!f.on?"Nobody":targeting(f))+'</td><td>'+adminCell(f.by,20)+' <span class="small">'+f.when+'</span></td></tr>'}).join(""),"free")+
+  (ro?'<p class="small" style="margin-top:12px">Viewing as '+S.role+'. Changing flags needs Owner or Operations.</p>':'')+'</div>'}
+function draftOf(f){var d=S.flagEdit[f.key];if(!d){d=S.flagEdit[f.key]={def:f.def,named:f.named.slice(),pct:f.pct,rv:f.rv,step:"edit",reason:""}}return d}
+function flagDiff(f,d){var o=[];if(d.def!==f.def)o.push(["Default",fv(f,f.def),fv(f,d.def)]);
+  var a=f.named.join(", @"),b=d.named.join(", @");if(a!==b)o.push(["Named users",a?"@"+a:"None",b?"@"+b:"None"]);
+  if(d.pct!==f.pct)o.push(["Rollout",f.pct+"%",d.pct+"%"]);return o}
+function vFlag(key,sub){var f=FBY[key];if(!f)return notFound("No flag called "+esc(key));var ro=!can(P.flags),d=draftOf(f);if(sub==="review"&&!ro){if(!flagDiff(f,d).length){d.pct=f.key==="send.enabled"?50:Math.min(100,f.pct+25);d.reason="No send failures in 72 h at 25%. Ticket OPS-212."}d.step="review"}
+  var rvl=f.type==="bool"?"On":fv(f,f.rv);
+  var h='<div class="view"><a class="back" href="#flags">← Feature flags</a>'+
+  '<div class="fhead"><div><h1>'+f.key+'</h1><p>'+esc(f.desc)+'</p><p class="small" style="margin-top:6px">'+({bool:"On/off",number:"Number",choice:"Choice of "+(f.options||[]).join(", ")})[f.type]+'. Environment: Production. Staging has its own values.</p></div>'+
+  '<div class="seg" role="group" aria-label="Environment"><button aria-pressed="true">Production</button><button aria-pressed="false" data-act="staging">Staging</button></div></div>';
+  if(f.kill){h+='<section class="kill" aria-labelledby="killh"><div><h2 id="killh">Kill switch</h2><p>'+esc(f.killText)+'</p></div><div style="text-align:right"><p class="state">'+(f.on?"On":"Off")+'</p></div>'+
+    (can(P.kill)?'<div style="grid-column:1/-1"><button class="btn sm '+(f.on?'btn-ink':'btn-line')+'" data-cf-open="kill">'+(f.on?"Turn off "+killNoun(f)+" now":"Turn "+killNoun(f)+" back on")+'</button></div>':'<p class="small" style="grid-column:1/-1">Kill switches need Owner or Operations.</p>')+'</section>'+
+    confirmBlock("kill",{title:f.on?"Turn off "+killNoun(f)+" for everyone?":"Turn "+killNoun(f)+" back on?",why:f.on?"Takes effect within 5 seconds and overrides every rule. A banner shows across the console until it is back on. Nothing else needs confirming; this is for emergencies.":"Rules and rollout apply again as they were.",btn:f.on?"Turn off now":"Turn back on",ph:"Incident or reason, for example: OnSwitch payouts returning 502s, INC-91",run:function(r){var was=f.on;f.on=!f.on;audit("Used kill switch",f.key,was?"On":"Off",f.on?"On":"Off",r,"FLG");FHIST[f.key]=(FHIST[f.key]||[]);FHIST[f.key].unshift(["Just now","ifeoma",(was?"On → Off":"Off → On")+" (kill switch)",r]);syncKill();return f.on?killNoun(f)[0].toUpperCase()+killNoun(f).slice(1)+" back on":killNoun(f)[0].toUpperCase()+killNoun(f).slice(1)+" turned off"}})}
+  if(d.step==="review"){var df=flagDiff(f,d);
+    h+='<div class="review" style="margin-top:16px"><h3>Review changes to '+f.key+'</h3><p class="small" style="margin-top:4px">Production. Takes effect within 5 seconds of confirming.</p>'+
+    '<div class="tw free" style="margin-top:12px"><table class="t"><thead><tr>'+th("Setting")+th("Now")+th("After")+'</tr></thead><tbody>'+df.map(function(x){return '<tr><td>'+x[0]+'</td><td class="muted">'+esc(x[1])+'</td><td><b style="font-weight:500">'+esc(x[2])+'</b></td></tr>'}).join("")+'</tbody></table></div>'+
+    '<p style="font-size:13.5px;color:var(--ink-2);margin-top:12px;max-width:60ch">'+rolloutImpact(f,d)+'</p>'+
+    '<label class="field" style="margin-top:12px;max-width:520px"><span class="small">Reason, required</span><textarea class="in" id="flr" rows="2">'+esc(d.reason)+'</textarea></label>'+
+    '<label class="typeconf"><span class="small">Type CONFIRM to apply</span><input class="in" id="flagConfirm" autocomplete="off" spellcheck="false" placeholder="CONFIRM"></label>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm btn-ink" id="flagApply" disabled>Apply changes</button><button class="btn sm btn-quiet" data-act="flagback">Back to edit</button></div></div>'}
+  else{
+    h+='<div class="sect"><h2>Default value</h2><span class="small">Anyone not matched by a rule gets this</span></div><div style="border-top:1px solid var(--line);padding:12px 0">'+defControl(f,d,ro)+'</div>'+
+    '<div class="sect"><h2>Rules</h2><span class="small">Checked in order, first match wins</span></div><div class="rules">'+
+     '<div class="rule"><div><h3>Named users get '+esc(rvl)+'</h3><p class="small">For testers and people support is helping. Matched by username.</p>'+
+      '<div class="named">'+(d.named.length?d.named.map(function(u){return '<span class="u">'+pm(u,24)+'@'+u+(ro?'':'<button data-unname="'+u+'" aria-label="Remove @'+u+'">×</button>')+'</span>'}).join(""):'<span class="small">No named users.</span>')+'</div>'+
+      (ro?'':'<div class="tryu"><label class="sr" for="addu">Add a user</label><input class="in" id="addu" placeholder="@username" style="width:180px"><button class="btn sm btn-line" data-act="addu">Add</button><span class="small" id="adduMsg"></span></div>')+'</div></div>'+
+     '<div class="rule"><div><h3>Percentage rollout gets '+esc(rvl)+'</h3><p class="small">Users are bucketed by user ID, so someone in the rollout stays in as the percentage grows.</p>'+
+      '<div class="rng"><input type="range" id="pct" min="0" max="100" step="5" value="'+d.pct+'" style="--p:'+d.pct+'%"'+(ro?' disabled':'')+' aria-label="Rollout percentage"><output id="pcto" for="pct">'+d.pct+'%</output></div><div class="ticks" style="max-width:472px"><span>0</span><span>25</span><span>50</span><span>75</span><span>100</span></div>'+
+      '<p class="small" id="pctu" style="margin-top:8px">About '+int(Math.round(1284*d.pct/100))+' of 1,284 users.</p></div></div>'+
+    '</div>'+
+    '<div class="tryu" style="margin-top:16px"><label for="tryu" class="small">Check a user</label><input class="in" id="tryu" placeholder="@ada" style="width:160px"><span id="tryr" class="small"></span></div>'+
+    (ro?'<p class="small" style="margin-top:16px">Viewing as '+S.role+'. Changing flags needs Owner or Operations.</p>':'<div style="margin-top:20px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn sm btn-ink" data-act="flagreview" id="flagRev"'+(flagDiff(f,d).length?'':' disabled')+'>Review changes</button><button class="btn sm btn-quiet" data-act="flagreset">Discard</button><span class="small" id="flagDirty">'+(flagDiff(f,d).length?flagDiff(f,d).length+" unsaved change"+(flagDiff(f,d).length>1?"s":""):"No changes")+'</span></div>')}
+  h+='<div class="sect"><h2>History</h2></div>'+tableWrap(th("When")+th("Who")+th("Change")+th("Reason"),
+   ((FHIST[f.key]||[]).map(function(x){return '<tr><td class="ink2">'+x[0]+'</td><td>'+adminCell(x[1])+'</td><td>'+esc(x[2])+'</td><td class="ink2 trunc" title="'+esc(x[3])+'">'+esc(x[3])+'</td></tr>'}).join(""))||emptyRow(4,"No changes since this flag was created","Created by "+(ABY[f.by]||{}).name+", "+f.when+"."),"free")+'</div>';
+  return h}
+function killNoun(f){return f.key==="payouts.enabled"?"payouts":f.key==="deposits.enabled"?"incoming payments":"auto-fix"}
+function defControl(f,d,ro){var opts=f.type==="bool"?[[true,"On"],[false,"Off"]]:f.type==="choice"?f.options.map(function(o){return [o,o]}):null;
+  if(opts)return '<div class="seg" role="group" aria-label="Default value">'+opts.map(function(o){return '<button data-def="'+esc(String(o[0]))+'" aria-pressed="'+(d.def===o[0])+'"'+(ro?' disabled':'')+'>'+esc(o[1])+'</button>'}).join("")+'</div>';
+  return '<span class="unit" style="width:160px"><input id="defn" inputmode="decimal" value="'+esc(d.def)+'"'+(ro?' disabled':'')+' aria-label="Default value"></span>'}
+function rolloutImpact(f,d){var a=Math.round(1284*f.pct/100),b=Math.round(1284*d.pct/100);
+  if(d.pct!==f.pct)return "About "+int(b)+" users get "+(f.type==="bool"?"On":fv(f,f.rv))+" instead of "+int(a)+". Everyone already in the rollout stays in. Apps pick up the new value on their next request.";
+  return "Apps pick up the new value on their next request. Nothing is cached on devices for longer than 60 seconds."}
+function resolveFor(f,u){u=u.replace(/^@/,"").toLowerCase();if(!u)return "";if(!UBY[u])return "No user @"+u;
+  if(f.kill&&!f.on)return "@"+u+" gets Off, kill switch";var d=draftOf(f);
+  if(d.named.indexOf(u)>-1)return "@"+u+" gets "+(f.type==="bool"?"On":fv(f,f.rv))+", rule 1, named user";
+  var bucket=Math.floor(rng("bucket"+u)()*100);if(bucket<d.pct)return "@"+u+" gets "+(f.type==="bool"?"On":fv(f,f.rv))+", rule 2, bucket "+bucket+" is under "+d.pct+"%";
+  return "@"+u+" gets "+fv(f,d.def)+", the default (bucket "+bucket+")"}
+
+/* ---------- 7. Audit log ---------- */
+var CAT={USR:"Users",REC:"Reconciliation",FEE:"Fees and limits",FLG:"Feature flags",TEAM:"Team"};
+function vAudit(){return '<div class="view"><div class="ph"><div><h1>Audit log</h1><p class="sub">Every admin action, with who, what changed and why. Append-only; entries can’t be edited or deleted, including by Owners.</p></div></div>'+
+  '<div class="tools"><label class="sr" for="aq">Search the audit log</label><input class="in" id="aq" placeholder="Target, reason or ID" value="'+esc(S.audQ)+'" style="width:220px">'+
+  '<span class="sel"><label class="sr" for="aby">Who</label><select id="aby"><option value="all">Anyone</option>'+ADMINS.filter(function(a){return !a.invited}).map(function(a){return '<option value="'+a.u+'"'+(S.audBy===a.u?" selected":"")+'>'+esc(a.name)+'</option>'}).join("")+'</select></span>'+
+  '<div class="tabs" role="group" aria-label="Area"><button data-acat="all" aria-pressed="'+(S.audCat==="all")+'">All</button>'+Object.keys(CAT).map(function(k){return '<button data-acat="'+k+'" aria-pressed="'+(S.audCat===k)+'">'+CAT[k]+'</button>'}).join("")+'</div>'+
+  '<span class="count" id="acount"></span></div><div id="atable"></div></div>'}
+function fillAudit(){var q=S.audQ.trim().toLowerCase();
+  var rows=AUD.filter(function(a){return (S.audBy==="all"||a.by===S.audBy)&&(S.audCat==="all"||a.cat===S.audCat)&&(!q||(a.target+" "+a.why+" "+a.id+" "+a.what+" "+a.after).toLowerCase().indexOf(q)>-1)});
+  $("#acount").textContent=rows.length+" entries";
+  var body=rows.length?rows.map(function(a){var open=S.openAud===a.id;
+    return '<tr data-aud="'+a.id+'" tabindex="0" aria-expanded="'+open+'" style="cursor:pointer"><td class="ink2">'+a.t+'</td><td>'+adminCell(a.by)+'</td><td>'+a.what+'</td><td>'+esc(a.target)+'</td><td class="diff">'+(a.before?'<s>'+esc(a.before)+'</s><span class="ar">→</span>':'')+esc(a.after)+'</td><td class="ink2 trunc">'+esc(a.why)+'</td><td class="ink2">'+a.id+'</td></tr>'+
+    (open?'<tr class="exp"><td colspan="7"><div class="ba" style="margin:0;max-width:880px"><div><h4>Before</h4><p>'+(esc(a.before)||'<span class="muted">Nothing</span>')+'</p></div><div><h4>After</h4><p>'+esc(a.after)+'</p></div></div><dl class="kv left" style="max-width:880px;grid-template-columns:160px minmax(0,1fr)"><div><dt>Reason</dt><dd>'+esc(a.why)+'</dd></div><div><dt>Who</dt><dd>'+esc(ABY[a.by].name)+', '+ABY[a.by].role+', signed in with '+ABY[a.by].tfa.toLowerCase()+'</dd></div><div><dt>Request</dt><dd>req_'+a.id.slice(4)+'f2c, from Lagos, NG</dd></div></dl></td></tr>':'')}).join("")
+    :emptyRow(7,"No entries match","Try another person or area, or search by ID such as AUD-8838.",'<button class="btn sm btn-line" data-act="aclear">Clear filters</button>');
+  $("#atable").innerHTML=tableWrap(th("When")+th("Who")+th("Action")+th("Target")+th("Change")+th("Reason")+th("ID"),body);paintMarks($("#atable"))}
+
+/* ---------- 8. Team and roles ---------- */
+function vTeam(){var own=can(P.team);
+  return '<div class="view"><div class="ph"><div><h1>Team and roles</h1><p class="sub">Admins sign in with a security key or an authenticator. Money settings, meaning fees, limits, flags and kill switches, need Owner or Operations.</p></div>'+
+  '<div class="acts">'+(own?'<button class="btn sm btn-ink" data-cf-open="invite">Invite admin</button>':'<span class="small">Only Owners can invite admins.</span>')+'</div></div>'+
+  (own?confirmBlock("invite",{title:"Invite an admin",why:"They get an email to set up a security key. The invite expires in 48 hours.",extra:'<div class="row"><label style="flex:1;min-width:200px">Work email<input class="in" id="invE" type="email" placeholder="name@settleme.cash"></label><label>Role<span class="sel"><select id="invR">'+ROLES.map(function(r){return '<option'+(r==="Support"?" selected":"")+'>'+r+'</option>'}).join("")+'</select></span></label></div>',btn:"Send invite",run:function(r){var e=($("#invE").value||"").trim();if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){toast("Add a work email first");return false}var role=$("#invR").value;var nm=e.split("@")[0];ADMINS.push({name:e,u:nm,email:e,role:role,last:"Invited, not yet joined",tfa:"",invited:true});ABY[nm]=ADMINS[ADMINS.length-1];audit("Invited admin",e,"",role,r,"TEAM");return "Invite sent to "+e}}):'')+
+  tableWrap(th("Admin")+th("Email")+th("Role")+th("Two-step sign-in")+th("Last active"),
+   ADMINS.map(function(a){return '<tr><td>'+(a.invited?'<span class="who"><span class="pmk" style="width:24px;height:24px"></span><span class="muted">'+esc(a.name)+'</span></span>':adminCell(a.u).replace('</span></span>','</span>'+(a.me?' <span class="small">you</span>':'')+'</span>'))+'</td><td class="ink2">'+esc(a.email)+'</td><td>'+(a.role==="Owner"||a.role==="Operations"?'<b style="font-weight:500">'+a.role+'</b>':a.role)+'</td><td class="ink2">'+(a.tfa||'<span class="muted">–</span>')+'</td><td class="ink2">'+(a.invited?chip("pending",a.last):a.last)+'</td></tr>'}).join(""),"free")+
+  '<div class="sect"><h2>Permissions</h2><span class="small">Filled dot: allowed. Bold rows are money settings.</span></div>'+
+  '<div class="tw free"><table class="t matrix"><thead><tr>'+th("Permission")+ROLES.map(function(r){return '<th scope="col" class="c">'+r+'</th>'}).join("")+'</tr></thead><tbody>'+
+   PERMS.map(function(p){return '<tr'+(p[2]?' class="money"':'')+'><td>'+p[0]+'</td>'+p[1].map(function(v,i){return '<td class="c">'+(v?'<span class="dot" aria-label="Allowed for '+ROLES[i]+'" role="img"></span>':'<span class="dash" aria-label="Not allowed for '+ROLES[i]+'" role="img">–</span>')+'</td>'}).join("")+'</tr>'}).join("")+
+  '</tbody></table></div></div>'}
+
+/* ---------- 9. States and patterns ---------- */
+function vStates(){return '<div class="view"><div class="ph"><div><h1>States and patterns</h1><p class="sub">How every table, drawer and change in the console behaves when things are empty, slow, broken or not yours to change.</p></div></div>'+
+ '<div class="stgrid">'+
+ '<section><div class="sect"><h2>Empty table</h2></div>'+tableWrap(th("Name")+th("Status")+th("Balance",1),emptyRow(3,"No users match “xq” in Suspended","Search covers names and usernames. Try fewer letters, or clear the filters.",'<button class="btn sm btn-line">Clear filters</button>'),"free")+'</section>'+
+ '<section><div class="sect"><h2>Loading</h2><span class="small">Hairline rows, no shimmer</span></div>'+tableWrap(th("Payment")+th("Type")+th("Status")+th("Amount",1),skRows(4,5,[70,50,55,40]),"free")+'</section>'+
+ '<section><div class="sect"><h2>Error</h2></div>'+errBanner()+'<p class="small">Says what failed, what you are looking at instead, that nothing moved, and what happens next. The red dot and rule are the only colour.</p></section>'+
+ '<section><div class="sect"><h2>No permission</h2></div><div class="ro" role="note"><b>You don’t have permission to change fees</b><p>Fees and limits need Owner or Operations. You’re viewing as Support. Ask Daniel Mensah (Owner) or Lukas Novák (Operations) to make a change.</p></div><a class="link" href="#fees/readonly">See Fees and limits as Support</a></section>'+
+ '</div>'+
+ '<div class="sect"><h2>Patterns</h2></div>'+
+ '<div class="pat"><h3>Table</h3><p>Rows 44 px, header 36 px and sticky inside its own scroll area, hairline separators only. Money is right-aligned in tabular Geist 300 with two decimals, so every column lines up on the point. People carry their Mark in a hairline circle; payments carry their Mark bare with the serial beside it.</p></div>'+
+ '<div class="pat"><h3>Status</h3><p>No colour except failure. Filled dot: done or on. Hollow: waiting or off. Heavier ring and bold text: stuck or suspended, a person must look. Red dot and text: failed or critical.</p></div>'+
+ '<div class="pat"><h3>Drawer</h3><p>Opens from the right on the Quiet curve, 340 ms, over a soft veil. Esc or Close returns focus to the row. Its URL can be shared, for example #ledger/STL-4Q7K-2291.</p></div>'+
+ '<div class="pat"><h3>Confirm in place</h3><p>Actions never open a modal. The confirm unfolds under the button with a 1 px ink rule, says what will happen, and needs a reason before it runs. Every confirm writes to the audit log.</p></div>'+
+ '<div class="pat"><h3>Review and type CONFIRM</h3><p>Money settings and flags add a review step: old and new side by side, when it applies, who and why, then type CONFIRM. Kill switches skip the typing because they are for emergencies, but still need a reason.</p></div>'+
+ '</div>'}
+
+/* ---------- router ---------- */
+var VIEWS={overview:1,users:1,ledger:1,recon:1,fees:1,flags:1,audit:1,team:1,states:1};
+function parse(){var h=decodeURIComponent(location.hash.slice(1)),th=null,m=h.match(/\.(light|dark)$/);if(m){th=m[1];h=h.slice(0,-m[0].length)}
+  var i=h.indexOf("/"),scr=i<0?h:h.slice(0,i),param=i<0?"":h.slice(i+1);if(!VIEWS[scr])scr="overview";return {scr:scr,param:param,theme:th}}
+function nav(h,replace){var r=parse(),suffix=r.theme?"."+r.theme:"";if(replace){history.replaceState(null,"",h+suffix);render()}else location.hash=h+suffix}
+var curScr=null;
+function render(){var r=parse();if(r.theme&&r.theme!==S.theme)setTheme(r.theme,true);
+  var v=$("#view"),scr=r.scr,p=r.param,html;
+  var same=curScr===scr;curScr=scr;
+  if(scr==="overview")html=vOverview(p);
+  else if(scr==="users")html=p?vUser(p.split("/")[0]):vUsers();
+  else if(scr==="ledger")html=vLedger();
+  else if(scr==="recon")html=vRecon();
+  else if(scr==="fees")html=vFees(p);
+  else if(scr==="flags")html=p?vFlag(p.split("/")[0],p.split("/")[1]):vFlags();
+  else if(scr==="audit")html=vAudit();
+  else if(scr==="team")html=vTeam();
+  else html=vStates();
+  v.innerHTML=html;
+  if(scr==="users"&&!p)fillUsers();
+  if(scr==="ledger")fillLedger(p);
+  if(scr==="recon")fillRecon(p);
+  if(scr==="audit")fillAudit();
+  paintMarks(v);
+  $$(".nav a[data-nav]").forEach(function(a){if(a.dataset.nav===scr)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")});
+  closeNav();
+  if(scr==="ledger"&&p&&LBY[p])ledgerDrawer(p);
+  else if(scr==="recon"&&p&&IBY[p.split("/")[0]])reconDrawer(p.split("/")[0],p.split("/")[1]);
+  else closeDrawer(true);
+  if(scr==="users"&&p&&p.split("/")[1])openCf(p.split("/")[1]);
+  document.title=({overview:"Overview",users:"Users",ledger:"Money movements",recon:"Reconciliation",fees:"Fees and limits",flags:"Feature flags",audit:"Audit log",team:"Team and roles",states:"States"})[scr]+", Settle Admin";
+  wireView();
+}
+window.addEventListener("hashchange",function(){render();if(!$("#drawer").classList.contains("on"))window.scrollTo(0,0)});
+
+/* ---------- per-view wiring (inputs that must not lose focus) ---------- */
+function wireView(){
+  var uq=$("#uq");if(uq)uq.addEventListener("input",function(){S.userQ=uq.value;fillUsers()});
+  var ucc=$("#ucc");if(ucc)ucc.addEventListener("change",function(){S.userCountry=ucc.value;fillUsers()});
+  var lst=$("#lst");if(lst)lst.addEventListener("change",function(){S.ledStatus=lst.value;fillLedger()});
+  var ldt=$("#ldt");if(ldt)ldt.addEventListener("change",function(){S.ledDate=ldt.value;fillLedger()});
+  var aq=$("#aq");if(aq)aq.addEventListener("input",function(){S.audQ=aq.value;fillAudit()});
+  var aby=$("#aby");if(aby)aby.addEventListener("change",function(){S.audBy=aby.value;fillAudit()});
+  var fF=$("#feeF");if(fF){var upd=function(){var f=S.feeForm;f.val=$("#fv").value.trim();f.reason=$("#fr").value;f.date=$("#fd").value;f.time=$("#ft").value;
+      $("#impact").innerHTML=impactText(S.corr,S.feeSel,f);$("#feeReview").disabled=!feeValid(S.corr,S.feeSel,f)};
+    fF.addEventListener("input",upd);fF.addEventListener("change",upd);
+    fF.addEventListener("submit",function(e){e.preventDefault();if(!feeValid(S.corr,S.feeSel,S.feeForm))return;S.feeStep="review";$("#feeForm").innerHTML=feeLeft(false);wireView();$("#feeConfirm").focus()})}
+  var fc=$("#feeConfirm");if(fc){fc.addEventListener("input",function(){$("#feeApply").disabled=fc.value.trim()!=="CONFIRM"});$("#feeApply").addEventListener("click",function(){if(fc.value.trim()==="CONFIRM")applyFee()})}
+  var r=parse(),f=r.scr==="flags"&&FBY[r.param.split("/")[0]];
+  if(f){var d=draftOf(f);
+    var pct=$("#pct");if(pct)pct.addEventListener("input",function(){d.pct=+pct.value;pct.style.setProperty("--p",d.pct+"%");$("#pcto").textContent=d.pct+"%";$("#pctu").textContent="About "+int(Math.round(1284*d.pct/100))+" of 1,284 users.";dirty()});
+    var dn=$("#defn");if(dn)dn.addEventListener("input",function(){var v=parseFloat(dn.value);d.def=isNaN(v)?f.def:v;dirty()});
+    var tu=$("#tryu");if(tu)tu.addEventListener("input",function(){$("#tryr").textContent=resolveFor(f,tu.value.trim())});
+    var au=$("#addu");if(au)au.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();addNamed(f)}});
+    var flr=$("#flr");if(flr)flr.addEventListener("input",function(){d.reason=flr.value;chk()});
+    var fcf=$("#flagConfirm");if(fcf){fcf.addEventListener("input",chk);$("#flagApply").addEventListener("click",function(){if(!chk())return;var df=flagDiff(f,d);
+      f.def=d.def;f.named=d.named.slice();f.pct=d.pct;f.by="ifeoma";f.when="Just now";
+      df.forEach(function(x){audit("Changed feature flag",f.key,x[0]+" "+x[1],x[0]+" "+x[2],d.reason.trim(),"FLG")});
+      FHIST[f.key]=FHIST[f.key]||[];FHIST[f.key].unshift(["Just now","ifeoma",df.map(function(x){return x[0]+" "+x[1]+" → "+x[2]}).join("; "),d.reason.trim()]);
+      delete S.flagEdit[f.key];toast("Flag updated. Logged to audit.");nav("#flags/"+f.key,true)})}
+    function chk(){var ok=fcf&&fcf.value.trim()==="CONFIRM"&&(d.reason||"").trim().length>=4;if($("#flagApply"))$("#flagApply").disabled=!ok;return ok}
+    function dirty(){var n=flagDiff(f,d).length;$("#flagRev").disabled=!n;$("#flagDirty").textContent=n?n+" unsaved change"+(n>1?"s":""):"No changes"}
+  }
+}
+function addNamed(f){var d=draftOf(f),v=$("#addu").value.trim().replace(/^@/,"").toLowerCase();
+  if(!UBY[v]){$("#adduMsg").textContent=v?"No user @"+v:"Type a username";return}
+  if(d.named.indexOf(v)<0)d.named.push(v);render();var a=$("#addu");a&&a.focus()}
+
+/* ---------- delegated clicks ---------- */
+document.addEventListener("click",function(e){var t=e.target;
+  var row=t.closest("tr[data-href]");if(row&&!t.closest("a,button")){nav(row.dataset.href);return}
+  var ar=t.closest("tr[data-aud]");if(ar){S.openAud=S.openAud===ar.dataset.aud?null:ar.dataset.aud;fillAudit();var n=$("tr[data-aud='"+ar.dataset.aud+"']");n&&n.focus();return}
+  var b=t.closest("[data-ustatus]");if(b){S.userStatus=b.dataset.ustatus;$$("[data-ustatus]").forEach(function(x){x.setAttribute("aria-pressed",x===b)});fillUsers();return}
+  b=t.closest("[data-ltype]");if(b){S.ledType=b.dataset.ltype;$$("[data-ltype]").forEach(function(x){x.setAttribute("aria-pressed",x===b)});fillLedger();return}
+  b=t.closest("[data-rsev]");if(b){recSev=b.dataset.rsev;$$("[data-rsev]").forEach(function(x){x.setAttribute("aria-pressed",x===b)});fillRecon();return}
+  b=t.closest("[data-acat]");if(b){S.audCat=b.dataset.acat;$$("[data-acat]").forEach(function(x){x.setAttribute("aria-pressed",x===b)});fillAudit();return}
+  b=t.closest("[data-corr]");if(b){S.corr=b.dataset.corr;S.feeStep="idle";render();return}
+  b=t.closest("[data-when]");if(b){S.feeForm.when=b.dataset.when;$$("[data-when]").forEach(function(x){x.setAttribute("aria-pressed",x===b)});var w=$("#whenAt");w.hidden=S.feeForm.when!=="at";w.style.display=S.feeForm.when==="at"?"inline-flex":"none";$("#impact").innerHTML=impactText(S.corr,S.feeSel,S.feeForm);$("#feeReview").disabled=!feeValid(S.corr,S.feeSel,S.feeForm);return}
+  b=t.closest("[data-def]");if(b){var f=FBY[parse().param.split("/")[0]],d=draftOf(f),v=b.dataset.def;d.def=f.type==="bool"?v==="true":v;render();return}
+  b=t.closest("[data-unname]");if(b){var f2_=FBY[parse().param.split("/")[0]],d2=draftOf(f2_);d2.named=d2.named.filter(function(u){return u!==b.dataset.unname});render();return}
+  b=t.closest("[data-cf-open]");if(b){openCf(b.dataset.cfOpen);return}
+  b=t.closest("[data-cf-cancel]");if(b){var c=$("#cf-"+b.dataset.cfCancel);c&&c.classList.remove("on");return}
+  b=t.closest("[data-cf-go]");if(b){var id=b.dataset.cfGo,ta=$("[data-cf-reason='"+id+"']"),reason=(ta.value||"").trim();
+    var err=$("[data-cf-err='"+id+"']");if(reason.length<4){err.hidden=false;ta.focus();return}err.hidden=true;
+    var msg=CF[id].run(reason);if(msg===false)return;toast(msg+". Logged to audit as "+AUD[0].id+".");if($("#drawer").classList.contains("on")&&id!=="fix"&&id!=="resolve"&&id!=="escalate"){}else render();return}
+  b=t.closest("[data-copy]");if(b){var txt=b.dataset.copy;try{navigator.clipboard.writeText(txt).then(function(){toast("Copied "+txt)},function(){toast("Couldn’t copy. Select it: "+txt)})}catch(er){toast("Couldn’t copy. Select it: "+txt)}return}
+  b=t.closest("[data-theme-set]");if(b){setTheme(b.dataset.themeSet);return}
+  b=t.closest("[data-act]");if(b){var a=b.dataset.act;
+    if(a==="uclear"){S.userQ="";S.userStatus="all";S.userCountry="all";render()}
+    else if(a==="lclear"){S.ledType="all";S.ledStatus="all";render()}
+    else if(a==="aclear"){S.audQ="";S.audBy="all";S.audCat="all";render()}
+    else if(a==="retry"){toast("Retrying. Balances refresh in a few seconds.");S.error=false;if(parse().param==="error")nav("#overview",true);else render()}
+    else if(a==="poll")toast("Asked OnSwitch for the latest status. Still processing.");
+    else if(a==="dry"){var dr=$("#dry");dr.hidden=false;dr.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"})}
+    else if(a==="runnow"){S.recRunning=true;render();setTimeout(function(){S.recRunning=false;audit("Started reconciliation run","All users","","REC-1116-1433","Manual run from the console.","REC");if(parse().scr==="recon")render();toast("Run finished in 41 s. Nothing new found.")},1600)}
+    else if(a==="feeback"){S.feeStep="form";$("#feeForm").innerHTML=feeLeft(false);wireView();$("#fv").focus()}
+    else if(a==="feeagain"){S.feeStep="idle";nav("#fees")}
+    else if(a==="feecancel"){S.feeStep="idle"}
+    else if(a==="flagreview"){var ff=FBY[parse().param.split("/")[0]];draftOf(ff).step="review";render();var c2=$("#flr");c2&&c2.focus()}
+    else if(a==="flagback"){var fb=FBY[parse().param.split("/")[0]];draftOf(fb).step="edit";if(/\/review$/.test(parse().param))nav("#flags/"+fb.key,true);else render()}
+    else if(a==="flagreset"){delete S.flagEdit[parse().param.split("/")[0]];render()}
+    else if(a==="addu"){addNamed(FBY[parse().param.split("/")[0]])}
+    else if(a==="staging")toast("Staging values are edited from the staging console.");
+    return}
+});
+document.addEventListener("keydown",function(e){
+  var tag=(e.target.tagName||"").toLowerCase(),typing=tag==="input"||tag==="textarea"||tag==="select"||e.target.isContentEditable;
+  if(e.key==="/"&&!typing&&!e.metaKey&&!e.ctrlKey){e.preventDefault();$("#q").focus();$("#q").select();return}
+  if(e.key==="Escape"){if($("#drawer").classList.contains("on")){closeDrawer();return}if($("#sres").classList.contains("on")){hideRes();$("#q").blur();return}if($("#nav").classList.contains("on")){closeNav();return}$("#mePop").classList.remove("on")}
+  if(e.key==="Enter"&&!typing){var r=e.target.closest&&e.target.closest("tr[data-href]");if(r){nav(r.dataset.href);return}var a=e.target.closest&&e.target.closest("tr[data-aud]");if(a){a.click()}}
+  if(e.key==="Tab"&&$("#drawer").classList.contains("on")){var fs=$$("#drawer a[href],#drawer button:not([disabled]),#drawer input,#drawer textarea,#drawer summary").filter(function(x){return x.offsetParent!==null});if(!fs.length)return;
+    var fi=fs[0],la=fs[fs.length-1];if(e.shiftKey&&document.activeElement===fi){e.preventDefault();la.focus()}else if(!e.shiftKey&&document.activeElement===la){e.preventDefault();fi.focus()}}
+});
+document.addEventListener("input",function(e){var id=e.target.dataset&&e.target.dataset.cfReason;if(id){var er=$("[data-cf-err='"+id+"']");if(er&&e.target.value.trim().length>=4)er.hidden=true}});
+$("#dClose").addEventListener("click",function(){closeDrawer()});
+$("#veil").addEventListener("click",function(){if($("#nav").classList.contains("on"))closeNav();else closeDrawer()});
+
+/* ---------- global search ---------- */
+var resIdx=-1,resItems=[];
+function hideRes(){$("#sres").classList.remove("on");$("#q").setAttribute("aria-expanded","false");resIdx=-1}
+function search(q){q=q.trim().toLowerCase().replace(/^@/,"");var box=$("#sres");if(!q){hideRes();return}
+  var us=U.filter(function(x){return x.name.toLowerCase().indexOf(q)>-1||x.u.indexOf(q)>-1}).slice(0,5);
+  var ps=L.filter(function(o){return o.sn.toLowerCase().indexOf(q)>-1||(o.ref||"").indexOf(q)>-1}).slice(0,5);
+  var fs=FLAGS.filter(function(f){return f.key.indexOf(q)>-1}).slice(0,3);
+  var h="";resItems=[];
+  if(us.length)h+='<h4>People</h4>'+us.map(function(x){resItems.push("#users/"+x.u);return '<a role="option" href="#users/'+x.u+'">'+pm(x.u,24)+'<span>'+esc(x.name)+' <span class="s">@'+x.u+'</span></span><span class="s">'+cap(x.status)+'</span></a>'}).join("");
+  if(ps.length)h+='<h4>Payments</h4>'+ps.map(function(o){resItems.push("#ledger/"+o.sn);return '<a role="option" href="#ledger/'+o.sn+'">'+paym(o.sn,22)+'<span class="sn">'+o.sn+' <span class="s">'+(o.ref||"")+'</span></span><span class="s">'+usd(o.amt)+'</span></a>'}).join("");
+  if(fs.length)h+='<h4>Feature flags</h4>'+fs.map(function(f){resItems.push("#flags/"+f.key);return '<a role="option" href="#flags/'+f.key+'"><span></span><span>'+f.key+'</span><span class="s">'+targeting(f)+'</span></a>'}).join("");
+  box.innerHTML=h||'<p class="none">Nothing matches “'+esc(q)+'”. Search covers names, usernames, payment serials like STL-4Q7K-2291, provider refs and flag keys.</p>';
+  paintMarks(box);box.classList.add("on");$("#q").setAttribute("aria-expanded","true");resIdx=-1}
+$("#q").addEventListener("input",function(){search(this.value)});
+$("#q").addEventListener("keydown",function(e){var opts=$$("#sres a");
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();if(!opts.length)return;resIdx=(resIdx+(e.key==="ArrowDown"?1:-1)+opts.length)%opts.length;opts.forEach(function(o,i){o.setAttribute("aria-selected",i===resIdx)});opts[resIdx].scrollIntoView({block:"nearest"})}
+  else if(e.key==="Enter"){e.preventDefault();var go=resItems[Math.max(0,resIdx)];if(go){nav(go);hideRes();this.value="";this.blur()}}});
+$("#sres").addEventListener("click",function(e){if(e.target.closest("a")){hideRes();$("#q").value=""}});
+document.addEventListener("pointerdown",function(e){if(!e.target.closest(".search"))hideRes();if(!e.target.closest(".me,.pop"))$("#mePop").classList.remove("on")});
+
+/* ---------- theme, role, nav ---------- */
+function setTheme(t,fromHash){S.theme=t;root.dataset.theme=t;$$("[data-theme-set]").forEach(function(b){b.setAttribute("aria-pressed",b.dataset.themeSet===t)});
+  if(!fromHash){var r=parse();var base=location.hash.replace(/\.(light|dark)$/,"")||"#overview";history.replaceState(null,"",base+"."+t)}}
+function syncRole(){$("#meRole").textContent=S.role;$("#roleBtns").innerHTML=ROLES.map(function(r){return '<button data-role="'+r+'" aria-pressed="'+(S.role===r)+'">'+r+(r==="Operations"?' <span class="small">you</span>':'')+'</button>'}).join("")}
+$("#roleBtns").addEventListener("click",function(e){var b=e.target.closest("[data-role]");if(!b)return;S.role=b.dataset.role;syncRole();$("#mePop").classList.remove("on");$("#meBtn").setAttribute("aria-expanded","false");toast("Previewing as "+S.role);render()});
+$("#meBtn").addEventListener("click",function(){var p=$("#mePop"),on=!p.classList.contains("on");p.classList.toggle("on",on);this.setAttribute("aria-expanded",on)});
+function closeNav(){$("#nav").classList.remove("on");$("#menuBtn").setAttribute("aria-expanded","false");if(!$("#drawer").classList.contains("on"))$("#veil").classList.remove("on")}
+$("#menuBtn").addEventListener("click",function(){var on=!$("#nav").classList.contains("on");$("#nav").classList.toggle("on",on);this.setAttribute("aria-expanded",on);$("#veil").classList.toggle("on",on);if(on)$("#nav a[aria-current]")&&$("#nav a[aria-current]").focus()});
+function syncKill(){var off=FLAGS.filter(function(f){return f.kill&&!f.on});var kb=$("#killBanner");
+  kb.classList.toggle("on",!!off.length);kb.innerHTML=off.map(function(f){return '<span><b>'+cap(killNoun(f))+(f.key==="reconciliation.autofix"?" is":" are")+' off.</b> Kill switch on '+f.key+', by Ifeoma Nwosu just now.</span><a class="link" href="#flags/'+f.key+'">Turn back on</a>'}).join("")}
+
+/* ---------- boot ---------- */
+(function(){var r=parse();var t=r.theme||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");setTheme(t,true);
+  $("#nUsers").textContent=int(1284);$("#nRecon").textContent=ISSUES.filter(function(d){return d.sev==="critical"}).length+" critical";
+  syncRole();paintMarks(document);render()})();
+window.SettleAdmin={nav:nav,state:S};
+})();
+</script>
+</body>
+</html>

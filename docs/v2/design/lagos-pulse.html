@@ -1,0 +1,1470 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lagos Pulse</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&display=swap" rel="stylesheet">
+<style>
+/* ============ TOKENS ============ */
+:root{
+  /* fixed raw palette (used by the design-language swatches) */
+  --raw-indigo:#1E2C78; --raw-danfo:#FFC72C; --raw-zobo:#B4185A; --raw-leaf:#0B7A55; --raw-paper:#F3F4FA; --raw-night:#0C1236;
+  --raw-l-surface:#FFFFFF; --raw-l-ink:#141A44; --raw-l-ink2:#4A5080; --raw-l-line:#D6D9EC;
+  --raw-d-surface:#151C4C; --raw-d-ink:#F1F2FF; --raw-d-ink2:#B5BAE0; --raw-d-line:#2B3373; --raw-d-leaf:#4AD39B; --raw-d-zobo:#FF7DAA;
+
+  --bg:#F3F4FA;
+  --bg-deep:#E6E8F4;
+  --surface:#FFFFFF;
+  --surface-2:#ECEEF8;
+  --ink:#141A44;
+  --ink-2:#4A5080;
+  --ink-3:#6E749E;
+  --line:#D6D9EC;
+  --line-strong:#B7BCDA;
+  --indigo:#1E2C78;
+  --on-indigo:#FFFFFF;
+  --indigo-soft:#E3E6FA;
+  --danfo:#FFC72C;
+  --danfo-deep:#F2B300;
+  --on-danfo:#141A44;
+  --danfo-edge:#141A44;
+  --zobo:#B4185A;
+  --zobo-soft:#FBE3EC;
+  --leaf:#0B7A55;
+  --leaf-soft:#DCF3E8;
+  --amber:#7A5200;
+  --amber-soft:#FFF0C4;
+  --calm:#2C3A8C;
+  --calm-soft:#E6E9FA;
+  --focus:#2747E8;
+  --frame:#10153A;
+  --frame-glass:#2A3170;
+  --chat-bg:#E9E4DA;
+  --chat-in:#FFFFFF;
+  --chat-out:#DCF7C9;
+  --chat-ink:#1B1B1B;
+  --chat-meta:#6B6B6B;
+  --pat-ink:rgba(20,26,68,.17);
+  --pat-light:rgba(255,199,44,.22);
+  --pat-soft:rgba(30,44,120,.07);
+  --scrim:rgba(12,18,54,.55);
+  --shadow:0 1px 0 rgba(20,26,68,.06), 0 10px 30px -12px rgba(20,26,68,.22);
+  --av-ada:#B4185A; --av-hans:#1E2C78; --av-tunde:#0B7A55; --av-chi:#7A3FB8; --av-femi:#B35A00;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0C1236; --bg-deep:#080C28; --surface:#151C4C; --surface-2:#1C245A; --ink:#F1F2FF; --ink-2:#B5BAE0; --ink-3:#8C92C2;
+    --line:#2B3373; --line-strong:#3C4590; --indigo:#3346B8; --on-indigo:#FFFFFF; --indigo-soft:#222C6C;
+    --danfo:#FFC72C; --danfo-deep:#E8A800; --on-danfo:#141A44; --danfo-edge:#6B4D00;
+    --zobo:#FF7DAA; --zobo-soft:#3A1430; --leaf:#4AD39B; --leaf-soft:#0E3A35; --amber:#FFD36B; --amber-soft:#3A2E0A;
+    --calm:#AFBBFF; --calm-soft:#202A66; --focus:#8FA2FF; --frame:#03051A; --frame-glass:#2A3170;
+    --chat-bg:#0E1A20; --chat-in:#1F2C33; --chat-out:#0F4A3B; --chat-ink:#E9EDEF; --chat-meta:#8FA0A8;
+    --pat-ink:rgba(20,26,68,.2); --pat-light:rgba(255,199,44,.14); --pat-soft:rgba(175,187,255,.06);
+    --scrim:rgba(0,0,0,.6); --shadow:0 1px 0 rgba(0,0,0,.3), 0 14px 34px -14px rgba(0,0,0,.7);
+    --av-ada:#C42566; --av-hans:#3346B8; --av-tunde:#11875F; --av-chi:#8A4FCB; --av-femi:#C26A10;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0C1236; --bg-deep:#080C28; --surface:#151C4C; --surface-2:#1C245A; --ink:#F1F2FF; --ink-2:#B5BAE0; --ink-3:#8C92C2;
+  --line:#2B3373; --line-strong:#3C4590; --indigo:#3346B8; --on-indigo:#FFFFFF; --indigo-soft:#222C6C;
+  --danfo:#FFC72C; --danfo-deep:#E8A800; --on-danfo:#141A44; --danfo-edge:#6B4D00;
+  --zobo:#FF7DAA; --zobo-soft:#3A1430; --leaf:#4AD39B; --leaf-soft:#0E3A35; --amber:#FFD36B; --amber-soft:#3A2E0A;
+  --calm:#AFBBFF; --calm-soft:#202A66; --focus:#8FA2FF; --frame:#03051A; --frame-glass:#2A3170;
+  --chat-bg:#0E1A20; --chat-in:#1F2C33; --chat-out:#0F4A3B; --chat-ink:#E9EDEF; --chat-meta:#8FA0A8;
+  --pat-ink:rgba(20,26,68,.2); --pat-light:rgba(255,199,44,.14); --pat-soft:rgba(175,187,255,.06);
+  --scrim:rgba(0,0,0,.6); --shadow:0 1px 0 rgba(0,0,0,.3), 0 14px 34px -14px rgba(0,0,0,.7);
+  --av-ada:#C42566; --av-hans:#3346B8; --av-tunde:#11875F; --av-chi:#8A4FCB; --av-femi:#C26A10;
+  color-scheme:dark;
+}
+
+:root{
+  --f-display:"Bricolage Grotesque","Arial Narrow","Helvetica Neue",Arial,sans-serif;
+  --f-body:"Atkinson Hyperlegible","Segoe UI",-apple-system,BlinkMacSystemFont,Roboto,Arial,sans-serif;
+  --r-chip:999px; --r-btn:14px; --r-card:22px; --r-sheet:28px; --r-ticket:6px;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px;
+  --gut-l:max(16px, env(safe-area-inset-left, 0px));
+  --gut-r:max(16px, env(safe-area-inset-right, 0px));
+}
+
+/* ============ RESET ============ */
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg-deep);color:var(--ink);font:400 16px/1.5 var(--f-body);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+h1,h2,h3,h4,p,ul,ol,figure,dl,dd{margin:0}
+ul,ol{padding:0;list-style:none}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+svg{display:block}
+[hidden]{display:none !important}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:6px}
+.num,.money{font-variant-numeric:tabular-nums lining-nums}
+.vh{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* ============ PROTOTYPE CHROME ============ */
+.topbar{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line);padding:10px var(--gut-r) 10px var(--gut-l);display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.brandline{display:flex;align-items:center;gap:10px;min-width:0}
+.brandline b{font:800 22px/1 var(--f-display);font-stretch:85%;letter-spacing:-.01em}
+.brandline small{color:var(--ink-3);font-size:13px}
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;flex:1 1 420px;min-width:0;padding:2px}
+.tabs::-webkit-scrollbar{display:none}
+.tab{white-space:nowrap;padding:8px 12px;border-radius:10px;font-size:14px;color:var(--ink-2);border:1px solid transparent}
+.tab[aria-selected="true"]{background:var(--danfo);color:var(--on-danfo);font-weight:700;box-shadow:0 2px 0 var(--danfo-edge)}
+.tab:hover:not([aria-selected="true"]){border-color:var(--line)}
+.toggles{display:flex;gap:8px;margin-left:auto}
+.seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:10px;overflow:hidden}
+.seg button{padding:7px 11px;font-size:13px;color:var(--ink-2)}
+.seg button[aria-pressed="true"]{background:var(--indigo);color:var(--on-indigo)}
+
+main.stage{padding:24px var(--gut-r) 64px var(--gut-l)}
+.screen{display:grid;gap:24px;justify-content:center;align-items:start;grid-template-columns:minmax(0,390px)}
+@media (min-width:980px){ body[data-frame="phone"] .screen:not(.sys){grid-template-columns:minmax(0,390px) 300px} }
+body[data-frame="desktop"] .screen{grid-template-columns:minmax(0,1180px)}
+.notes{max-width:420px;font-size:14px;color:var(--ink-2);display:grid;gap:14px}
+body[data-frame="desktop"] .notes{max-width:none;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));align-items:start}
+.notes h2{font:800 26px/1.05 var(--f-display);font-stretch:80%;color:var(--ink);letter-spacing:-.01em}
+.notes p{line-height:1.5}
+.jump{display:flex;flex-wrap:wrap;gap:6px}
+.jump button{padding:6px 10px;border:1px solid var(--line-strong);border-radius:999px;font-size:13px;color:var(--ink)}
+.jump button[aria-current="step"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.notes .k{font-weight:700;color:var(--ink)}
+
+/* ============ DEVICE FRAME ============ */
+.device{position:relative;container-type:inline-size;container-name:dev;background:var(--bg);overflow:hidden;margin:0 auto}
+body[data-frame="phone"] .device{width:min(390px,100%);height:800px;border-radius:46px;border:10px solid var(--frame);box-shadow:0 30px 60px -30px rgba(12,18,54,.5)}
+body[data-frame="desktop"] .device{width:100%;height:760px;border-radius:14px;border:1px solid var(--line-strong);box-shadow:var(--shadow)}
+.sbar{height:40px;display:flex;align-items:center;justify-content:space-between;padding:0 26px;font:700 14px/1 var(--f-body);color:var(--ink);flex:none}
+.sbar .island{width:96px;height:26px;background:var(--frame);border-radius:20px}
+.sbar .sig{display:flex;gap:5px;align-items:center}
+.sbar .sig i{display:block;width:16px;height:9px;border:1.5px solid currentColor;border-radius:3px}
+.urlbar{display:none;height:44px;align-items:center;gap:12px;padding:0 14px;border-bottom:1px solid var(--line);background:var(--surface-2);flex:none}
+.urlbar .dots{display:flex;gap:6px}.urlbar .dots i{width:11px;height:11px;border-radius:50%;background:var(--line-strong)}
+.urlbar .url{flex:1;max-width:520px;margin:0 auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 12px;font-size:13px;color:var(--ink-2);display:flex;gap:6px;align-items:center;overflow:hidden;white-space:nowrap}
+body[data-frame="desktop"] .sbar{display:none}
+body[data-frame="desktop"] .urlbar{display:flex}
+.dev-inner{display:flex;flex-direction:column;height:100%}
+.scr{flex:1;overflow-y:auto;overflow-x:hidden;position:relative;scrollbar-width:thin}
+.pane{min-height:100%;display:flex;flex-direction:column}
+.pad{padding:8px 20px 28px}
+
+/* ============ PRIMITIVES ============ */
+.display{font-family:var(--f-display);font-weight:800;font-stretch:82%;letter-spacing:-.015em;line-height:.98}
+.h1{font:800 34px/1 var(--f-display);font-stretch:80%;letter-spacing:-.02em}
+.h2{font:800 24px/1.05 var(--f-display);font-stretch:85%;letter-spacing:-.01em}
+.h3{font:700 18px/1.2 var(--f-display);font-stretch:95%}
+.muted{color:var(--ink-2)}.faint{color:var(--ink-3)}
+.small{font-size:14px}.tiny{font-size:12.5px}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:0 20px;border-radius:var(--r-btn);font:700 16px/1 var(--f-body);border:2px solid transparent;transition:transform .12s ease, box-shadow .12s ease;text-decoration:none;white-space:nowrap}
+.btn.block{width:100%}
+.btn-primary{background:var(--danfo);color:var(--on-danfo);border-color:var(--danfo-edge);box-shadow:0 4px 0 var(--danfo-edge)}
+.btn-primary:active{transform:translateY(3px);box-shadow:0 1px 0 var(--danfo-edge)}
+.btn-ink{background:var(--indigo);color:var(--on-indigo)}
+.btn-ghost{background:transparent;color:var(--ink);border-color:var(--line-strong)}
+.btn-text{min-height:44px;padding:0 8px;color:var(--ink);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1.5px}
+.btn-sm{min-height:38px;padding:0 14px;font-size:14px;border-radius:11px}
+.btn-primary.btn-sm{box-shadow:0 3px 0 var(--danfo-edge)}
+.btn[disabled]{opacity:.45;cursor:not-allowed;transform:none}
+.iconbtn{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;color:var(--ink);border:1px solid var(--line)}
+
+/* cashtag: hand-painted sticker */
+.tag{display:inline-block;font:800 15px/1 var(--f-display);font-stretch:85%;background:var(--danfo);color:var(--on-danfo);padding:4px 8px 5px;border-radius:6px;transform:rotate(-2.5deg);box-shadow:0 2px 0 var(--danfo-edge)}
+.tag.flat{transform:none}
+.tag.lg{font-size:22px;padding:5px 11px 7px;border-radius:8px}
+
+/* avatars */
+.av{--sz:44px;width:var(--sz);height:var(--sz);flex:none;border-radius:50%;display:grid;place-items:center;font:800 calc(var(--sz)*.38)/1 var(--f-display);font-stretch:85%;color:#fff;position:relative;background:var(--avc,var(--indigo))}
+.av.ring{box-shadow:0 0 0 3px var(--surface),0 0 0 6px var(--danfo)}
+.av.sm{--sz:36px}.av.lg{--sz:72px}.av.xl{--sz:88px}
+.av-ada{--avc:var(--av-ada)}.av-hans{--avc:var(--av-hans)}.av-tunde{--avc:var(--av-tunde)}.av-chi{--avc:var(--av-chi)}.av-femi{--avc:var(--av-femi)}
+.av-sys{--avc:var(--surface-2);color:var(--ink)}
+.av .tick{position:absolute;right:-3px;bottom:-3px;width:22px;height:22px;border-radius:50%;background:var(--leaf);color:var(--surface);display:grid;place-items:center;border:2px solid var(--surface)}
+.av .tick .icon{width:12px;height:12px;stroke-width:3}
+
+/* status chips */
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px 3px 7px;border-radius:var(--r-chip);font:700 12.5px/1.3 var(--f-body);white-space:nowrap}
+.chip::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.chip.received{background:var(--leaf-soft);color:var(--leaf)}
+.chip.pending{background:var(--amber-soft);color:var(--amber)}
+.chip.pending::before{background:transparent;border:2px solid currentColor;width:8px;height:8px;box-sizing:border-box}
+.chip.settled{background:var(--indigo-soft);color:var(--calm)}
+.chip.failed{background:var(--zobo-soft);color:var(--zobo)}
+.chip.failed::before{border-radius:2px;transform:rotate(45deg)}
+.chip.refunded{background:transparent;color:var(--calm);box-shadow:inset 0 0 0 1.5px var(--calm)}
+.chip.refunded::before{background:transparent;border:2px solid currentColor;border-right-color:transparent;width:9px;height:9px;box-sizing:border-box}
+
+/* danfo double stripe */
+.stripe{height:11px;background:linear-gradient(var(--on-danfo) 0 3px,transparent 3px 8px,var(--on-danfo) 8px 11px)}
+.stripe.on-ink{background:linear-gradient(var(--danfo) 0 3px,transparent 3px 8px,var(--danfo) 8px 11px)}
+
+/* pattern layer */
+.pat{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+
+/* list rows */
+.rows{display:grid}
+.row{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);text-align:left;width:100%}
+.row:last-child{border-bottom:0}
+.row .mid{flex:1;min-width:0}
+.row .t{font-weight:700;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .s{font-size:13.5px;color:var(--ink-2);line-height:1.35;margin-top:2px}
+.row .end{text-align:right;display:grid;gap:4px;justify-items:end}
+.row .amt{font:700 17px/1 var(--f-display);font-stretch:90%;font-variant-numeric:tabular-nums}
+.amt.in{color:var(--leaf)}
+.amt.struck{text-decoration:line-through;text-decoration-thickness:1.5px;color:var(--ink-3)}
+
+/* card surfaces */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:18px}
+.ticket{background:var(--surface);border-radius:var(--r-ticket);position:relative;padding:18px 18px 22px;border:1px solid var(--line)}
+.ticket::after{content:"";position:absolute;left:-1px;right:-1px;bottom:-9px;height:10px;background:
+  linear-gradient(-45deg,transparent 6px,var(--surface) 0) 0 0/12px 10px repeat-x,
+  linear-gradient(45deg,transparent 6px,var(--surface) 0) 0 0/12px 10px repeat-x}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px dashed var(--line-strong);font-size:15px}
+.kv:last-child{border-bottom:0}
+.kv dt{color:var(--ink-2)}
+.kv dd{font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+.sample{font-size:11.5px;color:var(--ink-3);border:1px dashed var(--line-strong);border-radius:6px;padding:1px 6px;white-space:nowrap}
+
+/* app header within device */
+.apphead{display:flex;align-items:center;gap:10px;padding:6px 20px 10px}
+.apphead .title{font:800 20px/1 var(--f-display);font-stretch:85%;flex:1}
+.logo{display:inline-flex;align-items:center;gap:7px;font:800 21px/1 var(--f-display);font-stretch:82%;letter-spacing:-.02em;color:var(--ink)}
+.logo .mk{width:26px;height:26px;border-radius:8px;background:var(--danfo);position:relative;overflow:hidden;box-shadow:inset 0 0 0 2px var(--danfo-edge)}
+.logo .mk::before{content:"";position:absolute;left:0;right:0;top:9px;height:8px;background:linear-gradient(var(--on-danfo) 0 2px,transparent 2px 6px,var(--on-danfo) 6px 8px)}
+
+/* ============ 1. PAY LINK ============ */
+.chat{background:var(--chat-bg);flex:1;padding:14px 12px 20px;display:flex;flex-direction:column;gap:8px;position:relative;color:var(--chat-ink)}
+.chat-head{display:flex;align-items:center;gap:10px;padding:8px 14px;background:var(--surface);border-bottom:1px solid var(--line)}
+.chat-head .who{font-weight:700;line-height:1.1}
+.chat-head .who small{display:block;font-weight:400;color:var(--ink-3);font-size:12.5px}
+.bub{max-width:84%;padding:7px 9px 6px;border-radius:12px;font-size:15px;line-height:1.38;box-shadow:0 1px 0 rgba(0,0,0,.12)}
+.bub.in{background:var(--chat-in);align-self:flex-start;border-top-left-radius:3px}
+.bub.out{background:var(--chat-out);align-self:flex-end;border-top-right-radius:3px}
+.bub .meta{font-size:11px;color:var(--chat-meta);text-align:right;margin-top:2px}
+.bub a{color:#2563B8;word-break:break-all}
+:root[data-theme="dark"] .bub a{color:#7DB7FF}
+.og{display:block;border-radius:9px;overflow:hidden;background:var(--chat-in);margin:-1px -3px 6px;text-decoration:none;color:inherit;border:1px solid rgba(0,0,0,.08);cursor:pointer;width:calc(100% + 6px);text-align:left}
+.og-img{position:relative;background:var(--danfo);color:var(--on-danfo);padding:14px 14px 12px;overflow:hidden;aspect-ratio:1.91/1;display:flex;flex-direction:column;justify-content:space-between}
+.og-img .og-top{display:flex;align-items:center;gap:10px;position:relative}
+.og-img .og-amt{font:800 50px/.9 var(--f-display);font-stretch:78%;letter-spacing:-.03em;position:relative}
+.og-img .og-note{font:700 15px/1.1 var(--f-display);position:relative}
+.og-img .stripe{position:absolute;left:0;right:0;bottom:0}
+.og-txt{padding:8px 10px 9px;background:rgba(0,0,0,.04)}
+.og-txt b{display:block;font-size:14px;line-height:1.25}
+.og-txt span{font-size:12.5px;color:var(--chat-meta);display:block;line-height:1.3}
+
+.paypage{padding:0 0 28px}
+.pp-top{display:flex;justify-content:space-between;align-items:center;padding:6px 20px 12px}
+.who-block{padding:8px 20px 0;display:grid;gap:12px}
+.who-row{display:flex;gap:14px;align-items:center}
+.who-name{font:800 30px/1 var(--f-display);font-stretch:80%;letter-spacing:-.02em;display:flex;align-items:center;gap:6px}
+.vbadge{width:22px;height:22px;flex:none;color:var(--leaf)}
+.trust{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:16px;overflow:hidden;margin:16px 20px 0}
+.trust div{background:var(--surface);padding:11px 12px;display:grid;gap:2px}
+.trust b{font-size:14.5px;display:flex;gap:6px;align-items:center}
+.trust b .icon{width:16px;height:16px;color:var(--leaf)}
+.trust span{font-size:12.5px;color:var(--ink-2)}
+.billboard{margin:18px 20px 0;background:var(--danfo);color:var(--on-danfo);border-radius:var(--r-card);position:relative;overflow:hidden;padding:18px 18px 26px}
+.billboard .lbl{font-size:14px;position:relative;font-weight:700}
+.billboard .big{font:800 76px/.9 var(--f-display);font-stretch:76%;letter-spacing:-.035em;position:relative;margin-top:6px}
+.billboard .big sup{font-size:.45em;vertical-align:.85em;margin-right:2px}
+.billboard .note{position:relative;margin-top:8px;font:700 18px/1.2 var(--f-display);font-stretch:90%}
+.billboard .stripe{position:absolute;left:0;right:0;bottom:0}
+.paycta{padding:20px 20px 0;display:grid;gap:10px}
+.paycta .reass{display:flex;gap:8px;align-items:flex-start;font-size:13.5px;color:var(--ink-2)}
+.paycta .reass .icon{width:16px;height:16px;margin-top:2px;color:var(--leaf)}
+details.cw{margin:18px 20px 0;border:1px solid var(--line);border-radius:16px;background:var(--surface)}
+details.cw summary{list-style:none;cursor:pointer;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:15px;border-radius:16px}
+details.cw summary::-webkit-details-marker{display:none}
+details.cw summary .icon{transition:transform .2s}
+details.cw[open] summary .icon{transform:rotate(180deg)}
+.cw-body{padding:0 16px 16px;display:grid;gap:12px;font-size:14px}
+.netpick{display:flex;flex-wrap:wrap;gap:6px}
+.netpick button{padding:7px 11px;border-radius:10px;border:1.5px solid var(--line-strong);font-size:13.5px}
+.netpick button[aria-pressed="true"]{border-color:var(--ink);background:var(--ink);color:var(--bg);font-weight:700}
+.qrbox{display:flex;gap:14px;align-items:center}
+.qr{width:112px;height:112px;flex:none;background:#fff;padding:6px;border-radius:10px;border:1px solid var(--line);color:#141A44}
+.addr{font:400 13px/1.45 ui-monospace,"SF Mono",Menlo,Consolas,monospace;word-break:break-all;background:var(--surface-2);padding:8px 10px;border-radius:8px}
+.warn{display:flex;gap:8px;background:var(--amber-soft);color:var(--ink);padding:10px 12px;border-radius:10px;font-size:13.5px}
+.warn .icon{color:var(--amber);width:18px;height:18px;margin-top:1px}
+.copyfallback{font:400 13px ui-monospace,Menlo,monospace;width:100%;padding:8px;border:1.5px solid var(--focus);border-radius:8px;background:var(--surface);color:var(--ink)}
+.foot-note{padding:22px 20px 0;font-size:12.5px;color:var(--ink-3);display:flex;gap:6px;align-items:center}
+
+.paid{padding:12px 20px 28px;display:grid;gap:18px;align-content:start}
+.paid-hero{display:flex;align-items:center;gap:0}
+.paid-hero .av+.av{margin-left:-14px}
+.paid-hero .joined{width:36px;height:36px;border-radius:50%;background:var(--leaf);color:var(--surface);display:grid;place-items:center;margin-left:-10px;z-index:2;border:3px solid var(--bg)}
+
+/* ============ 2. ARRIVES ============ */
+.lock{flex:1;background:var(--indigo);color:var(--on-indigo);position:relative;overflow:hidden;padding:30px 14px;display:flex;flex-direction:column;align-items:center}
+.lock .time{font:700 86px/1 var(--f-display);font-stretch:78%;letter-spacing:-.02em;position:relative;margin-top:10px}
+.lock .date{position:relative;font-size:16px;opacity:.85}
+.notif{position:relative;margin-top:34px;width:100%;max-width:380px;background:var(--surface);color:var(--ink);border-radius:20px;padding:12px 14px;display:flex;gap:12px;text-align:left;box-shadow:0 18px 40px -16px rgba(0,0,0,.6);animation:notifIn .6s cubic-bezier(.2,.9,.3,1.2) both .3s}
+.notif .appic{width:38px;height:38px;border-radius:10px;background:var(--danfo);flex:none;position:relative;overflow:hidden;box-shadow:inset 0 0 0 2px var(--danfo-edge)}
+.notif .appic::before{content:"";position:absolute;left:0;right:0;top:14px;height:10px;background:linear-gradient(var(--on-danfo) 0 3px,transparent 3px 7px,var(--on-danfo) 7px 10px)}
+.notif .nt{display:flex;justify-content:space-between;font-size:12.5px;color:var(--ink-3)}
+.notif b{display:block;font:800 19px/1.15 var(--f-display);font-stretch:88%;margin-top:1px}
+.notif .nb{font-size:14px;color:var(--ink-2)}
+@keyframes notifIn{from{transform:translateY(-30px) scale(.96);opacity:0}}
+.lock .hint{position:relative;margin-top:auto;font-size:13px;opacity:.75}
+
+.arrive{flex:1;position:relative;overflow:hidden;background:var(--danfo);color:var(--on-danfo);display:flex;flex-direction:column;padding:12px 22px 26px}
+.arrive .topx{display:flex;justify-content:space-between;align-items:center;position:relative;z-index:2}
+.arrive .topx .iconbtn{border-color:rgba(20,26,68,.25);color:var(--on-danfo)}
+.arr-stage{position:relative;height:150px;margin-top:22px;z-index:1}
+.arr-from,.arr-to{position:absolute;top:56px}
+.arr-from{left:6%}
+.arr-to{right:6%}
+.arrive .av{--sz:76px;box-shadow:0 0 0 4px var(--on-danfo)}
+.arr-name{position:absolute;top:86px;font:700 13.5px/1 var(--f-body);white-space:nowrap;transform:translateX(-50%);left:50%}
+.arr-route{position:absolute;left:calc(6% + 38px);right:calc(6% + 38px);top:0;height:96px}
+.arr-route path{fill:none;stroke:var(--on-danfo);stroke-width:2;stroke-dasharray:3 7;stroke-linecap:round;opacity:.5}
+.coin-x{position:absolute;left:calc(6% + 38px);top:76px;width:0;height:0}
+.coin{position:absolute;left:-24px;top:-24px;width:48px;height:48px;border-radius:50%;background:var(--indigo);color:var(--danfo);display:grid;place-items:center;font:800 24px/1 var(--f-display);box-shadow:0 0 0 3px var(--danfo),0 0 0 5px var(--on-danfo);opacity:0}
+.rings{position:absolute;right:calc(6% + 38px);top:94px;width:0;height:0;z-index:0}
+.rings i{position:absolute;left:-40px;top:-40px;width:80px;height:80px;border-radius:50%;border:2.5px solid var(--on-danfo);opacity:0}
+.rings i:nth-child(2){border-style:dashed}
+.rings i:nth-child(3){border-width:6px;border-style:dotted}
+.arr-copy{position:relative;z-index:2;margin-top:48px}
+.arr-line{font:700 22px/1.1 var(--f-display);font-stretch:90%}
+.arr-amt{font:800 132px/.84 var(--f-display);font-stretch:75%;letter-spacing:-.045em;margin-top:4px;font-variant-numeric:tabular-nums}
+.arr-amt sup{font-size:.4em;vertical-align:1.05em;margin-right:3px;letter-spacing:0}
+.arr-note{margin-top:14px}
+.arr-note .tag{background:var(--on-danfo);color:var(--danfo);box-shadow:none;font-size:20px;padding:5px 11px 7px}
+.arr-meta{margin-top:14px;font-size:15px;max-width:30ch}
+.arr-actions{position:relative;z-index:2;margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding-top:20px}
+.arrive .btn-ink{background:var(--on-danfo);color:var(--danfo)}
+.arrive .btn-ghost{border-color:var(--on-danfo);color:var(--on-danfo)}
+.thanks-sent{position:relative;z-index:2;font-size:14px;font-weight:700;margin-top:10px;min-height:21px}
+
+/* orchestration */
+.arrive.play .arr-from{animation:slideL .5s cubic-bezier(.2,.8,.2,1) both}
+.arrive.play .arr-to{animation:slideR .5s cubic-bezier(.2,.8,.2,1) both .1s}
+.arrive.play .arr-route path{animation:draw .7s ease-out both .35s}
+.arrive.play .coin-x{animation:coinX .9s cubic-bezier(.45,0,.4,1) both .55s}
+.arrive.play .coin{animation:coinY .9s cubic-bezier(.3,0,.7,1) both .55s}
+.arrive.play .arr-to .av{animation:land .5s cubic-bezier(.3,1.6,.5,1) both 1.4s}
+.arrive.play .rings i{animation:ring 1.2s cubic-bezier(.1,.6,.3,1) both 1.42s}
+.arrive.play .rings i:nth-child(2){animation-delay:1.55s}
+.arrive.play .rings i:nth-child(3){animation-delay:1.7s}
+.arrive.play .arr-line{animation:up .45s ease-out both 1.35s}
+.arrive.play .arr-amt{animation:up .5s cubic-bezier(.2,.9,.3,1.15) both 1.45s}
+.arrive.play .arr-note{animation:stamp .4s cubic-bezier(.3,1.5,.5,1) both 1.95s}
+.arrive.play .arr-meta{animation:up .45s ease-out both 2.1s}
+.arrive.play .arr-actions{animation:up .45s ease-out both 2.3s}
+.arrive.play .arr-pat{animation:patIn 1.6s ease-out both 1.3s}
+@keyframes slideL{from{transform:translateX(-40px);opacity:0}}
+@keyframes slideR{from{transform:translateX(40px);opacity:0}}
+@keyframes draw{from{stroke-dashoffset:200;opacity:0}}
+@keyframes coinX{from{transform:translateX(0)}to{transform:translateX(var(--travel,240px))}}
+@keyframes coinY{0%{transform:translateY(0) scale(.6);opacity:0}12%{opacity:1}50%{transform:translateY(-62px) scale(1)}88%{opacity:1}100%{transform:translateY(18px) scale(.5);opacity:0}}
+@keyframes land{0%{transform:scale(1)}40%{transform:scale(1.14)}100%{transform:scale(1)}}
+@keyframes ring{0%{transform:scale(.6);opacity:.9}100%{transform:scale(3.4);opacity:0}}
+@keyframes up{from{transform:translateY(16px);opacity:0}}
+@keyframes stamp{from{transform:scale(1.5) rotate(-8deg);opacity:0}}
+@keyframes patIn{from{opacity:0;transform:scale(1.08)}}
+.arrive .arr-note .tag{transform:rotate(-2.5deg)}
+
+/* ============ 3. HOME ============ */
+.home{padding:0 20px 28px;display:grid;grid-template-columns:minmax(0,1fr);gap:18px;align-content:start;min-width:0}
+.homewrap{min-width:0}
+.home .colA{display:grid;gap:18px;min-width:0}
+.home .colB{min-width:0}
+.rows{grid-template-columns:minmax(0,1fr)}
+.hello{display:flex;align-items:center;gap:12px;padding-top:4px}
+.hello .t{flex:1}
+.hello .t b{display:block;font:800 22px/1.05 var(--f-display);font-stretch:85%}
+.bal{background:var(--danfo);color:var(--on-danfo);border-radius:var(--r-card);position:relative;overflow:hidden;padding:18px 18px 28px}
+.bal .lbl{display:flex;justify-content:space-between;align-items:center;position:relative;font-weight:700;font-size:15px}
+.bal .lbl button{display:flex;gap:6px;align-items:center;font-size:13.5px;font-weight:700;padding:6px 10px;border-radius:10px;border:1.5px solid rgba(20,26,68,.3);color:var(--on-danfo)}
+.bal .lbl button .icon{width:16px;height:16px}
+.bal .amount{position:relative;font:800 64px/.95 var(--f-display);font-stretch:76%;letter-spacing:-.035em;margin-top:10px;font-variant-numeric:tabular-nums}
+.bal .amount sup{font-size:.45em;vertical-align:.8em;margin-right:2px}
+.bal .amount .c{font-size:.5em;letter-spacing:-.01em}
+.bal .sub{position:relative;font-size:14px;margin-top:6px}
+.bal .stripe{position:absolute;left:0;right:0;bottom:0}
+.bal.masked .amount .real{display:none}
+.bal .amount .mask{display:none;letter-spacing:.05em}
+.bal.masked .amount .mask{display:inline}
+.acts{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:10px}
+.act{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:14px;border-radius:18px;min-height:96px;text-align:left;font-weight:700;font-size:15px;border:1.5px solid var(--line-strong);background:var(--surface);color:var(--ink)}
+.act .icon{width:24px;height:24px}
+.act.main{background:var(--indigo);color:var(--on-indigo);border-color:var(--indigo)}
+.act.main .icon{color:var(--danfo)}
+.linkcard{border-radius:var(--r-card);background:var(--indigo);color:var(--on-indigo);padding:16px;position:relative;overflow:hidden;display:grid;gap:12px}
+.linkcard>*{position:relative}
+.linkcard .lk{font:800 26px/1 var(--f-display);font-stretch:82%;letter-spacing:-.01em}
+.linkcard .lk span{color:var(--danfo)}
+.linkcard p{font-size:14px;opacity:.9}
+.linkcard .row2{display:flex;gap:8px;flex-wrap:wrap}
+.linkcard .btn-ghost{border-color:rgba(255,255,255,.4);color:var(--on-indigo)}
+.sec-h{display:flex;justify-content:space-between;align-items:baseline}
+.sec-h h3{font:800 20px/1 var(--f-display);font-stretch:85%}
+.sec-h a,.sec-h button{font-size:14px;color:var(--ink-2);text-decoration:underline;text-underline-offset:3px}
+.rowicon{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--surface-2);color:var(--ink);flex:none}
+.sidenav{display:none}
+.toast{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;font-weight:700;z-index:10;white-space:nowrap;box-shadow:var(--shadow)}
+
+/* ============ 4/5. FLOWS ============ */
+.flowhead{display:flex;align-items:center;gap:10px;padding:6px 16px 6px 12px}
+.flowhead .title{flex:1;font:800 20px/1 var(--f-display);font-stretch:85%}
+.flowhead .stepn{font-size:13px;color:var(--ink-3)}
+.flowbody{padding:8px 20px 24px;display:grid;gap:16px;align-content:start;flex:1}
+.flowfoot{padding:0 20px 24px;display:grid;gap:8px}
+.dest{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:16px;background:var(--surface);border:1px solid var(--line)}
+.dest .bankic{width:40px;height:40px;border-radius:12px;background:var(--indigo-soft);color:var(--calm);display:grid;place-items:center}
+.amtfield{display:flex;align-items:baseline;gap:2px;border-bottom:3px solid var(--ink);padding:6px 0 4px}
+.amtfield span{font:800 46px/1 var(--f-display);font-stretch:76%;color:var(--ink-3)}
+.amtfield input{border:0;background:transparent;outline:0;width:100%;font:800 72px/1 var(--f-display);font-stretch:76%;letter-spacing:-.035em;font-variant-numeric:tabular-nums;color:var(--ink);padding:0;min-width:0}
+.amtfield:focus-within{border-color:var(--focus)}
+.amtmeta{display:flex;justify-content:space-between;font-size:14px;color:var(--ink-2);gap:8px;flex-wrap:wrap}
+.quick{display:flex;gap:8px;flex-wrap:wrap}
+.quick button{padding:8px 14px;border-radius:999px;border:1.5px solid var(--line-strong);font-weight:700;font-size:14px;font-variant-numeric:tabular-nums}
+.gets{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.gets b{font:800 26px/1 var(--f-display);font-stretch:82%;font-variant-numeric:tabular-nums}
+.err-inline{color:var(--zobo);font-size:14px;font-weight:700}
+.review-big{background:var(--danfo);color:var(--on-danfo);border-radius:var(--r-card) var(--r-card) 0 0;padding:18px 18px 16px;position:relative;overflow:hidden}
+.review-big>*{position:relative}
+.review-big .l{font-size:14px;font-weight:700}
+.review-big .v{font:800 46px/1 var(--f-display);font-stretch:78%;letter-spacing:-.025em;font-variant-numeric:tabular-nums;margin-top:4px}
+.review-ticket{border-radius:0 0 var(--r-ticket) var(--r-ticket);border-top:0}
+.otp{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.otp input{width:100%;aspect-ratio:.82;text-align:center;font:800 30px/1 var(--f-display);border:2px solid var(--line-strong);border-radius:12px;background:var(--surface);font-variant-numeric:tabular-nums;min-width:0}
+.otp input:focus{outline:0;border-color:var(--focus);box-shadow:0 0 0 3px var(--calm-soft)}
+.result{flex:1;display:flex;flex-direction:column;padding:20px 20px 24px;gap:16px}
+.result .h1{font-size:40px}
+.trip{display:flex;align-items:center;gap:10px;margin-top:10px}
+.trip .line{flex:1;height:11px;border-radius:2px;overflow:hidden;position:relative;background:var(--surface-2)}
+.trip .line i{position:absolute;inset:0;background:linear-gradient(var(--ink) 0 3px,transparent 3px 8px,var(--ink) 8px 11px);transform-origin:left;transform:scaleX(var(--p,0));transition:transform .4s ease}
+.trip .end{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--surface);border:1.5px solid var(--line-strong)}
+.trip .end.done{background:var(--leaf);color:var(--surface);border-color:var(--leaf)}
+.calm{background:var(--calm-soft);border-radius:var(--r-card);padding:18px;display:grid;gap:10px;color:var(--ink)}
+.calm .safe{display:flex;gap:10px;align-items:center;font:800 22px/1.1 var(--f-display);font-stretch:85%}
+.calm .safe .icon{width:28px;height:28px;color:var(--calm)}
+.steps-next{display:grid;gap:10px;counter-reset:n}
+.steps-next li{display:flex;gap:10px;font-size:15px;counter-increment:n}
+.steps-next li::before{content:counter(n);width:24px;height:24px;flex:none;border-radius:50%;background:var(--surface-2);display:grid;place-items:center;font-weight:700;font-size:13px}
+.search{display:flex;align-items:center;gap:8px;border:2px solid var(--line-strong);border-radius:14px;padding:0 12px;background:var(--surface)}
+.search:focus-within{border-color:var(--focus)}
+.search span{font:800 22px/1 var(--f-display);color:var(--ink-3)}
+.search input{border:0;outline:0;background:transparent;height:50px;flex:1;font-size:17px;min-width:0}
+.people{display:flex;gap:16px;overflow-x:auto;padding:4px 2px 6px}
+.people button{display:grid;justify-items:center;gap:6px;font-size:13px;font-weight:700}
+.sendpair{display:flex;align-items:center;justify-content:center;gap:0;margin:8px 0}
+.sendpair .mid{width:64px;height:11px;background:linear-gradient(var(--ink) 0 3px,transparent 3px 8px,var(--ink) 8px 11px);margin:0 -2px}
+.done-wrap{flex:1;display:flex;flex-direction:column;padding:24px 20px;gap:14px}
+
+/* ============ 6. SYSTEM ============ */
+.sys{grid-template-columns:minmax(0,1180px)!important}
+.syswrap{display:grid;gap:22px;max-width:1180px;width:100%}
+.sys-hero{background:var(--danfo);color:var(--on-danfo);border-radius:var(--r-card);padding:26px 22px 34px;position:relative;overflow:hidden}
+.sys-hero>*{position:relative}
+.sys-hero h2{font:800 clamp(44px,8vw,96px)/.88 var(--f-display);font-stretch:75%;letter-spacing:-.035em;max-width:12ch}
+.sys-hero p{max-width:62ch;margin-top:16px;font-size:16.5px;line-height:1.55}
+.sys-hero .stripe{position:absolute;left:0;right:0;bottom:0}
+.sysgrid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+.syscard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);padding:18px;display:grid;gap:14px;align-content:start;min-width:0}
+.syscard h3{font:800 22px/1 var(--f-display);font-stretch:85%}
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:8px}
+.sw{border-radius:12px;overflow:hidden;border:1px solid var(--line);font-size:12px;line-height:1.3}
+.sw i{display:block;height:46px}
+.sw div{padding:6px 8px;background:var(--surface)}
+.sw b{display:block;font-size:12.5px}
+.sw code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink-2)}
+.tscale{display:grid;gap:10px}
+.tscale div{display:flex;gap:12px;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:8px;min-width:0}
+.tscale code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink-3);width:92px;flex:none}
+.tscale span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.radii{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.radii div{display:grid;gap:4px;justify-items:center;font-size:12px;color:var(--ink-2)}
+.radii i{display:block;width:58px;height:44px;background:var(--indigo-soft);border:2px solid var(--calm)}
+.space{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+.space div{display:grid;gap:4px;justify-items:center;font-size:12px;color:var(--ink-2)}
+.space i{display:block;background:var(--danfo);border:1.5px solid var(--danfo-edge)}
+.comp-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.patrow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.patrow div{height:84px;border-radius:12px;position:relative;overflow:hidden;background:var(--danfo)}
+.patrow div.ind{background:var(--indigo)}
+.patrow span{position:absolute;left:8px;bottom:6px;font-size:12px;font-weight:700;color:var(--on-danfo);background:var(--danfo);padding:1px 6px;border-radius:5px}
+
+/* ============ DESKTOP (container) ============ */
+@container dev (min-width: 700px){
+  .chat{padding:24px 18% 30px}
+  .bub{max-width:420px}
+  .paypage{display:grid;grid-template-columns:1.05fr 1fr;gap:0 44px;max-width:980px;margin:0 auto;padding:22px 40px 40px;align-items:start}
+  .pp-top{grid-column:1/-1;padding:0 0 18px}
+  .pp-left,.pp-right{min-width:0}
+  .pp-right{position:sticky;top:20px}
+  .who-block,.trust,.billboard,.paycta,details.cw,.foot-note{margin-left:0;margin-right:0;padding-left:0;padding-right:0}
+  .billboard{padding:22px 22px 30px}
+  details.cw .cw-body{padding:0 16px 16px}
+  details.cw summary{padding:14px 16px}
+  .billboard .big{font-size:104px}
+  .paid{max-width:520px;margin:20px auto 0}
+  .lock{background:var(--bg);color:var(--ink);align-items:flex-end;padding:20px 24px}
+  .lock .time,.lock .date{display:none}
+  .lock .hint{align-self:center;color:var(--ink-2)}
+  .lock .notif{margin-top:0;border:1px solid var(--line)}
+  .arrive{padding:20px 9% 34px}
+  .arr-stage{max-width:620px;margin-left:auto;margin-right:auto;width:100%}
+  .arr-copy{max-width:620px;margin:40px auto 0;width:100%}
+  .arr-amt{font-size:180px}
+  .arr-actions{max-width:620px;margin-left:auto;margin-right:auto;width:100%}
+  .thanks-sent{max-width:620px;margin-left:auto;margin-right:auto;width:100%}
+  .homewrap{display:grid;grid-template-columns:220px 1fr;min-height:100%}
+  .sidenav{display:flex;flex-direction:column;gap:4px;padding:22px 14px;border-right:1px solid var(--line);background:var(--surface)}
+  .sidenav .logo{padding:0 8px 18px}
+  .sidenav a{display:flex;gap:10px;align-items:center;padding:10px;border-radius:10px;color:var(--ink-2);text-decoration:none;font-weight:700;font-size:15px}
+  .sidenav a[aria-current="page"]{background:var(--surface-2);color:var(--ink)}
+  .homewrap .mobonly{display:none}
+  .home{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:20px 28px;padding:24px 32px 36px;align-items:start}
+  .home .hello{grid-column:1/-1}
+  .home .colA{display:grid;gap:18px}
+  .home .colB{grid-row:span 3}
+  .bal .amount{font-size:84px}
+  .flowpane{max-width:480px;width:100%;margin:24px auto 0;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sheet);padding-top:12px;flex:none;min-height:0}
+  .flowwrap{padding-bottom:28px;background:var(--bg)}
+}
+@container dev (max-width: 360px){
+  .arr-amt{font-size:112px}
+  .acts{grid-template-columns:1fr 1fr}
+  .acts .main{grid-column:1/-1;min-height:64px;flex-direction:row;align-items:center}
+  .billboard .big{font-size:64px}
+}
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;animation-delay:0s!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+  .arrive .coin,.rings i{display:none}
+}
+</style>
+</head>
+<body data-frame="phone">
+
+<!-- SVG sprite + adire patterns -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <pattern id="pt-adire" width="34" height="34" patternUnits="userSpaceOnUse">
+      <g style="fill:none;stroke:var(--pat-ink);stroke-width:1.4"><circle cx="17" cy="17" r="11"/><circle cx="17" cy="17" r="6"/><path d="M0 17h3M31 17h3M17 0v3M17 31v3"/></g>
+      <g style="fill:var(--pat-ink)"><circle cx="17" cy="17" r="1.8"/><circle cx="0" cy="0" r="2"/><circle cx="34" cy="0" r="2"/><circle cx="0" cy="34" r="2"/><circle cx="34" cy="34" r="2"/></g>
+    </pattern>
+    <pattern id="pt-adire-l" width="34" height="34" patternUnits="userSpaceOnUse">
+      <g style="fill:none;stroke:var(--pat-light);stroke-width:1.4"><circle cx="17" cy="17" r="11"/><circle cx="17" cy="17" r="6"/><path d="M0 17h3M31 17h3M17 0v3M17 31v3"/></g>
+      <g style="fill:var(--pat-light)"><circle cx="17" cy="17" r="1.8"/><circle cx="0" cy="0" r="2"/><circle cx="34" cy="0" r="2"/><circle cx="0" cy="34" r="2"/><circle cx="34" cy="34" r="2"/></g>
+    </pattern>
+    <pattern id="pt-zig" width="20" height="16" patternUnits="userSpaceOnUse">
+      <path d="M0 12 5 4l5 8 5-8 5 8" style="fill:none;stroke:var(--pat-ink);stroke-width:1.6"/>
+      <circle cx="10" cy="2" r="1.3" style="fill:var(--pat-ink)"/>
+    </pattern>
+    <pattern id="pt-zig-l" width="20" height="16" patternUnits="userSpaceOnUse">
+      <path d="M0 12 5 4l5 8 5-8 5 8" style="fill:none;stroke:var(--pat-light);stroke-width:1.6"/>
+      <circle cx="10" cy="2" r="1.3" style="fill:var(--pat-light)"/>
+    </pattern>
+    <pattern id="pt-soft" width="34" height="34" patternUnits="userSpaceOnUse">
+      <g style="fill:none;stroke:var(--pat-soft);stroke-width:1.4"><circle cx="17" cy="17" r="11"/><circle cx="17" cy="17" r="6"/></g>
+    </pattern>
+  </defs>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></symbol>
+  <symbol id="i-cash" viewBox="0 0 24 24"><path d="M3 10 12 4l9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M5 19 19 5M9 5h10v10"/></symbol>
+  <symbol id="i-in" viewBox="0 0 24 24"><path d="M19 5 5 19M15 19H5V9"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5 10 17l9-10"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.6 3.4 8 8 9 4.6-1 8-4.4 8-9V6l-8-3Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+  <symbol id="i-bank" viewBox="0 0 24 24"><path d="M3 10 12 4l9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-replay" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v9H4z"/><path d="M10 20v-5h4v5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
+  <symbol id="i-refund" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
+  <symbol id="i-msg" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.8 7L4 20l1.2-4.6A8 8 0 1 1 21 12Z"/></symbol>
+  <symbol id="i-verified" viewBox="0 0 24 24"><path d="M12 2.5l2.4 1.8 3-.2.9 2.8 2.5 1.7-1 2.9 1 2.9-2.5 1.7-.9 2.8-3-.2L12 21.5l-2.4-1.8-3 .2-.9-2.8-2.5-1.7 1-2.9-1-2.9 2.5-1.7.9-2.8 3 .2Z" style="fill:currentColor;stroke:none"/><path d="m8.3 12.2 2.5 2.5 4.9-5.2" style="stroke:var(--surface);stroke-width:2.2"/></symbol>
+</svg>
+
+<header class="topbar">
+  <div class="brandline">
+    <b>Lagos Pulse</b>
+    <small>Settle V2 direction</small>
+    <span class="sample">Sample data</span>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Screens">
+    <button class="tab" role="tab" data-screen="pay" aria-selected="true">Pay link</button>
+    <button class="tab" role="tab" data-screen="arrive" aria-selected="false">Money arrives</button>
+    <button class="tab" role="tab" data-screen="home" aria-selected="false">Home</button>
+    <button class="tab" role="tab" data-screen="cash" aria-selected="false">Cash out</button>
+    <button class="tab" role="tab" data-screen="send" aria-selected="false">Send</button>
+    <button class="tab" role="tab" data-screen="sys" aria-selected="false">Design language</button>
+  </nav>
+  <div class="toggles">
+    <div class="seg" role="group" aria-label="Frame">
+      <button data-frame-btn="phone" aria-pressed="true">Phone</button>
+      <button data-frame-btn="desktop" aria-pressed="false">Desktop</button>
+    </div>
+    <div class="seg" role="group" aria-label="Theme">
+      <button data-theme-btn="light" aria-pressed="true">Light</button>
+      <button data-theme-btn="dark" aria-pressed="false">Dark</button>
+    </div>
+  </div>
+</header>
+
+<main class="stage">
+
+<!-- ================= 1. PAY LINK ================= -->
+<section class="screen" id="s-pay" aria-label="Pay link">
+  <div class="device" data-flow="pay">
+    <div class="dev-inner">
+      <div class="sbar"><span class="num">12:01</span><span class="island"></span><span class="sig"><i></i></span></div>
+      <div class="urlbar"><span class="dots"><i></i><i></i><i></i></span><span class="url"><svg class="icon" style="width:14px;height:14px"><use href="#i-lock"/></svg><span data-urlout>settle.me/ada?amount=400&amp;note=Logo%20design</span></span></div>
+      <div class="scr">
+
+        <!-- step: preview -->
+        <div class="pane" data-step="preview" data-url="chat (link preview)">
+          <div class="chat-head">
+            <div class="av sm av-ada">AO</div>
+            <div class="who">Ada Okafor<small>Chat with Hans</small></div>
+          </div>
+          <div class="chat">
+            <div class="bub in">Hi Hans, the final logo files are in your inbox. Here's the link for the invoice:<div class="meta">11:58</div></div>
+            <div class="bub in">
+              <button class="og" data-go="pay:page" aria-label="Open payment link: Pay Ada Okafor $400 for Logo design">
+                <div class="og-img">
+                  <svg class="pat" aria-hidden="true"><rect width="100%" height="100%" fill="url(#pt-adire)"/></svg>
+                  <div class="og-top"><div class="av sm av-ada ring">AO</div><div><b style="font:800 17px/1 var(--f-display)">Ada Okafor</b><div style="font-size:12.5px">@ada, verified bank account</div></div></div>
+                  <div><div class="og-amt num">$400</div><div class="og-note">Logo design</div></div>
+                  <div class="stripe"></div>
+                </div>
+                <div class="og-txt"><b>Pay Ada Okafor $400 · Logo design</b><span>Name checked with her bank. Pay by card or bank in a minute.</span><span>settle.me</span></div>
+              </button>
+              <a href="#" data-go="pay:page">settle.me/ada?amount=400&amp;note=Logo%20design</a>
+              <div class="meta">11:58</div>
+            </div>
+            <div class="bub out">Perfect, paying now. Danke!<div class="meta">12:01</div></div>
+          </div>
+        </div>
+
+        <!-- step: page -->
+        <div class="pane" data-step="page" data-url="settle.me/ada?amount=400&amp;note=Logo%20design" hidden>
+          <div class="paypage">
+            <div class="pp-top"><span class="logo"><span class="mk"></span>settle</span><span class="tiny faint">Secure payment page</span></div>
+            <div class="pp-left">
+              <div class="who-block">
+                <div class="who-row">
+                  <div class="av lg av-ada ring">AO<span class="tick"><svg class="icon"><use href="#i-check"/></svg></span></div>
+                  <div>
+                    <div class="who-name">Ada Okafor <svg class="vbadge" aria-label="Verified"><use href="#i-verified"/></svg></div>
+                    <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="tag">@ada</span><span class="small muted">Brand designer in Lagos</span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="trust" aria-label="Why you can trust this page">
+                <div><b><svg class="icon"><use href="#i-shield"/></svg>Name verified</b><span>Matches her bank account</span></div>
+                <div><b><svg class="icon"><use href="#i-bank"/></svg>Real bank</b><span>Kuda, Nigeria</span></div>
+                <div><b class="num">Since Mar 2025</b><span>Member on Settle</span></div>
+                <div><b class="num">86 payments</b><span>Received here</span></div>
+              </div>
+            </div>
+            <div class="pp-right">
+              <div class="billboard">
+                <svg class="pat" aria-hidden="true"><rect width="100%" height="100%" fill="url(#pt-adire)"/></svg>
+                <div class="lbl">You're paying Ada</div>
+                <div class="big num"><sup>$</sup>400.00</div>
+                <div class="note">For: Logo design</div>
+                <div class="stripe"></div>
+              </div>
+              <div class="paycta">
+                <button class="btn btn-primary block" id="payBtn">Pay $400</button>
+                <div class="reass"><svg class="icon"><use href="#i-lock"/></svg><span>Card or bank transfer. Ada receives exactly $400. You'll get a receipt by email.</span></div>
+              </div>
+              <details class="cw">
+                <summary>Paying from a crypto wallet? <svg class="icon"><use href="#i-down"/></svg></summary>
+                <div class="cw-body">
+                  <p class="muted">Send exactly <b class="num">400 USDC</b> to Ada's address below. Pick the network your wallet uses.</p>
+                  <div class="netpick" role="group" aria-label="Network">
+                    <button aria-pressed="true" data-net="base">Base</button>
+                    <button aria-pressed="false" data-net="eth">Ethereum</button>
+                    <button aria-pressed="false" data-net="polygon">Polygon</button>
+                    <button aria-pressed="false" data-net="sol">Solana</button>
+                  </div>
+                  <div class="qrbox">
+                    <svg class="qr" id="qr" viewBox="0 0 29 29" role="img" aria-label="QR code for Ada's address"></svg>
+                    <div style="display:grid;gap:8px;min-width:0">
+                      <div class="addr" id="addr">0x7a3F9c2E4b1D8e6A0c5B3f9E2d4C6a8B1e3F5d72</div>
+                      <button class="btn btn-ghost btn-sm" id="copyAddr"><svg class="icon" style="width:16px;height:16px"><use href="#i-copy"/></svg>Copy address</button>
+                    </div>
+                  </div>
+                  <div id="copyFb" hidden></div>
+                  <div class="warn"><svg class="icon"><use href="#i-info"/></svg><span>Send USDC on <b id="netName">Base</b> only. Other coins or networks can't reach Ada. We'll confirm here as soon as it lands.</span></div>
+                </div>
+              </details>
+              <p class="foot-note"><svg class="icon" style="width:14px;height:14px"><use href="#i-shield"/></svg>Settle never shows Ada's account number or email to payers.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- step: paid -->
+        <div class="pane" data-step="paid" data-url="settle.me/ada/paid" hidden>
+          <div class="pp-top" style="padding:6px 20px 0"><span class="logo"><span class="mk"></span>settle</span></div>
+          <div class="paid">
+            <div class="paid-hero" aria-hidden="true">
+              <div class="av lg av-hans">HB</div>
+              <div class="joined"><svg class="icon" style="width:18px;height:18px;stroke-width:3"><use href="#i-check"/></svg></div>
+              <div class="av lg av-ada" style="margin-left:-10px">AO</div>
+            </div>
+            <h1 class="h1">Payment received, thank you</h1>
+            <p class="muted">Ada Okafor has your <b class="num">$400.00</b> for Logo design. She's being told right now.</p>
+            <div class="ticket">
+              <dl>
+                <div class="kv"><dt>Paid to</dt><dd>Ada Okafor <span class="tag flat" style="font-size:13px;margin-left:4px">@ada</span></dd></div>
+                <div class="kv"><dt>Amount</dt><dd>$400.00</dd></div>
+                <div class="kv"><dt>For</dt><dd>Logo design</dd></div>
+                <div class="kv"><dt>Paid by</dt><dd>Hans Becker</dd></div>
+                <div class="kv"><dt>Date</dt><dd>16 Nov 2026, 12:04</dd></div>
+                <div class="kv"><dt>Receipt</dt><dd>STL-7Q4K-2291</dd></div>
+              </dl>
+            </div>
+            <div style="display:grid;gap:8px;margin-top:6px">
+              <button class="btn btn-ink block" id="rcptBtn">Copy receipt link</button>
+              <p class="tiny faint" id="rcptMsg" aria-live="polite">A copy is also in your email.</p>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+  <aside class="notes">
+    <div><h2>The link is a payment card</h2></div>
+    <div class="jump" data-jump="pay">
+      <button data-go="pay:preview" aria-current="step">Chat preview</button>
+      <button data-go="pay:page">Payment page</button>
+      <button data-go="pay:paid">Hans's confirmation</button>
+    </div>
+    <p>In the chat, Ada's link unfurls as her own yellow card: face, name, amount, note. It looks like a signboard, not a URL. Tap it to open the page.</p>
+    <p><span class="k">Trust first, then money.</span> Hans sees who Ada is before he sees what he owes: verified name, real bank, how long she's been here, how often she's been paid. Crypto lives only behind the disclosure.</p>
+  </aside>
+</section>
+
+<!-- ================= 2. ARRIVES ================= -->
+<section class="screen" id="s-arrive" aria-label="Money arrives" hidden>
+  <div class="device" data-flow="arrive">
+    <div class="dev-inner">
+      <div class="sbar" data-sbar-on-dark><span class="num">12:04</span><span class="island"></span><span class="sig"><i></i></span></div>
+      <div class="urlbar"><span class="dots"><i></i><i></i><i></i></span><span class="url"><span data-urlout>app.settle.me/home</span></span></div>
+      <div class="scr">
+        <div class="pane" data-step="notif" data-url="app.settle.me/home">
+          <div class="lock">
+            <svg class="pat" aria-hidden="true"><rect width="100%" height="100%" fill="url(#pt-adire-l)"/></svg>
+            <div class="time num">12:04</div>
+            <div class="date">Monday 16 November</div>
+            <button class="notif" data-go="arrive:app" aria-label="Notification: Hans paid you $400 for Logo design. Open.">
+              <span class="appic" aria-hidden="true"></span>
+              <span style="flex:1;min-width:0">
+                <span class="nt"><span>Settle</span><span>now</span></span>
+                <b>Hans paid you $400</b>
+                <span class="nb">Logo design. It's in your dollars.</span>
+              </span>
+            </button>
+            <p class="hint">Tap the notification</p>
+          </div>
+        </div>
+        <div class="pane" data-step="app" data-url="app.settle.me/paid/STL-7Q4K-2291" hidden>
+          <div class="arrive" id="arrive">
+            <svg class="pat arr-pat" aria-hidden="true"><rect width="100%" height="100%" fill="url(#pt-adire)"/></svg>
+            <div class="topx">
+              <span class="logo" style="color:var(--on-danfo)"><span class="mk" style="background:var(--on-danfo)"></span>settle</span>
+              <button class="iconbtn" data-go="arrive:notif" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+            </div>
+            <div class="arr-stage" aria-hidden="true">
+              <svg class="arr-route" viewBox="0 0 200 96" preserveAspectRatio="none"><path d="M0 80 Q100 -30 200 80" pathLength="200"/></svg>
+              <div class="arr-from"><div class="av av-hans">HB</div><span class="arr-name">Hans</span></div>
+              <div class="rings"><i></i><i></i><i></i></div>
+              <div class="arr-to"><div class="av av-ada">AO</div><span class="arr-name">You</span></div>
+              <div class="coin-x" id="coinX"><div class="coin">$</div></div>
+            </div>
+            <div class="arr-copy" role="status" aria-live="polite">
+              <p class="arr-line">Hans paid you</p>
+              <p class="arr-amt"><sup>$</sup><span id="arrAmt">400</span></p>
+              <p class="arr-note"><span class="tag">Logo design</span></p>
+              <p class="arr-meta">From Hans Becker in Berlin, 12:04. It's in your dollars now. Balance <b class="num">$1,250.00</b>.</p>
+            </div>
+            <div class="arr-actions">
+              <button class="btn btn-ink" id="thanksBtn"><svg class="icon"><use href="#i-msg"/></svg>Say thanks</button>
+              <button class="btn btn-ghost" data-screen-go="home">See balance</button>
+            </div>
+            <p class="thanks-sent" id="thanksMsg" aria-live="polite"></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <aside class="notes">
+    <div><h2>Money arrives between two people</h2></div>
+    <div class="jump" data-jump="arrive">
+      <button data-go="arrive:notif" aria-current="step">Notification</button>
+      <button data-go="arrive:app">In the app</button>
+      <button id="replay"><svg class="icon" style="width:14px;height:14px;display:inline;vertical-align:-2px"><use href="#i-replay"/></svg> Replay moment</button>
+    </div>
+    <p>The notification says only who, how much and what for. Opening it plays one orchestrated moment, about 2.5 seconds: Hans and Ada face each other, a dollar arcs across like a coin pressed into a palm, and Ada's avatar ripples in adire rings as the amount counts up.</p>
+    <p><span class="k">The whole screen turns danfo yellow.</span> This is the one place the brand goes loud. "Say thanks" sends Hans a note, because a payment is a conversation.</p>
+    <p class="tiny">Reduced motion: the final frame shows without movement.</p>
+  </aside>
+</section>
+
+<!-- ================= 3. HOME ================= -->
+<section class="screen" id="s-home" aria-label="Home" hidden>
+  <div class="device">
+    <div class="dev-inner">
+      <div class="sbar"><span class="num">18:42</span><span class="island"></span><span class="sig"><i></i></span></div>
+      <div class="urlbar"><span class="dots"><i></i><i></i><i></i></span><span class="url">app.settle.me/home</span></div>
+      <div class="scr" id="homeScr">
+        <div class="homewrap">
+          <nav class="sidenav" aria-label="App">
+            <span class="logo"><span class="mk"></span>settle</span>
+            <a href="#" aria-current="page"><svg class="icon"><use href="#i-home"/></svg>Home</a>
+            <a href="#" data-screen-go="cash"><svg class="icon"><use href="#i-cash"/></svg>Cash out</a>
+            <a href="#" data-screen-go="send"><svg class="icon"><use href="#i-send"/></svg>Send</a>
+            <a href="#" data-screen-go="pay"><svg class="icon"><use href="#i-link"/></svg>Your link</a>
+            <a href="#"><svg class="icon"><use href="#i-gear"/></svg>Settings</a>
+          </nav>
+          <div class="home">
+            <div class="hello">
+              <div class="av ring av-ada">AO</div>
+              <div class="t"><b>Good evening, Ada</b><span class="small muted">Monday 16 November</span></div>
+              <span class="logo mobonly"><span class="mk"></span></span>
+            </div>
+            <div class="colA">
+              <div class="bal" id="bal">
+                <svg class="pat" aria-hidden="true"><rect width="100%" height="100%" fill="url(#pt-adire)"/></svg>
+                <div class="lbl"><span>Your dollars</span>
+                  <button id="maskBtn" aria-pressed="false" aria-label="Hide balance"><svg class="icon"><use href="#i-eye"/></svg><span>Hide</span></button>
+                </div>
+                <div class="amount"><span class="real"><sup>$</sup>1,250<span class="c">.00</span></span><span class="mask" aria-label="Balance hidden">$••••</span></div>
+                <div class="sub">Up $400 today, from Hans</div>
+                <div class="stripe"></div>
+              </div>
+              <div class="acts">
+                <button class="act main" id="shareAct"><svg class="icon"><use href="#i-share"/></svg>Share link</button>
+                <button class="act" data-screen-go="cash"><svg class="icon"><use href="#i-cash"/></svg>Cash out</button>
+                <button class="act" data-screen-go="send"><svg class="icon"><use href="#i-send"/></svg>Send</button>
+              </div>
+              <div class="linkcard">
+                <svg class="pat" aria-hidden="true" style="position:absolute"><rect width="100%" height="100%" fill="url(#pt-zig-l)"/></svg>
+                <div class="lk">settle.me/<span>ada</span></div>
+                <p>Anyone, anywhere, can pay you with this. Add an amount and a note when you share it.</p>
+                <div class="row2">
+                  <button class="btn btn-primary btn-sm" id="waShare">Share on WhatsApp</button>
+                  <button class="btn btn-ghost btn-sm" id="copyLink"><svg class="icon" style="width:16px;height:16px"><use href="#i-copy"/></svg>Copy</button>
+                </div>
+              </div>
+            </div>
+            <div class="colB">
+              <div class="sec-h"><h3>Activity</h3><button>See all</button></div>
+              <ul class="rows" style="margin-top:6px">
+                <li><div class="row"><div class="rowicon"><svg class="icon"><use href="#i-cash"/></svg></div><div class="mid"><div class="t">Cash out to Kuda ···4821</div><div class="s num">₦68,508.24 arrived in 38s · 18:40</div></div><div class="end"><span class="amt num">−$50.00</span><span class="chip settled">Settled</span></div></div></li>
+                <li><div class="row"><div class="av av-tunde">TB</div><div class="mid"><div class="t">Sent to <span class="tag flat" style="font-size:13px">@tunde</span></div><div class="s">Photos · 15:10</div></div><div class="end"><span class="amt num">−$50.00</span><span class="chip settled">Settled</span></div></div></li>
+                <li><div class="row"><div class="av av-hans">HB</div><div class="mid"><div class="t">Hans Becker</div><div class="s">Logo design · 12:04</div></div><div class="end"><span class="amt in num">+$400.00</span><span class="chip received">Received</span></div></div></li>
+                <li><div class="row"><div class="av av-chi">CN</div><div class="mid"><div class="t">Chiamaka Nwosu</div><div class="s">Menu redesign · 11:20</div></div><div class="end"><span class="amt in num">+$150.00</span><span class="chip pending">On its way</span></div></div></li>
+                <li><div class="row"><div class="rowicon"><svg class="icon"><use href="#i-refund"/></svg></div><div class="mid"><div class="t">Cash out didn't go through</div><div class="s">$120 is back in your dollars · Yesterday</div></div><div class="end"><span class="amt struck num">$120.00</span><span class="chip refunded">Refunded</span></div></div></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+        <div class="toast" id="homeToast" role="status" aria-live="polite" hidden></div>
+      </div>
+    </div>
+  </div>
+  <aside class="notes">
+    <div><h2>One number, on a signboard</h2></div>
+    <p>The balance sits on the danfo-yellow card with its double stripe, the same object that carried Ada's amount in the chat preview. Dollars only; naira appears when she cashes out.</p>
+    <p><span class="k">Share is the biggest action</span> because sharing is how Ada gets paid. Her link sits on indigo like painted shop lettering.</p>
+    <p>Activity rows are people first: avatars and @names. A failed cash-out reads as what happened and where the money is now, never as a red error.</p>
+  </aside>
+</section>
+
+<!-- ================= 4. CASH OUT ================= -->
+<section class="screen" id="s-cash" aria-label="Cash out" hidden>
+  <div class="device" data-flow="cash">
+    <div class="dev-inner">
+      <div class="sbar"><span class="num">18:39</span><span class="island"></span><span class="sig"><i></i></span></div>
+      <div class="urlbar"><span class="dots"><i></i><i></i><i></i></span><span class="url"><span data-urlout>app.settle.me/cash-out</span></span></div>
+      <div class="scr flowwrap">
+
+        <form class="pane flowpane" data-step="amount" data-url="app.settle.me/cash-out" novalidate>
+          <div class="flowhead"><button type="button" class="iconbtn" data-screen-go="home" aria-label="Back to home"><svg class="icon"><use href="#i-back"/></svg></button><span class="title">Cash out</span><span class="stepn">1 of 3</span></div>
+          <div class="flowbody">
+            <div class="dest"><div class="bankic"><svg class="icon"><use href="#i-bank"/></svg></div><div style="flex:1"><b>Kuda ···4821</b><div class="small muted">Ada Okafor</div></div><button type="button" class="btn-text small">Change</button></div>
+            <div>
+              <label for="coAmt" class="small muted">How much?</label>
+              <div class="amtfield"><span>$</span><input id="coAmt" inputmode="decimal" autocomplete="off" value="50" aria-describedby="coHelp"></div>
+            </div>
+            <div class="amtmeta" id="coHelp"><span>You have <b class="num">$1,250.00</b></span><span class="err-inline" id="coErr" hidden></span></div>
+            <div class="quick">
+              <button type="button" data-amt="50">$50</button><button type="button" data-amt="200">$200</button><button type="button" data-amt="500">$500</button><button type="button" data-amt="1250">All</button>
+            </div>
+            <div class="gets"><span class="muted small">Kuda ···4821 gets</span><b id="coGets" class="num">₦68,508.24</b></div>
+          </div>
+          <div class="flowfoot"><button class="btn btn-primary block" id="coNext" data-go="cash:review">Review</button></div>
+        </form>
+
+        <div class="pane flowpane" data-step="review" data-url="app.settle.me/cash-out/review" hidden>
+          <div class="flowhead"><button class="iconbtn" data-go="cash:amount" aria-label="Back"><svg class="icon"><use href="#i-back"/></svg></button><span class="title">Check and confirm</span><span class="stepn">2 of 3</span></div>
+          <div class="flowbody">
+            <div>
+              <div class="review-big">
+                <svg class="pat" aria-hidden="true"><rect width="100%" height="100%" fill="url(#pt-zig)"/></svg>
+                <div class="l">Kuda ···4821 gets</div>
+                <div class="v" id="rvGets">₦68,508.24</div>
+              </div>
+              <div class="ticket review-ticket">
+                <dl>
+                  <div class="kv"><dt>You cash out</dt><dd id="rvAmt">$50.00</dd></div>
+                  <div class="kv"><dt>Fee</dt><dd id="rvFee">₦551.76</dd></div>
+                  <div class="kv"><dt>Rate</dt><dd>$1 = ₦1,381.20</dd></div>
+                  <div class="kv"><dt>Arrives</dt><dd>In about a minute</dd></div>
+                  <div class="kv"><dt>To</dt><dd>Ada Okafor, Kuda ···4821</dd></div>
+                </dl>
+              </div>
+            </div>
+            <p class="small muted" style="display:flex;gap:8px"><svg class="icon" style="width:18px;height:18px"><use href="#i-clock"/></svg>This rate is held for you for 2 minutes.</p>
+          </div>
+          <div class="flowfoot"><button class="btn btn-primary block" data-go="cash:code" id="rvBtn">Cash out $50</button></div>
+        </div>
+
+        <div class="pane flowpane" data-step="code" data-url="app.settle.me/cash-out/confirm" hidden>
+          <div class="flowhead"><button class="iconbtn" data-go="cash:review" aria-label="Back"><svg class="icon"><use href="#i-back"/></svg></button><span class="title">Enter your code</span><span class="stepn">3 of 3</span></div>
+          <div class="flowbody">
+            <p>We sent a 6-digit code to <b class="num">+234 ··· 7710</b>. It keeps your money moving only when you say so.</p>
+            <div class="otp" id="otp" role="group" aria-label="6-digit code">
+              <input inputmode="numeric" maxlength="1" aria-label="Digit 1" autocomplete="one-time-code"><input inputmode="numeric" maxlength="1" aria-label="Digit 2"><input inputmode="numeric" maxlength="1" aria-label="Digit 3"><input inputmode="numeric" maxlength="1" aria-label="Digit 4"><input inputmode="numeric" maxlength="1" aria-label="Digit 5"><input inputmode="numeric" maxlength="1" aria-label="Digit 6">
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><button class="btn-text small" id="fillCode">Use sample code</button><span class="small faint">Resend in 0:42</span></div>
+          </div>
+        </div>
+
+        <div class="pane flowpane" data-step="sending" data-url="app.settle.me/cash-out/STL-C-5520" hidden>
+          <div class="result" role="status" aria-live="polite">
+            <div class="trip" aria-hidden="true">
+              <div class="av sm av-ada">AO</div>
+              <div class="line"><i id="tripBar"></i></div>
+              <div class="end" id="tripEnd"><svg class="icon"><use href="#i-bank"/></svg></div>
+            </div>
+            <h1 class="h1 num" id="sendTitle">₦68,508.24 is on its way</h1>
+            <p class="muted" id="sendSub">Sending to Kuda ···4821. You can close this; we'll tell you when it lands.</p>
+            <div class="ticket" style="margin-top:6px">
+              <dl>
+                <div class="kv"><dt>Cashed out</dt><dd class="num" data-co="amt">$50.00</dd></div>
+                <div class="kv"><dt>Fee</dt><dd class="num" data-co="fee">₦551.76</dd></div>
+                <div class="kv"><dt>Status</dt><dd id="sendChip"><span class="chip pending">On its way</span></dd></div>
+              </dl>
+            </div>
+            <button class="btn btn-ink block" style="margin-top:auto" data-screen-go="home">Back to home</button>
+          </div>
+        </div>
+
+        <div class="pane flowpane" data-step="failed" data-url="app.settle.me/cash-out/STL-C-5520" hidden>
+          <div class="result">
+            <div class="calm" role="status">
+              <div class="safe"><svg class="icon"><use href="#i-refund"/></svg><span class="num">Your $50 is back in your dollars</span></div>
+              <p>Kuda didn't accept the transfer just now, so we sent the money straight back to your balance. Nothing was taken, not even the fee.</p>
+            </div>
+            <div>
+              <h2 class="h3" style="margin-bottom:10px">What you can do</h2>
+              <ol class="steps-next">
+                <li>Try again in a few minutes. Most of these clear on the second try.</li>
+                <li>Or cash out to a different bank account.</li>
+              </ol>
+            </div>
+            <div class="ticket">
+              <dl>
+                <div class="kv"><dt>Balance now</dt><dd class="num">$1,250.00</dd></div>
+                <div class="kv"><dt>Status</dt><dd><span class="chip refunded">Refunded</span></dd></div>
+                <div class="kv"><dt>Reference</dt><dd>STL-C-5520</dd></div>
+              </dl>
+            </div>
+            <div style="display:grid;gap:8px;margin-top:auto">
+              <button class="btn btn-primary block" data-go="cash:review">Try again</button>
+              <button class="btn btn-ghost block" data-screen-go="home">Back to home</button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+  <aside class="notes">
+    <div><h2>The outcome, never the plumbing</h2></div>
+    <div class="jump" data-jump="cash">
+      <button data-go="cash:amount" aria-current="step">Amount</button>
+      <button data-go="cash:review">Review</button>
+      <button data-go="cash:code">Code</button>
+      <button data-go="cash:sending">Success</button>
+      <button data-go="cash:failed">Failure</button>
+    </div>
+    <div class="seg" role="group" aria-label="Prototype outcome after code">
+      <button data-outcome="ok" aria-pressed="true">Code leads to success</button>
+      <button data-outcome="fail" aria-pressed="false">to failure</button>
+    </div>
+    <p>The yellow headline on review is what lands in Kuda. The fee is shown in naira, as an amount. The receipt edge repeats in every confirmation, so a finished money movement always looks the same.</p>
+    <p><span class="k">Failure is indigo, not red.</span> The first line says where the money is. Then why, then what to do. No error codes, no apology.</p>
+  </aside>
+</section>
+
+<!-- ================= 5. SEND ================= -->
+<section class="screen" id="s-send" aria-label="Send" hidden>
+  <div class="device" data-flow="send">
+    <div class="dev-inner">
+      <div class="sbar"><span class="num">15:09</span><span class="island"></span><span class="sig"><i></i></span></div>
+      <div class="urlbar"><span class="dots"><i></i><i></i><i></i></span><span class="url"><span data-urlout>app.settle.me/send</span></span></div>
+      <div class="scr flowwrap">
+        <div class="pane flowpane" data-step="pick" data-url="app.settle.me/send">
+          <div class="flowhead"><button class="iconbtn" data-screen-go="home" aria-label="Back to home"><svg class="icon"><use href="#i-back"/></svg></button><span class="title">Send to</span></div>
+          <div class="flowbody">
+            <label class="search"><span>@</span><input placeholder="username" aria-label="Search by username" value=""></label>
+            <div>
+              <p class="small muted" style="margin-bottom:8px">Recent</p>
+              <div class="people">
+                <button data-go="send:amount" data-to="tunde"><div class="av lg av-tunde ring">TB</div>@tunde</button>
+                <button data-go="send:amount" data-to="chi"><div class="av lg av-chi">CN</div>@chiamaka</button>
+                <button data-go="send:amount" data-to="femi"><div class="av lg av-femi">FA</div>@femi</button>
+              </div>
+            </div>
+            <ul class="rows">
+              <li><button class="row" data-go="send:amount" data-to="tunde"><div class="av av-tunde">TB</div><div class="mid"><div class="t">Tunde Bakare</div><div class="s">@tunde · Photographer, Yaba</div></div><svg class="icon faint"><use href="#i-send"/></svg></button></li>
+              <li><button class="row" data-go="send:amount" data-to="chi"><div class="av av-chi">CN</div><div class="mid"><div class="t">Chiamaka Nwosu</div><div class="s">@chiamaka</div></div><svg class="icon faint"><use href="#i-send"/></svg></button></li>
+              <li><button class="row" data-go="send:amount" data-to="femi"><div class="av av-femi">FA</div><div class="mid"><div class="t">Femi Adeyemi</div><div class="s">@femi</div></div><svg class="icon faint"><use href="#i-send"/></svg></button></li>
+            </ul>
+          </div>
+        </div>
+        <form class="pane flowpane" data-step="amount" data-url="app.settle.me/send/tunde" novalidate hidden>
+          <div class="flowhead"><button type="button" class="iconbtn" data-go="send:pick" aria-label="Back"><svg class="icon"><use href="#i-back"/></svg></button><span class="title">Send to <span class="tag" data-sendtag>@tunde</span></span></div>
+          <div class="flowbody">
+            <div class="amtfield"><span>$</span><input id="sdAmt" inputmode="decimal" value="50" aria-label="Amount in dollars"></div>
+            <div class="amtmeta"><span>You have <b class="num">$1,250.00</b></span><span>Free, arrives instantly</span></div>
+            <label class="search" style="border-width:1.5px"><input id="sdNote" value="Photos" aria-label="What's it for?" placeholder="What's it for?"></label>
+          </div>
+          <div class="flowfoot"><button class="btn btn-primary block" data-go="send:confirm">Continue</button></div>
+        </form>
+        <div class="pane flowpane" data-step="confirm" data-url="app.settle.me/send/tunde/confirm" hidden>
+          <div class="flowhead"><button class="iconbtn" data-go="send:amount" aria-label="Back"><svg class="icon"><use href="#i-back"/></svg></button><span class="title">Confirm</span></div>
+          <div class="flowbody">
+            <div class="sendpair" aria-hidden="true"><div class="av lg av-ada">AO</div><div class="mid"></div><div class="av lg ring" data-sendav>TB</div></div>
+            <div class="ticket">
+              <dl>
+                <div class="kv"><dt>To</dt><dd data-sendname>Tunde Bakare</dd></div>
+                <div class="kv"><dt>Amount</dt><dd class="num" data-sendamt>$50.00</dd></div>
+                <div class="kv"><dt>For</dt><dd data-sendnote>Photos</dd></div>
+                <div class="kv"><dt>Fee</dt><dd>Free</dd></div>
+              </dl>
+            </div>
+          </div>
+          <div class="flowfoot"><button class="btn btn-primary block" data-go="send:done" data-sendbtn>Send $50</button></div>
+        </div>
+        <div class="pane flowpane" data-step="done" data-url="app.settle.me/send/done" hidden>
+          <div class="done-wrap" role="status">
+            <div class="sendpair" style="justify-content:flex-start" aria-hidden="true"><div class="av lg av-ada">AO</div><div class="mid"></div><div class="av lg ring" data-sendav>TB<span class="tick"><svg class="icon"><use href="#i-check"/></svg></span></div></div>
+            <h1 class="h1"><span data-sendfirst>Tunde</span> has your <span class="num" data-sendamt>$50.00</span></h1>
+            <p class="muted">It arrived instantly. We've told <span data-sendfirst>Tunde</span> it's from you, for <span data-sendnote>Photos</span>.</p>
+            <div style="display:grid;gap:8px;margin-top:auto">
+              <button class="btn btn-ink block" data-screen-go="home">Done</button>
+              <button class="btn btn-ghost block" data-go="send:pick">Send to someone else</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <aside class="notes">
+    <div><h2>As fast as a text</h2></div>
+    <div class="jump" data-jump="send">
+      <button data-go="send:pick" aria-current="step">Pick @tunde</button>
+      <button data-go="send:amount">Amount</button>
+      <button data-go="send:confirm">Confirm</button>
+      <button data-go="send:done">Done</button>
+    </div>
+    <p>Usernames are the identity, painted as stickers. The danfo stripe between two avatars is the visual shorthand for money moving between people, the same mark used across the system.</p>
+  </aside>
+</section>
+
+<!-- ================= 6. DESIGN LANGUAGE ================= -->
+<section class="screen sys" id="s-sys" aria-label="Design language" hidden>
+  <div class="syswrap">
+    <div class="sys-hero">
+      <svg class="pat" aria-hidden="true"><rect width="100%" height="100%" fill="url(#pt-adire)"/></svg>
+      <h2>Paint the money yellow.</h2>
+      <p>Lagos Pulse treats money like the city treats its buses: one unmistakable yellow with a black double stripe, so you know it from across the street. Danfo yellow is reserved for money itself (a balance, an amount, a payment card), and indigo, the colour of adire cloth, carries trust, people and calm. Every screen is people first, an avatar and an @name before a number, because on Settle money always moves between two people. Pattern is adire's resist-dye circles drawn in thin line, quiet everywhere except the moment money arrives, when the whole screen turns yellow.</p>
+      <div class="stripe"></div>
+    </div>
+
+    <div class="sysgrid">
+      <div class="syscard">
+        <h3>Colour, light</h3>
+        <div class="swatches">
+          <div class="sw"><i style="background:var(--raw-danfo)"></i><div><b>Danfo</b><code>#FFC72C</code></div></div>
+          <div class="sw"><i style="background:var(--raw-indigo)"></i><div><b>Adire indigo</b><code>#1E2C78</code></div></div>
+          <div class="sw"><i style="background:var(--raw-l-ink)"></i><div><b>Ink</b><code>#141A44</code></div></div>
+          <div class="sw"><i style="background:var(--raw-paper)"></i><div><b>Paper</b><code>#F3F4FA</code></div></div>
+          <div class="sw"><i style="background:var(--raw-l-surface)"></i><div><b>Surface</b><code>#FFFFFF</code></div></div>
+          <div class="sw"><i style="background:var(--raw-l-line)"></i><div><b>Line</b><code>#D6D9EC</code></div></div>
+          <div class="sw"><i style="background:var(--raw-leaf)"></i><div><b>Leaf</b><code>#0B7A55</code></div></div>
+          <div class="sw"><i style="background:var(--raw-zobo)"></i><div><b>Zobo</b><code>#B4185A</code></div></div>
+        </div>
+      </div>
+      <div class="syscard">
+        <h3>Colour, dark</h3>
+        <div class="swatches">
+          <div class="sw"><i style="background:var(--raw-danfo)"></i><div><b>Danfo</b><code>#FFC72C</code></div></div>
+          <div class="sw"><i style="background:var(--raw-night)"></i><div><b>Night</b><code>#0C1236</code></div></div>
+          <div class="sw"><i style="background:var(--raw-d-surface)"></i><div><b>Surface</b><code>#151C4C</code></div></div>
+          <div class="sw"><i style="background:var(--raw-d-ink)"></i><div><b>Ink</b><code>#F1F2FF</code></div></div>
+          <div class="sw"><i style="background:var(--raw-d-ink2)"></i><div><b>Ink 2</b><code>#B5BAE0</code></div></div>
+          <div class="sw"><i style="background:var(--raw-d-line)"></i><div><b>Line</b><code>#2B3373</code></div></div>
+          <div class="sw"><i style="background:var(--raw-d-leaf)"></i><div><b>Leaf</b><code>#4AD39B</code></div></div>
+          <div class="sw"><i style="background:var(--raw-d-zobo)"></i><div><b>Zobo</b><code>#FF7DAA</code></div></div>
+        </div>
+        <p class="small muted">Yellow never changes between themes. Night is indigo-black, not grey, so dark mode still feels like dyed cloth.</p>
+      </div>
+      <div class="syscard">
+        <h3>Type</h3>
+        <div class="tscale">
+          <div><code>Amount 76/0.9</code><span class="display num" style="font-size:56px;font-stretch:76%">$400.00</span></div>
+          <div><code>Display 34/1</code><span class="h1">Hans paid you</span></div>
+          <div><code>Title 24/1.05</code><span class="h2">Check and confirm</span></div>
+          <div><code>Heading 18/1.2</code><span class="h3">What you can do</span></div>
+          <div><code>Body 16/1.5</code><span>Your $50 is back in your dollars.</span></div>
+          <div><code>Small 14/1.45</code><span class="small">Rate held for 2 minutes</span></div>
+        </div>
+        <p class="small muted">Bricolage Grotesque, condensed and heavy, for amounts, names and headlines: the energy of painted shop signs. Atkinson Hyperlegible for everything you read, built for clarity on cheap screens in bright sun. Money always uses tabular figures.</p>
+      </div>
+      <div class="syscard">
+        <h3>Space and radius</h3>
+        <div class="space">
+          <div><i style="width:4px;height:4px"></i>4</div><div><i style="width:8px;height:8px"></i>8</div><div><i style="width:12px;height:12px"></i>12</div><div><i style="width:16px;height:16px"></i>16</div><div><i style="width:24px;height:24px"></i>24</div><div><i style="width:32px;height:32px"></i>32</div><div><i style="width:48px;height:48px"></i>48</div>
+        </div>
+        <div class="radii">
+          <div><i style="border-radius:6px"></i>6 receipt</div>
+          <div><i style="border-radius:14px"></i>14 button</div>
+          <div><i style="border-radius:22px"></i>22 card</div>
+          <div><i style="border-radius:999px;width:70px"></i>pill chip</div>
+        </div>
+        <p class="small muted">Radius follows meaning: receipts are nearly square with a torn edge, money cards are soft, chips are pills.</p>
+      </div>
+      <div class="syscard">
+        <h3>Buttons and identity</h3>
+        <div class="comp-row">
+          <button class="btn btn-primary">Pay $400</button>
+          <button class="btn btn-ink">Say thanks</button>
+          <button class="btn btn-ghost">Back to home</button>
+        </div>
+        <div class="comp-row">
+          <span class="tag">@ada</span><span class="tag">@tunde</span>
+          <div class="av av-ada ring">AO</div><div class="av av-hans">HB</div><div class="av av-tunde">TB</div>
+        </div>
+        <p class="small muted">The primary button is painted yellow with an ink edge that presses down. One per screen.</p>
+      </div>
+      <div class="syscard">
+        <h3>Amount input and status</h3>
+        <div class="amtfield"><span>$</span><input value="50" aria-label="Sample amount input" inputmode="decimal"></div>
+        <div class="comp-row">
+          <span class="chip received">Received</span><span class="chip pending">Pending</span><span class="chip settled">Settled</span><span class="chip failed">Failed</span><span class="chip refunded">Refunded</span>
+        </div>
+        <p class="small muted">Each status has its own shape as well as colour (dot, ring, diamond, return arc), so it reads without colour vision.</p>
+      </div>
+      <div class="syscard">
+        <h3>List row</h3>
+        <div class="rows">
+          <div class="row"><div class="av av-hans">HB</div><div class="mid"><div class="t">Hans Becker</div><div class="s">Logo design · 12:04</div></div><div class="end"><span class="amt in num">+$400.00</span><span class="chip received">Received</span></div></div>
+          <div class="row"><div class="rowicon"><svg class="icon"><use href="#i-refund"/></svg></div><div class="mid"><div class="t">Cash out didn't go through</div><div class="s">$120 is back in your dollars</div></div><div class="end"><span class="amt struck num">$120.00</span><span class="chip refunded">Refunded</span></div></div>
+        </div>
+      </div>
+      <div class="syscard">
+        <h3>Pattern and stripe</h3>
+        <div class="patrow">
+          <div><svg class="pat" aria-hidden="true"><rect width="100%" height="100%" fill="url(#pt-adire)"/></svg><span>Adire circles</span></div>
+          <div><svg class="pat" aria-hidden="true"><rect width="100%" height="100%" fill="url(#pt-zig)"/></svg><span>Ankara zigzag</span></div>
+          <div class="ind"><svg class="pat" aria-hidden="true"><rect width="100%" height="100%" fill="url(#pt-adire-l)"/></svg><span>On indigo</span></div>
+        </div>
+        <div class="stripe" style="border-radius:2px"></div>
+        <p class="small muted">Patterns stay at under 20% contrast and never sit behind body text. The danfo double stripe closes every money card and links two people in Send.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<script>
+(function(){
+  "use strict";
+  var $ = function(s, r){ return (r || document).querySelector(s); };
+  var $$ = function(s, r){ return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var root = document.documentElement;
+  var reduceMQ = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  /* ---------- theme ---------- */
+  function setTheme(t){
+    root.setAttribute("data-theme", t);
+    $$("[data-theme-btn]").forEach(function(b){ b.setAttribute("aria-pressed", String(b.dataset.themeBtn === t)); });
+  }
+  setTheme(window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  $$("[data-theme-btn]").forEach(function(b){ b.addEventListener("click", function(){ setTheme(b.dataset.themeBtn); }); });
+
+  /* ---------- frame ---------- */
+  $$("[data-frame-btn]").forEach(function(b){
+    b.addEventListener("click", function(){
+      document.body.dataset.frame = b.dataset.frameBtn;
+      $$("[data-frame-btn]").forEach(function(x){ x.setAttribute("aria-pressed", String(x === b)); });
+      setTravel();
+    });
+  });
+
+  /* ---------- screens ---------- */
+  function show(id){
+    $$(".screen").forEach(function(s){ s.hidden = s.id !== "s-" + id; });
+    $$(".tab").forEach(function(t){ t.setAttribute("aria-selected", String(t.dataset.screen === id)); });
+    if (id === "arrive" && current.arrive === "app") play();
+    window.scrollTo(0, 0);
+  }
+  $$(".tab").forEach(function(t){ t.addEventListener("click", function(){ show(t.dataset.screen); }); });
+
+  /* ---------- flows ---------- */
+  var current = { pay: "preview", arrive: "notif", cash: "amount", send: "pick" };
+  var sendTimer = null;
+  function go(flow, step){
+    var f = $('[data-flow="' + flow + '"]');
+    if (!f) return;
+    var target = null;
+    $$("[data-step]", f).forEach(function(p){ var on = p.dataset.step === step; p.hidden = !on; if (on) target = p; });
+    current[flow] = step;
+    var scr = $(".scr", f); if (scr) scr.scrollTop = 0;
+    var u = $("[data-urlout]", f); if (u && target && target.dataset.url) u.textContent = target.dataset.url;
+    $$('[data-jump="' + flow + '"] [data-go]').forEach(function(b){
+      if (b.dataset.go === flow + ":" + step) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+    });
+    if (flow === "arrive" && step === "app") play();
+    if (flow === "cash"){
+      clearTimeout(sendTimer);
+      if (step === "code") resetOtp();
+      if (step === "sending") runSending();
+      if (step === "review") syncCash();
+    }
+    if (flow === "send") syncSend();
+  }
+  document.addEventListener("click", function(e){
+    var g = e.target.closest("[data-go]");
+    if (g){
+      e.preventDefault();
+      if (g.dataset.to) setRecipient(g.dataset.to);
+      if (g.id === "coNext" && g.disabled) return;
+      var parts = g.dataset.go.split(":");
+      go(parts[0], parts[1]);
+      return;
+    }
+    var s = e.target.closest("[data-screen-go]");
+    if (s){ e.preventDefault(); show(s.dataset.screenGo); }
+  });
+  $$("form").forEach(function(f){ f.addEventListener("submit", function(e){ e.preventDefault(); }); });
+
+  /* ---------- toast + copy ---------- */
+  function toast(msg){
+    var t = $("#homeToast"); t.textContent = msg; t.hidden = false;
+    clearTimeout(toast._t); toast._t = setTimeout(function(){ t.hidden = true; }, 2200);
+  }
+  function copy(text, onOk, onFail){
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("no clipboard");
+      navigator.clipboard.writeText(text).then(onOk, function(){ onFail(); });
+    } catch (err){ onFail(); }
+  }
+
+  /* ---------- pay page ---------- */
+  var payBtn = $("#payBtn");
+  payBtn.addEventListener("click", function(){
+    payBtn.disabled = true; payBtn.textContent = "Paying Ada…";
+    setTimeout(function(){ payBtn.disabled = false; payBtn.textContent = "Pay $400"; go("pay", "paid"); }, reduceMQ.matches ? 300 : 1100);
+  });
+  var ADDR = { evm: "0x7a3F9c2E4b1D8e6A0c5B3f9E2d4C6a8B1e3F5d72", sol: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU" };
+  var NETS = { base: "Base", eth: "Ethereum", polygon: "Polygon", sol: "Solana" };
+  function drawQR(seedStr){
+    var n = 29, seed = 0, i;
+    for (i = 0; i < seedStr.length; i++) seed = (seed * 31 + seedStr.charCodeAt(i)) >>> 0;
+    function rnd(){ seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+    function finder(x, y){ return '<rect x="'+x+'" y="'+y+'" width="7" height="7"/><rect x="'+(x+1)+'" y="'+(y+1)+'" width="5" height="5" fill="#fff"/><rect x="'+(x+2)+'" y="'+(y+2)+'" width="3" height="3"/>'; }
+    var out = '<rect width="29" height="29" fill="#fff"/><g fill="currentColor">';
+    for (var y = 0; y < n; y++) for (var x = 0; x < n; x++){
+      var inF = (x < 8 && y < 8) || (x > 20 && y < 8) || (x < 8 && y > 20);
+      if (!inF && rnd() > 0.52) out += '<rect x="'+x+'" y="'+y+'" width="1" height="1"/>';
+    }
+    out += finder(0,0) + finder(22,0) + finder(0,22) + "</g>";
+    $("#qr").innerHTML = out;
+  }
+  drawQR(ADDR.evm);
+  $$("[data-net]").forEach(function(b){
+    b.addEventListener("click", function(){
+      $$("[data-net]").forEach(function(x){ x.setAttribute("aria-pressed", String(x === b)); });
+      var a = b.dataset.net === "sol" ? ADDR.sol : ADDR.evm;
+      $("#addr").textContent = a; $("#netName").textContent = NETS[b.dataset.net]; drawQR(a + b.dataset.net);
+    });
+  });
+  $("#copyAddr").addEventListener("click", function(){
+    var btn = this, a = $("#addr").textContent, fb = $("#copyFb");
+    copy(a, function(){ btn.lastChild.textContent = "Copied"; setTimeout(function(){ btn.lastChild.textContent = "Copy address"; }, 1800); },
+      function(){ fb.hidden = false; fb.innerHTML = '<p class="tiny muted" style="margin-bottom:4px">Copy didn\'t work here. Select the address and copy it:</p><input class="copyfallback" readonly>'; var inp = $("input", fb); inp.value = a; inp.focus(); inp.select(); });
+  });
+  $("#rcptBtn").addEventListener("click", function(){
+    var m = $("#rcptMsg"), link = "settle.me/r/STL-7Q4K-2291";
+    copy(link, function(){ m.textContent = "Receipt link copied: " + link; }, function(){ m.textContent = "Copy didn't work here. Your receipt link: " + link; });
+  });
+
+  /* ---------- money arrives ---------- */
+  var arrive = $("#arrive"), amtEl = $("#arrAmt"), countRAF = null, countT = null;
+  function setTravel(){
+    var stage = $(".arr-stage", arrive); if (!stage) return;
+    var w = stage.clientWidth || 300;
+    var gap = w * 0.88 - 76; /* from centre of Hans to centre of Ada */
+    arrive.style.setProperty("--travel", Math.max(120, gap) + "px");
+  }
+  function play(){
+    setTravel();
+    cancelAnimationFrame(countRAF); clearTimeout(countT);
+    arrive.classList.remove("play"); void arrive.offsetWidth;
+    $("#thanksMsg").textContent = "";
+    if (reduceMQ.matches){ amtEl.textContent = "400"; return; }
+    arrive.classList.add("play");
+    amtEl.textContent = "0";
+    countT = setTimeout(function(){
+      var start = performance.now(), dur = 700;
+      (function tick(now){
+        var p = Math.min(1, (now - start) / dur), e = 1 - Math.pow(1 - p, 3);
+        amtEl.textContent = String(Math.round(400 * e));
+        if (p < 1) countRAF = requestAnimationFrame(tick);
+      })(start);
+    }, 1450);
+  }
+  $("#replay").addEventListener("click", function(){
+    if (current.arrive !== "app") go("arrive", "app"); else play();
+  });
+  $("#thanksBtn").addEventListener("click", function(){ $("#thanksMsg").textContent = "Sent to Hans: “Thank you, Hans! Got it.”"; });
+  window.addEventListener("resize", setTravel);
+
+  /* ---------- home ---------- */
+  var maskBtn = $("#maskBtn");
+  maskBtn.addEventListener("click", function(){
+    var bal = $("#bal"), on = !bal.classList.contains("masked");
+    bal.classList.toggle("masked", on);
+    maskBtn.setAttribute("aria-pressed", String(on));
+    maskBtn.setAttribute("aria-label", on ? "Show balance" : "Hide balance");
+    $("use", maskBtn).setAttribute("href", on ? "#i-eyeoff" : "#i-eye");
+    $("span", maskBtn).textContent = on ? "Show" : "Hide";
+  });
+  function shareLink(){
+    copy("https://settle.me/ada", function(){ toast("Link copied: settle.me/ada"); }, function(){ toast("Your link: settle.me/ada"); });
+  }
+  $("#copyLink").addEventListener("click", shareLink);
+  $("#shareAct").addEventListener("click", shareLink);
+  $("#waShare").addEventListener("click", function(){ toast("Opens WhatsApp with your link ready"); });
+
+  /* ---------- cash out ---------- */
+  var RATE = 1381.20, BAL = 1250, outcome = "ok";
+  var fmtN = function(n){ return "₦" + n.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+  var fmtD = function(n){ return "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+  function quote(a){
+    if (Math.abs(a - 50) < 1e-9) return { net: 68508.24, fee: 551.76 };
+    var gross = a * RATE, fee = Math.round(gross * 0.008 * 100) / 100;
+    return { net: Math.round((gross - fee) * 100) / 100, fee: fee };
+  }
+  var coAmt = $("#coAmt"), coErr = $("#coErr"), coNext = $("#coNext");
+  function amountVal(){ var v = parseFloat(String(coAmt.value).replace(/[^0-9.]/g, "")); return isNaN(v) ? 0 : v; }
+  function syncCash(){
+    var a = amountVal(), q = quote(a), msg = "";
+    if (a <= 0) msg = "Enter an amount";
+    else if (a < 5) msg = "The smallest cash out is $5";
+    else if (a > BAL) msg = "That's more than your " + fmtD(BAL);
+    coErr.hidden = !msg; coErr.textContent = msg; coNext.disabled = !!msg;
+    $("#coGets").textContent = a > 0 ? fmtN(q.net) : "₦0.00";
+    $("#rvGets").textContent = fmtN(q.net); $("#rvAmt").textContent = fmtD(a); $("#rvFee").textContent = fmtN(q.fee);
+    $("#rvBtn").textContent = "Cash out " + fmtD(a).replace(".00", "");
+    $("#sendTitle").textContent = fmtN(q.net) + " is on its way";
+    $$('[data-co="amt"]').forEach(function(x){ x.textContent = fmtD(a); });
+    $$('[data-co="fee"]').forEach(function(x){ x.textContent = fmtN(q.fee); });
+    $(".calm .safe span").textContent = "Your " + fmtD(a).replace(".00", "") + " is back in your dollars";
+  }
+  coAmt.addEventListener("input", syncCash);
+  $$("[data-amt]").forEach(function(b){ b.addEventListener("click", function(){ coAmt.value = b.dataset.amt; syncCash(); }); });
+  $$("[data-outcome]").forEach(function(b){
+    b.addEventListener("click", function(){ outcome = b.dataset.outcome; $$("[data-outcome]").forEach(function(x){ x.setAttribute("aria-pressed", String(x === b)); }); });
+  });
+  var otp = $$("#otp input");
+  function resetOtp(){ otp.forEach(function(i){ i.value = ""; }); setTimeout(function(){ otp[0].focus(); }, 50); }
+  function checkOtp(){
+    if (otp.every(function(i){ return /^\d$/.test(i.value); })){
+      setTimeout(function(){ go("cash", outcome === "fail" ? "failed" : "sending"); }, 250);
+    }
+  }
+  otp.forEach(function(inp, idx){
+    inp.addEventListener("input", function(){
+      inp.value = inp.value.replace(/\D/g, "").slice(-1);
+      if (inp.value && idx < 5) otp[idx + 1].focus();
+      checkOtp();
+    });
+    inp.addEventListener("keydown", function(e){ if (e.key === "Backspace" && !inp.value && idx > 0) otp[idx - 1].focus(); });
+    inp.addEventListener("paste", function(e){
+      var t = (e.clipboardData || window.clipboardData).getData("text").replace(/\D/g, "").slice(0, 6);
+      if (t.length){ e.preventDefault(); otp.forEach(function(x, i){ x.value = t[i] || ""; }); checkOtp(); }
+    });
+  });
+  $("#fillCode").addEventListener("click", function(){ "482913".split("").forEach(function(d, i){ otp[i].value = d; }); checkOtp(); });
+  function runSending(){
+    var bar = $("#tripBar"), end = $("#tripEnd"), a = amountVal(), q = quote(a);
+    bar.style.setProperty("--p", "0"); end.classList.remove("done");
+    $("#sendTitle").textContent = fmtN(q.net) + " is on its way";
+    $("#sendSub").textContent = "Sending to Kuda ···4821. You can close this; we'll tell you when it lands.";
+    $("#sendChip").innerHTML = '<span class="chip pending">On its way</span>';
+    requestAnimationFrame(function(){ bar.style.setProperty("--p", ".55"); });
+    sendTimer = setTimeout(function(){
+      bar.style.setProperty("--p", "1"); end.classList.add("done");
+      $("#sendTitle").textContent = fmtN(q.net) + " arrived in 38s";
+      $("#sendSub").textContent = "It's in your Kuda account ending 4821. The rate you saw is the rate you got.";
+      $("#sendChip").innerHTML = '<span class="chip settled">Settled</span>';
+    }, 2400);
+  }
+
+  /* ---------- send ---------- */
+  var PEOPLE = {
+    tunde: { name: "Tunde Bakare", first: "Tunde", tag: "@tunde", ini: "TB", cls: "av-tunde" },
+    chi: { name: "Chiamaka Nwosu", first: "Chiamaka", tag: "@chiamaka", ini: "CN", cls: "av-chi" },
+    femi: { name: "Femi Adeyemi", first: "Femi", tag: "@femi", ini: "FA", cls: "av-femi" }
+  };
+  var who = PEOPLE.tunde;
+  function setRecipient(k){ if (PEOPLE[k]) who = PEOPLE[k]; }
+  function syncSend(){
+    var v = parseFloat(String($("#sdAmt").value).replace(/[^0-9.]/g, "")) || 0, note = $("#sdNote").value.trim() || "No note";
+    $$("[data-sendtag]").forEach(function(x){ x.textContent = who.tag; });
+    $$("[data-sendname]").forEach(function(x){ x.textContent = who.name; });
+    $$("[data-sendfirst]").forEach(function(x){ x.textContent = who.first; });
+    $$("[data-sendamt]").forEach(function(x){ x.textContent = fmtD(v); });
+    $$("[data-sendnote]").forEach(function(x){ x.textContent = note; });
+    $$("[data-sendbtn]").forEach(function(x){ x.textContent = "Send " + fmtD(v).replace(".00", ""); });
+    $$("[data-sendav]").forEach(function(x){
+      x.className = "av lg ring " + who.cls;
+      x.firstChild.nodeValue = who.ini;
+    });
+  }
+
+  syncCash();
+  syncSend();
+})();
+</script>
+</body>
+</html>
