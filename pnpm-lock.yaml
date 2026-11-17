@@ -73,6 +73,9 @@ importers:
       '@settle/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@settle/domain':
+        specifier: workspace:*
+        version: link:../domain
       '@settle/ports':
         specifier: workspace:*
         version: link:../ports

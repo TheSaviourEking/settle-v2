@@ -2,6 +2,7 @@ import { ok, rejected, type Outcome } from "@settle/contracts";
 import type { Clock, Notifier, RandomSource, UnitOfWork } from "@settle/ports";
 import { normalizeContact, type Contact } from "./contact.js";
 import { codeHmac, hexEqual, sha256Hex } from "./crypto.js";
+import { issueSession } from "./issue.js";
 
 export type { Contact } from "./contact.js";
 
@@ -15,7 +16,6 @@ export type IdentityDeps = {
 
 const MIN = 60_000;
 export const CODE_TTL_MS = 10 * MIN;
-export const SESSION_TTL_MS = 30 * 24 * 60 * MIN;
 export const TICKET_TTL_MS = 30 * MIN;
 
 const CODE_RE = /^\d{6}$/;
@@ -82,18 +82,11 @@ export async function verifyCode(
     if (!(await r.identity.consumeCodes(contact, a.codeId, now))) return rejected("CODE_INVALID", "Invalid code");
 
     const userId = await r.identity.findUserIdByContact(contact);
-    const token = deps.random.bytes(32);
-    const secret = Buffer.from(token).toString("base64url");
     if (userId) {
-      await r.identity.createSession({
-        userId,
-        tokenSha256: sha256Hex(secret),
-        userAgent: i.userAgent,
-        now,
-        expiresAt: new Date(now.getTime() + SESSION_TTL_MS),
-      });
-      return ok({ kind: "session", token: secret, userId });
+      const token = await issueSession(r, deps.random, { userId, userAgent: i.userAgent, now });
+      return ok({ kind: "session", token, userId });
     }
+    const secret = Buffer.from(deps.random.bytes(32)).toString("base64url");
     await r.identity.createSignupTicket({
       tokenSha256: sha256Hex(secret),
       contact,

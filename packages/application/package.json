@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@settle/contracts": "workspace:*",
+    "@settle/domain": "workspace:*",
     "@settle/ports": "workspace:*"
   },
   "devDependencies": {

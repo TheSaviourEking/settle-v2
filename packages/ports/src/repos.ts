@@ -61,7 +61,41 @@ export interface IdentityRepo {
   createSignupTicket(t: { tokenSha256: string; contact: ContactRef; expiresAt: Date }): Promise<void>;
 }
 
+export type WalletStatus = "pending" | "ready" | "needs_review";
+
+/** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
+export interface AccountRepo {
+  /** Marks a live (unused, unexpired) ticket used and returns its contact; null if unknown, used or expired. */
+  consumeSignupTicket(tokenSha256: string, now: Date): Promise<ContactRef | null>;
+  /** False if the username is taken. Waits for a concurrent holder of the same username to finish. */
+  insertUser(u: { id: string; username: string; displayName: string; now: Date }): Promise<boolean>;
+  /** False if the contact already belongs to a user. */
+  insertContact(c: { userId: string; contact: ContactRef }): Promise<boolean>;
+  insertBankAccount(b: {
+    userId: string;
+    bankCode: string;
+    accountNumber: string;
+    accountName: string;
+    verified: boolean;
+    now: Date;
+  }): Promise<void>;
+  getWalletTarget(userId: string): Promise<{ username: string; walletStatus: WalletStatus } | null>;
+  setWalletStatus(userId: string, status: WalletStatus): Promise<void>;
+  /**
+   * Idempotent per user: an existing identical wallet is kept. Throws if the user's stored wallet,
+   * or the provider account, differs. Addresses must already be normalised.
+   */
+  insertWallet(w: {
+    userId: string;
+    provider: string;
+    providerAccountId: string;
+    addresses: Array<{ chain: string; address: string }>;
+    now: Date;
+  }): Promise<void>;
+}
+
 export interface Repos {
+  accounts: AccountRepo;
   ledger: LedgerRepo;
   outbox: OutboxRepo;
   identity: IdentityRepo;

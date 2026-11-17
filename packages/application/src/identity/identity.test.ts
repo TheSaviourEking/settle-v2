@@ -131,6 +131,19 @@ describe("identity", () => {
     expect(must(row).attempts).toBe(5);
   });
 
+  it("concurrent correct verifications yield exactly one session", async () => {
+    const { deps, notifier } = setup();
+    await addUser(EMAIL);
+    await requestCode(deps, { contact: EMAIL, ip: "1.1.1.1" });
+    const code = must(await notifier.lastCode(EMAIL.value));
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => verifyCode(deps, { contact: EMAIL, code, ...verifyIn })),
+    );
+    expect(results.filter((r) => r.kind === "ok")).toHaveLength(1);
+    const [row] = await t.owner<{ n: number }[]>`select count(*)::int as n from sessions`;
+    expect(must(row).n).toBe(1);
+  });
+
   it("code is single-use", async () => {
     const { deps, notifier } = setup();
     await requestCode(deps, { contact: EMAIL, ip: "1.1.1.1" });
