@@ -1,0 +1,101 @@
+import { PublicProfileResponse } from "@settle/contracts";
+import { describe, expect, it } from "vitest";
+import { freshIp, giveWallet, json, signUpUser, useApi } from "../testing/harness.js";
+
+const api = useApi();
+const intent = (over: Record<string, unknown> = {}) => ({ payerName: "Chidi", amount: "10000000", ...over });
+
+describe("public profile", () => {
+  it("has exactly the allowed keys and leaks nothing else", async () => {
+    await signUpUser(api, "ada");
+    const res = await api.call("GET", "/v1/public/ada");
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    const body = PublicProfileResponse.parse(JSON.parse(text));
+    expect(Object.keys(body).sort()).toEqual(["displayName", "markSeed", "memberSince", "username", "verifiedBank"]);
+    expect(body).toMatchObject({ username: "ada", displayName: "Ada Okonkwo", verifiedBank: true, markSeed: "ada" });
+    expect(body.memberSince).toMatch(/^\d{4}-(0[1-9]|1[0-2])$/);
+    for (const secret of ["ada@example.com", "0123456789", "GTBank", "058", "ADA OKONKWO", "tier", "wallet"]) {
+      expect(text).not.toContain(secret);
+    }
+  });
+
+  it("is case-insensitive; an unknown or malformed username is 404", async () => {
+    await signUpUser(api, "ada");
+    expect((await api.call("GET", "/v1/public/ADA")).status).toBe(200);
+    expect((await api.call("GET", "/v1/public/nobody")).status).toBe(404);
+    expect((await api.call("GET", "/v1/public/a b")).status).toBe(404);
+  });
+});
+
+describe("intents", () => {
+  it("creates an intent with the payee's addresses only", async () => {
+    const ada = await signUpUser(api, "ada");
+    const addr = await giveWallet(api, ada.userId);
+    const res = await api.call("POST", "/v1/public/ada/intents", { json: intent(), ip: freshIp() });
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(Object.keys(body).sort()).toEqual(["addresses", "expiresAt", "intentId"]);
+    expect(body["addresses"]).toEqual([{ chain: "base", address: addr }]);
+  });
+
+  it("a payee that cannot receive yet is 503; unknown payee 404; bad input 400", async () => {
+    await signUpUser(api, "ada");
+    expect((await api.call("POST", "/v1/public/ada/intents", { json: intent(), ip: freshIp() })).status).toBe(503);
+    expect((await api.call("POST", "/v1/public/nobody/intents", { json: intent(), ip: freshIp() })).status).toBe(404);
+    for (const bad of [{ amount: "1" }, { amount: "10.5" }, { payerName: "" }, { payerName: 5 }]) {
+      expect((await api.call("POST", "/v1/public/ada/intents", { json: intent(bad), ip: freshIp() })).status).toBe(400);
+    }
+  });
+
+  it("is limited to 20 per hour per IP", async () => {
+    const ada = await signUpUser(api, "ada");
+    const bob = await signUpUser(api, "bob");
+    await giveWallet(api, ada.userId);
+    await giveWallet(api, bob.userId);
+    const ip = freshIp();
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i++) {
+      const who = i < 11 ? "ada" : "bob"; // stays under each payee's own live-intent cap
+      statuses.push((await api.call("POST", `/v1/public/${who}/intents`, { json: intent(), ip })).status);
+    }
+    expect(statuses.slice(0, 20).every((s) => s === 200)).toBe(true);
+    expect(statuses[20]).toBe(429);
+    const [row] = await api.t.owner<{ n: number }[]>`select count(*)::int as n from payer_intents`;
+    expect(row?.n).toBe(20);
+    expect((await api.call("POST", "/v1/public/ada/intents", { json: intent(), ip: freshIp() })).status).toBe(200);
+  });
+});
+
+describe("banks", () => {
+  it("lists banks", async () => {
+    const body = await json(await api.call("GET", "/v1/banks"));
+    expect(body["banks"]).toEqual([
+      { code: "058", name: "GTBank" },
+      { code: "044", name: "Access Bank" },
+    ]);
+  });
+
+  it("resolve: name for a good account, 422 unresolved, 503 unknown, 400 bad shape", async () => {
+    const ip = freshIp();
+    const go = (accountNumber: string, bankCode = "058") => api.call("POST", "/v1/banks/resolve", { json: { bankCode, accountNumber }, ip });
+    const ok = await go("0123456789");
+    expect(ok.status).toBe(200);
+    expect(await json(ok)).toEqual({ accountName: "ADA OKONKWO" });
+    expect((await go("1111111111")).status).toBe(422);
+    expect((await go("0000000000")).status).toBe(503);
+    expect((await go("12")).status).toBe(400);
+  });
+
+  it("resolve is limited to 10 per minute per IP", async () => {
+    const ip = freshIp();
+    const body = { bankCode: "058", accountNumber: "0123456789" };
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) statuses.push((await api.call("POST", "/v1/banks/resolve", { json: body, ip })).status);
+    expect(statuses.slice(0, 10).every((s) => s === 200)).toBe(true);
+    expect(statuses[10]).toBe(429);
+    const limited = await api.call("POST", "/v1/banks/resolve", { json: body, ip });
+    expect((await json(limited))["error"]).toMatchObject({ code: "RATE_LIMITED" });
+    expect((await api.call("POST", "/v1/banks/resolve", { json: body, ip: freshIp() })).status).toBe(200);
+  });
+});

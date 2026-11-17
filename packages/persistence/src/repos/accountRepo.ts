@@ -52,6 +52,22 @@ export function createAccountRepo(tx: Tx): AccountRepo {
       return row !== undefined;
     },
 
+    async getProfile(userId) {
+      const [row] = await tx
+        .select({ username: users.username, displayName: users.displayName, tier: users.tier, walletStatus: users.walletStatus })
+        .from(users)
+        .where(eq(users.id, userId));
+      return row ?? null;
+    },
+
+    async getPublicProfile(username) {
+      const [row] = await tx
+        .select({ username: users.username, displayName: users.displayName, createdAt: users.createdAt })
+        .from(users)
+        .where(eq(users.username, username));
+      return row ?? null;
+    },
+
     async getWalletTarget(userId) {
       const [row] = await tx
         .select({ username: users.username, walletStatus: users.walletStatus })

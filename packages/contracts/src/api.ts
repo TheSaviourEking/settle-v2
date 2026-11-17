@@ -1,0 +1,126 @@
+import { z } from "zod";
+
+/**
+ * Wire schemas for the v1 HTTP API. Money is a decimal string of micro-USD (6 decimals) in both
+ * directions, never a JSON number; `display` is a formatted convenience for humans.
+ */
+
+export const Money = z.string().regex(/^\d{1,30}$/, "amount must be whole micro-units");
+const Iso = z.string().datetime({ offset: true });
+const Id = z.string().uuid();
+
+// ---- errors ---------------------------------------------------------------------------------
+export const ErrorResponse = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
+
+// ---- requests -------------------------------------------------------------------------------
+export const RequestCodeBody = z.object({ contact: z.string().min(1).max(254) });
+export const VerifyCodeBody = z.object({ contact: z.string().min(1).max(254), code: z.string().min(1).max(16) });
+export const SignupBody = z.object({
+  ticket: z.string().min(1).max(256),
+  username: z.string().min(1).max(64),
+  bankCode: z.string().min(1).max(16),
+  accountNumber: z.string().min(1).max(32),
+});
+export const ResolveBankBody = z.object({ bankCode: z.string().min(1).max(16), accountNumber: z.string().min(1).max(32) });
+export const CreateLinkBody = z.object({
+  amount: Money.optional(),
+  note: z.string().max(500).optional(),
+  expiresAt: Iso.optional(),
+});
+export const CreateIntentBody = z.object({
+  linkId: Id.optional(),
+  payerName: z.string().max(200),
+  note: z.string().max(500).optional(),
+  amount: Money,
+});
+export const ActivityQuery = z
+  .object({
+    after_at: Iso.optional(),
+    after_serial: z.string().regex(/^STL-[0-9A-HJKMNP-TV-Z]{4}-[0-9]{4}$/).optional(),
+    limit: z
+      .string()
+      .regex(/^\d{1,3}$/)
+      .transform(Number)
+      .pipe(z.number().int().min(1).max(100))
+      .optional(),
+  })
+  .refine((q) => (q.after_at === undefined) === (q.after_serial === undefined), {
+    message: "after_at and after_serial go together",
+  });
+export const ChainHookBody = z.object({
+  chain: z.enum(["base", "ethereum", "bsc", "solana"]),
+  txHash: z.string().min(1).max(128),
+});
+export const TestEmitBody = z.object({ to: z.string().min(1).max(128), amount: Money });
+export const TestConfirmBody = z.object({ txHash: z.string().min(1).max(128), n: z.number().int().min(1).max(1_000_000) });
+
+// ---- responses ------------------------------------------------------------------------------
+export const SentResponse = z.object({ sent: z.literal(true) });
+export const VerifyResponse = z.union([
+  z.object({ kind: z.literal("session"), token: z.string().optional() }),
+  z.object({ kind: z.literal("signup"), ticket: z.string() }),
+]);
+export const SignupResponse = z.object({ userId: Id, token: z.string().optional() });
+export const AvailableResponse = z.object({ available: z.boolean() });
+export const BanksResponse = z.object({ banks: z.array(z.object({ code: z.string(), name: z.string() })) });
+export const ResolveResponse = z.object({ accountName: z.string() });
+export const MeResponse = z
+  .object({
+    username: z.string(),
+    displayName: z.string(),
+    tier: z.number().int(),
+    walletStatus: z.enum(["pending", "ready", "needs_review"]),
+    balance: Money.or(z.string().regex(/^-\d+$/)),
+    display: z.string(),
+  })
+  .strict();
+export const ActivityItemJson = z
+  .object({ serial: z.string(), amount: Money, display: z.string(), payerName: z.string().nullable(), createdAt: Iso })
+  .strict();
+export const ActivityResponse = z.object({ items: z.array(ActivityItemJson) }).strict();
+export const LinkJson = z
+  .object({
+    id: Id,
+    slug: z.string().nullable(),
+    amount: Money.nullable(),
+    display: z.string().nullable(),
+    note: z.string().nullable(),
+    expiresAt: Iso.nullable(),
+    status: z.enum(["open", "paid", "closed"]),
+  })
+  .strict();
+export const CreateLinkResponse = z.object({ id: Id, slug: z.string() }).strict();
+export const ListLinksResponse = z.object({ links: z.array(LinkJson) }).strict();
+export const CloseLinkResponse = z.object({ status: z.literal("closed") }).strict();
+/** Exactly what the public may see: no contact, bank or wallet detail. */
+export const PublicProfileResponse = z
+  .object({
+    username: z.string(),
+    displayName: z.string(),
+    verifiedBank: z.literal(true),
+    /** `YYYY-MM`, UTC. */
+    memberSince: z.string().regex(/^\d{4}-\d{2}$/),
+    /** The Mark is drawn from the username. */
+    markSeed: z.string(),
+  })
+  .strict();
+export const CreateIntentResponse = z
+  .object({
+    intentId: Id,
+    addresses: z.array(z.object({ chain: z.string(), address: z.string() }).strict()),
+    expiresAt: Iso,
+  })
+  .strict();
+export const IntentStatusResponse = z
+  .object({ status: z.enum(["waiting", "received"]), receiptSerial: z.string().optional() })
+  .strict();
+export const ReceiptResponse = z
+  .object({
+    serial: z.string(),
+    amount: Money,
+    display: z.string(),
+    payerName: z.string().nullable(),
+    recipient: z.object({ username: z.string(), displayName: z.string() }).strict(),
+    createdAt: Iso,
+  })
+  .strict();

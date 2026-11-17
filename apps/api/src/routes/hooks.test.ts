@@ -1,0 +1,122 @@
+import { FixedClock } from "@settle/fakes";
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { HOOK_SECRET, json, sign, useApi } from "../testing/harness.js";
+
+const NOW = new Date("2026-11-16T10:00:00.000Z");
+const clock = new FixedClock(NOW);
+const api = useApi({}, { clock });
+const HASH = `0x${"ab".repeat(32)}`;
+// Whitespace and key order that JSON.stringify(JSON.parse(x)) would not reproduce.
+const RECEIVE = `{ "type":"receive",  "asset":"base:usdc",\n "hash":"${HASH}", "timestamp":"2001-01-01T00:00:00Z" }`;
+
+const post = (path: string, body: string | Uint8Array, headers: Record<string, string> = {}) =>
+  api.call("POST", path, { body, headers: { "content-type": "application/json", ...headers }, origin: null });
+const hookRows = () => api.t.owner<{ source: string; raw: Buffer; signature: string | null; body_sha256: string }[]>`
+  select source, raw, signature, body_sha256 from inbound_webhooks`;
+const hints = () => api.t.owner<{ topic: string; key: string; payload: Record<string, string> }[]>`
+  select topic, key, payload from outbox`;
+
+describe("POST /v1/hooks/onswitch", () => {
+  it("a bad signature is 401 and stores nothing", async () => {
+    for (const headers of [{ "x-switch-signature": sign(RECEIVE, "wrong-key") }, { "x-switch-signature": "nothex" }, {}]) {
+      const res = await post("/v1/hooks/onswitch", RECEIVE, headers);
+      expect(res.status).toBe(401);
+    }
+    // A signature over different bytes (re-serialised JSON) never verifies.
+    const reserialised = JSON.stringify(JSON.parse(RECEIVE));
+    expect((await post("/v1/hooks/onswitch", RECEIVE, { "x-switch-signature": sign(reserialised) })).status).toBe(401);
+    expect(await hookRows()).toEqual([]);
+    expect(await hints()).toEqual([]);
+  });
+
+  it("a good signature stores the exact bytes and enqueues a deposit.hint stamped by the server clock", async () => {
+    const sig = sign(RECEIVE);
+    const res = await post("/v1/hooks/onswitch", RECEIVE, { "x-switch-signature": sig });
+    expect(res.status).toBe(200);
+    const rows = await hookRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.source).toBe("onswitch");
+    expect(rows[0]?.raw.toString("utf8")).toBe(RECEIVE);
+    expect(rows[0]?.signature).toBe(sig);
+    expect(rows[0]?.body_sha256).toBe(createHash("sha256").update(RECEIVE).digest("hex"));
+    const queued = await hints();
+    expect(queued).toEqual([
+      { topic: "deposit.hint", key: `hook:base:${HASH}`, payload: { chain: "base", txHash: HASH, firstSeenAt: NOW.toISOString() } },
+    ]);
+  });
+
+  it("a replayed body is stored once and still answers 200", async () => {
+    const sig = sign(RECEIVE);
+    expect((await post("/v1/hooks/onswitch", RECEIVE, { "x-switch-signature": sig })).status).toBe(200);
+    expect((await post("/v1/hooks/onswitch", RECEIVE, { "x-switch-signature": sig })).status).toBe(200);
+    expect(await hookRows()).toHaveLength(1);
+    expect(await hints()).toHaveLength(1);
+  });
+
+  it("a verified body that is not a deposit is stored and answers 200 with no hint", async () => {
+    const status = JSON.stringify({ reference: "r1", status: "completed", type: "OFFRAMP" });
+    expect((await post("/v1/hooks/onswitch", status, { "x-switch-signature": sign(status) })).status).toBe(200);
+    expect((await post("/v1/hooks/onswitch", "{}", { "x-switch-signature": sign("{}") })).status).toBe(200);
+    expect(await hookRows()).toHaveLength(2);
+    expect(await hints()).toEqual([]);
+  });
+
+  it("rejects a body over 256 KB", async () => {
+    const big = new Uint8Array(256 * 1024 + 1).fill(97);
+    const res = await post("/v1/hooks/onswitch", big, { "x-switch-signature": sign(big) });
+    expect(res.status).toBe(413);
+    expect(await hookRows()).toEqual([]);
+  });
+
+  it("is signature-gated even with a browser origin header and no cookie", async () => {
+    const res = await api.call("POST", "/v1/hooks/onswitch", { body: RECEIVE, origin: "https://evil.example" });
+    expect(res.status).toBe(401);
+  });
+
+  it("the app role may read and insert inbound_webhooks but never update or delete", async () => {
+    await post("/v1/hooks/onswitch", RECEIVE, { "x-switch-signature": sign(RECEIVE) });
+    const app = api.t.db.$client;
+    await expect(app`update inbound_webhooks set source = 'x'`).rejects.toThrow(/permission denied/);
+    await expect(app`delete from inbound_webhooks`).rejects.toThrow(/permission denied/);
+    expect((await app`select id from inbound_webhooks`).length).toBe(1);
+  });
+});
+
+describe("POST /v1/hooks/chain", () => {
+  const body = JSON.stringify({ chain: "base", txHash: HASH.toUpperCase().replace("0X", "0x") });
+
+  it("needs the shared secret header", async () => {
+    for (const headers of [{}, { "x-settle-hook": "wrong" }, { "x-settle-hook": HOOK_SECRET + "x" }, { "x-settle-hook": "" }]) {
+      expect((await post("/v1/hooks/chain", body, headers)).status).toBe(401);
+    }
+    expect(await hookRows()).toEqual([]);
+    expect(await hints()).toEqual([]);
+  });
+
+  it("enqueues a hook hint for a valid {chain, txHash}; the secret is never stored", async () => {
+    const res = await post("/v1/hooks/chain", body, { "x-settle-hook": HOOK_SECRET });
+    expect(res.status).toBe(200);
+    expect(await hints()).toEqual([
+      { topic: "deposit.hint", key: `hook:base:${HASH}`, payload: { chain: "base", txHash: HASH, firstSeenAt: NOW.toISOString() } },
+    ]);
+    const rows = await hookRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ source: "chain", signature: null });
+    expect(rows[0]?.raw.toString("utf8")).toBe(body);
+  });
+
+  it("validates the body", async () => {
+    for (const bad of ["{}", "nope", JSON.stringify({ chain: "doge", txHash: HASH }), JSON.stringify({ chain: "base", txHash: "0x12" }), JSON.stringify({ chain: "base", txHash: HASH, firstSeenAt: "2001-01-01" }).replace("{", "[")]) {
+      const res = await post("/v1/hooks/chain", bad, { "x-settle-hook": HOOK_SECRET });
+      expect(res.status).toBe(400);
+      expect((await json(res))["error"]).toMatchObject({ code: "VALIDATION" });
+    }
+  });
+
+  it("a client-supplied time is ignored", async () => {
+    const withTime = JSON.stringify({ chain: "base", txHash: HASH, firstSeenAt: "2001-01-01T00:00:00Z" });
+    expect((await post("/v1/hooks/chain", withTime, { "x-settle-hook": HOOK_SECRET })).status).toBe(200);
+    expect((await hints())[0]?.payload["firstSeenAt"]).toBe(NOW.toISOString());
+  });
+});

@@ -12,6 +12,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "uuidv7": "1.2.1"
+    "uuidv7": "1.2.1",
+    "zod": "3.25.76"
   }
 }

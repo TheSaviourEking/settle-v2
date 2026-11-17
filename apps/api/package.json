@@ -9,6 +9,24 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.9",
+    "@settle/adapter-evm": "workspace:*",
+    "@settle/adapter-onswitch": "workspace:*",
+    "@settle/application": "workspace:*",
+    "@settle/config": "workspace:*",
+    "@settle/contracts": "workspace:*",
+    "@settle/domain": "workspace:*",
+    "@settle/fakes": "workspace:*",
+    "@settle/persistence": "workspace:*",
+    "@settle/ports": "workspace:*",
+    "hono": "4.13.19",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "postgres": "3.4.7"
   }
 }

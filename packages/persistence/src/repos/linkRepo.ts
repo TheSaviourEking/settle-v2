@@ -3,7 +3,7 @@ import { usd } from "@settle/contracts";
 import type { LinkRepo, PaymentLink } from "@settle/ports";
 import { and, count, desc, eq, gt, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
-import { paymentLinks, payerIntents, users, walletAddresses } from "../schema/index.js";
+import { paymentLinks, payerIntents, receipts, users, walletAddresses } from "../schema/index.js";
 
 const toLink = (r: typeof paymentLinks.$inferSelect): PaymentLink => ({
   id: r.id,
@@ -106,6 +106,16 @@ export function createLinkRepo(tx: Tx): LinkRepo {
         createdAt: i.createdAt,
         expiresAt: i.expiresAt,
       });
+    },
+
+    async intentStatus(intentId) {
+      const [row] = await tx
+        .select({ id: payerIntents.id, serial: receipts.serial })
+        .from(payerIntents)
+        .leftJoin(receipts, eq(receipts.intentId, payerIntents.id))
+        .where(eq(payerIntents.id, intentId));
+      if (!row) return null;
+      return row.serial === null ? { status: "waiting" } : { status: "received", receiptSerial: row.serial };
     },
   };
 }

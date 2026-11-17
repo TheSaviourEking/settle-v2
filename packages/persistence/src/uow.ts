@@ -6,6 +6,7 @@ import { createDepositRepo } from "./repos/depositRepo.js";
 import { createIdentityRepo } from "./repos/identityRepo.js";
 import { createLinkRepo } from "./repos/linkRepo.js";
 import { createLedgerRepo } from "./repos/ledgerRepo.js";
+import { createWebhookRepo } from "./repos/webhookRepo.js";
 
 export function createUnitOfWork(db: Db): UnitOfWork {
   return {
@@ -22,5 +23,6 @@ function reposFor(tx: Tx): Repos {
     accounts: createAccountRepo(tx),
     links: createLinkRepo(tx),
     deposits: createDepositRepo(tx),
+    webhooks: createWebhookRepo(tx),
   };
 }

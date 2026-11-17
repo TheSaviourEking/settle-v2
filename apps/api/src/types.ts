@@ -1,0 +1,36 @@
+import type { Env } from "@settle/config";
+import type { Asset, Chain } from "@settle/contracts";
+import type { FakeChain, FakeNotifier, FakeVault } from "@settle/fakes";
+import type { BankDirectory, Clock, Notifier, ProviderHint, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
+
+export type AppEnv = {
+  Variables: {
+    userId: string;
+    sessionId: string;
+    authKind: "cookie" | "bearer";
+    rawBody: Uint8Array;
+  };
+};
+
+export type Fakes = { chain: FakeChain; notifier: FakeNotifier; wallet: WalletProvider; vault: FakeVault };
+
+/** Everything the HTTP layer needs. Built by compose.ts; the routes know no provider by name. */
+export type AppDeps = {
+  env: Pick<Env, "webOrigin" | "trustProxy" | "chainHookSecret" | "providers" | "nodeEnv">;
+  uow: UnitOfWork;
+  clock: Clock;
+  random: RandomSource;
+  notifier: Notifier;
+  pepper: string;
+  banks: BankDirectory;
+  payable: ReadonlyArray<{ chain: Chain; asset: Asset }>;
+  hooks: {
+    /** Signature over the raw bytes. False for anything that does not verify. */
+    verifyOnSwitch(raw: Uint8Array, signature: string | undefined): boolean;
+    /** Where to look; never what to credit. */
+    onSwitchHints(raw: Uint8Array): ProviderHint[];
+  };
+  /** Present only when the fakes are wired (PROVIDERS=fake). */
+  fakes?: Fakes;
+  log?: (message: string, err: unknown) => void;
+};

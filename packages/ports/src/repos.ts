@@ -81,6 +81,10 @@ export interface AccountRepo {
   }): Promise<void>;
   /** Cheap read-only check: the ticket exists, is unused and unexpired at `now`. Does not consume it. */
   ticketIsLive(tokenSha256: string, now: Date): Promise<boolean>;
+  /** The signed-in user's own profile. Null if the user does not exist. */
+  getProfile(userId: string): Promise<{ username: string; displayName: string; tier: number; walletStatus: WalletStatus } | null>;
+  /** What a public page may show about a username (already lowercased). No contact, bank or wallet detail. */
+  getPublicProfile(username: string): Promise<{ username: string; displayName: string; createdAt: Date } | null>;
   getWalletTarget(userId: string): Promise<{ username: string; walletStatus: WalletStatus; hasWallet: boolean } | null>;
   /** Never changes a `ready` wallet: a late writer cannot downgrade it. */
   setWalletStatus(userId: string, status: WalletStatus): Promise<void>;
@@ -139,6 +143,16 @@ export interface LinkRepo {
   /** Open intents whose window has not ended at `now`. */
   countLiveIntents(userId: string, now: Date): Promise<number>;
   insertIntent(i: IntentRecord): Promise<void>;
+  /** Public status of one intent: waiting until a deposit matched it and produced a receipt. Null if unknown. */
+  intentStatus(intentId: string): Promise<{ status: "waiting" | "received"; receiptSerial?: string } | null>;
+}
+
+export interface WebhookRepo {
+  /**
+   * Stores one inbound webhook exactly as received. `ON CONFLICT (body_sha256) DO NOTHING`: false
+   * when an identical body is already stored. The app role can never update or delete these rows.
+   */
+  storeInbound(w: { source: string; raw: Uint8Array; signature: string | null; bodySha256: string; receivedAt: Date }): Promise<boolean>;
 }
 
 /** Who a deposit address belongs to, and the wallet that holds the funds. */
@@ -240,6 +254,7 @@ export interface Repos {
   ledger: LedgerRepo;
   outbox: OutboxRepo;
   identity: IdentityRepo;
+  webhooks: WebhookRepo;
 }
 
 /** One transaction per `run`: READ COMMITTED plus explicit locks. Rolls back if `fn` throws. */
