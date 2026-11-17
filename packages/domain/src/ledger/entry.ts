@@ -1,15 +1,7 @@
-import type { Asset, Chain, Usd } from "@settle/contracts";
-import { assertSegment, holder, normalSide, userAvailable, type AccountKind } from "./accounts.js";
+import type { AccountKind, Asset, Chain, JournalDraft, Usd } from "@settle/contracts";
+import { assertSegment, holder, normalSide, userAvailable } from "./accounts.js";
 
-/** Positive is a debit, negative a credit. Currency is implied USD in Phase 1. */
-export type Posting = { accountKey: string; amount: bigint };
-
-export type JournalDraft = {
-  kind: "deposit" | "adjustment" | "opening_balance";
-  idempotencyKey: string;
-  postings: Posting[];
-  cause: Record<string, string>;
-};
+export type { JournalDraft, Posting } from "@settle/contracts";
 
 export class EmptyEntryError extends Error {
   constructor() {

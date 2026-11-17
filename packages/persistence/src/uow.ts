@@ -1,0 +1,14 @@
+import type { Repos, UnitOfWork } from "@settle/ports";
+import type { Db, Tx } from "./db.js";
+import { createLedgerRepo } from "./repos/ledgerRepo.js";
+
+export function createUnitOfWork(db: Db): UnitOfWork {
+  return {
+    run: (fn) =>
+      db.transaction((tx) => fn(reposFor(tx)), { isolationLevel: "read committed" }),
+  };
+}
+
+function reposFor(tx: Tx): Repos {
+  return { ledger: createLedgerRepo(tx) };
+}
