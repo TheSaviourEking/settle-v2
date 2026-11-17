@@ -1,2 +1,3 @@
 export * from "./ledger.js";
 export * from "./outbox.js";
+export * from "./identity.js";

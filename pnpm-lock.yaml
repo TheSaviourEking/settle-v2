@@ -68,7 +68,24 @@ importers:
         specifier: workspace:*
         version: link:../fakes
 
-  packages/application: {}
+  packages/application:
+    dependencies:
+      '@settle/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../ports
+    devDependencies:
+      '@settle/fakes':
+        specifier: workspace:*
+        version: link:../fakes
+      '@settle/persistence':
+        specifier: workspace:*
+        version: link:../persistence
+      postgres:
+        specifier: 3.4.7
+        version: 3.4.7
 
   packages/config: {}
 

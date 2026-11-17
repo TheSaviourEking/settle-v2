@@ -31,9 +31,40 @@ export interface OutboxRepo {
   enqueue(m: { topic: string; key: string; payload: unknown; availableAt?: Date }): Promise<void>;
 }
 
+export type ContactRef = { kind: "email" | "phone"; value: string };
+
+/** Outcome of spending one verification attempt on a contact's latest unused sign-in code. */
+export type CodeAttempt =
+  | { status: "none" }
+  | { status: "expired" }
+  /** The code has used all its attempts (or was consumed concurrently): even the right code fails. */
+  | { status: "dead" }
+  | { status: "attempt"; codeId: string; codeHmac: string };
+
+export interface IdentityRepo {
+  /**
+   * All-or-nothing rate limit, in the caller's transaction: if every bucket has fewer than `limit`
+   * events in `(now - windowMs, now]`, records one event in each and returns true; otherwise
+   * records nothing and returns false. Serialised per bucket.
+   */
+  consumeRate(buckets: Array<{ bucket: string; limit: number; windowMs: number }>, now: Date): Promise<boolean>;
+  insertCode(c: { contact: ContactRef; codeHmac: string; expiresAt: Date; now: Date }): Promise<void>;
+  /** Atomically counts one attempt (`attempts = attempts + 1`) against the latest unused code, if it is live. */
+  takeAttempt(contact: ContactRef, now: Date): Promise<CodeAttempt>;
+  /** Marks every unused code of the contact used. Returns false if `codeId` was already used. */
+  consumeCodes(contact: ContactRef, codeId: string, now: Date): Promise<boolean>;
+  findUserIdByContact(contact: ContactRef): Promise<string | null>;
+  createSession(s: { userId: string; tokenSha256: string; userAgent: string; now: Date; expiresAt: Date }): Promise<{ sessionId: string }>;
+  /** Null when unknown, revoked or expired at `now`. */
+  findSession(tokenSha256: string, now: Date): Promise<{ userId: string; sessionId: string } | null>;
+  revokeSession(sessionId: string, now: Date): Promise<void>;
+  createSignupTicket(t: { tokenSha256: string; contact: ContactRef; expiresAt: Date }): Promise<void>;
+}
+
 export interface Repos {
   ledger: LedgerRepo;
   outbox: OutboxRepo;
+  identity: IdentityRepo;
 }
 
 /** One transaction per `run`: READ COMMITTED plus explicit locks. Rolls back if `fn` throws. */
