@@ -1,5 +1,6 @@
 import { newId, ok, rejected, type Asset, type Chain, type ChainAddress, type Outcome, type Usd } from "@settle/contracts";
 import type { Clock, UnitOfWork } from "@settle/ports";
+import { cleanText } from "./text.js";
 import { cleanNote, isId, MIN_PAYMENT } from "./links.js";
 
 /** Chain/asset pairs payers may be asked to pay on. Built by the composition root: enabled tokens that the wallet provider can receive. */
@@ -8,15 +9,17 @@ export type IntentDeps = { uow: UnitOfWork; clock: Clock; payable: Payable };
 
 export const INTENT_WINDOW_MS = 2 * 60 * 60_000;
 export const PAYER_NAME_MAX = 60;
+/** Open, unexpired intents per payee: bounds how many an attacker can plant for oldest-first matching. */
+export const MAX_LIVE_INTENTS = 20;
 
 export async function createIntent(
   deps: IntentDeps,
   i: { username: string; linkId?: string; payerName: string; note?: string; amount: Usd },
 ): Promise<Outcome<{ intentId: string; addresses: ChainAddress[]; expiresAt: Date }>> {
   // Stored as plain text; the web layer escapes it on output.
-  const payerName = i.payerName.trim().replace(/\s+/g, " ");
-  if (payerName.length < 1 || payerName.length > PAYER_NAME_MAX) {
-    return rejected("VALIDATION", `Name must be 1-${PAYER_NAME_MAX} characters`);
+  const payerName = cleanText(i.payerName, PAYER_NAME_MAX);
+  if (payerName === null || payerName === "") {
+    return rejected("VALIDATION", `Name must be 1-${PAYER_NAME_MAX} characters, with no control or invisible characters`);
   }
   const n = cleanNote(i.note);
   if (!n) return rejected("VALIDATION", "Note must be at most 80 characters");
@@ -45,6 +48,11 @@ export async function createIntent(
     const addresses = stored.filter((a) => deps.payable.some((p) => p.chain === a.chain));
     if (addresses.length === 0) return rejected("PROVIDER_UNAVAILABLE", "This person can't receive payments yet");
 
+    // Serialise per payee so concurrent creates cannot overshoot the cap.
+    await r.links.lockIntents(payee.userId);
+    if ((await r.links.countLiveIntents(payee.userId, now)) >= MAX_LIVE_INTENTS) {
+      return rejected("RATE_LIMITED", "Too many open payments for this person. Try again later.");
+    }
     await r.links.insertIntent({
       id: intentId,
       userId: payee.userId,

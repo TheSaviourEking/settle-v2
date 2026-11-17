@@ -1,4 +1,5 @@
 import { newId, ok, rejected, type Outcome, type Usd } from "@settle/contracts";
+import { cleanText } from "./text.js";
 import type { Clock, PaymentLink, RandomSource, UnitOfWork } from "@settle/ports";
 
 export type LinkDeps = { uow: UnitOfWork; clock: Clock; random: RandomSource };
@@ -25,11 +26,11 @@ function newSlug(random: RandomSource): string {
   return out;
 }
 
-/** Trims; an empty note is no note. Null when over the limit. */
+/** An empty note is no note. Null when over the limit or containing control/bidi/zero-width characters. */
 export function cleanNote(note: string | undefined): { note: string | null } | null {
   if (note === undefined) return { note: null };
-  const n = note.trim();
-  if (n.length > NOTE_MAX) return null;
+  const n = cleanText(note, NOTE_MAX);
+  if (n === null) return null;
   return { note: n === "" ? null : n };
 }
 
@@ -40,7 +41,7 @@ export async function createLink(
 ): Promise<Outcome<{ linkId: string; slug: string }>> {
   if (i.amount !== undefined && i.amount < MIN_PAYMENT) return rejected("VALIDATION", "Amount must be at least $1");
   const n = cleanNote(i.note);
-  if (!n) return rejected("VALIDATION", `Note must be at most ${NOTE_MAX} characters`);
+  if (!n) return rejected("VALIDATION", `Note must be at most ${NOTE_MAX} characters, with no control or invisible characters`);
   const now = deps.clock.now();
   if (i.expiresAt !== undefined && !(i.expiresAt.getTime() > now.getTime())) {
     return rejected("VALIDATION", "Expiry must be in the future");

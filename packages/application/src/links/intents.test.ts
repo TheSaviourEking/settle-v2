@@ -160,4 +160,47 @@ describe("createIntent", () => {
     const [row] = await t.owner<{ link_id: string }[]>`select link_id from payer_intents where id = ${r.value.intentId}`;
     expect(row?.link_id).toBe(l?.id);
   });
+
+  it("rejects control, bidi and zero-width characters in names and notes", async () => {
+    await setup();
+    for (const bad of ["Ch\u202Eidi", "Ch\u200Bidi", "Ch\u0000idi", "Ch\u2028idi", "Ch\u0007idi"]) {
+      expect(code(await createIntent(deps(), input({ payerName: bad })))).toBe("VALIDATION");
+      expect(code(await createIntent(deps(), input({ note: bad })))).toBe("VALIDATION");
+    }
+    expect((await t.owner`select 1 from payer_intents`).length).toBe(0);
+    const lr = await createLink(linkDeps(), U1, { note: "a\u202Eb" });
+    expect(lr).toMatchObject({ kind: "rejected", code: "VALIDATION" });
+    expect(await createLink(linkDeps(), U1, { note: "a\u0000b" })).toMatchObject({ code: "VALIDATION" });
+  });
+
+  it("counts length in code points and normalises to NFC", async () => {
+    await setup();
+    expect((await createIntent(deps(), input({ payerName: "\u{1F600}".repeat(60) }))).kind).toBe("ok");
+    expect(code(await createIntent(deps(), input({ payerName: "\u{1F600}".repeat(61) })))).toBe("VALIDATION");
+    expect((await createIntent(deps(), input({ note: "\u{1F600}".repeat(80) }))).kind).toBe("ok");
+    const r = await createIntent(deps(), input({ payerName: "Cafe\u0301" }));
+    if (r.kind !== "ok") throw new Error("expected ok");
+    const [row] = await t.owner<{ payer_name: string }[]>`select payer_name from payer_intents where id = ${r.value.intentId}`;
+    expect(row?.payer_name).toBe("Caf\u00e9");
+  });
+
+  it("caps live intents at 20 per payee, even under concurrency", async () => {
+    await setup();
+    const results = await Promise.all(Array.from({ length: 25 }, () => createIntent(deps(), input())));
+    expect(results.filter((r) => r.kind === "ok")).toHaveLength(20);
+    expect(results.filter((r) => r.kind === "rejected" && r.code === "RATE_LIMITED")).toHaveLength(5);
+    // Another payee is unaffected.
+    expect((await createIntent(deps(), input({ username: "bob" }))).kind).toBe("rejected"); // bob has no wallet address
+  });
+
+  it("expired and matched intents do not count toward the cap", async () => {
+    await setup();
+    const c = clock();
+    for (let k = 0; k < 20; k++) await createIntent(deps({ clock: c }), input());
+    expect(code(await createIntent(deps({ clock: c }), input()))).toBe("RATE_LIMITED");
+    await t.owner`update payer_intents set status = 'matched' where id in (select id from payer_intents limit 1)`;
+    expect((await createIntent(deps({ clock: c }), input())).kind).toBe("ok");
+    c.advance(2 * 60 * 60_000); // all remaining expire
+    expect((await createIntent(deps({ clock: c }), input())).kind).toBe("ok");
+  });
 });

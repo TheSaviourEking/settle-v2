@@ -134,6 +134,10 @@ export interface LinkRepo {
   getLink(userId: string, linkId: string): Promise<PaymentLink | null>;
   /** "closed" also when it was already closed; "not_open" for a paid link; "not_found" if absent or not the user's. */
   closeLink(userId: string, linkId: string): Promise<"closed" | "not_open" | "not_found">;
+  /** Takes a transaction-scoped advisory lock for the payee's intents; later callers wait for commit. */
+  lockIntents(userId: string): Promise<void>;
+  /** Open intents whose window has not ended at `now`. */
+  countLiveIntents(userId: string, now: Date): Promise<number>;
   insertIntent(i: IntentRecord): Promise<void>;
 }
 

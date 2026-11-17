@@ -1,7 +1,7 @@
 import type { Chain, ChainAddress } from "@settle/contracts";
 import { usd } from "@settle/contracts";
 import type { LinkRepo, PaymentLink } from "@settle/ports";
-import { and, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, gt, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { paymentLinks, payerIntents, users, walletAddresses } from "../schema/index.js";
 
@@ -81,6 +81,18 @@ export function createLinkRepo(tx: Tx): LinkRepo {
         .where(and(eq(paymentLinks.id, linkId), eq(paymentLinks.userId, userId)));
       if (!row) return "not_found";
       return row.status === "closed" ? "closed" : "not_open";
+    },
+
+    async lockIntents(userId) {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"intents:" + userId}, 0))`);
+    },
+
+    async countLiveIntents(userId, now) {
+      const [row] = await tx
+        .select({ n: count() })
+        .from(payerIntents)
+        .where(and(eq(payerIntents.userId, userId), eq(payerIntents.status, "open"), gt(payerIntents.expiresAt, now)));
+      return row?.n ?? 0;
     },
 
     async insertIntent(i) {
