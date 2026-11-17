@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createDb, type Db } from "./db.js";
-import { claimBatch, complete, fail, type OutboxMessage } from "./outbox.js";
+import { claimBatch, complete, defer, fail, type OutboxMessage } from "./outbox.js";
 import { APP_LOGIN, APP_PASSWORD, testDbNames, urlFor } from "./test/config.js";
 import { useTestDb } from "./test/harness.js";
 
@@ -165,6 +165,69 @@ describe("outbox worker", () => {
     expect(r).toMatchObject({ status: "pending", attempts: 5001 });
     expect(r.delay_s).toBeGreaterThan(899);
     expect(r.delay_s).toBeLessThanOrEqual(900);
+  });
+
+  it("defer reschedules without counting an attempt", async () => {
+    await enqueue(1);
+    const m = await claimOne();
+    await fail(ctx.db, m.id, "e1", { maxAttempts: 5 });
+    await makeDue(m.id);
+    const claimed = await claimOne();
+    expect(claimed.attempts).toBe(1);
+
+    await defer(ctx.db, claimed.id, 1000);
+    const r = await row(claimed.id);
+    expect(r).toMatchObject({ status: "pending", attempts: 1, last_error: "e1", leased: false });
+    expect(r.delay_s).toBeGreaterThan(0.5);
+    expect(r.delay_s).toBeLessThanOrEqual(1);
+    const [lease] = await ctx.owner<{ leased_by: string | null }[]>`select leased_by from outbox where id = ${m.id}`;
+    expect(lease?.leased_by).toBeNull();
+    expect(await claimBatch(ctx.db, LEASE)).toEqual([]); // not due yet
+
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    const again = await claimOne();
+    expect(again).toMatchObject({ id: m.id, attempts: 1 });
+  });
+
+  it("defer is a no-op on done or dead messages", async () => {
+    await enqueue(2);
+    const [a, b] = await claimBatch(ctx.db, LEASE);
+    if (!a || !b) throw new Error("expected two claims");
+    await complete(ctx.db, a.id);
+    await fail(ctx.db, b.id, "boom", { maxAttempts: 1 });
+    const before = await ctx.owner`select id, status, attempts, available_at, leased_until from outbox order by id`;
+
+    await defer(ctx.db, a.id, 1000);
+    await defer(ctx.db, b.id, 1000);
+
+    const after = await ctx.owner`select id, status, attempts, available_at, leased_until from outbox order by id`;
+    expect(after).toEqual(before);
+    expect((await row(a.id)).status).toBe("done");
+    expect((await row(b.id)).status).toBe("dead");
+  });
+
+  it("complete clears the lease holder", async () => {
+    await enqueue(1);
+    const m = await claimOne();
+    await complete(ctx.db, m.id);
+    const [r] = await ctx.owner<{ leased_by: string | null; leased_until: Date | null }[]>`
+      select leased_by, leased_until from outbox where id = ${m.id}`;
+    expect(r).toEqual({ leased_by: null, leased_until: null });
+  });
+
+  it("validates lease and defer durations", async () => {
+    await enqueue(1);
+    const m = await claimOne();
+    await expect(claimBatch(ctx.db, { ...LEASE, leaseMs: 3_600_001 })).rejects.toThrow(RangeError);
+    await expect(claimBatch(ctx.db, { ...LEASE, leaseMs: 0 })).rejects.toThrow(RangeError);
+    await expect(defer(ctx.db, m.id, 0)).rejects.toThrow(RangeError);
+    await expect(defer(ctx.db, m.id, 86_400_001)).rejects.toThrow(RangeError);
+    await expect(defer(ctx.db, m.id, 1.5)).rejects.toThrow(RangeError);
+    // The bounds themselves are accepted and do not overflow.
+    await defer(ctx.db, m.id, 86_400_000);
+    expect((await row(m.id)).delay_s).toBeGreaterThan(86_399);
+    await enqueue(1, "u");
+    expect(await claimBatch(ctx.db, { ...LEASE, leaseMs: 3_600_000 })).toHaveLength(1);
   });
 
   it("the app role cannot delete outbox rows", async () => {

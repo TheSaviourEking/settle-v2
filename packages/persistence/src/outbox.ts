@@ -50,8 +50,8 @@ export async function claimBatch(
   db: Db,
   opts: { limit: number; leaseMs: number; workerId: string },
 ): Promise<OutboxMessage[]> {
-  positiveInt("limit", opts.limit);
-  positiveInt("leaseMs", opts.leaseMs);
+  boundedInt("limit", opts.limit);
+  boundedInt("leaseMs", opts.leaseMs, MAX_LEASE_MS);
   const rows = await db.execute<OutboxMessage>(sql`
     with picked as (
       select id from outbox
@@ -61,7 +61,7 @@ export async function claimBatch(
       for update skip locked
     ), leased as (
       update outbox o
-      set leased_until = now() + ${opts.leaseMs}::int * interval '1 millisecond', leased_by = ${opts.workerId}
+      set leased_until = now() + make_interval(secs => ${opts.leaseMs}::bigint / 1000.0), leased_by = ${opts.workerId}
       from picked
       where o.id = picked.id
       returning o.id, o.topic, o.key, o.payload, o.attempts, o.available_at
@@ -73,7 +73,23 @@ export async function claimBatch(
 /** Marks a pending message delivered. No-op if it is already done or dead. */
 export async function complete(db: Db, id: string): Promise<void> {
   await db.execute(sql`
-    update outbox set status = 'done', leased_until = null
+    update outbox set status = 'done', leased_until = null, leased_by = null
+    where id = ${id} and status = 'pending'`);
+}
+
+/**
+ * Retry later without counting a failure (e.g. a deposit still short of confirmations):
+ * releases the lease and makes the message due again `delayMs` from now (database time).
+ * Re-enqueueing the same topic+key would be a no-op, and `complete` would then drop it.
+ * No-op if the message is already done or dead.
+ */
+export async function defer(db: Db, id: string, delayMs: number): Promise<void> {
+  boundedInt("delayMs", delayMs, MAX_DEFER_MS);
+  await db.execute(sql`
+    update outbox set
+      available_at = now() + make_interval(secs => ${delayMs}::bigint / 1000.0),
+      leased_until = null,
+      leased_by = null
     where id = ${id} and status = 'pending'`);
 }
 
@@ -83,7 +99,7 @@ export async function complete(db: Db, id: string): Promise<void> {
  * No-op if the message is already done or dead.
  */
 export async function fail(db: Db, id: string, error: string, opts: { maxAttempts: number }): Promise<void> {
-  positiveInt("maxAttempts", opts.maxAttempts);
+  boundedInt("maxAttempts", opts.maxAttempts);
   // The exponent is capped (2^10 s > 15 min) so the power never overflows.
   await db.execute(sql`
     update outbox set
@@ -99,6 +115,12 @@ export async function fail(db: Db, id: string, error: string, opts: { maxAttempt
     where id = ${id} and status = 'pending'`);
 }
 
-function positiveInt(name: string, n: number): void {
-  if (!Number.isSafeInteger(n) || n < 1) throw new RangeError(`${name} must be a positive integer, got ${n}`);
+const MAX_LEASE_MS = 3_600_000; // 1 h
+const MAX_DEFER_MS = 86_400_000; // 24 h
+const MAX_INT4 = 2_147_483_647;
+
+function boundedInt(name: string, n: number, max = MAX_INT4): void {
+  if (!Number.isSafeInteger(n) || n < 1 || n > max) {
+    throw new RangeError(`${name} must be an integer in [1, ${max}], got ${n}`);
+  }
 }
