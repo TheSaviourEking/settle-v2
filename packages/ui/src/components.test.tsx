@@ -5,7 +5,7 @@ import { Amount } from "./components/Amount.js";
 import { Button } from "./components/Button.js";
 import { Coin } from "./components/Coin.js";
 import { Mark } from "./components/Mark.js";
-import { markPaths } from "./mark.js";
+import { markGeometry, markPaths } from "./mark.js";
 import { amountParts } from "./format.js";
 
 describe("<Mark>", () => {
@@ -51,6 +51,17 @@ describe("<Button> and <Coin>", () => {
   it("renders variants", () => {
     expect(renderToString(<Button variant="primary">Send</Button>)).toContain("stl-btn-primary");
     expect(renderToString(<Button variant="quiet">Cancel</Button>)).toContain("stl-btn-quiet");
+  });
+  it("drops the Mark's bezel ring inside the coin, since the coin circle is the bezel", () => {
+    const count = (html: string) => html.match(/<path /g)?.length ?? 0;
+    expect(markGeometry("settle", 134).bezel).toBe(true);
+    expect(count(renderToString(<Coin seed="settle" />))).toBe(
+      count(renderToString(<Mark seed="settle" size={160} framed />)) - 1,
+    );
+    expect(markGeometry("ada", 134).bezel).toBe(false);
+    expect(count(renderToString(<Coin seed="ada" />))).toBe(
+      count(renderToString(<Mark seed="ada" size={160} framed />)),
+    );
   });
   it("renders a Mark inside a hairline coin", () => {
     const html = renderToString(<Coin seed="settle" />);

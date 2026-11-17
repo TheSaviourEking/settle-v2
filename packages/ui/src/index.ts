@@ -5,6 +5,6 @@ export { Amount, type AmountProps } from "./components/Amount.js";
 export { Button, type ButtonProps } from "./components/Button.js";
 export { Coin, type CoinProps } from "./components/Coin.js";
 export { Field, type FieldProps } from "./components/Field.js";
-export { Mark, MarkSvg, type MarkProps } from "./components/Mark.js";
+export { Mark, MarkSvg, type MarkProps, type MarkSvgProps } from "./components/Mark.js";
 export { Screen } from "./components/Screen.js";
 export { ThemeToggle } from "./components/ThemeToggle.js";

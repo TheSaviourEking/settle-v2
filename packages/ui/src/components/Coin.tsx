@@ -14,7 +14,7 @@ export function Coin({ seed, size = 160, flip = true }: CoinProps) {
       className={flip ? "stl-coin stl-coin-flip" : "stl-coin"}
       style={{ width: size, height: size }}
     >
-      <MarkSvg seed={seed} size={Math.round(size * 0.84)} />
+      <MarkSvg seed={seed} size={Math.round(size * 0.84)} dropBezel />
     </span>
   );
 }

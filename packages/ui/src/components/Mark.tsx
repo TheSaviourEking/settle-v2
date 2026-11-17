@@ -1,4 +1,12 @@
-import { markPaths } from "../mark.js";
+import { markGeometry } from "../mark.js";
+
+export interface MarkSvgProps {
+  seed: string;
+  size: number;
+  className?: string;
+  /** Omit the outer bezel ring when a surrounding circle already is the bezel (the coin). */
+  dropBezel?: boolean;
+}
 
 export interface MarkProps {
   seed: string;
@@ -8,7 +16,9 @@ export interface MarkProps {
   className?: string;
 }
 
-export function MarkSvg({ seed, size, className }: Omit<MarkProps, "framed">) {
+export function MarkSvg({ seed, size, className, dropBezel }: MarkSvgProps) {
+  const { paths, bezel } = markGeometry(seed, size);
+  const drawn = dropBezel && bezel ? paths.slice(0, -1) : paths;
   return (
     <svg
       className={className ? `stl-mark ${className}` : "stl-mark"}
@@ -18,7 +28,7 @@ export function MarkSvg({ seed, size, className }: Omit<MarkProps, "framed">) {
       aria-hidden="true"
       focusable="false"
     >
-      {markPaths(seed, size).map((d, i) => (
+      {drawn.map((d, i) => (
         <path key={i} d={d} />
       ))}
     </svg>

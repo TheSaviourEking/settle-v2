@@ -14,12 +14,12 @@
   "devDependencies": {
     "@types/react": "19.1.12",
     "@types/react-dom": "19.1.9",
-    "vitest": "3.2.7"
-  },
-  "dependencies": {
-    "@settle/contracts": "workspace:*",
+    "vitest": "3.2.7",
     "react": "19.1.1",
     "react-dom": "19.1.1"
+  },
+  "dependencies": {
+    "@settle/contracts": "workspace:*"
   },
   "exports": {
     ".": {
@@ -28,5 +28,9 @@
     },
     "./tokens.css": "./src/tokens.css",
     "./components.css": "./src/components.css"
+  },
+  "peerDependencies": {
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
   }
 }

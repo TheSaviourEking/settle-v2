@@ -227,12 +227,6 @@ importers:
       '@settle/contracts':
         specifier: workspace:*
         version: link:../contracts
-      react:
-        specifier: 19.1.1
-        version: 19.1.1
-      react-dom:
-        specifier: 19.1.1
-        version: 19.1.1(react@19.1.1)
     devDependencies:
       '@types/react':
         specifier: 19.1.12
@@ -240,6 +234,12 @@ importers:
       '@types/react-dom':
         specifier: 19.1.9
         version: 19.1.9(@types/react@19.1.12)
+      react:
+        specifier: 19.1.1
+        version: 19.1.1
+      react-dom:
+        specifier: 19.1.1
+        version: 19.1.1(react@19.1.1)
       vitest:
         specifier: 3.2.7
         version: 3.2.7(@types/node@24.19.2)
