@@ -127,6 +127,35 @@ describe("LedgerRepo", () => {
     ).rejects.toThrow(/unbalanced/);
   });
 
+  it("a committed entry is closed: a balanced pair of postings added later is rejected", async () => {
+    const { uow, db, owner } = ctx;
+    await ensureDepositAccounts(uow);
+    const { entryId } = await uow.run((r) => r.ledger.post(deposit()));
+    const addPair = (sql: typeof db.$client) =>
+      sql.begin(async (tx) => {
+        await tx`insert into postings (entry_id, account_key, amount) values (${entryId}, ${USER}, -7), (${entryId}, ${HOLDER}, 7)`;
+      });
+    await expect(addPair(db.$client)).rejects.toThrow(/committed journal entry/);
+    await expect(addPair(owner)).rejects.toThrow(/committed journal entry/); // binds the owner too
+    expect(await uow.run((r) => r.ledger.balance(USER))).toBe(400_000_000n);
+    const [row] = await owner`select count(*)::int as n from postings where entry_id = ${entryId}`;
+    expect(row?.n).toBe(2);
+  });
+
+  it("an entry's transaction id is the inserting transaction's, whatever the caller sends", async () => {
+    const { uow, db } = ctx;
+    await ensureDepositAccounts(uow);
+    // A forged created_txid (here a far-future one) cannot reopen the entry later.
+    await expect(
+      db.$client.begin(async (tx) => {
+        const [e] = await tx`insert into journal_entries (id, kind, idempotency_key, cause, created_txid)
+          values (gen_random_uuid(), 'adjustment', 'forged', '{}', '99999999'::xid8) returning id, created_txid = pg_current_xact_id() as mine`;
+        expect(e?.["mine"]).toBe(true);
+        await tx`insert into postings (entry_id, account_key, amount) values (${e?.["id"]}, ${USER}, -1), (${e?.["id"]}, ${HOLDER}, 1)`;
+      }),
+    ).resolves.toBeUndefined();
+  });
+
   it("app role cannot update postings", async () => {
     const { uow, db } = ctx;
     await ensureDepositAccounts(uow);
