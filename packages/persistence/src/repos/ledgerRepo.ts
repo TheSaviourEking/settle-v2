@@ -1,5 +1,5 @@
-import { newId, type AccountKind } from "@settle/contracts";
-import { displayBalance, draftEntry, normalSide } from "@settle/domain";
+import { newId, type AccountKind, type Posting } from "@settle/contracts";
+import { displayBalance, draftEntry, IdempotencyConflictError, normalSide } from "@settle/domain";
 import type { LedgerEntryLine, LedgerRepo } from "@settle/ports";
 import { desc, eq, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
@@ -36,14 +36,21 @@ export function createLedgerRepo(tx: Tx): LedgerRepo {
         // READ COMMITTED: ON CONFLICT waited for the competing insert to commit, and this
         // new statement's snapshot sees it.
         const [existing] = await tx
-          .select({ id: journalEntries.id })
+          .select({ id: journalEntries.id, kind: journalEntries.kind })
           .from(journalEntries)
           .where(eq(journalEntries.idempotencyKey, draft.idempotencyKey));
         if (!existing) throw new Error(`Journal entry ${draft.idempotencyKey} conflicted but is not visible`);
+        const stored = await tx
+          .select({ accountKey: postings.accountKey, amount: postings.amount })
+          .from(postings)
+          .where(eq(postings.entryId, existing.id));
+        if (existing.kind !== draft.kind || !samePostings(stored, draft.postings)) {
+          throw new IdempotencyConflictError(draft.idempotencyKey);
+        }
         return { entryId: existing.id, created: false };
       }
       // Insert in account-key order so concurrent entries lock balance rows in the same order (no deadlocks).
-      const lines = [...draft.postings].sort((a, b) => (a.accountKey < b.accountKey ? -1 : a.accountKey > b.accountKey ? 1 : 0));
+      const lines = sortPostings(draft.postings);
       await tx.insert(postings).values(lines.map((p) => ({ entryId: entry.id, accountKey: p.accountKey, amount: p.amount })));
       return { entryId: entry.id, created: true };
     },
@@ -81,4 +88,17 @@ export function createLedgerRepo(tx: Tx): LedgerRepo {
       );
     },
   };
+}
+
+/** Deterministic order by account key (code-unit order), then amount. */
+function sortPostings(ps: readonly Posting[]): Posting[] {
+  return [...ps].sort((a, b) =>
+    a.accountKey !== b.accountKey ? (a.accountKey < b.accountKey ? -1 : 1) : a.amount < b.amount ? -1 : a.amount > b.amount ? 1 : 0,
+  );
+}
+
+function samePostings(stored: readonly Posting[], draft: readonly Posting[]): boolean {
+  const want = sortPostings(draft);
+  const got = sortPostings(stored);
+  return got.length === want.length && got.every((p, i) => p.accountKey === want[i]?.accountKey && p.amount === want[i]?.amount);
 }

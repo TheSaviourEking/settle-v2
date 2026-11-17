@@ -17,6 +17,14 @@ export class UnbalancedEntryError extends Error {
   }
 }
 
+/** The idempotency key was already used for an entry with a different kind or postings. */
+export class IdempotencyConflictError extends Error {
+  constructor(idempotencyKey: string) {
+    super(`Journal entry ${idempotencyKey} already exists with a different payload`);
+    this.name = "IdempotencyConflictError";
+  }
+}
+
 export function draftEntry(d: JournalDraft): JournalDraft {
   if (d.postings.length === 0) throw new EmptyEntryError();
   if (d.postings.some((p) => p.amount === 0n)) throw new RangeError("Posting amount must be non-zero");

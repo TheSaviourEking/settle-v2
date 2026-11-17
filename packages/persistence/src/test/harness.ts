@@ -3,16 +3,18 @@ import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach } from "vitest";
 import { createDb, type Db } from "../db.js";
 import { createUnitOfWork } from "../uow.js";
-import { ADMIN_URL, TEMPLATE_DB, urlFor } from "./config.js";
+import { migrate } from "../migrate.js";
+import { ADMIN_URL, APP_LOGIN, APP_PASSWORD, testDbNames, urlFor } from "./config.js";
 
-export type TestDb = { readonly db: Db; readonly uow: UnitOfWork };
+/** `db`/`uow` connect as settle_app_login; `owner` is the database owner (for setup and probes). */
+export type TestDb = { readonly db: Db; readonly uow: UnitOfWork; readonly owner: postgres.Sql };
 
 /**
- * Per-worker database `settle_test_${VITEST_POOL_ID}`, cloned from the migrated template
- * (see globalSetup.ts). All tables are truncated before each test. `db` connects as settle_app.
+ * Per-package, per-worker database (see `testDbNames`), cloned from the package's migrated
+ * template (see globalSetup.ts). All tables are truncated before each test.
  */
 export function useTestDb(): TestDb {
-  const name = `settle_test_${process.env.VITEST_POOL_ID ?? "0"}`;
+  const { template, worker: name } = testDbNames();
   let state: { db: Db; uow: UnitOfWork; owner: postgres.Sql; tables: string } | undefined;
   const get = () => {
     if (!state) throw new Error("useTestDb() state is only available inside tests");
@@ -23,16 +25,18 @@ export function useTestDb(): TestDb {
     const admin = postgres(ADMIN_URL, { max: 1, onnotice: () => {} });
     try {
       await admin.unsafe(`drop database if exists ${name} with (force)`);
-      await admin.unsafe(`create database ${name} template ${TEMPLATE_DB}`);
+      await admin.unsafe(`create database ${name} template ${template}`);
     } finally {
       await admin.end();
     }
     const url = urlFor(name);
+    // Re-applies database-level hardening: CREATE DATABASE does not copy database ACLs.
+    await migrate(url, { appPassword: APP_PASSWORD });
     const owner = postgres(url, { max: 1, onnotice: () => {} });
     const rows = await owner<{ t: string }[]>`
       select quote_ident(tablename) as t from pg_tables
       where schemaname = 'public' and tablename <> 'schema_migrations'`;
-    const db = createDb(url);
+    const db = createDb(urlFor(name, { name: APP_LOGIN, password: APP_PASSWORD }));
     state = { db, uow: createUnitOfWork(db), owner, tables: rows.map((r) => r.t).join(", ") };
   });
 
@@ -52,6 +56,9 @@ export function useTestDb(): TestDb {
     },
     get uow() {
       return get().uow;
+    },
+    get owner() {
+      return get().owner;
     },
   };
 }

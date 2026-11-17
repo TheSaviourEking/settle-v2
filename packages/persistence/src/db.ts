@@ -2,21 +2,14 @@ import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "./schema/index.js";
 
-export const APP_ROLE = "settle_app";
-
 export type Db = PostgresJsDatabase<typeof schema> & { $client: postgres.Sql };
 
 /**
- * Connects as the restricted app role: every connection starts with `role=settle_app`
- * (equivalent to SET ROLE), so ledger rows cannot be updated or deleted and balances
- * cannot be written directly. The URL's user must be a member of settle_app.
+ * `url` is the app connection (DATABASE_APP_URL): a LOGIN role that is a member of settle_app,
+ * such as settle_app_login. Never the owner: the app must hold no privilege it could SET ROLE back to.
  */
 export function createDb(url: string, opts: { max?: number } = {}): Db {
-  const client = postgres(url, {
-    max: opts.max ?? 10,
-    connection: { role: APP_ROLE },
-    onnotice: () => {},
-  });
+  const client = postgres(url, { max: opts.max ?? 10, onnotice: () => {} });
   return drizzle(client, { schema });
 }
 

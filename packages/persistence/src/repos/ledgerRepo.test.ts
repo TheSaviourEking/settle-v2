@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { usd, type JournalDraft } from "@settle/contracts";
-import { depositEntry, holder, userAvailable } from "@settle/domain";
+import { depositEntry, holder, IdempotencyConflictError, userAvailable } from "@settle/domain";
 import type { UnitOfWork } from "@settle/ports";
 import { useTestDb } from "../test/harness.js";
 
@@ -131,10 +131,62 @@ describe("LedgerRepo", () => {
     const { uow, db } = ctx;
     await ensureDepositAccounts(uow);
     await uow.run((r) => r.ledger.post(deposit()));
-    const [who] = await db.$client`select current_user as u`;
-    expect(who?.u).toBe("settle_app");
     await expect(db.$client`update postings set amount = amount * 2`).rejects.toThrow(/permission denied/);
     await expect(db.$client`delete from journal_entries`).rejects.toThrow(/permission denied/);
     await expect(db.$client`update account_balances set sum = 0`).rejects.toThrow(/permission denied/);
+  });
+
+  it("app connects as a login role that cannot escape to a superuser", async () => {
+    const { db } = ctx;
+    const [who] = await db.$client`select session_user as s`;
+    expect(who?.s).toBe("settle_app_login");
+    const [after] = await db.$client.begin(async (tx) => {
+      await tx`set local role none`;
+      return tx`select current_user as u, (select rolsuper from pg_roles where rolname = current_user) as su`;
+    });
+    expect(after).toEqual({ u: "settle_app_login", su: false });
+  });
+
+  it("app role cannot shadow postings with a temp table to commit an unbalanced entry", async () => {
+    const { uow, db } = ctx;
+    await ensureDepositAccounts(uow);
+    await expect(
+      db.$client.begin(async (tx) => {
+        await tx`create temp table postings (entry_id uuid, amount numeric)`;
+        const [e] = await tx`insert into journal_entries (id, kind, idempotency_key, cause)
+          values (gen_random_uuid(), 'adjustment', 'shadow', '{}') returning id`;
+        await tx`insert into public.postings (entry_id, account_key, amount) values (${e?.id}, ${USER}, 5)`;
+        await tx`set constraints all immediate`;
+      }),
+    ).rejects.toThrow();
+    const [row] = await ctx.owner`select count(*)::int as n from journal_entries`;
+    expect(row?.n).toBe(0);
+  });
+
+  it("balance check ignores a shadowing temp table even for the owner", async () => {
+    const { uow, owner } = ctx;
+    await ensureDepositAccounts(uow);
+    await expect(
+      owner.begin(async (tx) => {
+        await tx`create temp table postings (entry_id uuid, amount numeric)`;
+        const [e] = await tx`insert into public.journal_entries (id, kind, idempotency_key, cause)
+          values (gen_random_uuid(), 'adjustment', 'shadow', '{}') returning id`;
+        await tx`insert into public.postings (entry_id, account_key, amount) values (${e?.id}, ${USER}, 5)`;
+        await tx`set constraints all immediate`;
+      }),
+    ).rejects.toThrow(/unbalanced/);
+  });
+
+  it("replaying an idempotency key with a different payload throws IdempotencyConflictError", async () => {
+    const { uow } = ctx;
+    await ensureDepositAccounts(uow);
+    await uow.run((r) => r.ledger.post(deposit()));
+    await expect(uow.run((r) => r.ledger.post(deposit(1n)))).rejects.toThrow(IdempotencyConflictError);
+    await expect(uow.run((r) => r.ledger.post({ ...deposit(), kind: "adjustment" }))).rejects.toThrow(
+      IdempotencyConflictError,
+    );
+    const reordered = { ...deposit(), postings: [...deposit().postings].reverse() };
+    expect((await uow.run((r) => r.ledger.post(reordered))).created).toBe(false);
+    expect(await uow.run((r) => r.ledger.balance(USER))).toBe(400_000_000n);
   });
 });

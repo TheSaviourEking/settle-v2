@@ -1,13 +1,12 @@
 -- Append-only double-entry ledger. Runs as the database owner, inside one transaction.
 
--- The application role. NOLOGIN: the app connects as the owner and assumes it with
--- SET ROLE (createDb sets the `role` startup parameter). In production, grant it to
--- a dedicated LOGIN user instead.
+-- The application privilege group. NOLOGIN: the app connects as settle_app_login, a
+-- member created by the migrator (src/migrate.ts), never as the owner. Roles are
+-- cluster-wide, so tolerate a concurrent creator.
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'settle_app') THEN
-    CREATE ROLE settle_app NOLOGIN;
-  END IF;
+  CREATE ROLE settle_app NOLOGIN;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 END
 $$;
 
@@ -42,14 +41,17 @@ CREATE TABLE account_balances (
   sum         numeric(38, 0) NOT NULL
 );
 
+-- All trigger functions pin search_path (pg_temp last) and qualify relations, so a
+-- temp table cannot shadow the ones they read or write.
+
 -- Every entry must balance by commit time.
 CREATE FUNCTION ledger_check_entry_balanced() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   total numeric;
 BEGIN
-  SELECT sum(amount) INTO total FROM postings WHERE entry_id = NEW.entry_id;
-  IF total <> 0 THEN
+  SELECT sum(amount) INTO total FROM public.postings WHERE entry_id = NEW.entry_id;
+  IF total IS DISTINCT FROM 0 THEN
     RAISE EXCEPTION 'unbalanced journal entry %: postings sum to %', NEW.entry_id, total
       USING ERRCODE = 'check_violation';
   END IF;
@@ -65,7 +67,7 @@ CREATE CONSTRAINT TRIGGER postings_entry_balanced
 -- Balances are a projection of postings. SECURITY DEFINER so the app role needs no
 -- write privilege on account_balances: no app code path can set a balance.
 CREATE FUNCTION ledger_project_balance() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   INSERT INTO public.account_balances AS b (account_key, sum)
   VALUES (NEW.account_key, NEW.amount)
@@ -81,7 +83,7 @@ CREATE TRIGGER postings_project_balance
 
 -- Append-only, even for the owner (privileges alone do not bind table owners).
 CREATE FUNCTION ledger_append_only() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = 'insufficient_privilege';
 END
@@ -94,6 +96,9 @@ CREATE TRIGGER postings_append_only
   BEFORE UPDATE OR DELETE ON postings
   FOR EACH ROW EXECUTE FUNCTION ledger_append_only();
 
+-- Nobody but the owner creates objects in public (also the PG15+ default).
+-- TEMPORARY on the database is revoked by the migrator: database ACLs are per database.
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE ALL ON ledger_accounts, journal_entries, postings, account_balances FROM PUBLIC;
 REVOKE UPDATE, DELETE, TRUNCATE ON journal_entries, postings FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO settle_app;
