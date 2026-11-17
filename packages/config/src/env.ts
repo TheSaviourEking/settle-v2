@@ -5,7 +5,8 @@ const bool = z.enum(["true", "false"]).transform((v) => v === "true");
 
 const schema = z
   .object({
-    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    /** No default: an unset value must fail, never silently become non-production. */
+    NODE_ENV: z.enum(["development", "test", "production"]),
     PROVIDERS: z.enum(["fake", "real"]),
     /** Owner connection: migrations and the dev-only fake schema. Never used to serve requests. */
     DATABASE_URL: z.string().url(),
@@ -24,7 +25,9 @@ const schema = z
       .regex(/^\d+$/, "must be a non-negative integer")
       .default("0")
       .transform((v) => BigInt(v)),
-    /** Trust the left-most x-forwarded-for entry. Only behind a proxy that sets it. */
+    /** Registers the fakes' HTTP surface (/_test/*). Needs PROVIDERS=fake; refused in production. */
+    ENABLE_TEST_ROUTES: bool.default("false"),
+    /** Trust the right-most x-forwarded-for entry. Only behind a proxy that sets it. */
     TRUST_PROXY: bool.default("false"),
   })
   .superRefine((e, ctx) => {
@@ -33,6 +36,7 @@ const schema = z
     if (e.NODE_ENV === "production" && e.ONSWITCH_API_KEY?.startsWith("sandbox_")) {
       issue("ONSWITCH_API_KEY", "a sandbox key is refused in production");
     }
+    if (e.NODE_ENV === "production" && e.ENABLE_TEST_ROUTES) issue("ENABLE_TEST_ROUTES", "ENABLE_TEST_ROUTES is refused in production");
     if (e.PROVIDERS === "real") {
       if (!e.ONSWITCH_API_KEY) issue("ONSWITCH_API_KEY", "required when PROVIDERS=real");
       if (!e.EVM_RPC_BASE) issue("EVM_RPC_BASE", "required when PROVIDERS=real");
@@ -54,6 +58,7 @@ export type Env = {
   chainHookSecret: string;
   baseStartBlock: bigint;
   trustProxy: boolean;
+  enableTestRoutes: boolean;
 };
 
 /** Parses and validates the environment, throwing one error that names every bad variable. */
@@ -78,5 +83,6 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     chainHookSecret: e.CHAIN_HOOK_SECRET,
     baseStartBlock: e.BASE_START_BLOCK,
     trustProxy: e.TRUST_PROXY,
+    enableTestRoutes: e.ENABLE_TEST_ROUTES,
   };
 }

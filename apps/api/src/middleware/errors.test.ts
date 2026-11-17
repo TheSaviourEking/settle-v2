@@ -49,6 +49,13 @@ describe("error mapping", () => {
   it("unwrap turns outcomes into values or errors", () => {
     expect(unwrap({ kind: "ok", value: 1 })).toBe(1);
     expect(() => unwrap({ kind: "rejected", code: "NOT_FOUND", message: "x" })).toThrow(ApiError);
+    try {
+      unwrap({ kind: "rejected", code: "BANK_ACCOUNT_UNRESOLVED", message: "PROVIDER-SECRET-TEXT" });
+      expect.unreachable();
+    } catch (e) {
+      expect((e as ApiError).message).not.toContain("PROVIDER-SECRET-TEXT");
+      expect((e as ApiError).detail).toBe("PROVIDER-SECRET-TEXT");
+    }
     expect(() => unwrap({ kind: "unknown", evidence: "timeout" })).toThrow(/Try again/);
   });
 });

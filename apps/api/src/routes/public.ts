@@ -1,12 +1,12 @@
-import { createIntent, getIntentStatus, getPublicProfile } from "@settle/application";
-import { CreateIntentBody, usd } from "@settle/contracts";
+import { createIntent, getIntentStatus, getPublicLink, getPublicProfile } from "@settle/application";
+import { CreateIntentBody, formatUsd, usd } from "@settle/contracts";
 import { Hono } from "hono";
 import { ApiError, parseJson, unwrap } from "../middleware/errors.js";
 import { limitByIp, RATE } from "../middleware/rateLimit.js";
 import { originIfPresent } from "../middleware/session.js";
 import type { AppDeps, AppEnv } from "../types.js";
 
-export function publicRoutes(deps: AppDeps, opts: { intentStatus: boolean }): Hono<AppEnv> {
+export function publicRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   // Exactly the public fields; nothing about contacts, banks or wallets is read.
@@ -40,14 +40,27 @@ export function publicRoutes(deps: AppDeps, opts: { intentStatus: boolean }): Ho
     });
   });
 
-  // Registered only where the fakes are (see app.ts). Reveals nothing but waiting/received and the serial.
-  if (opts.intentStatus) {
-    app.get("/public/intents/:id", async (c) => {
-      const s = await getIntentStatus(deps, c.req.param("id"));
-      if (!s) throw new ApiError("NOT_FOUND", "Not found");
-      return c.json(s.receiptSerial === undefined ? { status: s.status } : { status: s.status, receiptSerial: s.receiptSerial });
+  const read = limitByIp(deps, RATE.publicRead);
+
+  // What a payer's page needs to show a link: nothing about its owner beyond the username in the path.
+  app.get("/public/:username/links/:slug", read, async (c) => {
+    const l = await getPublicLink(deps, c.req.param("username"), c.req.param("slug"));
+    if (!l) throw new ApiError("NOT_FOUND", "Payment link not found");
+    return c.json({
+      amount: l.amount === null ? null : l.amount.toString(),
+      display: l.amount === null ? null : formatUsd(l.amount),
+      note: l.note,
+      status: l.status,
+      expiresAt: l.expiresAt ? l.expiresAt.toISOString() : null,
     });
-  }
+  });
+
+  // For the payer's page to poll. The id is unguessable; reveals only waiting/received and the serial.
+  app.get("/public/intents/:id", read, async (c) => {
+    const s = await getIntentStatus(deps, c.req.param("id"));
+    if (!s) throw new ApiError("NOT_FOUND", "Not found");
+    return c.json(s.receiptSerial === undefined ? { status: s.status } : { status: s.status, receiptSerial: s.receiptSerial });
+  });
 
   return app;
 }

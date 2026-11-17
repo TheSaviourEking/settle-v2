@@ -36,7 +36,7 @@ const unconfiguredNotifier: Notifier = {
  * The composition root: the only place that names a provider. `opts.db` and `opts.clock` are for
  * tests; by default the app connection comes from DATABASE_APP_URL and time from the system.
  */
-export async function compose(env: Env, opts: { db?: Db; clock?: Clock } = {}): Promise<Composed> {
+export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (message: string, err: unknown) => void } = {}): Promise<Composed> {
   if (env.nodeEnv === "production" && env.providers === "fake") throw new Error("PROVIDERS=fake is refused in production");
   const db = opts.db ?? createDb(env.databaseAppUrl);
   const uow = createUnitOfWork(db);
@@ -86,6 +86,7 @@ export async function compose(env: Env, opts: { db?: Db; clock?: Clock } = {}): 
       onSwitchHints: (raw) => onSwitchWebhookToHints(raw),
     },
     ...(fakes ? { fakes } : {}),
+    ...(opts.log ? { log: opts.log } : {}),
   };
 
   return {

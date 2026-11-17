@@ -21,6 +21,7 @@ export function testEnv(ownerUrl: string, over: Record<string, string> = {}): En
     ONSWITCH_API_KEY: SERVICE_KEY,
     CHAIN_HOOK_SECRET: HOOK_SECRET,
     TRUST_PROXY: "true",
+    ENABLE_TEST_ROUTES: "true",
     ...over,
   });
 }
@@ -44,11 +45,14 @@ export type Api = {
   call(method: "GET" | "POST", path: string, o?: CallOpts): Promise<Response>;
 };
 
-export function useApi(over: Record<string, string> = {}, opts: { clock?: FixedClock } = {}): Api {
+export function useApi(
+  over: Record<string, string> = {},
+  opts: { clock?: FixedClock; log?: (message: string, err: unknown) => void } = {},
+): Api {
   const t = useTestDb();
   let composed: Composed | undefined;
   beforeAll(async () => {
-    composed = await compose(testEnv(t.ownerUrl, over), { db: t.db, ...(opts.clock ? { clock: opts.clock } : {}) });
+    composed = await compose(testEnv(t.ownerUrl, over), { db: t.db, ...(opts.clock ? { clock: opts.clock } : {}), ...(opts.log ? { log: opts.log } : {}) });
   });
   const get = (): Composed => {
     if (!composed) throw new Error("useApi() is only available inside tests");
@@ -86,6 +90,16 @@ export const cookieOf = (res: Response): string | undefined =>
 
 export async function json(res: Response): Promise<Record<string, unknown>> {
   return (await res.json()) as Record<string, unknown>;
+}
+
+/** A live signup ticket for a fresh contact (what a visitor holds while signing up). */
+export async function signupTicket(api: Api, email = `t${Math.random().toString(36).slice(2)}@example.com`): Promise<string> {
+  const ip = freshIp();
+  await api.call("POST", "/v1/auth/code", { json: { contact: email }, ip });
+  const code = await api.composed.services.fakes?.notifier.lastCode(email);
+  const v = await json(await api.call("POST", "/v1/auth/verify", { json: { contact: email, code }, ip }));
+  if (v["kind"] !== "signup") throw new Error("expected signup ticket");
+  return String(v["ticket"]);
 }
 
 export type User = { token: string; userId: string; username: string; email: string };

@@ -1,6 +1,7 @@
 export {
   getIntentStatus,
   getMe,
+  getPublicLink,
   getPublicProfile,
   usernameAvailable,
   type Me,

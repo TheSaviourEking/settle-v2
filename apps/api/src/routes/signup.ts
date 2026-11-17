@@ -11,6 +11,7 @@ export function signupRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   app.post("/signup", originIfPresent(deps.env.webOrigin), limitByIp(deps, RATE.signup), async (c) => {
+    const bodyToken = wantsBodyToken(c);
     const body = await parseJson(c, SignupBody);
     const r = unwrap(
       await signUp(
@@ -18,7 +19,7 @@ export function signupRoutes(deps: AppDeps): Hono<AppEnv> {
         { ...body, ip: ipOf(c, deps), userAgent: userAgentOf(c.req.header("user-agent")) },
       ),
     );
-    if (wantsBodyToken(c)) return c.json({ userId: r.userId, token: r.token });
+    if (bodyToken) return c.json({ userId: r.userId, token: r.token });
     setSessionCookie(c, r.token);
     return c.json({ userId: r.userId });
   });

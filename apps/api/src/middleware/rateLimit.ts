@@ -7,6 +7,8 @@ export type RateRule = { name: string; limit: number; windowMs: number };
 export const RATE = {
   bankResolve: { name: "banks_resolve", limit: 10, windowMs: 60_000 },
   intents: { name: "intents", limit: 20, windowMs: 60 * 60_000 },
+  publicRead: { name: "public_read", limit: 60, windowMs: 60_000 },
+  receipts: { name: "receipts", limit: 60, windowMs: 60_000 },
   signup: { name: "signup", limit: 10, windowMs: 60 * 60_000 },
 } as const satisfies Record<string, RateRule>;
 

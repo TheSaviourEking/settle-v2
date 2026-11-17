@@ -79,11 +79,11 @@ function socketAddress(c: Context): string | undefined {
 }
 
 /**
- * The caller's normalised address for rate limiting. Behind a trusted proxy: the left-most
- * x-forwarded-for entry. Otherwise: the socket address, never a header. Throws 400 when there is none.
+ * The caller's normalised address for rate limiting. Behind a trusted proxy: the right-most
+ * x-forwarded-for entry (the one our proxy appended; earlier entries are client-supplied). Otherwise: the socket address, never a header. Throws 400 when there is none.
  */
 export function clientIp(c: Context, trustProxy: boolean): string {
-  const raw = trustProxy ? c.req.header("x-forwarded-for")?.split(",")[0] : socketAddress(c);
+  const raw = trustProxy ? c.req.header("x-forwarded-for")?.split(",").at(-1) : socketAddress(c);
   const ip = normalizeIp(raw);
   if (ip === null) throw new ApiError("VALIDATION", "Could not determine your network address");
   return ip;

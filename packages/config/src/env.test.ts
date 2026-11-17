@@ -38,6 +38,15 @@ describe("loadEnv", () => {
     expect(() => loadEnv({ ...base, CHAIN_HOOK_SECRET: "" })).toThrow(/CHAIN_HOOK_SECRET/);
     expect(() => loadEnv({ ...base, PROVIDERS: "maybe" })).toThrow(/PROVIDERS/);
   });
+  it("NODE_ENV has no default: an unset value fails", () => {
+    const rest: Record<string, string | undefined> = { ...base, NODE_ENV: undefined };
+    expect(() => loadEnv(rest)).toThrow(/NODE_ENV/);
+  });
+  it("ENABLE_TEST_ROUTES defaults to false and is refused in production", () => {
+    expect(loadEnv(base).enableTestRoutes).toBe(false);
+    expect(loadEnv({ ...base, ENABLE_TEST_ROUTES: "true" }).enableTestRoutes).toBe(true);
+    expect(() => loadEnv({ ...prod, ENABLE_TEST_ROUTES: "true" })).toThrow(/ENABLE_TEST_ROUTES/);
+  });
   it("loadEnv refuses fake providers in production", () => {
     expect(() => loadEnv({ ...prod, PROVIDERS: "fake" })).toThrow(/PROVIDERS=fake/);
   });

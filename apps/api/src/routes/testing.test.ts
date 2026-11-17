@@ -5,7 +5,6 @@ const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["POST", "/v1/_test/chain/emit"],
   ["POST", "/v1/_test/chain/confirm"],
   ["GET", "/v1/_test/last-code?contact=ada@example.com"],
-  ["GET", "/v1/public/intents/0192f0a0-0000-7000-8000-000000000001"],
 ];
 
 describe("test-only routes with PROVIDERS=fake", () => {
@@ -41,7 +40,7 @@ describe("test-only routes are absent when PROVIDERS=real", () => {
 });
 
 describe("test-only routes are absent in production even if fakes were wired", () => {
-  const api = useApi({ NODE_ENV: "production", PROVIDERS: "real", ONSWITCH_API_KEY: "live_key_123", EVM_RPC_BASE: "http://127.0.0.1:1" });
+  const api = useApi({ NODE_ENV: "production", ENABLE_TEST_ROUTES: "false", PROVIDERS: "real", ONSWITCH_API_KEY: "live_key_123", EVM_RPC_BASE: "http://127.0.0.1:1" });
   it.each(TEST_ROUTES)("%s %s is 404", async (method, path) => {
     expect((await api.call(method, path, method === "POST" ? { json: {} } : {})).status).toBe(404);
   });

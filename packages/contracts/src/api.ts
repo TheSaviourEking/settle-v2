@@ -124,3 +124,12 @@ export const ReceiptResponse = z
     createdAt: Iso,
   })
   .strict();
+export const PublicLinkResponse = z
+  .object({
+    amount: Money.nullable(),
+    display: z.string().nullable(),
+    note: z.string().nullable(),
+    status: z.enum(["open", "paid", "closed"]),
+    expiresAt: Iso.nullable(),
+  })
+  .strict();

@@ -24,6 +24,8 @@ export class ApiError extends Error {
   constructor(
     readonly code: string,
     message: string,
+    /** The original text of a provider/use-case rejection. Logged, never sent to the client. */
+    readonly detail?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -39,6 +41,7 @@ export type ErrorLog = (message: string, err: unknown) => void;
 export function handleError(log: ErrorLog): ErrorHandler {
   return (err, c) => {
     if (err instanceof ApiError) {
+      if (err.detail !== undefined) log(`rejected ${err.code}`, err.detail);
       const status = STATUS[err.code];
       if (status) return c.json(body(err.code, err.message), status);
       log(`unmapped error code ${err.code}`, err);
@@ -56,12 +59,28 @@ export const handleNotFound: NotFoundHandler = (c) => c.json(body("NOT_FOUND", "
 
 export const tooLarge = (c: Context) => c.json(body("VALIDATION", "Request too large"), 413);
 
-/** The value of an `ok` outcome; anything else becomes the matching client-visible error. */
+/** What clients are told for an outcome's error code. Provider and use-case text is never forwarded. */
+const MESSAGES: Record<string, string> = {
+  VALIDATION: "That request was not valid",
+  USERNAME_INVALID: "Username must be 3-20 letters, digits or underscores, starting with a letter",
+  CODE_INVALID: "Invalid code",
+  CODE_EXPIRED: "Code expired",
+  UNAUTHENTICATED: "Sign in to continue",
+  FORBIDDEN: "Not allowed",
+  NOT_FOUND: "Not found",
+  CONFLICT: "That conflicts with the current state",
+  USERNAME_TAKEN: "Username is taken",
+  BANK_ACCOUNT_UNRESOLVED: "Bank account could not be verified",
+  RATE_LIMITED: "Too many requests. Try again later.",
+  PROVIDER_UNAVAILABLE: "Temporarily unavailable. Try again.",
+};
+
+/** The value of an `ok` outcome; anything else becomes the matching client-visible error with a fixed message. */
 export function unwrap<T>(o: Outcome<T>): T {
   if (o.kind === "ok") return o.value;
-  if (o.kind === "rejected") throw new ApiError(o.code, o.message);
+  if (o.kind === "rejected") throw new ApiError(o.code, MESSAGES[o.code] ?? "Something went wrong", o.message);
   // `unknown` is evidence for logs, not for clients.
-  throw new ApiError("PROVIDER_UNAVAILABLE", "Temporarily unavailable. Try again.");
+  throw new ApiError("PROVIDER_UNAVAILABLE", "Temporarily unavailable. Try again.", o.evidence);
 }
 
 /** Parses a JSON body. Names the offending fields, never echoes values. */

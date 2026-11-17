@@ -1,6 +1,6 @@
 import { PublicProfileResponse } from "@settle/contracts";
 import { describe, expect, it } from "vitest";
-import { freshIp, giveWallet, json, signUpUser, useApi } from "../testing/harness.js";
+import { freshIp, giveWallet, json, signUpUser, signupTicket, useApi } from "../testing/harness.js";
 
 const api = useApi();
 const intent = (over: Record<string, unknown> = {}) => ({ payerName: "Chidi", amount: "10000000", ...over });
@@ -78,7 +78,9 @@ describe("banks", () => {
 
   it("resolve: name for a good account, 422 unresolved, 503 unknown, 400 bad shape", async () => {
     const ip = freshIp();
-    const go = (accountNumber: string, bankCode = "058") => api.call("POST", "/v1/banks/resolve", { json: { bankCode, accountNumber }, ip });
+    const ticket = await signupTicket(api);
+    const go = (accountNumber: string, bankCode = "058") =>
+      api.call("POST", "/v1/banks/resolve", { json: { bankCode, accountNumber }, ip, headers: { "x-settle-ticket": ticket } });
     const ok = await go("0123456789");
     expect(ok.status).toBe(200);
     expect(await json(ok)).toEqual({ accountName: "ADA OKONKWO" });
@@ -89,13 +91,14 @@ describe("banks", () => {
 
   it("resolve is limited to 10 per minute per IP", async () => {
     const ip = freshIp();
+    const ticket = await signupTicket(api);
     const body = { bankCode: "058", accountNumber: "0123456789" };
+    const go = (ipx: string) => api.call("POST", "/v1/banks/resolve", { json: body, ip: ipx, headers: { "x-settle-ticket": ticket } });
     const statuses: number[] = [];
-    for (let i = 0; i < 11; i++) statuses.push((await api.call("POST", "/v1/banks/resolve", { json: body, ip })).status);
+    for (let i = 0; i < 11; i++) statuses.push((await go(ip)).status);
     expect(statuses.slice(0, 10).every((s) => s === 200)).toBe(true);
     expect(statuses[10]).toBe(429);
-    const limited = await api.call("POST", "/v1/banks/resolve", { json: body, ip });
-    expect((await json(limited))["error"]).toMatchObject({ code: "RATE_LIMITED" });
-    expect((await api.call("POST", "/v1/banks/resolve", { json: body, ip: freshIp() })).status).toBe(200);
+    expect((await json(await go(ip)))["error"]).toMatchObject({ code: "RATE_LIMITED" });
+    expect((await go(freshIp())).status).toBe(200);
   });
 });

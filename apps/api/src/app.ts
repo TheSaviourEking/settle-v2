@@ -18,14 +18,15 @@ const defaultLog = (message: string, err: unknown): void => {
   console.error(message, err);
 };
 
-/** The fakes' HTTP surface exists only with fake providers outside production. Everything else is absent (404). */
+/** The fakes' HTTP surface needs fake providers, a non-production NODE_ENV and ENABLE_TEST_ROUTES. Anything else: absent (404). */
 export function testSurface(deps: AppDeps): Fakes | undefined {
-  return deps.fakes && deps.env.providers === "fake" && deps.env.nodeEnv !== "production" ? deps.fakes : undefined;
+  const { providers, nodeEnv, enableTestRoutes } = deps.env;
+  return deps.fakes && providers === "fake" && nodeEnv !== "production" && enableTestRoutes ? deps.fakes : undefined;
 }
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
-  app.onError(handleError(deps.log ?? defaultLog));
+  app.onError(handleError((m, e) => (deps.log ?? defaultLog)(m, e)));
   app.notFound(handleNotFound);
 
   const v1 = new Hono<AppEnv>();
@@ -38,11 +39,20 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     origin: deps.env.webOrigin,
     credentials: true,
     allowMethods: ["GET", "POST", "OPTIONS"],
-    allowHeaders: ["content-type", "authorization", "x-settle-client"],
+    allowHeaders: ["content-type", "authorization", "x-settle-ticket"],
     maxAge: 600,
   });
   v1.use("*", (c, next) => (isHook(c.req.path) ? next() : apiCors(c, next)));
   v1.use("*", (c, next) => (isHook(c.req.path) ? next() : apiLimit(c, next)));
+  // x-forwarded-for is ignored without TRUST_PROXY; say so once, since it usually means a misconfigured proxy.
+  let warnedForwarded = false;
+  v1.use("*", async (c, next) => {
+    if (!deps.env.trustProxy && !warnedForwarded && c.req.header("x-forwarded-for") !== undefined) {
+      warnedForwarded = true;
+      (deps.log ?? defaultLog)("x-forwarded-for received but TRUST_PROXY is false: the header is ignored and the socket address is used", undefined);
+    }
+    await next();
+  });
   v1.use("*", async (c, next) => {
     await next();
     c.header("cache-control", "no-store");
@@ -57,8 +67,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   v1.route("/", receiptRoutes(deps));
   v1.route("/", hookRoutes(deps));
 
+  v1.route("/", publicRoutes(deps));
   const fakes = testSurface(deps);
-  v1.route("/", publicRoutes(deps, { intentStatus: fakes !== undefined }));
   if (fakes) v1.route("/", testRoutes(fakes));
 
   app.route("/v1", v1);

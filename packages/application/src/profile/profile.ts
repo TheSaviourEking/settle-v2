@@ -39,6 +39,15 @@ export async function usernameAvailable(deps: ProfileDeps, rawUsername: string):
   return (await deps.uow.run((r) => r.accounts.getPublicProfile(u.username))) === null;
 }
 
+const SLUG = /^[a-z0-9]{8}$/;
+
+/** What a payer sees of a link: no owner id, no internal id. Null if the user or slug is unknown (or the slug is another user's). */
+export async function getPublicLink(deps: ProfileDeps, rawUsername: string, slug: string) {
+  const u = validateUsername(rawUsername);
+  if (!u.ok || !SLUG.test(slug)) return null;
+  return deps.uow.run((r) => r.links.findPublicLink(u.username, slug));
+}
+
 /** For the payer's page to poll: waiting until the deposit is credited, then the receipt serial. */
 export async function getIntentStatus(
   deps: ProfileDeps,

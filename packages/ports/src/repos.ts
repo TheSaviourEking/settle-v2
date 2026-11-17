@@ -143,6 +143,8 @@ export interface LinkRepo {
   /** Open intents whose window has not ended at `now`. */
   countLiveIntents(userId: string, now: Date): Promise<number>;
   insertIntent(i: IntentRecord): Promise<void>;
+  /** The link `slug` of the user named `username` (already lowercased). Null if either is unknown: another user's slug never matches. */
+  findPublicLink(username: string, slug: string): Promise<{ amount: Usd | null; note: string | null; status: LinkStatus; expiresAt: Date | null } | null>;
   /** Public status of one intent: waiting until a deposit matched it and produced a receipt. Null if unknown. */
   intentStatus(intentId: string): Promise<{ status: "waiting" | "received"; receiptSerial?: string } | null>;
 }

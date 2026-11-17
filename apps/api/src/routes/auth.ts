@@ -22,6 +22,7 @@ export function authRoutes(deps: AppDeps): Hono<AppEnv> {
   });
 
   app.post("/auth/verify", origin, async (c) => {
+    const bodyToken = wantsBodyToken(c);
     const body = await parseJson(c, VerifyCodeBody);
     const r = unwrap(
       await verifyCode(deps, {
@@ -32,7 +33,7 @@ export function authRoutes(deps: AppDeps): Hono<AppEnv> {
       }),
     );
     if (r.kind === "signup") return c.json({ kind: "signup" as const, ticket: r.ticket });
-    if (wantsBodyToken(c)) return c.json({ kind: "session" as const, token: r.token });
+    if (bodyToken) return c.json({ kind: "session" as const, token: r.token });
     setSessionCookie(c, r.token);
     return c.json({ kind: "session" as const });
   });

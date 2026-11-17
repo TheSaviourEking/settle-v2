@@ -1,4 +1,5 @@
 import { resolveSession } from "@settle/application";
+import { createHash } from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AppDeps, AppEnv } from "../types.js";
@@ -20,7 +21,12 @@ export function clearSessionCookie(c: Context): void {
 }
 
 /** Native clients ask for the token in the body (they have no cookie jar and send it as a bearer). */
-export const wantsBodyToken = (c: Context): boolean => c.req.header("x-settle-client") === "mobile";
+export function wantsBodyToken(c: Context): boolean {
+  if (c.req.header("x-settle-client") !== "mobile") return false;
+  // Native clients send no Origin. A browser (or anything claiming to be one) must not get the token in a body.
+  if (c.req.header("origin") !== undefined) throw new ApiError("VALIDATION", "That request was not valid");
+  return true;
+}
 
 /**
  * Public, unauthenticated POSTs: a browser always sends Origin on a cross-site POST, so a foreign
@@ -66,3 +72,20 @@ export const requireSession =
     c.set("authKind", kind);
     await next();
   };
+
+const sha256Hex = (s: string): string => createHash("sha256").update(s).digest("hex");
+
+/**
+ * For unauthenticated-but-expected callers (someone mid sign-up): a valid session, or a live
+ * signup ticket in `x-settle-ticket`, checked read-only (it is not consumed). Otherwise 401.
+ */
+export const sessionOrTicket = (deps: Pick<AppDeps, "uow" | "clock"> & { env: Pick<AppDeps["env"], "webOrigin"> }): MiddlewareHandler<AppEnv> => {
+  const session = requireSession(deps);
+  return async (c, next) => {
+    const ticket = c.req.header("x-settle-ticket");
+    if (ticket === undefined) return session(c, next);
+    const live = ticket.length <= 256 && (await deps.uow.run((r) => r.accounts.ticketIsLive(sha256Hex(ticket), deps.clock.now())));
+    if (!live) throw new ApiError("UNAUTHENTICATED", "Sign in to continue");
+    await next();
+  };
+};

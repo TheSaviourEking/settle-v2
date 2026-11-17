@@ -108,6 +108,15 @@ export function createLinkRepo(tx: Tx): LinkRepo {
       });
     },
 
+    async findPublicLink(username, slug) {
+      const [row] = await tx
+        .select({ amount: paymentLinks.amount, note: paymentLinks.note, status: paymentLinks.status, expiresAt: paymentLinks.expiresAt })
+        .from(paymentLinks)
+        .innerJoin(users, eq(users.id, paymentLinks.userId))
+        .where(and(eq(users.username, username), eq(paymentLinks.slug, slug)));
+      return row ? { ...row, amount: row.amount === null ? null : usd(row.amount) } : null;
+    },
+
     async intentStatus(intentId) {
       const [row] = await tx
         .select({ id: payerIntents.id, serial: receipts.serial })
