@@ -1,3 +1,6 @@
+// Test files may import test harnesses and fakes; source files stay strictly checked.
+const TEST_FILE = "\\.test\\.ts$";
+
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
   forbidden: [
@@ -5,21 +8,21 @@ module.exports = {
       name: "domain-is-pure",
       severity: "error",
       comment: "domain depends only on contracts",
-      from: { path: "(^|/)packages/domain/src" },
+      from: { path: "(^|/)packages/domain/src", pathNot: TEST_FILE },
       to: { path: "(^|/)(packages/(persistence|adapter-[^/]+|fakes|application|ports)|apps)/" },
     },
     {
       name: "application-no-infra",
       severity: "error",
       comment: "application never imports infrastructure or apps",
-      from: { path: "(^|/)packages/application/src" },
+      from: { path: "(^|/)packages/application/src", pathNot: TEST_FILE },
       to: { path: "(^|/)(packages/(persistence|adapter-[^/]+|fakes)|apps)/" },
     },
     {
       name: "ports-only-contracts",
       severity: "error",
       comment: "ports may import only contracts",
-      from: { path: "(^|/)packages/ports/src" },
+      from: { path: "(^|/)packages/ports/src", pathNot: TEST_FILE },
       to: {
         path: "(^|/)(packages|apps)/",
         pathNot: "(^|/)packages/(ports|contracts)/",
