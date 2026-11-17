@@ -1,0 +1,195 @@
+import {
+  normalizeAddress,
+  ok,
+  rejected,
+  unknown,
+  type Chain,
+  type Outcome,
+} from "@settle/contracts";
+import type { ChainObserver, ObservedTransfer } from "@settle/ports";
+import { createRpcClient, DEFAULT_TIMEOUT_MS, type RpcClient } from "./rpc.js";
+import { findToken, toUsd } from "./tokens.js";
+
+export const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+export const MAX_BLOCK_RANGE = 2_000n;
+export const MAX_ADDRESSES = 50;
+
+export interface EvmObserverConfig {
+  rpc: Partial<Record<Chain, string>>;
+  fetch?: typeof fetch;
+  /** Per-request deadline. Defaults to 10 seconds. */
+  timeoutMs?: number;
+}
+
+const HEX_QTY = /^0x[0-9a-fA-F]+$/;
+const TOPIC = /^0x[0-9a-fA-F]{64}$/;
+const ADDRESS = /^0x[0-9a-f]{40}$/;
+const TX_HASH = /^0x[0-9a-f]{64}$/;
+
+type Parsed = { kind: "skip" } | { kind: "bad"; why: string } | { kind: "ok"; transfer: ObservedTransfer };
+
+interface RawLog {
+  address?: unknown;
+  topics?: unknown;
+  data?: unknown;
+  blockNumber?: unknown;
+  transactionHash?: unknown;
+  logIndex?: unknown;
+  removed?: unknown;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+
+function topicAddress(topic: string): string {
+  return `0x${topic.slice(26).toLowerCase()}`;
+}
+
+function parseLog(chain: Chain, raw: unknown, head: bigint): Parsed {
+  if (!isObj(raw)) return { kind: "bad", why: "log is not an object" };
+  const l = raw as RawLog;
+  if (l.removed === true) return { kind: "skip" };
+  if (!Array.isArray(l.topics) || typeof l.topics[0] !== "string") return { kind: "bad", why: "log without topics" };
+  const topics = l.topics as unknown[];
+  if (topics[0]?.toString().toLowerCase() !== TRANSFER_TOPIC) return { kind: "skip" };
+  // ERC-721 Transfer has the same topic0 with four topics. Not a fungible transfer.
+  if (topics.length !== 3) return { kind: "skip" };
+  const [, fromT, toT] = topics;
+  if (typeof fromT !== "string" || typeof toT !== "string" || !TOPIC.test(fromT) || !TOPIC.test(toT)) {
+    return { kind: "bad", why: "malformed Transfer topics" };
+  }
+  if (
+    typeof l.address !== "string" ||
+    !/^0x[0-9a-fA-F]{40}$/.test(l.address) ||
+    typeof l.transactionHash !== "string" ||
+    !TOPIC.test(l.transactionHash) ||
+    typeof l.blockNumber !== "string" ||
+    !HEX_QTY.test(l.blockNumber) ||
+    typeof l.logIndex !== "string" ||
+    !HEX_QTY.test(l.logIndex)
+  ) {
+    return { kind: "bad", why: "malformed log envelope" };
+  }
+  const tokenContract = normalizeAddress(chain, l.address);
+  const token = findToken(chain, tokenContract);
+  const dataOk = typeof l.data === "string" && /^0x[0-9a-fA-F]{64}$/.test(l.data);
+  if (!dataOk) {
+    // A recognised token with unreadable data must not be silently dropped.
+    // An unrecognised contract can never be credited, so it must not be able to stall the scan either.
+    return token ? { kind: "bad", why: "malformed Transfer data" } : { kind: "skip" };
+  }
+  const rawAmount = BigInt(l.data as string);
+  const blockNumber = BigInt(l.blockNumber);
+  const confirmations = head >= blockNumber ? Number(head - blockNumber + 1n) : 0;
+  return {
+    kind: "ok",
+    transfer: {
+      chain,
+      txHash: normalizeAddress(chain, l.transactionHash),
+      logIndex: Number(BigInt(l.logIndex)),
+      tokenContract,
+      asset: token ? token.asset : null,
+      from: topicAddress(fromT),
+      to: topicAddress(toT),
+      rawAmount,
+      amount: token ? toUsd(rawAmount, token.decimals) : null,
+      blockNumber,
+      confirmations,
+    },
+  };
+}
+
+function parseLogs(chain: Chain, logs: unknown[], head: bigint): Outcome<ObservedTransfer[]> {
+  const out: ObservedTransfer[] = [];
+  for (const raw of logs) {
+    const p = parseLog(chain, raw, head);
+    if (p.kind === "bad") return unknown(`eth_getLogs: ${p.why}`);
+    if (p.kind === "ok") out.push(p.transfer);
+  }
+  return ok(out);
+}
+
+async function headOf(rpc: RpcClient): Promise<Outcome<bigint>> {
+  const r = await rpc.call("eth_blockNumber", []);
+  if (r.kind !== "ok") return r;
+  if (typeof r.value !== "string" || !HEX_QTY.test(r.value)) return unknown("eth_blockNumber: malformed result");
+  return ok(BigInt(r.value));
+}
+
+const pad = (address: string) => `0x${"0".repeat(24)}${address.slice(2)}`;
+const hex = (n: bigint) => `0x${n.toString(16)}`;
+
+export function createEvmObserver(cfg: EvmObserverConfig): ChainObserver {
+  const fetchFn = cfg.fetch ?? globalThis.fetch;
+  const timeoutMs = cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const clients = new Map<Chain, RpcClient>();
+
+  function client(chain: Chain): RpcClient | undefined {
+    const cached = clients.get(chain);
+    if (cached) return cached;
+    const url = cfg.rpc[chain];
+    if (!url) return undefined;
+    const c = createRpcClient(url, fetchFn, timeoutMs);
+    clients.set(chain, c);
+    return c;
+  }
+
+  return {
+    async transfersInTx(chain, txHash) {
+      const rpc = client(chain);
+      if (!rpc) return rejected("CHAIN_NOT_CONFIGURED", `no RPC configured for ${chain}`);
+      const hash = normalizeAddress(chain, txHash);
+      if (!TX_HASH.test(hash)) return rejected("INVALID_TX_HASH", "tx hash must be 32 bytes of hex");
+
+      const receipt = await rpc.call("eth_getTransactionReceipt", [hash]);
+      if (receipt.kind !== "ok") return receipt;
+      if (receipt.value === null) return ok("not_found" as const);
+      if (!isObj(receipt.value) || !Array.isArray(receipt.value.logs)) {
+        return unknown("eth_getTransactionReceipt: malformed receipt");
+      }
+      const rec = receipt.value;
+      if (rec.transactionHash !== undefined && String(rec.transactionHash).toLowerCase() !== hash) {
+        return unknown("eth_getTransactionReceipt: receipt is for a different transaction");
+      }
+      const head = await headOf(rpc);
+      if (head.kind !== "ok") return head;
+      const parsed = parseLogs(chain, rec.logs as unknown[], head.value);
+      if (parsed.kind !== "ok") return parsed;
+      return ok(parsed.value);
+    },
+
+    async transfersTo(chain, addresses, fromBlock) {
+      const rpc = client(chain);
+      if (!rpc) return rejected("CHAIN_NOT_CONFIGURED", `no RPC configured for ${chain}`);
+      const recipients = [...new Set(addresses.map((a) => normalizeAddress(chain, a)))];
+      if (recipients.some((a) => !ADDRESS.test(a))) return rejected("INVALID_ADDRESS", "address must be 20 bytes of hex");
+      if (fromBlock < 0n) return rejected("INVALID_FROM_BLOCK", "fromBlock must not be negative");
+
+      const headR = await headOf(rpc);
+      if (headR.kind !== "ok") return headR;
+      const head = headR.value;
+      if (fromBlock > head) return ok({ transfers: [], scannedTo: fromBlock - 1n });
+
+      const groups: string[][] = [];
+      for (let i = 0; i < recipients.length; i += MAX_ADDRESSES) groups.push(recipients.slice(i, i + MAX_ADDRESSES));
+
+      const transfers: ObservedTransfer[] = [];
+      let scannedTo = fromBlock - 1n;
+      for (let start = fromBlock; start <= head; start += MAX_BLOCK_RANGE) {
+        const end = start + MAX_BLOCK_RANGE - 1n < head ? start + MAX_BLOCK_RANGE - 1n : head;
+        for (const group of groups) {
+          const r = await rpc.call("eth_getLogs", [
+            { fromBlock: hex(start), toBlock: hex(end), topics: [TRANSFER_TOPIC, null, group.map(pad)] },
+          ]);
+          if (r.kind !== "ok") return r;
+          if (!Array.isArray(r.value)) return unknown("eth_getLogs: result is not an array");
+          const parsed = parseLogs(chain, r.value, head);
+          if (parsed.kind !== "ok") return parsed;
+          // A node must not widen the query: keep only recipients we asked for.
+          transfers.push(...parsed.value.filter((t) => group.includes(t.to)));
+        }
+        scannedTo = end;
+      }
+      return ok({ transfers, scannedTo });
+    },
+  };
+}

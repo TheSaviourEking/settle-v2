@@ -39,7 +39,18 @@ importers:
 
   apps/worker: {}
 
-  packages/adapter-evm: {}
+  packages/adapter-evm:
+    dependencies:
+      '@settle/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../ports
+    devDependencies:
+      '@settle/fakes':
+        specifier: workspace:*
+        version: link:../fakes
 
   packages/adapter-onswitch: {}
 
