@@ -3,6 +3,7 @@ import type { Db, Tx } from "./db.js";
 import { createOutboxRepo } from "./outbox.js";
 import { createAccountRepo } from "./repos/accountRepo.js";
 import { createIdentityRepo } from "./repos/identityRepo.js";
+import { createLinkRepo } from "./repos/linkRepo.js";
 import { createLedgerRepo } from "./repos/ledgerRepo.js";
 
 export function createUnitOfWork(db: Db): UnitOfWork {
@@ -18,5 +19,6 @@ function reposFor(tx: Tx): Repos {
     outbox: createOutboxRepo(tx),
     identity: createIdentityRepo(tx),
     accounts: createAccountRepo(tx),
+    links: createLinkRepo(tx),
   };
 }

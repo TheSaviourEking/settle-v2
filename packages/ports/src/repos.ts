@@ -1,4 +1,4 @@
-import type { AccountKind, JournalDraft } from "@settle/contracts";
+import type { AccountKind, ChainAddress, JournalDraft, Usd } from "@settle/contracts";
 
 export type LedgerEntryLine = {
   entryId: string;
@@ -98,8 +98,48 @@ export interface AccountRepo {
   }): Promise<void>;
 }
 
+export type LinkStatus = "open" | "paid" | "closed";
+
+/** A `null` slug is the user's default link `settleme.cash/<username>`. */
+export type PaymentLink = {
+  id: string;
+  userId: string;
+  slug: string | null;
+  amount: Usd | null;
+  note: string | null;
+  expiresAt: Date | null;
+  status: LinkStatus;
+};
+
+export type IntentRecord = {
+  id: string;
+  userId: string;
+  linkId: string | null;
+  payerName: string;
+  note: string | null;
+  amount: Usd;
+  createdAt: Date;
+  expiresAt: Date;
+};
+
+export interface LinkRepo {
+  findPayee(username: string): Promise<{ userId: string; walletStatus: WalletStatus } | null>;
+  /** Every stored deposit address of the user, for all chains. Callers filter to what payers may use. */
+  walletAddresses(userId: string): Promise<ChainAddress[]>;
+  /** False if the user already has a link with this slug (the transaction stays usable). */
+  insertLink(l: PaymentLink & { slug: string; createdAt: Date }): Promise<boolean>;
+  /** Most recent first. */
+  listLinks(userId: string): Promise<PaymentLink[]>;
+  /** Null unless the link exists and belongs to `userId`. */
+  getLink(userId: string, linkId: string): Promise<PaymentLink | null>;
+  /** "closed" also when it was already closed; "not_open" for a paid link; "not_found" if absent or not the user's. */
+  closeLink(userId: string, linkId: string): Promise<"closed" | "not_open" | "not_found">;
+  insertIntent(i: IntentRecord): Promise<void>;
+}
+
 export interface Repos {
   accounts: AccountRepo;
+  links: LinkRepo;
   ledger: LedgerRepo;
   outbox: OutboxRepo;
   identity: IdentityRepo;
