@@ -4,7 +4,7 @@ import { randomBytes, randomInt } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { requestCode, verifyCode, type Contact, type IdentityDeps } from "./codes.js";
 import { resolveSession } from "./sessions.js";
-import { signUp, type SignUpDeps } from "./signup.js";
+import { signUp, titleCase, type SignUpDeps } from "./signup.js";
 
 const t = useTestDb();
 const START = new Date("2026-11-16T10:00:00Z");
@@ -131,5 +131,49 @@ describe("signUp", () => {
     expect(rs.filter((r) => r.kind === "ok")).toHaveLength(1);
     expect(rs.filter((r) => r.kind === "rejected" && r.code === "CONFLICT")).toHaveLength(1);
     for (const tb of ["users", "contacts", "bank_accounts", "sessions", "outbox"]) expect(await count(tb)).toBe(1);
+  });
+
+  it("makes no bank call for a bogus ticket or a malformed bank account", async () => {
+    const s = setup();
+    let calls = 0;
+    const inner = createFakeBanks();
+    const deps: IdentityDeps & SignUpDeps = {
+      ...s.deps,
+      banks: { banks: inner.banks, resolveAccount: (x) => (calls++, inner.resolveAccount(x)) },
+    };
+    expect(await signUp(deps, { ticket: "bogus", username: "ada", ...bank })).toMatchObject({ kind: "rejected", code: "CODE_INVALID" });
+    const ticket = await ticketFor(s, { kind: "email", value: "ada@example.com" });
+    for (const accountNumber of ["123", "01234567890", "012345678a", " 123456789"]) {
+      expect(await signUp(deps, { ticket, username: "ada", ...bank, accountNumber })).toMatchObject({ kind: "rejected", code: "VALIDATION" });
+    }
+    for (const bankCode of ["58", "1234567", "05a", ""]) {
+      expect(await signUp(deps, { ticket, username: "ada", ...bank, bankCode })).toMatchObject({ kind: "rejected", code: "VALIDATION" });
+    }
+    s.clock.advance(31 * MIN);
+    expect(await signUp(deps, { ticket, username: "ada", ...bank })).toMatchObject({ kind: "rejected", code: "CODE_INVALID" });
+    expect(calls).toBe(0);
+    const t2 = await ticketFor(s, { kind: "email", value: "bob@example.com" });
+    expect((await signUp(deps, { ticket: t2, username: "bob", ...bank })).kind).toBe("ok");
+    expect(calls).toBe(1);
+  });
+
+  it("an existing account for the contact is CONFLICT, even with a taken username", async () => {
+    const s = setup();
+    const contact: Contact = { kind: "email", value: "ada@example.com" };
+    const t1 = await ticketFor(s, contact);
+    const t2 = await ticketFor(s, contact);
+    expect((await signUp(s.deps, { ticket: t1, username: "ada", ...bank })).kind).toBe("ok");
+    expect(await signUp(s.deps, { ticket: t2, username: "ada", ...bank })).toMatchObject({ kind: "rejected", code: "CONFLICT" });
+  });
+});
+
+describe("titleCase", () => {
+  it.each([
+    ["ADA OKONKWO", "Ada Okonkwo"],
+    ["O'BRIEN", "O'Brien"],
+    ["ADA-OBI", "Ada-Obi"],
+    ["  ADA   OKONKWO ", "Ada Okonkwo"],
+  ])("%j -> %j", (raw, want) => {
+    expect(titleCase(raw)).toBe(want);
   });
 });

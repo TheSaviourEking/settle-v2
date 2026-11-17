@@ -15,10 +15,11 @@ class Abort extends Error {
 }
 
 /** "ADA OKONKWO" -> "Ada Okonkwo"; also capitalises after hyphens and apostrophes. */
-function titleCase(name: string): string {
+export function titleCase(name: string): string {
   return name
     .trim()
     .toLowerCase()
+    .replace(/\s+/g, " ")
     .replace(/(^|[\s'’-])(\p{L})/gu, (_m, sep: string, ch: string) => sep + ch.toUpperCase());
 }
 
@@ -28,6 +29,15 @@ export async function signUp(
 ): Promise<Outcome<{ token: string; userId: string }>> {
   const u = validateUsername(i.username);
   if (!u.ok) return rejected(u.code, "Username must be 3-20 letters, digits or underscores, starting with a letter");
+
+  // Cheap shape checks and a read-only ticket check come first: bank lookups cost money and
+  // this endpoint is unauthenticated.
+  if (!/^\d{3,6}$/.test(i.bankCode)) return rejected("VALIDATION", "Invalid bank code");
+  if (!/^\d{10}$/.test(i.accountNumber)) return rejected("VALIDATION", "Account number must be 10 digits");
+  const ticketHash = sha256Hex(i.ticket);
+  if (!(await deps.uow.run((r) => r.accounts.ticketIsLive(ticketHash, deps.clock.now())))) {
+    return rejected("CODE_INVALID", "Invalid or expired sign-up link");
+  }
 
   // The name always comes from the bank; the client supplies no name.
   const resolved = await deps.banks.resolveAccount({ bankCode: i.bankCode, accountNumber: i.accountNumber });
@@ -39,14 +49,16 @@ export async function signUp(
   const accountName = resolved.value.accountName;
   try {
     const token = await deps.uow.run(async (r) => {
-      const contact = await r.accounts.consumeSignupTicket(sha256Hex(i.ticket), now);
+      const contact = await r.accounts.consumeSignupTicket(ticketHash, now);
       if (!contact) throw new Abort({ code: "CODE_INVALID", message: "Invalid or expired sign-up link" });
+      const exists = new Abort({ code: "CONFLICT", message: "This contact already has an account" });
+      // An existing account for the contact outranks a username clash.
+      if (await r.identity.findUserIdByContact(contact)) throw exists;
       if (!(await r.accounts.insertUser({ id: userId, username: u.username, displayName: titleCase(accountName), now }))) {
+        if (await r.identity.findUserIdByContact(contact)) throw exists;
         throw new Abort({ code: "USERNAME_TAKEN", message: "Username is taken" });
       }
-      if (!(await r.accounts.insertContact({ userId, contact }))) {
-        throw new Abort({ code: "CONFLICT", message: "This contact already has an account" });
-      }
+      if (!(await r.accounts.insertContact({ userId, contact }))) throw exists;
       await r.accounts.insertBankAccount({
         userId,
         bankCode: i.bankCode,

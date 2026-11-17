@@ -1,6 +1,6 @@
 import { newId } from "@settle/contracts";
 import type { AccountRepo } from "@settle/ports";
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, ne } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { bankAccounts, contacts, signupTickets, users, walletAccounts, walletAddresses } from "../schema/index.js";
 
@@ -42,16 +42,28 @@ export function createAccountRepo(tx: Tx): AccountRepo {
         .values({ id: newId(), userId, bankCode, accountNumber, accountName, verified, createdAt: now });
     },
 
+    async ticketIsLive(tokenSha256, now) {
+      const [row] = await tx
+        .select({ t: signupTickets.tokenSha256 })
+        .from(signupTickets)
+        .where(
+          and(eq(signupTickets.tokenSha256, tokenSha256), isNull(signupTickets.usedAt), gt(signupTickets.expiresAt, now)),
+        );
+      return row !== undefined;
+    },
+
     async getWalletTarget(userId) {
       const [row] = await tx
         .select({ username: users.username, walletStatus: users.walletStatus })
         .from(users)
         .where(eq(users.id, userId));
-      return row ?? null;
+      if (!row) return null;
+      const [w] = await tx.select({ id: walletAccounts.id }).from(walletAccounts).where(eq(walletAccounts.userId, userId));
+      return { ...row, hasWallet: w !== undefined };
     },
 
     async setWalletStatus(userId, status) {
-      await tx.update(users).set({ walletStatus: status }).where(eq(users.id, userId));
+      await tx.update(users).set({ walletStatus: status }).where(and(eq(users.id, userId), ne(users.walletStatus, "ready")));
     },
 
     async insertWallet({ userId, provider, providerAccountId, addresses, now }) {
@@ -72,6 +84,16 @@ export function createAccountRepo(tx: Tx): AccountRepo {
           .insert(walletAddresses)
           .values(addresses.map((a) => ({ chain: a.chain, address: a.address, userId, providerAccountId })))
           .onConflictDoNothing();
+        // A conflicting address that is someone else's would credit the wrong user: fail loudly.
+        for (const a of addresses) {
+          const [owner] = await tx
+            .select({ userId: walletAddresses.userId })
+            .from(walletAddresses)
+            .where(and(eq(walletAddresses.chain, a.chain), eq(walletAddresses.address, a.address)));
+          if (!owner || owner.userId !== userId) {
+            throw new Error(`Wallet address ${a.chain}:${a.address} already belongs to another user`);
+          }
+        }
       }
     },
   };

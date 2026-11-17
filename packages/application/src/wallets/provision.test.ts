@@ -120,4 +120,61 @@ describe("provisionWallet", () => {
     expect(await provisionWallet(deps({ wallet: make(rejected("NOPE", "no")) }), USER)).toBe("needs_review");
     expect(await count("wallet_accounts")).toBe(0);
   });
+
+  it("a late needs_review write never overwrites ready", async () => {
+    await addUser();
+    expect(await provisionWallet(deps(), USER)).toBe("ready");
+    await t.uow.run((r) => r.accounts.setWalletStatus(USER, "needs_review"));
+    expect(await status()).toBe("ready");
+  });
+
+  it("a user with a wallet row never calls createAccount again", async () => {
+    await addUser();
+    const base = createFakeWallet();
+    let calls = 0;
+    const wallet: WalletProvider = { ...base, createAccount: (i) => (calls++, base.createAccount(i)) };
+    expect(await provisionWallet(deps({ wallet }), USER)).toBe("ready");
+    expect(calls).toBe(1);
+    // Status flipped behind our back (e.g. by an older writer): the wallet row still wins.
+    await t.owner`update users set wallet_status = 'needs_review' where id = ${USER}`;
+    expect(await provisionWallet(deps({ wallet }), USER)).toBe("ready");
+    expect(calls).toBe(1);
+    expect(await count("wallet_accounts")).toBe(1);
+  });
+
+  it("unknown with a non-retry-safe provider is needs_review", async () => {
+    await addUser();
+    const base = createFakeWallet();
+    const wallet: WalletProvider = {
+      ...base,
+      manifest: { ...base.manifest, createAccountRetrySafe: false },
+      createAccount: async () => unknown("timeout"),
+    };
+    expect(await provisionWallet(deps({ wallet }), USER)).toBe("needs_review");
+    expect(await status()).toBe("needs_review");
+  });
+
+  it("an address owned by another user fails loudly and stores nothing for the new user", async () => {
+    await addUser();
+    const B = "0192f0a0-0000-7000-8000-000000000002";
+    await t.owner`insert into users (id, username, display_name) values (${B}, 'bob', 'Bob')`;
+    await t.owner`insert into wallet_addresses (chain, address, user_id, provider_account_id)
+      values ('base', '0xabc0000000000000000000000000000000000001', ${USER}, 'acct-a')`;
+    const wallet: WalletProvider = {
+      manifest: { provider: "fake", receive: [{ chain: "base", assets: ["USDC"] }], createAccountRetrySafe: true },
+      createAccount: async () =>
+        ok({
+          providerAccountId: "acct-b",
+          addresses: [{ chain: "base", address: "0xABC0000000000000000000000000000000000001" }],
+          key: secretHandoff("k"),
+        }),
+      balances: async () => ok([]),
+    };
+    await expect(provisionWallet({ ...deps({ wallet }) }, B)).rejects.toThrow(/address/i);
+    const rows = await t.owner`select 1 from wallet_accounts where user_id = ${B}`;
+    expect(rows).toHaveLength(0);
+    const [b] = await t.owner<{ wallet_status: string }[]>`select wallet_status from users where id = ${B}`;
+    expect(b?.wallet_status).not.toBe("ready");
+    expect(await count("ledger_accounts")).toBe(0);
+  });
 });

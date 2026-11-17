@@ -11,7 +11,8 @@ export type ProvisionDeps = { uow: UnitOfWork; clock: Clock; wallet: WalletProvi
 export async function provisionWallet(deps: ProvisionDeps, userId: string): Promise<"ready" | "retry" | "needs_review"> {
   const target = await deps.uow.run((r) => r.accounts.getWalletTarget(userId));
   if (!target) throw new Error(`Unknown user ${userId}`);
-  if (target.walletStatus === "ready") return "ready";
+  // A stored wallet wins over the status flag: never create a second provider account.
+  if (target.walletStatus === "ready" || target.hasWallet) return "ready";
 
   const review = async (): Promise<"needs_review"> => {
     await deps.uow.run((r) => r.accounts.setWalletStatus(userId, "needs_review"));
@@ -19,7 +20,10 @@ export async function provisionWallet(deps: ProvisionDeps, userId: string): Prom
   };
 
   const created = await deps.wallet.createAccount({ userId, label: target.username });
-  if (created.kind === "unknown") return "retry";
+  if (created.kind === "unknown") {
+    // A retry could create a duplicate account unless the provider says it is safe.
+    return deps.wallet.manifest.createAccountRetrySafe ? "retry" : review();
+  }
   if (created.kind === "rejected") return review();
   const { providerAccountId, addresses, key } = created.value;
   if (!key) return review(); // an account whose key we do not hold is not usable

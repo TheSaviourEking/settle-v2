@@ -79,11 +79,15 @@ export interface AccountRepo {
     verified: boolean;
     now: Date;
   }): Promise<void>;
-  getWalletTarget(userId: string): Promise<{ username: string; walletStatus: WalletStatus } | null>;
+  /** Cheap read-only check: the ticket exists, is unused and unexpired at `now`. Does not consume it. */
+  ticketIsLive(tokenSha256: string, now: Date): Promise<boolean>;
+  getWalletTarget(userId: string): Promise<{ username: string; walletStatus: WalletStatus; hasWallet: boolean } | null>;
+  /** Never changes a `ready` wallet: a late writer cannot downgrade it. */
   setWalletStatus(userId: string, status: WalletStatus): Promise<void>;
   /**
    * Idempotent per user: an existing identical wallet is kept. Throws if the user's stored wallet,
-   * or the provider account, differs. Addresses must already be normalised.
+   * or the provider account, differs, or if any address already belongs to another user (the
+   * caller's transaction must then roll back). Addresses must already be normalised.
    */
   insertWallet(w: {
     userId: string;
