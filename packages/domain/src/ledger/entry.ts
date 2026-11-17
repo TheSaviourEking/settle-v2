@@ -1,5 +1,5 @@
 import type { Asset, Chain, Usd } from "@settle/contracts";
-import { holder, normalSide, userAvailable, type AccountKind } from "./accounts.js";
+import { assertSegment, holder, normalSide, userAvailable, type AccountKind } from "./accounts.js";
 
 /** Positive is a debit, negative a credit. Currency is implied USD in Phase 1. */
 export type Posting = { accountKey: string; amount: bigint };
@@ -33,6 +33,17 @@ export function draftEntry(d: JournalDraft): JournalDraft {
   return d;
 }
 
+const EVM_HASH = /^0x[0-9a-f]{64}$/;
+const SOLANA_SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{43,88}$/;
+
+/** EVM hashes are lowercased; Solana signatures are case-sensitive base58 and kept as-is. */
+function normalizeTxHash(chain: Chain, txHash: string): string {
+  const normalized = chain === "solana" ? txHash : txHash.toLowerCase();
+  const re = chain === "solana" ? SOLANA_SIGNATURE : EVM_HASH;
+  if (!re.test(normalized)) throw new RangeError(`Invalid ${chain} transaction hash`);
+  return normalized;
+}
+
 export function depositEntry(args: {
   userId: string;
   provider: string;
@@ -43,7 +54,14 @@ export function depositEntry(args: {
   logIndex: number;
   amount: Usd;
 }): JournalDraft {
-  const txHash = args.txHash.toLowerCase();
+  if (args.amount <= 0n) throw new RangeError("Deposit amount must be positive");
+  if (!Number.isInteger(args.logIndex) || args.logIndex < 0) {
+    throw new RangeError("logIndex must be a non-negative integer");
+  }
+  assertSegment("userId", args.userId);
+  assertSegment("provider", args.provider);
+  assertSegment("providerAccountId", args.providerAccountId);
+  const txHash = normalizeTxHash(args.chain, args.txHash);
   return draftEntry({
     kind: "deposit",
     idempotencyKey: `deposit:${args.chain}:${txHash}:${args.logIndex}`,
