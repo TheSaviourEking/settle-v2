@@ -68,6 +68,13 @@ export function createAccountRepo(tx: Tx): AccountRepo {
       return row ?? null;
     },
 
+    async contactOf(userId) {
+      const rows = await tx.select({ kind: contacts.kind, value: contacts.value }).from(contacts).where(eq(contacts.userId, userId));
+      // Email first (a deterministic pick), then phone.
+      const best = rows.find((c) => c.kind === "email") ?? rows.find((c) => c.kind === "phone");
+      return best ? { kind: best.kind, value: best.value } : null;
+    },
+
     async getWalletTarget(userId) {
       const [row] = await tx
         .select({ username: users.username, walletStatus: users.walletStatus })

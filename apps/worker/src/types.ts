@@ -1,0 +1,45 @@
+import type { Asset, Chain } from "@settle/contracts";
+import type { Db } from "@settle/persistence";
+import type { ChainObserver, Clock, KeyVault, Notifier, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
+import type { Logger } from "./log.js";
+
+export type WorkerDeps = {
+  /** Outbox claim/complete/fail/defer run on this connection, outside any unit of work. */
+  db: Db;
+  uow: UnitOfWork;
+  clock: Clock;
+  random: RandomSource;
+  observer: ChainObserver;
+  wallet: WalletProvider;
+  vault: KeyVault;
+  notifier: Notifier;
+  payable: ReadonlyArray<{ chain: Chain; asset: Asset }>;
+  /** Chains the poller scans. Phase 1: base only. */
+  chains: ReadonlyArray<Chain>;
+  baseStartBlock: bigint;
+  log: Logger;
+  workerId: string;
+  /** Tunables; the defaults are the production values. Tests inject shorter ones. */
+  leaseMs?: number;
+  handlerTimeoutMs?: number;
+  batchLimit?: number;
+  outboxIntervalMs?: number;
+  pollIntervalMs?: number;
+};
+
+export const DEFAULTS = {
+  leaseMs: 60_000,
+  handlerTimeoutMs: 30_000,
+  batchLimit: 10,
+  outboxIntervalMs: 1_000,
+  pollIntervalMs: 15_000,
+} as const;
+
+/** What the runner does with a message once its handler has decided. */
+export type Action =
+  | { do: "complete" }
+  | { do: "defer"; delayMs: number }
+  | { do: "fail"; error: string; maxAttempts: number };
+
+export const complete: Action = { do: "complete" };
+export const failWith = (error: string, maxAttempts: number): Action => ({ do: "fail", error, maxAttempts });

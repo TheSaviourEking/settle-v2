@@ -78,7 +78,33 @@ importers:
 
   apps/web: {}
 
-  apps/worker: {}
+  apps/worker:
+    dependencies:
+      '@settle/adapter-evm':
+        specifier: workspace:*
+        version: link:../../packages/adapter-evm
+      '@settle/application':
+        specifier: workspace:*
+        version: link:../../packages/application
+      '@settle/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@settle/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@settle/fakes':
+        specifier: workspace:*
+        version: link:../../packages/fakes
+      '@settle/persistence':
+        specifier: workspace:*
+        version: link:../../packages/persistence
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../../packages/ports
+    devDependencies:
+      postgres:
+        specifier: 3.4.7
+        version: 3.4.7
 
   packages/adapter-evm:
     dependencies:

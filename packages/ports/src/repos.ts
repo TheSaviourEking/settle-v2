@@ -85,6 +85,8 @@ export interface AccountRepo {
   getProfile(userId: string): Promise<{ username: string; displayName: string; tier: number; walletStatus: WalletStatus } | null>;
   /** What a public page may show about a username (already lowercased). No contact, bank or wallet detail. */
   getPublicProfile(username: string): Promise<{ username: string; displayName: string; createdAt: Date } | null>;
+  /** Where to reach the user: their email if they have one, else their phone. Null if they have no contact. */
+  contactOf(userId: string): Promise<ContactRef | null>;
   getWalletTarget(userId: string): Promise<{ username: string; walletStatus: WalletStatus; hasWallet: boolean } | null>;
   /** Never changes a `ready` wallet: a late writer cannot downgrade it. */
   setWalletStatus(userId: string, status: WalletStatus): Promise<void>;
