@@ -1,4 +1,4 @@
-import type { AccountKind, ChainAddress, JournalDraft, Usd } from "@settle/contracts";
+import type { AccountKind, Asset, Chain, ChainAddress, JournalDraft, Usd } from "@settle/contracts";
 
 export type LedgerEntryLine = {
   entryId: string;
@@ -141,8 +141,96 @@ export interface LinkRepo {
   insertIntent(i: IntentRecord): Promise<void>;
 }
 
+/** Who a deposit address belongs to, and the wallet that holds the funds. */
+export type AddressOwner = { address: string; userId: string; provider: string; providerAccountId: string };
+
+export type DepositStatus = "credited" | "unsupported";
+
+export type DepositRecord = {
+  id: string;
+  chain: Chain;
+  /** Normalised: lowercased on EVM chains. */
+  txHash: string;
+  logIndex: number;
+  userId: string;
+  /** Normalised (normalizeAddress). */
+  toAddress: string;
+  tokenContract: string;
+  asset: Asset | null;
+  rawAmount: bigint;
+  amount: Usd | null;
+  status: DepositStatus;
+  /** The journal entry's idempotency key; set exactly when `status` is "credited". */
+  entryKey: string | null;
+  createdAt: Date;
+};
+
+/** An open intent a deposit may match. */
+export type MatchCandidate = {
+  id: string;
+  linkId: string | null;
+  payerName: string;
+  amount: Usd;
+  createdAt: Date;
+  expiresAt: Date;
+};
+
+export type ReceiptRecord = {
+  id: string;
+  serial: string;
+  depositId: string;
+  userId: string;
+  linkId: string | null;
+  intentId: string | null;
+  payerName: string | null;
+  amount: Usd;
+  createdAt: Date;
+};
+
+/** Public receipt data only: no internal ids, addresses, hashes or bank details. */
+export type PublicReceipt = {
+  serial: string;
+  amount: Usd;
+  /** As stated by the payer; null when the deposit matched no intent. */
+  payerName: string | null;
+  recipient: { username: string; displayName: string };
+  createdAt: Date;
+};
+
+export type ActivityItem = { serial: string; amount: Usd; payerName: string | null; createdAt: Date };
+
+/** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
+export interface DepositRepo {
+  /** Owners of the given addresses on `chain` (addresses must already be normalised). Unknown addresses are omitted. */
+  ownersOf(chain: Chain, addresses: string[]): Promise<AddressOwner[]>;
+  /** Every stored deposit address on `chain`. */
+  addressesOn(chain: Chain): Promise<string[]>;
+  /**
+   * INSERT ... ON CONFLICT (chain, tx_hash, log_index) DO NOTHING. `created: false` if that
+   * transfer is already recorded (a concurrent inserter is waited for), with the stored status.
+   * A credited row commits only together with the journal entry named by `entryKey`.
+   */
+  insertDeposit(d: DepositRecord): Promise<{ created: boolean; status: DepositStatus }>;
+  /** The user's open intents for exactly `amount` (any window: the caller applies matchIntent). */
+  openIntents(userId: string, amount: Usd): Promise<MatchCandidate[]>;
+  /** `status = 'matched' WHERE status = 'open'`. False if another transaction matched (or expired) it first. */
+  claimIntent(intentId: string): Promise<boolean>;
+  /** Marks the link paid if it is open and has a fixed amount; otherwise leaves it. */
+  markFixedLinkPaid(linkId: string): Promise<void>;
+  /** False if the serial is taken (the caller retries with a new one). */
+  insertReceipt(r: ReceiptRecord): Promise<boolean>;
+  findReceipt(serial: string): Promise<PublicReceipt | null>;
+  /** The user's receipts newest first, created strictly after `after` when given. */
+  listReceipts(userId: string, opts: { after?: Date; limit: number }): Promise<ActivityItem[]>;
+  /** Every transfer up to and including this block has been hinted; null before the first poll. */
+  cursor(chain: Chain): Promise<bigint | null>;
+  /** Sets the cursor to max(current, block): it never moves backwards. */
+  advanceCursor(chain: Chain, block: bigint): Promise<void>;
+}
+
 export interface Repos {
   accounts: AccountRepo;
+  deposits: DepositRepo;
   links: LinkRepo;
   ledger: LedgerRepo;
   outbox: OutboxRepo;

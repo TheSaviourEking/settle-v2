@@ -2,6 +2,7 @@ import type { Repos, UnitOfWork } from "@settle/ports";
 import type { Db, Tx } from "./db.js";
 import { createOutboxRepo } from "./outbox.js";
 import { createAccountRepo } from "./repos/accountRepo.js";
+import { createDepositRepo } from "./repos/depositRepo.js";
 import { createIdentityRepo } from "./repos/identityRepo.js";
 import { createLinkRepo } from "./repos/linkRepo.js";
 import { createLedgerRepo } from "./repos/ledgerRepo.js";
@@ -20,5 +21,6 @@ function reposFor(tx: Tx): Repos {
     identity: createIdentityRepo(tx),
     accounts: createAccountRepo(tx),
     links: createLinkRepo(tx),
+    deposits: createDepositRepo(tx),
   };
 }

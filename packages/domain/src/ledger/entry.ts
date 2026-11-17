@@ -36,8 +36,8 @@ export function draftEntry(d: JournalDraft): JournalDraft {
 const EVM_HASH = /^0x[0-9a-f]{64}$/;
 const SOLANA_SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{43,88}$/;
 
-/** EVM hashes are lowercased; Solana signatures are case-sensitive base58 and kept as-is. */
-function normalizeTxHash(chain: Chain, txHash: string): string {
+/** EVM hashes are lowercased; Solana signatures are case-sensitive base58 and kept as-is. Throws RangeError on a malformed hash. */
+export function normalizeTxHash(chain: Chain, txHash: string): string {
   const normalized = chain === "solana" ? txHash : txHash.toLowerCase();
   const re = chain === "solana" ? SOLANA_SIGNATURE : EVM_HASH;
   if (!re.test(normalized)) throw new RangeError(`Invalid ${chain} transaction hash`);
