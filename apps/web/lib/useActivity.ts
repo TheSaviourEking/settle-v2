@@ -3,11 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
+import type { WalletStatus } from "./copy";
 
 export interface Me {
   username: string;
   displayName: string;
   balance: string;
+  walletStatus: WalletStatus;
 }
 
 export interface ActivityItem {
@@ -63,6 +65,7 @@ export function useActivity() {
     let attempt = 0; // failed first loads so far
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let meStale = false; // /me failed during an arrival; fetch it again until it succeeds
+    let settingUp = false; // the wallet is not ready yet; fetch /me on every tick until it is
     const known = seen.current;
 
     const failure = (e: unknown): void => {
@@ -87,6 +90,7 @@ export function useActivity() {
         for (const i of page.items) known.add(i.serial);
         newest([...page.items].reverse()); // the first page is newest first
         setMe(profile);
+        settingUp = profile.walletStatus !== "ready";
         setItems(page.items);
         setError(undefined);
         ready = true;
@@ -104,12 +108,14 @@ export function useActivity() {
       if (!ready || busy || stopped || document.visibilityState !== "visible") return;
       busy = true;
       try {
-        if (meStale) {
+        // Also while the account is still being set up, so Home's notice goes away once it can receive.
+        if (meStale || settingUp) {
           try {
             const profile = await api<Me>("/me");
             if (stopped) return;
             setMe(profile);
             meStale = false;
+            settingUp = profile.walletStatus !== "ready";
           } catch {
             /* still failing: the next tick tries again */
           }
@@ -136,7 +142,10 @@ export function useActivity() {
             meStale = true;
           }
           if (stopped) return;
-          if (profile) setMe(profile);
+          if (profile) {
+            setMe(profile);
+            settingUp = profile.walletStatus !== "ready";
+          }
           // Each arrival shows the balance right after its own payment.
           let running = profile ? BigInt(profile.balance) : undefined;
           const made: Arrival[] = [];

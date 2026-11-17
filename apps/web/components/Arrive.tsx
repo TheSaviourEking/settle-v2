@@ -2,6 +2,7 @@
 
 import { Amount, Coin } from "@settle/ui";
 import { useEffect, useRef, useState } from "react";
+import { PAYER_SOMEONE } from "../lib/copy";
 import { toUsd } from "../lib/money";
 import type { Arrival } from "../lib/useActivity";
 
@@ -47,7 +48,7 @@ export function Arrive({ arrival, onDone }: { arrival: Arrival; onDone: () => vo
   const amount = toUsd(arrival.amount);
   const balance = arrival.balance === undefined ? undefined : toUsd(arrival.balance);
   const before = balance === undefined ? undefined : toUsd((balance - amount).toString());
-  const who = arrival.payerName?.trim();
+  const who = arrival.payerName?.trim() || undefined;
   const first = who?.split(/\s+/)[0];
 
   function onKeyDown(e: React.KeyboardEvent): void {
@@ -72,7 +73,7 @@ export function Arrive({ arrival, onDone }: { arrival: Arrival; onDone: () => vo
       <div className="arr-col">
         <div aria-live="polite">
           <p className="arr-who">
-            {who ? <b>{who}</b> : "Someone"} paid you
+            {who ? <b>{who}</b> : PAYER_SOMEONE} paid you
           </p>
           <div className="arr-plus">
             <span aria-hidden="true">+</span>

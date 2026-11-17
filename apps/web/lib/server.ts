@@ -22,7 +22,8 @@ export interface Receipt {
   serial: string;
   amount: string;
   display?: string;
-  payerName: string;
+  /** Null when the payment matched no payer intent: nobody stated a name. */
+  payerName: string | null;
   recipient: { username: string; displayName: string };
   createdAt: string;
 }

@@ -7,6 +7,7 @@ import { useAppActivity } from "../../../components/ActivityProvider";
 import { CopyButton } from "../../../components/CopyButton";
 import { TopBar } from "../../../components/TopBar";
 import { linkUrl } from "../../../lib/config";
+import { payerInSentence, walletNotice } from "../../../lib/copy";
 import { toUsd } from "../../../lib/money";
 import type { ActivityItem } from "../../../lib/useActivity";
 
@@ -20,7 +21,7 @@ function Row({ item }: { item: ActivityItem }) {
   return (
     <li className="app-row">
       <Mark seed={item.serial} size={34} />
-      <span className="app-row-who">{item.payerName?.trim() || "Someone"}</span>
+      <span className="app-row-who">{payerInSentence(item.payerName)}</span>
       <span className="app-row-amt">
         <span aria-hidden="true">+</span>
         <Amount value={toUsd(item.amount)} size="row" />
@@ -76,6 +77,11 @@ export default function Home() {
             <Amount value={toUsd(me.balance)} size="hero" />
           </div>
           <p className="home-sub">Your dollars</p>
+          {walletNotice(me.walletStatus) ? (
+            <p className="small" data-testid="wallet-notice" aria-live="polite">
+              {walletNotice(me.walletStatus)}
+            </p>
+          ) : null}
 
           <section className="linkcard" aria-label="Share your link">
             <h2 className="sect-h">Share your link</h2>

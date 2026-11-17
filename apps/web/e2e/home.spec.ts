@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
+import postgres from "postgres";
 import { createUser, expect, ipHeaders, newContact, newUsername, test } from "./helpers";
 
 const FOUR_HUNDRED = "400000000"; // $400.00 in micro-units
@@ -12,7 +13,7 @@ async function signedIn(page: Page): Promise<string> {
 }
 
 /** Pays the user as a payer would: an intent for the address, then the chain event and its confirmations. */
-async function pay(page: Page, username: string, payerName: string, amount: string): Promise<void> {
+async function pay(page: Page, username: string, payerName: string, amount: string, sent = amount): Promise<void> {
   await expect
     .poll(async () => ((await (await page.request.get("/api/v1/me")).json()) as { walletStatus: string }).walletStatus)
     .toBe("ready");
@@ -21,7 +22,7 @@ async function pay(page: Page, username: string, payerName: string, amount: stri
   const { addresses } = (await made.json()) as { addresses: { chain: string; address: string }[] };
   const to = addresses.find((a) => a.chain === "base")?.address;
   expect(to).toBeTruthy();
-  const emitted = await page.request.post("/api/v1/_test/chain/emit", { data: { to, amount } });
+  const emitted = await page.request.post("/api/v1/_test/chain/emit", { data: { to, amount: sent } });
   expect(emitted.ok()).toBe(true);
   const { txHash } = (await emitted.json()) as { txHash: string };
   const confirmed = await page.request.post("/api/v1/_test/chain/confirm", { data: { txHash, n: 12 } });
@@ -104,6 +105,47 @@ test.describe("with motion allowed", () => {
   });
 });
 
+test("a payment that matched no intent shows 'Someone' on Home and 'Not stated' on its receipt", async ({ page }) => {
+  const username = await signedIn(page);
+  await page.goto("/home");
+  // The intent is for $400 but $7 arrives: nothing matches, so nobody stated a name.
+  await pay(page, username, "Hans Becker", FOUR_HUNDRED, "7000000");
+  const moment = page.getByRole("dialog", { name: "Money arrives" });
+  await expect(moment).toBeVisible({ timeout: 20_000 });
+  await expect(moment.getByText("Someone paid you")).toBeVisible();
+  await moment.getByRole("button", { name: "Done" }).click();
+  const row = page.getByTestId("activity").locator("li").first();
+  await expect(row).toContainText("Someone");
+  await row.getByRole("link", { name: /^STL-/ }).click();
+  await expect(page).toHaveURL(/\/r\/STL-/);
+  await expect(page.getByTestId("receipt-from")).toHaveText("Not stated");
+  await expect(page.getByText("As stated by the payer")).toHaveCount(0);
+});
+
+test("Home says calmly when the account cannot receive payments yet", async ({ page }) => {
+  const username = await signedIn(page);
+  await expect
+    .poll(async () => ((await (await page.request.get("/api/v1/me")).json()) as { walletStatus: string }).walletStatus)
+    .toBe("ready");
+  await page.goto("/home");
+  await expect(page.getByTestId("balance").getByRole("img", { name: "$0.00" })).toBeVisible();
+  await expect(page.getByTestId("wallet-notice")).toHaveCount(0);
+  const sql = postgres("postgres://settle:settle@localhost:54329/settle_e2e", { max: 1, onnotice: () => {} });
+  try {
+    await sql`update users set wallet_status = 'needs_review' where username = ${username}`;
+    await page.reload();
+    await expect(page.getByTestId("wallet-notice")).toHaveText("We're finishing setting up your account. You can't receive payments just yet.");
+    await sql`update users set wallet_status = 'pending' where username = ${username}`;
+    await page.reload();
+    await expect(page.getByTestId("wallet-notice")).toHaveText("Setting up your account");
+    // Home keeps checking, so the notice goes once the account is ready.
+    await sql`update users set wallet_status = 'ready' where username = ${username}`;
+    await expect(page.getByTestId("wallet-notice")).toHaveCount(0, { timeout: 10_000 });
+  } finally {
+    await sql.end();
+  }
+});
+
 test("creating a $400 link shows settleme.cash/ada/<slug>", async ({ page }) => {
   const username = await signedIn(page);
   await page.goto("/links/new");
@@ -132,6 +174,10 @@ test("an invalid link says what is wrong", async ({ page }) => {
   await page.getByRole("button", { name: "Create link" }).click();
   await expect(page.getByRole("alert").filter({ hasText: /amount/i })).toBeVisible();
   // The API writes this one.
+  // Whole cents only, like every other amount a person types.
+  await page.getByLabel("Amount").fill("10.005");
+  await page.getByRole("button", { name: "Create link" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Enter the amount like 400 or 400.50." })).toBeVisible();
   await page.getByLabel("Amount").fill("0.5");
   await page.getByRole("button", { name: "Create link" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Amount must be at least $1" })).toBeVisible();

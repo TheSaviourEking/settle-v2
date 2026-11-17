@@ -8,7 +8,7 @@ import { CopyButton } from "../../../../components/CopyButton";
 import { TopBar } from "../../../../components/TopBar";
 import { api, ApiError, postJson } from "../../../../lib/api";
 import { linkText, linkUrl } from "../../../../lib/config";
-import { dollarsToMicros } from "../../../../lib/money";
+import { centsToMicros } from "../../../../lib/money";
 
 const EXPIRY = [
   { label: "1 day", days: 1 },
@@ -41,7 +41,7 @@ export default function NewLink() {
     setError(undefined);
     const body: { amount?: string; note?: string; expiresAt?: string } = {};
     if (amount.trim()) {
-      const micros = dollarsToMicros(amount);
+      const micros = centsToMicros(amount);
       if (micros === undefined) return setError("Enter the amount like 400 or 400.50.");
       body.amount = micros;
     }

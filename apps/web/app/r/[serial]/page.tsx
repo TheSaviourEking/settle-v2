@@ -2,6 +2,7 @@ import { Amount, Mark, Screen } from "@settle/ui";
 import { notFound } from "next/navigation";
 import { TopBar } from "../../../components/TopBar";
 import { receiptDate, SERIAL } from "../../../lib/pay";
+import { payerField } from "../../../lib/copy";
 import { getReceipt } from "../../../lib/server";
 import { toUsd } from "../../../lib/money";
 
@@ -15,6 +16,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ serial
   if (!SERIAL.test(serial)) notFound();
   const r = await getReceipt(serial);
   if (!r) notFound();
+  const from = payerField(r.payerName);
 
   return (
     <Screen className="app-col">
@@ -38,9 +40,9 @@ export default async function ReceiptPage({ params }: { params: Promise<{ serial
         <dl className="kv">
           <div>
             <dt>From</dt>
-            <dd>
-              {r.payerName}
-              <span className="rc-sub">As stated by the payer. Not checked.</span>
+            <dd data-testid="receipt-from">
+              {from.name}
+              {from.stated ? <span className="rc-sub">As stated by the payer. Not checked.</span> : null}
             </dd>
           </div>
           <div>
