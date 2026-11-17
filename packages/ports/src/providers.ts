@@ -59,6 +59,11 @@ export interface ObservedTransfer {
 
 export interface ChainObserver {
   transfersInTx(chain: Chain, txHash: string): Promise<Outcome<ObservedTransfer[] | "not_found">>;
+  /**
+   * `scannedTo` is the last block fully scanned, never beyond the chain head, and is not final.
+   * Callers must rescan with an overlap of at least the chain's required confirmations, and re-check
+   * confirmations via `transfersInTx` before crediting.
+   */
   transfersTo(
     chain: Chain,
     addresses: string[],

@@ -337,11 +337,32 @@ describe("evm observer: transfersTo scanning", () => {
     expect(r.kind).toBe("unknown");
   });
 
-  it("returns scannedTo = fromBlock - 1 when there is nothing to scan yet", async () => {
+  it("never reports scannedTo beyond the head: cursor at head + 1 means no progress", async () => {
+    const c = new FakeChain();
+    const obs = createEvmObserver({ rpc: { base: RPC_URL }, fetch: c.fetch });
+    const r = await obs.transfersTo("base", [addr(1)], c.head + 1n);
+    expect(r).toEqual({ kind: "ok", value: { transfers: [], scannedTo: c.head } });
+    expect(c.getLogsCalls).toHaveLength(0);
+  });
+
+  it("a node head behind the caller's cursor is unknown, not progress", async () => {
     const c = new FakeChain();
     const obs = createEvmObserver({ rpc: { base: RPC_URL }, fetch: c.fetch });
     const r = await obs.transfersTo("base", [addr(1)], c.head + 10n);
-    expect(r).toEqual({ kind: "ok", value: { transfers: [], scannedTo: c.head + 9n } });
+    expect(r).toEqual({ kind: "unknown", evidence: "node head behind cursor" });
+  });
+
+  it("rescanning an overlapping range returns the same transfers (idempotent)", async () => {
+    const c = new FakeChain();
+    const to = addr(5);
+    const t = c.emitUsdc(to, usd(42n));
+    const obs = createEvmObserver({ rpc: { base: RPC_URL }, fetch: c.fetch });
+    const first = await obs.transfersTo("base", [to], 0n);
+    const second = await obs.transfersTo("base", [to], c.head - 100n);
+    if (first.kind !== "ok" || second.kind !== "ok") throw new Error("expected ok");
+    const pick = (x: typeof first.value) => x.transfers.filter((y) => y.txHash === t.txHash);
+    expect(pick(first.value)).toHaveLength(1);
+    expect(pick(second.value)).toEqual(pick(first.value));
   });
 
   it("queries topics[2] with zero-padded lowercase recipients and the Transfer topic", async () => {

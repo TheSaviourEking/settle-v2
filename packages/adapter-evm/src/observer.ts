@@ -157,6 +157,15 @@ export function createEvmObserver(cfg: EvmObserverConfig): ChainObserver {
       return ok(parsed.value);
     },
 
+    /**
+     * Scans `fromBlock..head` for Transfer logs to `addresses`.
+     *
+     * `scannedTo` is the last block fully scanned and is never beyond the node's head.
+     * It is NOT final: the head can reorg. Callers must rescan with an overlap of at least
+     * the chain's required confirmations (cursor = scannedTo - REQUIRED_CONFIRMATIONS), so rescans
+     * are expected and idempotent, and must re-check confirmations via `transfersInTx` before crediting.
+     * A node whose head is behind `fromBlock - 1` yields `unknown`, never progress.
+     */
     async transfersTo(chain, addresses, fromBlock) {
       const rpc = client(chain);
       if (!rpc) return rejected("CHAIN_NOT_CONFIGURED", `no RPC configured for ${chain}`);
@@ -167,7 +176,9 @@ export function createEvmObserver(cfg: EvmObserverConfig): ChainObserver {
       const headR = await headOf(rpc);
       if (headR.kind !== "ok") return headR;
       const head = headR.value;
-      if (fromBlock > head) return ok({ transfers: [], scannedTo: fromBlock - 1n });
+      // Never claim blocks beyond the head as scanned.
+      if (fromBlock > head + 1n) return unknown("node head behind cursor");
+      if (fromBlock === head + 1n) return ok({ transfers: [], scannedTo: head });
 
       const groups: string[][] = [];
       for (let i = 0; i < recipients.length; i += MAX_ADDRESSES) groups.push(recipients.slice(i, i + MAX_ADDRESSES));
