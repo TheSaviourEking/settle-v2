@@ -1,5 +1,6 @@
 import type { Repos, UnitOfWork } from "@settle/ports";
 import type { Db, Tx } from "./db.js";
+import { createOutboxRepo } from "./outbox.js";
 import { createLedgerRepo } from "./repos/ledgerRepo.js";
 
 export function createUnitOfWork(db: Db): UnitOfWork {
@@ -10,5 +11,5 @@ export function createUnitOfWork(db: Db): UnitOfWork {
 }
 
 function reposFor(tx: Tx): Repos {
-  return { ledger: createLedgerRepo(tx) };
+  return { ledger: createLedgerRepo(tx), outbox: createOutboxRepo(tx) };
 }

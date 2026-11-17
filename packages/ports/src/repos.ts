@@ -20,8 +20,20 @@ export interface LedgerRepo {
   entriesFor(key: string, limit: number): Promise<LedgerEntryLine[]>;
 }
 
+export interface OutboxRepo {
+  /**
+   * Enqueues `payload` for `topic`, in the caller's transaction: it is delivered only if that
+   * transaction commits. `key` is unique per topic; a duplicate enqueue is a no-op (the first
+   * payload wins). `payload` is stored as JSON: pass JSON-safe values only. bigint values must be
+   * stringified by the caller; enqueue throws on a bigint rather than lose precision. Due at
+   * `availableAt` (default: now, in database time).
+   */
+  enqueue(m: { topic: string; key: string; payload: unknown; availableAt?: Date }): Promise<void>;
+}
+
 export interface Repos {
   ledger: LedgerRepo;
+  outbox: OutboxRepo;
 }
 
 /** One transaction per `run`: READ COMMITTED plus explicit locks. Rolls back if `fn` throws. */
