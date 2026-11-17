@@ -1,0 +1,4 @@
+{
+  "extends": "../../tsconfig.depcruise.json",
+  "compilerOptions": { "baseUrl": "../.." }
+}

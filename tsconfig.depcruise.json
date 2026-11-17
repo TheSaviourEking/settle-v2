@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@settle/contracts": ["packages/contracts/src/index.ts"],
+      "@settle/domain": ["packages/domain/src/index.ts"],
+      "@settle/ports": ["packages/ports/src/index.ts"],
+      "@settle/application": ["packages/application/src/index.ts"],
+      "@settle/persistence": ["packages/persistence/src/index.ts"],
+      "@settle/fakes": ["packages/fakes/src/index.ts"],
+      "@settle/adapter-evm": ["packages/adapter-evm/src/index.ts"],
+      "@settle/adapter-onswitch": ["packages/adapter-onswitch/src/index.ts"],
+      "@settle/config": ["packages/config/src/index.ts"],
+      "@settle/observability": ["packages/observability/src/index.ts"],
+      "@settle/ui": ["packages/ui/src/index.ts"]
+    }
+  }
+}
