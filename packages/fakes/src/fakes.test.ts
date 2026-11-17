@@ -10,6 +10,7 @@ import {
   createFakeNotifier,
   createFakeVault,
   createFakeWallet,
+  memoryStore,
   migrateFakes,
   type FakeChain,
 } from "./index.js";
@@ -37,6 +38,11 @@ function chainControls(c: () => FakeChain) {
       return { txHash: e.txHash, logIndex: e.logIndex };
     },
     confirm: (txHash: string, n: number) => c().confirm(txHash, n),
+    emitUnknownTokenTransfer: async (to: string) => {
+      const e = await c().emit({ to, amount: usd(1n), tokenContract: "0x" + "ab".repeat(20) });
+      return { txHash: e.txHash, logIndex: e.logIndex };
+    },
+    failNextLookup: () => c().failNextLookup(),
   };
 }
 
@@ -122,6 +128,26 @@ for (const mode of ["memory", "postgres"] as const) {
       });
     });
 
+    describe("FakeChain ordering", () => {
+      it("confirm never lowers the head", async () => {
+        const a = await chain.emit({ to: addr(10), amount: usd(1n) });
+        await chain.confirm(a.txHash, 12);
+        const b = await chain.emit({ to: addr(10), amount: usd(1n) });
+        await chain.confirm(a.txHash, 3);
+        const r = await chain.transfersTo("base", [addr(10)], 0n);
+        expect(b.blockNumber).toBe(a.blockNumber + 11n + 1n);
+        expect(r.kind === "ok" && r.value.scannedTo).toBe(b.blockNumber);
+      });
+      it("concurrent emits get distinct blocks and are visible once scannedTo covers them", async () => {
+        const to = addr(11);
+        const emitted = await Promise.all(Array.from({ length: 8 }, () => chain.emit({ to, amount: usd(1n) })));
+        expect(new Set(emitted.map((e) => e.blockNumber)).size).toBe(8);
+        const r = await chain.transfersTo("base", [to], 0n);
+        if (r.kind !== "ok") throw new Error("expected ok");
+        expect(r.value.transfers).toHaveLength(8);
+      });
+    });
+
     describe("other fakes", () => {
       it("FakeWallet is deterministic per counter and retry-safe", async () => {
         const w = createFakeWallet(opts());
@@ -139,6 +165,15 @@ for (const mode of ["memory", "postgres"] as const) {
         expect(a2.value.providerAccountId).toBe(a.value.providerAccountId);
         expect(a2.value.addresses).toEqual(a.value.addresses);
         expect(JSON.stringify(a.value)).not.toContain(a.value.key?.reveal() ?? "missing");
+      });
+      it("FakeWallet createAccount is atomic under concurrency", async () => {
+        const w = createFakeWallet(opts());
+        const rs = await Promise.all(Array.from({ length: 10 }, () => w.createAccount({ userId: "race", label: "main" })));
+        const ids = new Set(rs.map((r) => (r.kind === "ok" ? r.value.providerAccountId : "fail")));
+        expect(ids.size).toBe(1);
+        expect(ids.has("fail")).toBe(false);
+        const addrs = new Set(rs.map((r) => (r.kind === "ok" ? r.value.addresses[0]?.address : "fail")));
+        expect(addrs.size).toBe(1);
       });
       it("FakeNotifier records sends and extracts the sign-in code", async () => {
         const n = createFakeNotifier(opts());
@@ -158,6 +193,37 @@ for (const mode of ["memory", "postgres"] as const) {
     });
   });
 }
+
+describe("FakeChain emit publishes the transfer before advancing the head", () => {
+  it("a head write is always preceded by the transfer being stored", async () => {
+    const inner = memoryStore();
+    let seenAtHeadWrite = -1;
+    const probe = {
+      ...inner,
+      put: async (ns: string, key: string, value: unknown) => {
+        if (ns === "head") seenAtHeadWrite = (await inner.list("transfer")).length;
+        return inner.put(ns, key, value);
+      },
+      raise: async (ns: string, key: string, n: number) => {
+        if (ns === "head") seenAtHeadWrite = (await inner.list("transfer")).length;
+        return inner.raise(ns, key, n);
+      },
+    };
+    const c = createFakeChain({ store: probe });
+    await c.emit({ to: addr(12), amount: usd(1n) });
+    expect(seenAtHeadWrite).toBe(1);
+  });
+});
+
+describe("FakeStore", () => {
+  it("memory get returns a copy", async () => {
+    const s = memoryStore();
+    await s.put("n", "k", { a: 1 });
+    const v = await s.get<{ a: number }>("n", "k");
+    if (v) v.a = 99;
+    expect(await s.get("n", "k")).toEqual({ a: 1 });
+  });
+});
 
 describe("FakeBanks seed", () => {
   it("lists the seeded banks", async () => {

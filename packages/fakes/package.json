@@ -26,5 +26,8 @@
     "@settle/ports": "workspace:*",
     "@settle/persistence": "workspace:*",
     "postgres": "3.4.7"
+  },
+  "peerDependencies": {
+    "vitest": ">=3.2.7"
   }
 }

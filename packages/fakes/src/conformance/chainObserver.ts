@@ -9,6 +9,17 @@ export interface ChainObserverControls {
   emitTransfer(t: { to: string; amount: Usd }): Promise<{ txHash: string; logIndex: number }>;
   /** Arranges that the transfer in `txHash` has exactly `n` confirmations. */
   confirm(txHash: string, n: number): Promise<void>;
+  /** Arranges a transfer to `to` of a token contract the adapter does not recognise. */
+  emitUnknownTokenTransfer?(to: string): Promise<{ txHash: string; logIndex: number }>;
+  /** Arranges that the next lookup (either method) fails inconclusively, e.g. an RPC timeout. */
+  failNextLookup?(): Promise<void>;
+}
+
+/** A missing control must fail the case loudly, never skip it. */
+function need<K extends keyof ChainObserverControls>(c: ChainObserverControls, k: K): NonNullable<ChainObserverControls[K]> {
+  const f = c[k];
+  if (!f) throw new Error(`control not provided: ${k}`);
+  return f.bind(c) as NonNullable<ChainObserverControls[K]>;
 }
 
 const randomAddress = () => `0x${randomBytes(20).toString("hex")}`;
@@ -98,6 +109,38 @@ export function describeChainObserverConformance(
       if (!mine) throw new Error("emitted transfer not returned");
       const after = await obs.transfersTo("base", [to], mine.blockNumber + 1n);
       expect(after.kind === "ok" && after.value.transfers).toEqual([]);
+    });
+
+    it("unknown token contracts surface with asset null and amount null (transfersInTx)", async () => {
+      const to = randomAddress();
+      const { txHash, logIndex } = await need(controls, "emitUnknownTokenTransfer")(to);
+      const t = (await transfersOf(await makeObserver(), txHash)).find((x) => x.logIndex === logIndex);
+      expect(t?.asset).toBeNull();
+      expect(t?.amount).toBeNull();
+    });
+
+    it("unknown token contracts surface with asset null and amount null (transfersTo)", async () => {
+      const to = randomAddress();
+      const { txHash } = await need(controls, "emitUnknownTokenTransfer")(to);
+      const r = await (await makeObserver()).transfersTo("base", [to], 0n);
+      if (r.kind !== "ok") throw new Error("expected ok");
+      const t = r.value.transfers.find((x) => x.txHash === txHash.toLowerCase());
+      expect(t).toBeDefined();
+      expect(t?.asset).toBeNull();
+      expect(t?.amount).toBeNull();
+    });
+
+    it("transfersInTx returns unknown when the lookup fails", async () => {
+      const { txHash } = await controls.emitTransfer({ to: randomAddress(), amount: usd(1n) });
+      await need(controls, "failNextLookup")();
+      const r = await (await makeObserver()).transfersInTx("base", txHash);
+      expect(r.kind).toBe("unknown");
+    });
+
+    it("transfersTo returns unknown when the lookup fails", async () => {
+      await need(controls, "failNextLookup")();
+      const r = await (await makeObserver()).transfersTo("base", [randomAddress()], 0n);
+      expect(r.kind).toBe("unknown");
     });
   });
 }

@@ -18,17 +18,14 @@ export function createFakeWallet(opts: { db?: Db } = {}): WalletProvider {
     manifest: FAKE_WALLET_MANIFEST,
     async createAccount({ userId, label }) {
       const slot = `${userId}:${label}`;
-      let acct = await store.get<Account>("wallet-account", slot);
-      if (!acct) {
-        const n = await store.incr("wallet", "counter");
-        const hex = createHash("sha256").update(`fake-wallet:${n}`).digest("hex").slice(0, 40);
-        acct = {
-          providerAccountId: `fake-acct-${n}`,
-          addresses: [{ chain: "base", address: normalizeAddress("base", `0x${hex}`) }],
-          keyMaterial: `fake-key-${n}`,
-        };
-        await store.put("wallet-account", slot, acct);
-      }
+      // The counter value is allocated before the insert; a losing racer leaves a gap.
+      const n = await store.incr("wallet", "counter");
+      const hex = createHash("sha256").update(`fake-wallet:${n}`).digest("hex").slice(0, 40);
+      const acct = await store.putIfAbsent<Account>("wallet-account", slot, {
+        providerAccountId: `fake-acct-${n}`,
+        addresses: [{ chain: "base", address: normalizeAddress("base", `0x${hex}`) }],
+        keyMaterial: `fake-key-${n}`,
+      });
       return ok({
         providerAccountId: acct.providerAccountId,
         addresses: acct.addresses,

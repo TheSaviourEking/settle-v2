@@ -1,4 +1,4 @@
-import { normalizeAddress, ok, usd, type Asset, type Chain, type Usd } from "@settle/contracts";
+import { normalizeAddress, ok, unknown, usd, type Asset, type Chain, type Usd } from "@settle/contracts";
 import type { Db } from "@settle/persistence";
 import type { ChainObserver, ObservedTransfer } from "@settle/ports";
 import { randomBytes } from "node:crypto";
@@ -24,10 +24,12 @@ export interface FakeChain extends ChainObserver {
   confirm(txHash: string, confirmations: number): Promise<void>;
   vanish(txHash: string): Promise<void>;
   setHead(block: bigint, chain?: Chain): Promise<void>;
+  /** Test hook: the next transfersInTx/transfersTo call returns `unknown`. */
+  failNextLookup(): Promise<void>;
 }
 
-export function createFakeChain(opts: { db?: Db } = {}): FakeChain {
-  return new FakeChainImpl(storeFor(opts.db));
+export function createFakeChain(opts: { db?: Db; store?: FakeStore } = {}): FakeChain {
+  return new FakeChainImpl(opts.store ?? storeFor(opts.db));
 }
 
 const keyOf = (s: { chain: Chain; txHash: string; logIndex: number }) => `${s.chain}:${s.txHash}:${s.logIndex}`;
@@ -60,7 +62,10 @@ class FakeChainImpl implements FakeChain {
     const chain = t.chain ?? "base";
     const tokenContract = (t.tokenContract ?? BASE_USDC).toLowerCase();
     const token = KNOWN_TOKENS[`${chain}:${tokenContract}`];
-    const block = BigInt(await this.store.incr("head", chain));
+    return this.store.lock(`emit:${chain}`, async () => {
+    // Publish the transfer first and advance the head after: a scan that reads head H must
+    // see every transfer in blocks <= H.
+    const block = (await this.head(chain)) + 1n;
     const txHash = (t.txHash ?? `0x${randomBytes(32).toString("hex")}`).toLowerCase();
     const stored: Stored = {
       chain,
@@ -76,7 +81,9 @@ class FakeChainImpl implements FakeChain {
       vanished: false,
     };
     await this.store.put("transfer", keyOf(stored), stored);
+    await this.store.raise("head", chain, Number(BigInt(stored.blockNumber) > block ? BigInt(stored.blockNumber) : block));
     return this.view(stored, await this.head(chain));
+    });
   }
 
   private async byTx(txHash: string, chain?: Chain): Promise<Stored[]> {
@@ -88,7 +95,9 @@ class FakeChainImpl implements FakeChain {
   async confirm(txHash: string, confirmations: number): Promise<void> {
     const [s] = await this.byTx(txHash);
     if (!s) throw new Error(`FakeChain.confirm: unknown tx ${txHash}`);
-    await this.store.put("head", s.chain, Number(BigInt(s.blockNumber) + BigInt(confirmations) - 1n));
+    await this.store.lock(`emit:${s.chain}`, () =>
+      this.store.raise("head", s.chain, Number(BigInt(s.blockNumber) + BigInt(confirmations) - 1n)),
+    );
   }
 
   async vanish(txHash: string): Promise<void> {
@@ -99,7 +108,18 @@ class FakeChainImpl implements FakeChain {
     await this.store.put("head", chain, Number(block));
   }
 
+  async failNextLookup(): Promise<void> {
+    await this.store.put("fail", "next", true);
+  }
+
+  private async consumeFailure(): Promise<boolean> {
+    if (!(await this.store.get<boolean>("fail", "next"))) return false;
+    await this.store.put("fail", "next", false);
+    return true;
+  }
+
   async transfersInTx(chain: Chain, txHash: string) {
+    if (await this.consumeFailure()) return unknown<ObservedTransfer[] | "not_found">("fake chain lookup failed");
     const live = (await this.byTx(txHash, chain)).filter((s) => !s.vanished);
     if (live.length === 0) return ok("not_found" as const);
     const head = await this.head(chain);
@@ -107,6 +127,9 @@ class FakeChainImpl implements FakeChain {
   }
 
   async transfersTo(chain: Chain, addresses: string[], fromBlock: bigint) {
+    if (await this.consumeFailure()) {
+      return unknown<{ transfers: ObservedTransfer[]; scannedTo: bigint }>("fake chain lookup failed");
+    }
     const wanted = new Set(addresses.map((a) => normalizeAddress(chain, a)));
     const head = await this.head(chain);
     const transfers = (await this.store.list<Stored>("transfer"))
