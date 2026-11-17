@@ -1,4 +1,28 @@
-import { expect, type APIRequestContext } from "@playwright/test";
+import { expect, test as base, type APIRequestContext } from "@playwright/test";
+
+// The e2e api trusts x-forwarded-for (TRUST_PROXY=true) and the Next rewrite passes the browser's
+// header through untouched, so each test context gets its own address: the real per-IP limits stay
+// on and tests never share a bucket. The random part keeps repeat runs (inside the one-hour limit
+// window) from reusing the previous run's addresses.
+const RUN = 1 + Math.floor(Math.random() * 254);
+const WORKER = Number(process.env["TEST_PARALLEL_INDEX"] ?? 0) % 256;
+let seq = 0;
+export function nextIp(): string {
+  seq += 1;
+  return `10.${RUN}.${WORKER}.${seq % 256}`;
+}
+/** For contexts a test creates by hand (browser.newContext, playwright.request.newContext). */
+export const ipHeaders = (): Record<string, string> => ({ "x-forwarded-for": nextIp() });
+
+/** The test function every spec imports: each test's browser and request contexts carry their own address. */
+export const test = base.extend({
+  // Playwright requires the destructuring pattern here, even when empty.
+  // eslint-disable-next-line no-empty-pattern
+  extraHTTPHeaders: async ({}, use) => {
+    await use(ipHeaders());
+  },
+});
+export { expect };
 
 /** Unique per call, so parallel tests and repeat runs never collide on contacts or usernames. */
 export const unique = (): string => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;

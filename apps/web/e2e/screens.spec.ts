@@ -1,12 +1,11 @@
-import { expect, test } from "@playwright/test";
-import { BANK, lastCode, newContact, newUsername } from "./helpers";
+import { BANK, expect, ipHeaders, test, lastCode, newContact, newUsername } from "./helpers";
 
 // Every screen at phone width, in both themes: no horizontal scroll. Set SHOTS_DIR to also save screenshots.
 const SHOTS = process.env["SHOTS_DIR"];
 
 for (const theme of ["light", "dark"] as const) {
   test(`screens fit 400px without sideways scroll (${theme})`, async ({ browser, request }) => {
-    const context = await browser.newContext({ viewport: { width: 400, height: 800 }, reducedMotion: "reduce", baseURL: "http://localhost:3000" });
+    const context = await browser.newContext({ viewport: { width: 400, height: 800 }, reducedMotion: "reduce", baseURL: "http://localhost:3000", extraHTTPHeaders: ipHeaders() });
     await context.addCookies([{ name: "settle_theme", value: theme, url: "http://localhost:3000" }]);
     const page = await context.newPage();
     const contact = newContact();

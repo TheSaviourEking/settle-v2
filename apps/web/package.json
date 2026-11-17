@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start --port 3000",
     "typecheck": "tsc --noEmit -p tsconfig.check.json",
-    "lint": "eslint app lib e2e playwright.config.ts next.config.ts",
+    "lint": "eslint app lib components e2e middleware.ts playwright.config.ts next.config.ts",
     "test": "vitest run --passWithNoTests",
     "e2e": "pnpm -w exec turbo build --filter=@settle/api --filter=@settle/worker --filter=@settle/ui --filter=@settle/persistence --filter=@settle/fakes && playwright test"
   },

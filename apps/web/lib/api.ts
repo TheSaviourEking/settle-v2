@@ -1,3 +1,6 @@
+/** Copy the web words itself, whatever the API's message says. */
+const LOCAL_COPY: Record<string, string> = { CODE_INVALID: "That code isn't right. Try again." };
+
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
@@ -32,7 +35,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     const e = (data as { error?: { code?: unknown; message?: unknown } } | undefined)?.error;
     const code = typeof e?.code === "string" ? e.code : "UNKNOWN";
-    const message = typeof e?.message === "string" ? e.message : "Something went wrong. Try again.";
+    const message = LOCAL_COPY[code] ?? (typeof e?.message === "string" ? e.message : "Something went wrong. Try again.");
     throw new ApiError(code, message, res.status);
   }
   return data as T;

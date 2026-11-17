@@ -17,6 +17,8 @@ const serverEnv: Record<string, string> = {
   CODE_PEPPER: "e2e-code-pepper-0123456789abcdefghij",
   CHAIN_HOOK_SECRET: "e2e-chain-hook-secret-0123456789",
   BASE_START_BLOCK: "0",
+  // The Next rewrite passes x-forwarded-for through as the browser sent it, so each test sets its own.
+  TRUST_PROXY: "true",
   WEB_ORIGIN: WEB,
   API_PORT: "4000",
   API_ORIGIN: "http://localhost:4000",
