@@ -90,10 +90,14 @@ test("slice: Ada signs up, Hans pays her $400 link, both hold the same receipt, 
   expect(adaMark).not.toBe("");
   await hansPage.getByRole("link", { name: "View receipt" }).click();
   await expect(hansPage).toHaveURL(new RegExp(`${hansHref}$`));
+  // Both receipt pages must show the same serial, not just the same URL.
+  const adaSerial = (await page.getByTestId("receipt-serial").innerText()).trim();
+  await expect(hansPage.getByTestId("receipt-serial")).toHaveText(adaSerial);
   expect(await markPaths(hansPage.getByRole("img", { name: /^Payment mark for STL-/ }))).toBe(adaMark);
 
-  // 6. The same transfer reported again. The API dedupes the hook, so the stored hint is put back
-  // in the queue as a redelivery would be; the worker runs its handler again and credits nothing.
+  // 6. The same transfer reported again. The API dedupes the hook by key, so a second POST enqueues
+  // nothing. The SQL re-queue is used because it replays the exact stored payload through the worker's
+  // handler, as a lease-expiry redelivery would; the worker runs it again and must credit nothing.
   expect((await hint()).ok()).toBe(true);
   const sql = postgres("postgres://settle:settle@localhost:54329/settle_e2e", { max: 1, onnotice: () => {} });
   try {

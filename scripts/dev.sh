@@ -7,9 +7,18 @@ cd "$(dirname "$0")/.."
 export NODE_ENV=development
 export ENABLE_TEST_ROUTES=true
 export PROVIDERS=fake
-export DATABASE_URL="${DATABASE_URL:-postgres://settle:settle@localhost:54329/settle}"
+# Pinned, never inherited: this script migrates whatever DATABASE_URL points at, so a stray export
+# must not be able to aim it at another database.
 export DATABASE_APP_PASSWORD="${DATABASE_APP_PASSWORD:-settle_app}"
-export DATABASE_APP_URL="${DATABASE_APP_URL:-postgres://settle_app_login:${DATABASE_APP_PASSWORD}@localhost:54329/settle}"
+export DATABASE_URL="postgres://settle:settle@localhost:54329/settle"
+export DATABASE_APP_URL="postgres://settle_app_login:${DATABASE_APP_PASSWORD}@localhost:54329/settle"
+for u in "$DATABASE_URL" "$DATABASE_APP_URL"; do
+  hostdb="${u#*@}"; host="${hostdb%%[:/]*}"; db="${hostdb##*/}"
+  if { [ "$host" != localhost ] && [ "$host" != 127.0.0.1 ]; } || [ "$db" != settle ]; then
+    echo "dev: refusing to run: database must be localhost/settle, got $host/$db" >&2
+    exit 1
+  fi
+done
 # Throwaway development secrets. Never reuse them anywhere real.
 export CODE_PEPPER="${CODE_PEPPER:-dev-code-pepper-0123456789abcdefghij}"
 export CHAIN_HOOK_SECRET="${CHAIN_HOOK_SECRET:-dev-chain-hook-secret-0123456789}"

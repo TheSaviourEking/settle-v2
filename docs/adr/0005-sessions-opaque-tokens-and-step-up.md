@@ -8,6 +8,7 @@ V1 trusted an unsigned `userId` cookie and exposed unauthenticated server action
 ## Decision
 - A session is a 32-byte random token, base64url. Only its SHA-256 is stored (`packages/application/src/identity/sessions.ts`, `packages/persistence/src/repos/identityRepo.ts`). Absolute expiry is 30 days. A session can be revoked.
 - Web uses cookie `settle_session`: `HttpOnly; Secure; SameSite=Lax; Path=/`. Mobile sends `Authorization: Bearer <token>`. The Next middleware only redirects; the API decides (`apps/api/src/middleware/session.ts`).
+- Sign-up uses a signup ticket issued after the code is verified; it expires after 30 minutes (`TICKET_TTL_MS` in `identity/codes.ts`) and is single use.
 - No route accepts a user id from the client; the session resolves the user.
 - Sign-in codes (`identity/codes.ts`): 6 digits, stored as HMAC-SHA256(`CODE_PEPPER`, code), 10-minute expiry, 5 attempts, single use, at most 3 per contact per 15 minutes and 10 requests per IP per hour. The client IP comes from ADR 0008.
 - Public pages read a public projection: display name, username, verified-bank flag, member-since month, Mark seed.

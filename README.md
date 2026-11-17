@@ -20,7 +20,7 @@ pnpm dev
 
 This starts Postgres (port 54329), builds and migrates the dev database `settle` (with the fake-provider schema), then starts the api on http://localhost:4000, the worker, and the web app on http://localhost:3000. Everything runs on fakes (`PROVIDERS=fake`), with `NODE_ENV=development` and `ENABLE_TEST_ROUTES=true`. No provider keys are needed. Ctrl-C stops all three.
 
-`pnpm dev` sets throwaway development secrets for you. Any value you export first (see the table below) wins.
+`pnpm dev` sets throwaway development secrets for you. Other values you export first (see the table below) win, but not the database URLs: the script pins `DATABASE_URL` and `DATABASE_APP_URL` to `localhost:54329/settle` and refuses to run against any other host or database.
 
 Postgres runs with `max_connections=300` (see `docker-compose.yml`). If you change that, or anything else in the compose file, recreate the container: `pnpm db:down && pnpm db:up`.
 

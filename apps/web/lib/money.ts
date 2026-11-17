@@ -14,7 +14,7 @@ function normalizeAmount(input: string): string | undefined {
   const t = input.trim().replace(/^\$/, "");
   if (!t.includes(",")) return t;
   if (/^\d{1,15},\d{1,2}$/.test(t)) return t.replace(",", ".");
-  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) return t.replace(/,/g, "");
+  if (/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(t)) return t.replace(/,/g, "");
   return undefined;
 }
 

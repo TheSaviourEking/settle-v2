@@ -23,6 +23,7 @@ describe("comma amounts", () => {
     expect(dollarsToMicros("1,25")).toBe("1250000");
     expect(dollarsToMicros("400,5")).toBe("400500000");
     expect(dollarsToMicros("$12,50")).toBe("12500000");
+    expect(dollarsToMicros("0,5")).toBe("500000");
   });
   it("accepts comma thousands, with or without a dot decimal", () => {
     for (const f of [centsToMicros, dollarsToMicros]) {
@@ -32,7 +33,7 @@ describe("comma amounts", () => {
     }
   });
   it("rejects ambiguous or malformed commas", () => {
-    for (const bad of ["1,2345", "1.234,56", "1,23,4", ",5", "1,", "1,,25", "12,34,567", "1,234,5", "1,25.5", "1234,567.8,9"]) {
+    for (const bad of ["1,2345", "1.234,56", "1,23,4", ",5", "1,", "1,,25", "12,34,567", "1,234,5", "0,500", "0,123", "01,234", "1,25.5", "1234,567.8,9"]) {
       expect(dollarsToMicros(bad), bad).toBeUndefined();
       expect(centsToMicros(bad), bad).toBeUndefined();
     }
