@@ -19,6 +19,20 @@ module.exports = {
       to: { path: "(^|/)(packages/(persistence|adapter-[^/]+|fakes)|apps)/" },
     },
     {
+      name: "contracts-standalone",
+      severity: "error",
+      comment: "contracts is the bottom layer: it imports no workspace package",
+      from: { path: "(^|/)packages/contracts/src", pathNot: TEST_FILE },
+      to: { path: "(^|/)(packages|apps)/", pathNot: "(^|/)packages/contracts/" },
+    },
+    {
+      name: "infra-never-imports-apps",
+      severity: "error",
+      comment: "persistence, adapters and fakes sit below the apps and never import them",
+      from: { path: "(^|/)packages/(persistence|adapter-[^/]+|fakes)/" },
+      to: { path: "(^|/)apps/" },
+    },
+    {
       name: "ports-only-contracts",
       severity: "error",
       comment: "ports may import only contracts",

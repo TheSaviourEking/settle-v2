@@ -15,9 +15,11 @@ One TypeScript pnpm + Turborepo monorepo. Dependencies point one way:
 - `packages/ports`: interfaces only (`WalletProvider`, `BankDirectory`, `ChainObserver`, `KeyVault`, `Notifier`, repositories, clock, ids). It may import only `contracts`.
 - `packages/application`: use cases (identity, links, deposits, receipts, wallets), written against ports.
 - `packages/persistence`, `packages/adapter-onswitch`, `packages/adapter-evm`, `packages/fakes`: implementations of the ports.
-- `apps/api` (Hono), `apps/worker`, `apps/web` (Next.js): composition roots. Provider names appear only in `packages/adapter-onswitch` and the `compose.ts` files.
+- `apps/api` (Hono), `apps/worker`, `apps/web` (Next.js): composition roots.
 
-The rule is enforced by dependency-cruiser (`.dependency-cruiser.cjs`, `pnpm depcruise`, run in CI): `domain-is-pure`, `application-no-infra`, `ports-only-contracts`, `no-provider-names-outside-adapter`, `no-circular`. Fakes implement every port, so local development and the end-to-end test (`apps/web/e2e/slice.spec.ts`) need no provider keys.
+**Provider names** (`onswitch`). Only `packages/adapter-onswitch` and the `compose.ts` composition roots import the adapter. The name may also appear in env key names (config, such as `ONSWITCH_API_KEY`) and in the inbound webhook route path (`/v1/hooks/onswitch`), because a provider needs a stable callback URL that does not change when the code behind it does. It may not appear in UI copy or in domain or application code. `tools/providerNames.test.ts` checks that it never appears under `packages/domain`, `packages/application` or `apps/web`.
+
+The rule is enforced by dependency-cruiser (`.dependency-cruiser.cjs`, `pnpm depcruise`, run in CI): `domain-is-pure`, `application-no-infra`, `contracts-standalone`, `ports-only-contracts`, `infra-never-imports-apps` (persistence, adapters and fakes never import an app), `no-provider-names-outside-adapter`, `no-circular`. `tools/depcruise.test.ts` proves each rule fires on a fixture. Fakes implement every port, so local development and the end-to-end test (`apps/web/e2e/slice.spec.ts`) need no provider keys.
 
 ## Consequences
 - Use cases and domain rules test without a database or network.

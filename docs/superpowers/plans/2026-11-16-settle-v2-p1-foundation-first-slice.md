@@ -24,7 +24,7 @@
 | Runtime | Node ≥ 22 (24 local) |
 | Workspace | pnpm 10, Turborepo 2 |
 | Language | TypeScript 5 (strict, `NodeNext`) |
-| Validation | zod 4 |
+| Validation | zod 3.x (3.25, pinned in every package that uses it) |
 | API | Hono 4 + `@hono/node-server` |
 | Database | Drizzle ORM + drizzle-kit, `postgres` (porsager) driver, PostgreSQL 17 in Docker |
 | IDs | `uuidv7` |
@@ -110,7 +110,7 @@ settle-v2/
     adapter-evm/src/ rpc.ts tokens.ts observer.ts
     adapter-onswitch/src/ http.ts banks.ts wallet.ts webhook.ts fixtures/*.json
     config/src/      env.ts
-    observability/src/ logger.ts redact.ts
+    (observability: not created in Phase 1. Logging and redaction arrive with Phase 2's production footing.)
     ui/src/          tokens.css mark.ts roll.ts components/*.tsx
   apps/
     api/src/         main.ts compose.ts middleware/{session.ts,errors.ts,rawBody.ts} routes/*.ts
@@ -132,7 +132,7 @@ settle-v2/
 **Interfaces:**
 - Produces:
   - Workspace scripts: `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm depcruise`, `pnpm db:up`, `pnpm db:down`
-  - Package names: `@settle/{contracts,domain,ports,application,persistence,fakes,adapter-evm,adapter-onswitch,config,observability,ui}`, `@settle/api`, `@settle/worker`, `@settle/web`
+  - Package names: `@settle/{contracts,domain,ports,application,persistence,fakes,adapter-evm,adapter-onswitch,config,ui}` (an empty `observability` package was created and later deleted; see the note in the tree above), `@settle/api`, `@settle/worker`, `@settle/web`
 
 - [ ] **Step 1:** Run `git init` in `/Users/dev/Workspace/settle-v2`, then copy in the docs listed above.
 - [ ] **Step 2:** Write the root config files:
@@ -610,7 +610,7 @@ settle-v2/
 | `POST /auth/code` | none | `{ contact }` → `{ sent: true }` |
 | `POST /auth/verify` | none | `{ contact, code }` → sets cookie, `{ kind: "session" }`, or `{ kind: "signup", ticket }` |
 | `POST /auth/signout` | session | revokes, clears cookie |
-| `POST /signup` | none | `{ ticket, username, bankCode, accountNumber }` → sets cookie, `{ userId }` |
+| `POST /signup` | none | `{ ticket, username, bankCode, accountNumber }` → sets cookie, `{ kind: "session" }` (mobile: plus `token`). Never a user id. |
 | `GET /username/:u/available` | none | `{ available: boolean }` |
 | `GET /banks` | none | `{ banks }` |
 | `POST /banks/resolve` | none, rate-limited 10/min/IP | `{ bankCode, accountNumber }` → `{ accountName }` |

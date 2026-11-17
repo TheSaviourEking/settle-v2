@@ -237,8 +237,6 @@ importers:
         specifier: '>=3.2.7'
         version: 3.2.7(@types/node@24.19.2)
 
-  packages/observability: {}
-
   packages/persistence:
     dependencies:
       '@settle/contracts':

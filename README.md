@@ -2,6 +2,10 @@
 
 Get paid by link, in dollars, into a Nigerian bank account. This repo holds the V2 rewrite: a TypeScript pnpm + Turborepo monorepo with a Hono API, a worker, and a Next.js web app. Phase 1 is the first slice: sign up, make a payment link, get paid, share a receipt.
 
+## Stack
+
+TypeScript 5, Hono 4, Next.js 15 and React 19, Drizzle ORM on PostgreSQL 17, zod 3.x (3.25) for validation, Vitest 3 and Playwright.
+
 ## Prerequisites
 
 - Node 22 or later
@@ -51,9 +55,9 @@ Set in the process environment (copy `.env.example` as a starting point; `.env` 
 | `ENABLE_TEST_ROUTES` | Registers `/v1/_test/*` (emit and confirm fake transfers, read sign-in codes). Needs `PROVIDERS=fake`. Refused in production. The e2e suite needs it. | No. Must be `false` or unset |
 | `DATABASE_URL` | Owner connection, used by migrations. | Yes |
 | `DATABASE_APP_URL` | Connection of the limited app role `settle_app_login` that the api and worker use. It cannot update or delete ledger rows. | Yes |
-| `DATABASE_APP_PASSWORD` | Password the migrator sets for that role. | Yes (change the default) |
+| `DATABASE_APP_PASSWORD` | Password the migrator sets for that role. The migrator falls back to a known password only when `NODE_ENV` is `development` or `test`; anywhere else it fails if this is unset. | Yes |
 | `CODE_PEPPER` | Secret (at least 32 characters) mixed into stored sign-in codes. Rotating it invalidates unused codes. | Yes |
-| `PROVIDERS` | `fake` or `real`. `real` needs `ONSWITCH_API_KEY` and `EVM_RPC_BASE`. | Yes (`real`) |
+| `PROVIDERS` | `fake` or `real`. `real` needs `ONSWITCH_API_KEY` and `EVM_RPC_BASE`. In Phase 1 the api and the worker both refuse to start with `real` (no KeyVault adapter or notification channel yet). | Yes (`real`, from Phase 2) |
 | `WEB_ORIGIN` | The web app's public origin, used for origin checks. | Yes |
 | `API_PORT` | Port the api listens on. Default 4000. | No |
 | `API_ORIGIN` | Where the Next server reaches the api (its `/api/v1/*` rewrite and server-side calls). Default `http://localhost:4000`. | Yes, in the web app's environment |
@@ -61,7 +65,7 @@ Set in the process environment (copy `.env.example` as a starting point; `.env` 
 | `ONSWITCH_BASE_URL` | Base URL of the wallet provider's API. | No (has a default) |
 | `ONSWITCH_API_KEY` | Provider API key. Also verifies its webhooks. Sandbox keys are refused in production. | Yes when `PROVIDERS=real` |
 | `CHAIN_HOOK_SECRET` | Shared secret (at least 16 characters) the chain indexer sends in `x-settle-hook` to `/v1/hooks/chain`. Generate with `openssl rand -hex 32`. | Yes |
-| `BASE_START_BLOCK` | First block the worker scans on a fresh database. At least 1; use the deploy block of the chain you watch. | Yes, set deliberately |
+| `BASE_START_BLOCK` | First block the worker scans on a fresh database. At least 1 (default 1); use the deploy block of the chain you watch. | Yes, set deliberately |
 | `TRUST_PROXY` | `true` only behind one proxy that appends to `x-forwarded-for`; the right-most entry is then the client IP for rate limits. Otherwise the socket address is used. See ADR 0008. | Depends on hosting; `true` behind the edge |
 
 ## Dependency rule
@@ -70,7 +74,9 @@ Set in the process environment (copy `.env.example` as a starting point; `.env` 
 contracts <- domain <- application <- {persistence, adapter-*, fakes} <- apps/*
 ```
 
-`ports` may depend only on `contracts`. `domain` and `application` never import `persistence`, `adapter-*`, `fakes` or an app. Provider names (`onswitch`) appear only in `packages/adapter-onswitch` and the `compose.ts` composition roots. `pnpm depcruise` enforces this and fails CI. See [ADR 0001](docs/adr/0001-modular-monolith-ports-and-adapters.md).
+`contracts` imports no workspace package. `ports` may depend only on `contracts`. `domain` and `application` never import `persistence`, `adapter-*`, `fakes` or an app, and `persistence`, `adapter-*` and `fakes` never import an app. `pnpm depcruise` enforces this and fails CI.
+
+Provider names (`onswitch`): only `packages/adapter-onswitch` and the `compose.ts` composition roots import the adapter. The name may also appear in env key names (config, for example `ONSWITCH_API_KEY`) and in the inbound webhook route path (`/v1/hooks/onswitch`), because a provider needs a stable callback URL. It never appears in UI copy or in domain or application code; `tools/providerNames.test.ts` checks `packages/domain`, `packages/application` and `apps/web`. See [ADR 0001](docs/adr/0001-modular-monolith-ports-and-adapters.md).
 
 ## Where things are
 
@@ -78,7 +84,7 @@ contracts <- domain <- application <- {persistence, adapter-*, fakes} <- apps/*
 apps/api        Hono API: the only backend for web and mobile; receives hooks
 apps/worker     Outbox consumer and chain polling
 apps/web        Next.js: app, public pay pages, receipts
-packages/       contracts, domain, ports, application, persistence, adapter-*, fakes, ui, config, observability
+packages/       contracts, domain, ports, application, persistence, adapter-*, fakes, ui, config
 scripts/dev.sh  What `pnpm dev` runs
 ```
 

@@ -12,7 +12,7 @@ State changes must reliably cause work (credit a deposit, provision a wallet, no
 - **Fencing:** `complete`, `defer` and `fail` only apply while the caller still holds the lease (`leased_by`). A worker whose lease expired cannot overwrite the new owner's outcome.
 - **Hint keys by source:** hook hints are keyed `hook:{chain}:{txHash}`; poll hints `poll:{chain}:{txHash}:{blockNumber}` (`packages/application/src/deposits/recordDeposit.ts`). Keys dedupe forever, so a stale `ignored` hook hint can never block a transaction that is reorged and mined again; the poll path gives it a fresh key. Crediting stays exactly-once through the ledger key (ADR 0002).
 - Hooks (`apps/api/src/routes/hooks.ts`) verify, store the raw body, enqueue a hint and return 200. Hints carry no amounts; the worker reads the chain through `ChainObserver` and credits.
-- No Redis. The one in-process piece, the rate limiter, is synchronous and does not block requests.
+- No Redis. Rate limits are in Postgres too: each limited request records a row in `rate_events` (`migrations/0003_identity.sql`), counted per bucket over a sliding window under a per-bucket advisory lock (`consumeRate` in `packages/persistence/src/repos/identityRepo.ts`), so every api process shares one count and a rejected request records nothing.
 
 ## Consequences
 - One database to run, back up and reason about; enqueue is atomic with the change.
