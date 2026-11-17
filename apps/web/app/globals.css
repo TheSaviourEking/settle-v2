@@ -1,0 +1,63 @@
+/* App-level layout for the web screens. Colours, type and motion come from @settle/ui tokens. */
+a{color:inherit;text-decoration:none}
+a.stl-btn{text-decoration:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+h1,h2{margin:0}
+
+.app-col{display:flex;flex-direction:column;gap:0}
+.app-top{display:flex;justify-content:space-between;align-items:center;min-height:32px;gap:12px}
+.app-top .stl-btn-quiet{padding:4px 0}
+.app-logo{display:inline-flex;align-items:center;gap:7px;font-size:15px;font-weight:500;letter-spacing:-.01em}
+.app-main{display:flex;flex-direction:column;flex:1;min-height:0}
+.app-viewin{animation:app-in .42s var(--ease-quiet) both}
+@keyframes app-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* welcome */
+.wl-stage{display:grid;place-items:center;flex:1 1 280px;min-height:280px;max-height:372px;margin-top:8px}
+.wl-h{font-size:40px;font-weight:500;letter-spacing:-.035em;line-height:44px;margin-top:24px;max-width:9.5ch}
+.wl-sub{font-size:16px;line-height:24px;color:var(--ink-2);margin-top:12px;max-width:30ch}
+.wl-actions{display:flex;flex-direction:column;align-items:stretch;gap:4px;padding-top:32px}
+.wl-actions .stl-btn-quiet{align-self:center;height:44px;padding:0 16px}
+
+/* sign-up and sign-in */
+.su{display:flex;flex-direction:column;flex:1;min-height:0}
+.su-prog{height:1px;background:var(--line-soft);margin:14px 0 36px;position:relative}
+.su-prog i{position:absolute;left:0;top:0;height:1px;background:var(--ink);transition:width .4s var(--ease-quiet)}
+.su-gap{height:36px}
+.title{font-size:22px;font-weight:500;letter-spacing:-.018em;line-height:1.2;margin-bottom:8px}
+.lede{font-size:16px;color:var(--ink-2);line-height:1.5;margin-bottom:32px;max-width:34ch}
+.lede b{font-weight:500;color:var(--ink);overflow-wrap:anywhere}
+.su .stl-field{margin-bottom:8px}
+.su form{display:flex;flex-direction:column;flex:1}
+.su-foot{margin-top:auto;padding-top:24px;display:flex;flex-direction:column;gap:4px}
+.su-foot .stl-btn-quiet{align-self:center;height:44px;padding:0 16px}
+.app-code .stl-field-input{font-size:30px;font-weight:200;letter-spacing:.3em}
+.app-note{font-size:13.5px;color:var(--ink-2);min-height:20px;margin:0 0 16px}
+.app-warn{color:var(--warn)}
+
+/* native select, drawn like a Field */
+.app-select{appearance:none;-webkit-appearance:none;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--ink);font-size:24px;font-weight:300;letter-spacing:-.01em;padding:8px 0;cursor:pointer;text-overflow:ellipsis}
+.app-select:focus-visible{outline:none;border-bottom:2px solid var(--accent);padding-bottom:7px}
+.app-select option{color:var(--ink);background:var(--surface)}
+
+/* bank confirmation */
+.app-cfm{margin:8px 0 16px;padding:20px;border-radius:14px;background:var(--raised);box-shadow:0 0 0 1px var(--line-soft);animation:app-in .36s var(--ease-quiet) both}
+.app-cfm-q{font-size:13px;color:var(--ink-3)}
+.app-cfm-name{font-size:20px;font-weight:500;letter-spacing:-.01em;margin:4px 0 16px;overflow-wrap:anywhere}
+.app-cfm-actions{display:flex;flex-direction:column;gap:4px}
+.app-cfm-actions .stl-btn-quiet{align-self:center;height:44px;padding:0 16px}
+
+/* username */
+.un-stage{display:flex;flex-direction:column;align-items:center;gap:16px;margin:-8px 0 28px}
+.un-why{font-size:13px;color:var(--ink-3);text-align:center;max-width:30ch;line-height:1.45}
+.app-prefixed{display:flex;align-items:baseline;border-bottom:1px solid var(--line);padding:8px 0 7px;transition:border-color .24s var(--ease-quiet)}
+.app-prefixed:focus-within{border-bottom:2px solid var(--accent);padding-bottom:6px}
+.app-prefixed.bad,.app-prefixed.bad:focus-within{border-bottom-color:var(--warn)}
+.app-prefixed .pre{font-size:20px;font-weight:300;letter-spacing:-.01em;color:var(--ink-3);white-space:nowrap}
+.app-prefixed input{flex:1;min-width:0;border:0;background:transparent;padding:0;font-size:20px;font-weight:300;letter-spacing:-.01em;border-radius:0;outline:none}
+.app-prefixed input:focus-visible{outline:none}
+
+/* home placeholder */
+.home{display:flex;flex-direction:column;align-items:flex-start;gap:16px;padding-top:56px}
+.home h1{font-size:28px;font-weight:500;letter-spacing:-.025em;line-height:1.15;overflow-wrap:anywhere}
+.home p{color:var(--ink-2)}

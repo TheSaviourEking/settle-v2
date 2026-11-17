@@ -10,13 +10,14 @@ function effectiveTheme(): Theme {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
-export function ThemeToggle() {
+export function ThemeToggle({ onChange }: { onChange?: (theme: Theme) => void } = {}) {
   const [theme, setTheme] = useState<Theme>("light");
   useEffect(() => setTheme(effectiveTheme()), []);
 
   const choose = (next: Theme) => {
     document.documentElement.dataset["theme"] = next;
     setTheme(next);
+    onChange?.(next);
   };
 
   return (

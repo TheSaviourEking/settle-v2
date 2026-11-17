@@ -1,0 +1,76 @@
+import { defineConfig, devices } from "@playwright/test";
+
+const E2E_DB = "settle_e2e";
+const BASE = "postgres://settle:settle@localhost:54329";
+const WEB = "http://localhost:3000";
+
+/** One environment for the api, the worker and the setup step. Fakes only; test routes on. */
+const serverEnv: Record<string, string> = {
+  NODE_ENV: "development",
+  PROVIDERS: "fake",
+  ENABLE_TEST_ROUTES: "true",
+  DATABASE_URL: `${BASE}/${E2E_DB}`,
+  DATABASE_APP_URL: `postgres://settle_app_login:settle_app@localhost:54329/${E2E_DB}`,
+  DATABASE_APP_PASSWORD: "settle_app",
+  E2E_ADMIN_URL: `${BASE}/postgres`,
+  E2E_DB_NAME: E2E_DB,
+  CODE_PEPPER: "e2e-code-pepper-0123456789abcdefghij",
+  CHAIN_HOOK_SECRET: "e2e-chain-hook-secret-0123456789",
+  BASE_START_BLOCK: "0",
+  WEB_ORIGIN: WEB,
+  API_PORT: "4000",
+  API_ORIGIN: "http://localhost:4000",
+};
+
+export default defineConfig({
+  testDir: "./e2e",
+  testMatch: "**/*.spec.ts",
+  fullyParallel: true,
+  workers: 2,
+  retries: 0,
+  reporter: [["list"]],
+  timeout: 30_000,
+  expect: { timeout: 7_000 },
+  use: {
+    baseURL: WEB,
+    trace: "retain-on-failure",
+    // Respect the system motion setting the way a user would: tests run with motion reduced.
+    reducedMotion: "reduce",
+  },
+  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  // Started in order: database, api, worker, web. Each waits for its own readiness signal.
+  webServer: [
+    {
+      name: "setup",
+      command: "node e2e/setup.mjs",
+      env: serverEnv,
+      wait: { stdout: /e2e\.setup\.ready/ },
+      timeout: 60_000,
+      reuseExistingServer: false,
+    },
+    {
+      name: "api",
+      command: "node ../api/dist/main.js",
+      env: serverEnv,
+      url: "http://localhost:4000/v1/banks",
+      timeout: 60_000,
+      reuseExistingServer: false,
+    },
+    {
+      name: "worker",
+      command: "node ../worker/dist/main.js",
+      env: serverEnv,
+      wait: { stdout: /worker\.started/ },
+      timeout: 60_000,
+      reuseExistingServer: false,
+    },
+    {
+      name: "web",
+      command: "pnpm exec next dev --port 3000",
+      env: { ...serverEnv, NEXT_TELEMETRY_DISABLED: "1" },
+      url: WEB,
+      timeout: 120_000,
+      reuseExistingServer: false,
+    },
+  ],
+});
