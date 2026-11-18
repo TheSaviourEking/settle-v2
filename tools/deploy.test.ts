@@ -22,6 +22,7 @@ const merge = (a: any, b: any): any => {
 const stack = (env: string): any => merge(yaml("deploy/compose.yml"), yaml(`deploy/compose.${env}.yml`));
 
 const ENVS = ["staging", "production"] as const;
+const ALL_ENVS = ["staging", "production", "local"] as const;
 const DOCKERFILES = ["apps/api/Dockerfile", "apps/worker/Dockerfile", "apps/web/Dockerfile"];
 
 describe("compose stacks", () => {
@@ -48,7 +49,7 @@ describe("compose stacks", () => {
   });
 
   it("DATABASE_URL (the owner connection) is on migrate only, in no other service's environment or env file", () => {
-    for (const env of ENVS) {
+    for (const env of ALL_ENVS) {
       const s = stack(env);
       for (const [name, svc] of Object.entries<Service>(s.services)) {
         const keys = Array.isArray(svc["environment"]) ? svc["environment"].map((e: string) => e.split("=")[0]) : Object.keys(svc["environment"] ?? {});
@@ -67,14 +68,19 @@ describe("compose stacks", () => {
       expect(has, f).toBe(f.includes(".owner."));
     }
     // api and worker receive the app login only.
-    for (const env of ENVS) expect(read(`deploy/env/${env}.env.example`)).toMatch(/^DATABASE_APP_URL=/m);
+    for (const env of ENVS) {
+      const t = read(`deploy/env/${env}.env.example`);
+      expect(t).toMatch(/^DATABASE_APP_URL=/m);
+      for (const k of ["POSTGRES_PASSWORD", "POSTGRES_USER", "POSTGRES_DB", "DATABASE_URL"]) expect(t, `${env} ${k}`).not.toMatch(new RegExp(`^${k}=`, "m"));
+    }
   });
 
-  it("api and worker carry SETTLE_ENV, TRUST_PROXY and no published worker health port", () => {
-    for (const env of ENVS) {
+  it("api and worker carry SETTLE_ENV, TRUST_PROXY and PUBLIC_API_ORIGIN", () => {
+    for (const env of ALL_ENVS) {
       const s = stack(env);
       for (const name of ["api", "worker"]) {
         expect(s.services[name].environment.SETTLE_ENV, `${env} ${name}`).toBe(env);
+        expect(s.services[name].environment.PUBLIC_API_ORIGIN, `${env} ${name}`).toMatch(/^https:\/\/.+\/api$/);
         expect(String(s.services[name].environment.TRUST_PROXY)).toBe("true");
       }
     }
@@ -182,11 +188,19 @@ describe("Caddy", () => {
     expect(caddyfile).toMatch(/handle_path \/api\/\*/);
   });
 
+  it("sends HSTS only to real hosts, never to localhost", () => {
+    const m = /(@\w+) not host ([^\n]*)\n\s*header \1 Strict-Transport-Security/.exec(caddyfile);
+    expect(m, "HSTS must sit behind a not-host matcher").not.toBeNull();
+    expect(m?.[2]).toMatch(/\blocalhost\b/);
+    expect(m?.[2]).toMatch(/127\.0\.0\.1/);
+    // No unconditional HSTS inside a bare header block.
+    expect(caddyfile.replace(/header @\w+ Strict-Transport-Security[^\n]*/, "")).not.toMatch(/Strict-Transport-Security/);
+  });
+
   it("serves both hosts, compresses, sets security headers and caps bodies at 1 MB", () => {
     expect(caddyfile).toContain("{$PROD_HOST}");
     expect(caddyfile).toContain("{$STAGING_HOST}");
     expect(caddyfile).toMatch(/encode zstd gzip/);
-    expect(caddyfile).toMatch(/Strict-Transport-Security/);
     expect(caddyfile).toMatch(/X-Content-Type-Options "?nosniff/);
     expect(caddyfile).toMatch(/Referrer-Policy "?strict-origin-when-cross-origin/);
     expect(caddyfile).toMatch(/frame-ancestors 'none'/);
@@ -207,6 +221,8 @@ describe("Caddy", () => {
 
 describe("web Sentry", () => {
   it("scrubs: no default PII, redact in beforeSend, query strings stripped, replay off", () => {
+    // Next inlines only dot access of NEXT_PUBLIC_* in client code.
+    expect(read("apps/web/sentry.client.config.ts")).toMatch(/process\.env\.NEXT_PUBLIC_SENTRY_DSN/);
     for (const f of ["apps/web/sentry.server.config.ts", "apps/web/sentry.client.config.ts"]) {
       const t = read(f);
       expect(t, f).toMatch(/sendDefaultPii:\s*false/);

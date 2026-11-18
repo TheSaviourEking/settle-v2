@@ -6,8 +6,11 @@
 (site) {
 	encode zstd gzip
 
+	# HSTS only for real hosts: a browser must never pin localhost (the local rehearsal) to HTTPS.
+	@realhost not host localhost *.localhost 127.0.0.1
+	header @realhost Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
 	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		Content-Security-Policy "frame-ancestors 'none'"

@@ -21,6 +21,7 @@ services:
       SETTLE_ENV: local
       TRUST_PROXY: "true"
       WEB_ORIGIN: https://localhost
+      PUBLIC_API_ORIGIN: https://localhost/api
     networks:
       default:
         aliases: [api-staging]
@@ -30,6 +31,7 @@ services:
       SETTLE_ENV: local
       TRUST_PROXY: "true"
       WEB_ORIGIN: https://localhost
+      PUBLIC_API_ORIGIN: https://localhost/api
   web:
     environment:
       SETTLE_ENV: local
