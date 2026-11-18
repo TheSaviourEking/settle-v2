@@ -1,7 +1,9 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import type { Logger } from "@settle/ports";
 import { Hono, type MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { handleError, handleNotFound } from "./middleware/errors.js";
+import { requestLog } from "./middleware/requestLog.js";
 import { API_BODY_LIMIT, HOOK_BODY_LIMIT, limitBody, rawBody } from "./middleware/rawBody.js";
 import { activityRoutes } from "./routes/activity.js";
 import { authRoutes } from "./routes/auth.js";
@@ -15,9 +17,14 @@ import { signupRoutes } from "./routes/signup.js";
 import { testRoutes } from "./routes/testing.js";
 import type { AppDeps, AppEnv, Fakes } from "./types.js";
 
-const defaultLog = (message: string, err: unknown): void => {
-  console.error(message, err);
-};
+/** Real errors go to `logger.error` (and so to the reporter); a rejection's detail text is only a warning. */
+const loggerLog =
+  (logger: Logger | undefined) =>
+  (message: string, err: unknown): void => {
+    if (!logger) return;
+    if (err instanceof Error) logger.error("api.error", { message }, err);
+    else logger.warn("api.rejected", { message, ...(err === undefined ? {} : { detail: err }) });
+  };
 
 /** The fakes' HTTP surface needs fake providers, SETTLE_ENV other than production and ENABLE_TEST_ROUTES. Anything else: absent (404). */
 export function testSurface(deps: AppDeps): Fakes | undefined {
@@ -41,7 +48,10 @@ function testRoutesKeyGate(deps: AppDeps): MiddlewareHandler<AppEnv> {
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
-  app.onError(handleError((m, e) => (deps.log ?? defaultLog)(m, e)));
+  // Resolved per call: tests swap `deps.log` after the app is built.
+  const log = (message: string, err: unknown): void => (deps.log ?? loggerLog(deps.logger))(message, err);
+  if (deps.logger) app.use("*", requestLog(deps.logger));
+  app.onError(handleError(log));
   app.notFound(handleNotFound);
 
   const v1 = new Hono<AppEnv>();
@@ -64,7 +74,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   v1.use("*", async (c, next) => {
     if (!deps.env.trustProxy && !warnedForwarded && c.req.header("x-forwarded-for") !== undefined) {
       warnedForwarded = true;
-      (deps.log ?? defaultLog)("x-forwarded-for received but TRUST_PROXY is false: the header is ignored and the socket address is used", undefined);
+      log("x-forwarded-for received but TRUST_PROXY is false: the header is ignored and the socket address is used", undefined);
     }
     await next();
   });

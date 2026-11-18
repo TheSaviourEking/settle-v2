@@ -57,7 +57,9 @@ export async function runOutboxOnce(deps: WorkerDeps, shouldStop: () => boolean 
     // Release, without counting an attempt, anything we must not start: shutting down; the lease
     // might expire before the handler's own timeout does; or an earlier handler for it is still running.
     const leaseTooSpent = performance.now() - claimStarted > leaseMs - handlerMs;
-    if (shouldStop() || leaseTooSpent || inFlight.has(msg.id)) {
+    const stillRunning = inFlight.has(msg.id);
+    if (shouldStop() || leaseTooSpent || stillRunning) {
+      if (stillRunning) deps.log.warn("outbox.deferred_in_flight", { messageId: msg.id, kind: msg.topic });
       await defer(deps.db, msg.id, 1_000, deps.workerId);
       continue;
     }
@@ -65,7 +67,7 @@ export async function runOutboxOnce(deps: WorkerDeps, shouldStop: () => boolean 
     if (action.do === "complete") await complete(deps.db, msg.id, deps.workerId);
     else if (action.do === "defer") await defer(deps.db, msg.id, action.delayMs, deps.workerId);
     else await fail(deps.db, msg.id, action.error, { maxAttempts: action.maxAttempts, workerId: deps.workerId });
-    deps.log("outbox", { topic: msg.topic, key: msg.key, outcome: action.do });
+    deps.log.info("outbox", { topic: msg.topic, key: msg.key, outcome: action.do });
     handled++;
   }
   return handled;

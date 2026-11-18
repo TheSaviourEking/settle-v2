@@ -1,7 +1,7 @@
 import type { Env } from "@settle/config";
 import type { Asset, Chain } from "@settle/contracts";
 import type { FakeChain, FakeNotifier, FakeVault } from "@settle/fakes";
-import type { BankDirectory, Clock, Notifier, ProviderHint, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
+import type { BankDirectory, Clock, Logger, Notifier, ProviderHint, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
 
 export type AppEnv = {
   Variables: {
@@ -9,6 +9,7 @@ export type AppEnv = {
     sessionId: string;
     authKind: "cookie" | "bearer";
     rawBody: Uint8Array;
+    requestId: string;
   };
 };
 
@@ -32,5 +33,8 @@ export type AppDeps = {
   };
   /** Present only when the fakes are wired (PROVIDERS=fake). */
   fakes?: Fakes;
+  /** Structured logger (access log, errors). Absent: nothing is logged. */
+  logger?: Logger;
+  /** Overrides where handled/unhandled error reports go; tests use it. Default: `logger`. */
   log?: (message: string, err: unknown) => void;
 };

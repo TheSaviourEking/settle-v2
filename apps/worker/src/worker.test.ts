@@ -3,7 +3,8 @@ import type { Notifier } from "@settle/ports";
 import { describe, expect, it } from "vitest";
 import { runChainPollOnce } from "./loops/chainPoll.js";
 import { runOutboxOnce } from "./loops/outbox.js";
-import { enqueue, EMAIL, outboxRows, seedUser, useWorker, walletAddress } from "./testing/harness.js";
+import { enqueue, EMAIL, outboxRows, seedUser, testEnv, useWorker, walletAddress } from "./testing/harness.js";
+import { composeWorker } from "./compose.js";
 import { createWorker } from "./worker.js";
 
 const h = useWorker();
@@ -233,6 +234,8 @@ describe("one message is never handled twice at once", () => {
     expect(await runOutboxOnce(deps)).toBe(0);
     expect(calls).toBe(1);
     expect((await outboxRows(h))[0]).toMatchObject({ status: "pending", attempts: 1 }); // deferred, no attempt counted
+    const row = (await outboxRows(h))[0];
+    expect(h.logs.at(-1)).toMatchObject({ event: "outbox.deferred_in_flight", messageId: row?.id, kind: "notify.payment_received" });
   });
 });
 
@@ -316,5 +319,20 @@ describe("shutdown", () => {
     expect(await runOutboxOnce(h.deps(), () => true)).toBe(0);
     const rows = await outboxRows(h);
     expect(rows.map((r) => [r.status, r.attempts])).toEqual([["pending", 0], ["pending", 0]]);
+  });
+});
+
+describe("composeWorker timing guard", () => {
+  it("refuses a lease that is not longer than the handler timeout", async () => {
+    const env = testEnv("postgres://unused:unused@localhost:1/unused");
+    await expect(composeWorker(env, { leaseMs: 30_000, handlerTimeoutMs: 30_000 })).rejects.toThrow(/leaseMs.*handlerTimeoutMs/);
+    await expect(composeWorker(env, { leaseMs: 1_000, handlerTimeoutMs: 5_000 })).rejects.toThrow(/leaseMs/);
+  });
+
+  it("the defaults are valid", async () => {
+    const env = testEnv("postgres://unused:unused@localhost:1/unused");
+    // Passes the guard, then fails at the unreachable database: not the timing error.
+    const err = await composeWorker(env, {}).then(() => undefined, (e: unknown) => e);
+    expect(String((err as Error | undefined)?.message ?? "")).not.toMatch(/leaseMs/);
   });
 });

@@ -18,6 +18,7 @@
     "@settle/config": "workspace:*",
     "@settle/contracts": "workspace:*",
     "@settle/fakes": "workspace:*",
+    "@settle/observability": "workspace:*",
     "@settle/persistence": "workspace:*",
     "@settle/ports": "workspace:*"
   },

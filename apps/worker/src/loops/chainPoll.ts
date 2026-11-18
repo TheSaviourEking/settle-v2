@@ -12,10 +12,10 @@ export async function runChainPollOnce(deps: WorkerDeps, chain: Chain): Promise<
       pollDeposits({ uow: deps.uow, clock: deps.clock, observer: deps.observer }, chain, { startBlock: deps.baseStartBlock }),
       deps.handlerTimeoutMs ?? DEFAULTS.handlerTimeoutMs,
     );
-    if (r === "unknown") deps.log("poll", { chain, outcome: "unknown" });
-    else deps.log("poll", { chain, outcome: "ok", hinted: r.hinted });
+    if (r === "unknown") deps.log.warn("poll", { chain, outcome: "unknown" });
+    else deps.log.info("poll", { chain, outcome: "ok", hinted: r.hinted });
   } catch (e) {
-    if (e instanceof HandlerTimeout) deps.log("poll", { chain, outcome: "timeout" });
-    else deps.log("poll", { chain, outcome: "error", errorName: errorName(e) });
+    if (e instanceof HandlerTimeout) deps.log.warn("poll", { chain, outcome: "timeout" });
+    else deps.log.error("poll", { chain, outcome: "error", errorName: errorName(e) }, e);
   }
 }

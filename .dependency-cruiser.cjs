@@ -9,14 +9,14 @@ module.exports = {
       severity: "error",
       comment: "domain depends only on contracts",
       from: { path: "(^|/)packages/domain/src", pathNot: TEST_FILE },
-      to: { path: "(^|/)(packages/(persistence|adapter-[^/]+|fakes|application|ports)|apps)/" },
+      to: { path: "(^|/)(packages/(persistence|adapter-[^/]+|fakes|application|ports|observability)|apps)/" },
     },
     {
       name: "application-no-infra",
       severity: "error",
       comment: "application never imports infrastructure or apps",
       from: { path: "(^|/)packages/application/src", pathNot: TEST_FILE },
-      to: { path: "(^|/)(packages/(persistence|adapter-[^/]+|fakes)|apps)/" },
+      to: { path: "(^|/)(packages/(persistence|adapter-[^/]+|fakes|observability)|apps)/" },
     },
     {
       name: "contracts-standalone",
@@ -28,8 +28,8 @@ module.exports = {
     {
       name: "infra-never-imports-apps",
       severity: "error",
-      comment: "persistence, adapters and fakes sit below the apps and never import them",
-      from: { path: "(^|/)packages/(persistence|adapter-[^/]+|fakes)/" },
+      comment: "persistence, adapters, observability and fakes sit below the apps and never import them",
+      from: { path: "(^|/)packages/(persistence|adapter-[^/]+|fakes|observability)/" },
       to: { path: "(^|/)apps/" },
     },
     {

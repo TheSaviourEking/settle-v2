@@ -1,12 +1,11 @@
 import { loadEnv } from "@settle/config";
 import { composeWorker } from "./compose.js";
-import { jsonLogger } from "./log.js";
 import { createWorker } from "./worker.js";
 
 const env = loadEnv();
 const { deps, close } = await composeWorker(env);
 const worker = createWorker(deps);
-jsonLogger("worker.started");
+deps.log.info("worker.started");
 
 let shuttingDown = false;
 const shutdown = (): void => {

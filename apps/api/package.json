@@ -22,6 +22,7 @@
     "@settle/contracts": "workspace:*",
     "@settle/domain": "workspace:*",
     "@settle/fakes": "workspace:*",
+    "@settle/observability": "workspace:*",
     "@settle/persistence": "workspace:*",
     "@settle/ports": "workspace:*",
     "hono": "4.13.19",

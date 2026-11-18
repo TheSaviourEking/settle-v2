@@ -10,7 +10,8 @@ import {
   migrateFakes,
 } from "@settle/fakes";
 import { createDb, createUnitOfWork, type Db } from "@settle/persistence";
-import type { Clock } from "@settle/ports";
+import { loggerFromEnv } from "@settle/observability";
+import type { Clock, Logger } from "@settle/ports";
 import type { Hono } from "hono";
 import { createApp } from "./app.js";
 import { systemClock, systemRandom } from "./system.js";
@@ -26,7 +27,7 @@ export type Composed = {
  * The composition root: the only place that names a provider. `opts.db` and `opts.clock` are for
  * tests; by default the app connection comes from DATABASE_APP_URL and time from the system.
  */
-export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (message: string, err: unknown) => void } = {}): Promise<Composed> {
+export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (message: string, err: unknown) => void; logger?: Logger } = {}): Promise<Composed> {
   if (env.settleEnv === "production" && env.providers === "fake") throw new Error("PROVIDERS=fake is refused when SETTLE_ENV=production");
   if (env.providers !== "fake") {
     // Matches the worker: real wallets need a KeyVault adapter and sign-in needs a notification
@@ -65,6 +66,7 @@ export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (m
       onSwitchHints: (raw) => onSwitchWebhookToHints(raw),
     },
     fakes,
+    logger: opts.logger ?? loggerFromEnv("api", env),
     ...(opts.log ? { log: opts.log } : {}),
   };
 

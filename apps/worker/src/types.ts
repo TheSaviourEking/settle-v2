@@ -1,7 +1,6 @@
 import type { Asset, Chain } from "@settle/contracts";
 import type { Db } from "@settle/persistence";
-import type { ChainObserver, Clock, KeyVault, Notifier, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
-import type { Logger } from "./log.js";
+import type { ChainObserver, Clock, KeyVault, Logger, Notifier, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
 
 export type WorkerDeps = {
   /** Outbox claim/complete/fail/defer run on this connection, outside any unit of work. */

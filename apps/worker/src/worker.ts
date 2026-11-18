@@ -29,7 +29,7 @@ export function createWorker(deps: WorkerDeps): Worker {
       try {
         handled = await runOutboxOnce(deps, () => stopping);
       } catch (e) {
-        deps.log("outbox", { outcome: "error", errorName: errorName(e) });
+        deps.log.error("outbox", { outcome: "error", errorName: errorName(e) }, e);
       }
       // A full batch means more is probably due: go straight back for it.
       if (handled < (deps.batchLimit ?? DEFAULTS.batchLimit) && !stopping) await sleep(deps.outboxIntervalMs ?? DEFAULTS.outboxIntervalMs);

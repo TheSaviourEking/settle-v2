@@ -3,6 +3,8 @@ import { loadEnv, type Env } from "@settle/config";
 import { useTestDb, type TestDb } from "@settle/persistence/testing";
 import { provisionWallet } from "@settle/application";
 import { createHmac } from "node:crypto";
+import { createLogger } from "@settle/observability";
+import type { Logger } from "@settle/ports";
 import { beforeAll } from "vitest";
 import { compose, type Composed } from "../compose.js";
 
@@ -53,12 +55,14 @@ export type Api = {
 
 export function useApi(
   over: Record<string, string> = {},
-  opts: { clock?: FixedClock; log?: (message: string, err: unknown) => void } = {},
+  opts: { clock?: FixedClock; log?: (message: string, err: unknown) => void; logger?: Logger } = {},
 ): Api {
   const t = useTestDb();
   let composed: Composed | undefined;
   beforeAll(async () => {
-    composed = await compose(testEnv(t.ownerUrl, over), { db: t.db, ...(opts.clock ? { clock: opts.clock } : {}), ...(opts.log ? { log: opts.log } : {}) });
+    composed = await compose(testEnv(t.ownerUrl, over), { db: t.db, ...(opts.clock ? { clock: opts.clock } : {}), ...(opts.log ? { log: opts.log } : {}),
+      // Tests stay quiet unless they pass a logger to inspect.
+      logger: opts.logger ?? createLogger({ service: "api", env: "ci", sink: () => {} }) });
   });
   const get = (): Composed => {
     if (!composed) throw new Error("useApi() is only available inside tests");
