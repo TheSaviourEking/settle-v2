@@ -17,6 +17,7 @@ const STATUS: Record<string, ContentfulStatusCode> = {
   BANK_ACCOUNT_UNRESOLVED: 422,
   RATE_LIMITED: 429,
   PROVIDER_UNAVAILABLE: 503,
+  PROVIDER_REJECTED: 502,
 };
 
 /** A failure the client may see: a stable code and a message written for people. */

@@ -1,0 +1,203 @@
+import { deriveEvmAddress } from "@settle/adapter-evm";
+import { provisionWallet } from "@settle/application";
+import { loadEnv, type Env } from "@settle/config";
+import { newId } from "@settle/contracts";
+import { createLogger } from "@settle/observability";
+import { useTestDb } from "@settle/persistence/testing";
+import { secretHandoff } from "@settle/ports";
+import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { parse } from "yaml";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { composeWorker } from "./compose.js";
+import { HOSTS, providerFetch } from "./testing/providerFetch.js";
+
+// Every connection composeWorker opens goes through createDb: record the URLs it is handed.
+const opened = vi.hoisted(() => ({ urls: [] as string[] }));
+vi.mock("@settle/persistence", async (importOriginal) => {
+  const m = await importOriginal<typeof import("@settle/persistence")>();
+  return { ...m, createDb: (url: string, o?: { max?: number }) => (opened.urls.push(url), m.createDb(url, o)) };
+});
+
+const OWNER_URL = "postgres://owner:owner-secret@localhost:54329/never_used";
+const APP_URL = "postgres://settle_app_login:app@localhost:54329/never_used";
+const log = createLogger({ service: "worker", env: "ci", sink: () => {} });
+
+// Synthetic credentials only; the escrow key pair is generated for this run.
+const escrowKey = generateKeyPairSync("rsa", { modulusLength: 4096 }).publicKey;
+const KEY_ID = `sha256:${createHash("sha256").update(escrowKey.export({ type: "spki", format: "der" })).digest("hex")}`;
+const BASE: Record<string, string> = {
+  NODE_ENV: "test",
+  SETTLE_ENV: "ci",
+  EMAIL_PROVIDER: "fake",
+  SMS_PROVIDER: "fake",
+  PROVIDERS: "fake",
+  DATABASE_APP_URL: APP_URL,
+  CODE_PEPPER: "p".repeat(32),
+  WEB_ORIGIN: "http://localhost:3000",
+  CHAIN_HOOK_SECRET: "chain-hook-secret-0123456789",
+  PII_KEYS: `test:${Buffer.alloc(32, 1).toString("base64")}`,
+  PII_KEY_CURRENT: "test",
+  TRUST_PROXY: "true",
+};
+const REAL: Record<string, string> = {
+  ...BASE,
+  PROVIDERS: "real",
+  ONSWITCH_BASE_URL: `https://${HOSTS.wallet}`,
+  ONSWITCH_API_KEY: "live_synthetic_test_key",
+  EVM_RPC_BASE: `https://${HOSTS.rpc}/v2/synthetic`,
+  BASE_SCAN_MAX_BLOCKS: "500",
+  PUBLIC_API_URL: "https://api.settle.test",
+  BASE_START_BLOCK: "1000",
+  ESCROW_PUBLIC_KEY_PEM: Buffer.from(escrowKey.export({ type: "spki", format: "pem" }).toString()).toString("base64"),
+  ESCROW_KEY_ID: KEY_ID,
+  ALCHEMY_NOTIFY_TOKEN: "synthetic-notify-token",
+  ALCHEMY_WEBHOOK_ID: "wh_synthetic",
+  ALCHEMY_SIGNING_KEY: "synthetic-signing-key",
+  EMAIL_PROVIDER: "zeptomail",
+  EMAIL_FALLBACK: "ses",
+  SMS_PROVIDER: "brevo",
+  ZEPTOMAIL_TOKEN: "synthetic-zepto-token",
+  ZEPTOMAIL_HOST: HOSTS.zepto,
+  ZEPTOMAIL_FROM_EMAIL: "no-reply@settle.test",
+  SES_ACCESS_KEY_ID: "AKIASYNTHETIC",
+  SES_SECRET_ACCESS_KEY: "synthetic-secret",
+  SES_FROM_EMAIL: "no-reply@settle.test",
+  BREVO_API_KEY: "synthetic-brevo-key",
+};
+const env = (src: Record<string, string>): Env => loadEnv(src);
+
+const t = useTestDb();
+// Nothing in this file may reach the network: only the injected fetch answers.
+beforeEach(() => {
+  vi.stubGlobal("fetch", () => Promise.reject(new Error("real network access in a compose test")));
+});
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("composeWorker with PROVIDERS=real", () => {
+  it("composes with PROVIDERS=real and every capability is the real adapter", async () => {
+    const key = `0x${randomBytes(32).toString("hex")}`;
+    const address = deriveEvmAddress(key);
+    const p = providerFetch({ wallet: { id: `w${randomBytes(8).toString("hex")}`, key, address }, head: 1_000_000n });
+    const { deps, close } = await composeWorker(env(REAL), { db: t.db, log, fetch: p.fetch });
+    try {
+      expect(deps.wallet.manifest.provider).toBe("onswitch");
+      expect(deps.payable).toEqual([{ chain: "base", asset: "USDC" }]);
+
+      // Wallet + vault: a real provisioning run creates the provider wallet with our callback url and
+      // seals the key into escrow under the configured key id.
+      const userId = newId();
+      await deps.uow.run(async (r) => {
+        await r.accounts.insertUser({ id: userId, username: `u${userId.slice(-8)}`, displayName: "Ada", now: new Date() });
+      });
+      expect(await provisionWallet(deps, userId)).toBe("ready");
+      const create = p.calls.find((c) => c.host === HOSTS.wallet && c.path === "/wallet/create");
+      expect(JSON.parse(create?.body ?? "{}")).toEqual({ name: `settle-${userId}`, callback_url: "https://api.settle.test/v1/hooks/onswitch" });
+      const [held] = await t.owner<{ key_id: string; evm_address: string }[]>`
+        select key_id, evm_address from escrow.keys where evm_address = ${address}`;
+      expect(held).toEqual({ key_id: KEY_ID, evm_address: address });
+
+      // The vault is the escrow vault, not a fake: a key that does not control the address is refused.
+      const other = `0x${randomBytes(32).toString("hex")}`;
+      expect(await deps.vault.escrow(`wallet:x:${address}`, secretHandoff(other), { evmAddress: address })).toMatchObject({
+        kind: "rejected",
+        code: "ESCROW_KEY_MISMATCH",
+      });
+
+      // Observer: the EVM RPC at EVM_RPC_BASE, and one call scans at most BASE_SCAN_MAX_BLOCKS.
+      const scan = await deps.observer.transfersTo("base", [address], 1n);
+      expect(scan).toMatchObject({ kind: "ok", value: { transfers: [], scannedTo: 500n } });
+      expect(p.calls.filter((c) => c.host === HOSTS.rpc).every((c) => c.path === "/v2/synthetic")).toBe(true);
+
+      // Watcher: the indexer, with the notify token; Base only.
+      expect((await deps.watcher.watch("base", [address])).kind).toBe("ok");
+      const watch = p.calls.find((c) => c.host === HOSTS.indexer);
+      expect(watch?.method).toBe("PATCH");
+      expect(watch?.headers.get("x-alchemy-token")).toBe(REAL["ALCHEMY_NOTIFY_TOKEN"]);
+      expect(JSON.parse(watch?.body ?? "{}")).toMatchObject({ webhook_id: REAL["ALCHEMY_WEBHOOK_ID"], addresses_to_add: [address] });
+
+      // Notifier: email to the primary sender, sms to the sms sender.
+      const msg = { template: "payment_received" as const, data: { payer: "Bola", amount: "$5.00" } };
+      expect((await deps.notifier.send({ ...msg, channel: "email", to: "ada@example.com" })).kind).toBe("ok");
+      expect((await deps.notifier.send({ ...msg, channel: "sms", to: "+2348000000000" })).kind).toBe("ok");
+      expect(p.calls.filter((c) => c.host === HOSTS.zepto || c.host === HOSTS.brevo).map((c) => `${c.host} ${c.path}`)).toEqual([
+        `${HOSTS.zepto} /v1.1/email`,
+        `${HOSTS.brevo} /v3/transactionalSMS/sms`,
+      ]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("fails closed when real-provider config is missing, even if loadEnv was bypassed", async () => {
+    const e = env(REAL);
+    for (const broken of [{ escrow: undefined }, { onswitchApiKey: undefined }, { evmRpcBase: undefined }, { alchemy: undefined }]) {
+      await expect(composeWorker({ ...e, ...broken }, { db: t.db, log }), JSON.stringify(Object.keys(broken))).rejects.toThrow(/PROVIDERS=real/);
+    }
+  });
+
+  it("the deploy overrides' PUBLIC_API_URL, through loadEnv, registers https://{host}/api/v1/hooks/onswitch (Caddy's api route)", async () => {
+    const deployDir = resolve(import.meta.dirname, "../../../deploy");
+    for (const [name, hostVar] of [["staging", "STAGING_HOST"], ["production", "PROD_HOST"]] as const) {
+      const host = `${name}.settle.test`;
+      const override = parse(readFileSync(resolve(deployDir, `compose.${name}.yml`), "utf8")) as {
+        services: Record<string, { environment: Record<string, string> }>;
+      };
+      // Compose interpolation of ${HOST} and ${HOST:?message}.
+      const interpolate = (v: string): string => v.replace(new RegExp(`\\$\\{${hostVar}(:\\?[^}]*)?\\}`, "g"), host);
+      const fromCompose = Object.fromEntries(
+        ["PUBLIC_API_URL", "WEB_ORIGIN", "SETTLE_ENV", "TRUST_PROXY"].map((k) => [k, interpolate(String(override.services["worker"]?.environment[k]))]),
+      );
+      const key = `0x${randomBytes(32).toString("hex")}`;
+      const p = providerFetch({ wallet: { id: `w${randomBytes(8).toString("hex")}`, key, address: deriveEvmAddress(key) }, head: 1_000_000n });
+      const e = env({ ...REAL, ...fromCompose, NODE_ENV: "production", ONSWITCH_STAGING_ACCOUNT: "true" });
+      const { deps, close } = await composeWorker(e, { db: t.db, log, fetch: p.fetch });
+      try {
+        const userId = newId();
+        await deps.uow.run((r) => r.accounts.insertUser({ id: userId, username: `u${userId.slice(-8)}`, displayName: "Ada", now: new Date() }));
+        expect(await provisionWallet(deps, userId), name).toBe("ready");
+        const create = p.calls.find((c) => c.host === HOSTS.wallet && c.path === "/wallet/create");
+        expect(JSON.parse(create?.body ?? "{}").callback_url, name).toBe(`https://${host}/api/v1/hooks/onswitch`);
+      } finally {
+        await close();
+      }
+    }
+  });
+
+  it("refuses a missing or loopback PUBLIC_API_URL, fake senders with real providers, and fake or none senders on production", async () => {
+    const e = env(REAL);
+    for (const publicApiUrl of ["", "http://localhost:4000", "http://127.0.0.1:4000", "http://localhost:4000/api"]) {
+      await expect(composeWorker({ ...e, publicApiUrl }, { db: t.db, log }), publicApiUrl).rejects.toThrow(/PUBLIC_API_URL/);
+    }
+    await expect(composeWorker({ ...e, email: { primary: "fake", fallback: "none" } }, { db: t.db, log })).rejects.toThrow(/EMAIL_PROVIDER=fake/);
+    await expect(composeWorker({ ...e, sms: "fake" }, { db: t.db, log })).rejects.toThrow(/SMS_PROVIDER=fake/);
+    const prod = env({ ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" });
+    for (const v of ["fake", "none"] as const) {
+      await expect(composeWorker({ ...prod, email: { primary: v, fallback: "ses" } }, { db: t.db, log }), `email ${v}`).rejects.toThrow(/EMAIL_PROVIDER/);
+      await expect(composeWorker({ ...prod, sms: v }, { db: t.db, log }), `sms ${v}`).rejects.toThrow(/SMS_PROVIDER/);
+    }
+  });
+
+  it("EMAIL_FALLBACK equal to EMAIL_PROVIDER never reaches the router, even if loadEnv was bypassed", async () => {
+    await expect(composeWorker({ ...env(REAL), email: { primary: "ses", fallback: "ses" } }, { db: t.db, log })).rejects.toThrow(/EMAIL_FALLBACK/);
+  });
+
+  it("SETTLE_ENV=production refuses PROVIDERS=fake at compose, even if loadEnv was bypassed", async () => {
+    const prod = env({ ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" });
+    await expect(composeWorker({ ...prod, providers: "fake" }, { db: t.db, log })).rejects.toThrow(/PROVIDERS=fake/);
+  });
+});
+
+describe("composeWorker connections", () => {
+  it("never connects as the owner", async () => {
+    for (const src of [BASE, REAL]) {
+      opened.urls.length = 0;
+      const { close } = await composeWorker({ ...env(src), databaseUrl: OWNER_URL }, { log, fetch: providerFetch().fetch });
+      await close();
+      expect(opened.urls).toEqual([APP_URL]);
+    }
+  });
+});

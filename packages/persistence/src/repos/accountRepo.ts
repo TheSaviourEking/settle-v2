@@ -1,11 +1,15 @@
 import { newId } from "@settle/contracts";
 import type { AccountRepo } from "@settle/ports";
 import { and, eq, gt, isNull, ne } from "drizzle-orm";
+import type { FieldCipher } from "../crypto/fieldCipher.js";
 import type { Tx } from "../db.js";
 import { bankAccounts, contacts, signupTickets, users, walletAccounts, walletAddresses } from "../schema/index.js";
 
 /** Conflicts are reported as `false` via ON CONFLICT DO NOTHING: a unique violation would abort the transaction. */
-export function createAccountRepo(tx: Tx): AccountRepo {
+const ACCOUNT_NUMBER = "bank_accounts.account_number";
+
+/** Bank account numbers are sealed on write and opened on read: callers never see sealed values. */
+export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
   return {
     async consumeSignupTicket(tokenSha256, now) {
       const [row] = await tx
@@ -37,9 +41,31 @@ export function createAccountRepo(tx: Tx): AccountRepo {
     },
 
     async insertBankAccount({ userId, bankCode, accountNumber, accountName, verified, now }) {
-      await tx
-        .insert(bankAccounts)
-        .values({ id: newId(), userId, bankCode, accountNumber, accountName, verified, createdAt: now });
+      await tx.insert(bankAccounts).values({
+        id: newId(),
+        userId,
+        bankCode,
+        accountNumberSealed: cipher.seal(accountNumber, ACCOUNT_NUMBER),
+        accountNumberBidx: cipher.index(accountNumber),
+        accountNumberLast4: cipher.last4(accountNumber),
+        accountName,
+        verified,
+        createdAt: now,
+      });
+    },
+
+    async listBankAccounts(userId) {
+      const rows = await tx
+        .select({
+          bankCode: bankAccounts.bankCode,
+          sealed: bankAccounts.accountNumberSealed,
+          accountName: bankAccounts.accountName,
+          verified: bankAccounts.verified,
+        })
+        .from(bankAccounts)
+        .where(eq(bankAccounts.userId, userId))
+        .orderBy(bankAccounts.createdAt, bankAccounts.id);
+      return rows.map(({ sealed, ...r }) => ({ ...r, accountNumber: cipher.open(sealed, ACCOUNT_NUMBER) }));
     },
 
     async ticketIsLive(tokenSha256, now) {
@@ -90,10 +116,11 @@ export function createAccountRepo(tx: Tx): AccountRepo {
     },
 
     async insertWallet({ userId, provider, providerAccountId, addresses, now }) {
-      await tx
+      const inserted = await tx
         .insert(walletAccounts)
         .values({ id: newId(), userId, provider, providerAccountId, createdAt: now })
-        .onConflictDoNothing();
+        .onConflictDoNothing()
+        .returning({ id: walletAccounts.id });
       // Whatever the conflict was, the stored row must be this user's wallet at this provider account.
       const [stored] = await tx
         .select({ provider: walletAccounts.provider, providerAccountId: walletAccounts.providerAccountId })
@@ -101,6 +128,19 @@ export function createAccountRepo(tx: Tx): AccountRepo {
         .where(eq(walletAccounts.userId, userId));
       if (!stored || stored.provider !== provider || stored.providerAccountId !== providerAccountId) {
         throw new Error(`Wallet account for user ${userId} conflicts with an existing wallet`);
+      }
+      if (inserted.length === 0) {
+        // The account was already stored. Its addresses are the ones whose key was escrowed, so a
+        // replay must bring exactly that set: appending would store an address we hold no key for.
+        const have = await tx
+          .select({ chain: walletAddresses.chain, address: walletAddresses.address })
+          .from(walletAddresses)
+          .where(and(eq(walletAddresses.userId, userId), eq(walletAddresses.providerAccountId, providerAccountId)));
+        const norm = (xs: Array<{ chain: string; address: string }>) => [...new Set(xs.map((a) => `${a.chain}:${a.address}`))].sort();
+        if (norm(have).join(",") !== norm(addresses).join(",")) {
+          throw new Error(`Wallet ${provider}:${providerAccountId} is already stored with a different address set`);
+        }
+        return;
       }
       if (addresses.length > 0) {
         await tx

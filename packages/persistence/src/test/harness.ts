@@ -3,6 +3,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach } from "vitest";
 import { createDb, type Db } from "../db.js";
 import { createUnitOfWork } from "../uow.js";
+import { testCipher } from "./cipher.js";
 import { migrate } from "../migrate.js";
 import { ADMIN_URL, APP_LOGIN, APP_PASSWORD, TEMPLATE_LOCK_ID, testDbNames, urlFor } from "./config.js";
 
@@ -39,13 +40,13 @@ export function useTestDb(): TestDb {
     }
     const url = urlFor(name);
     // Re-applies database-level hardening: CREATE DATABASE does not copy database ACLs.
-    await migrate(url, { appPassword: APP_PASSWORD });
+    await migrate(url, { appPassword: APP_PASSWORD, rotatePassword: false });
     const owner = postgres(url, { max: 1, onnotice: () => {} });
     const rows = await owner<{ t: string }[]>`
       select quote_ident(tablename) as t from pg_tables
       where schemaname = 'public' and tablename <> 'schema_migrations'`;
     const db = createDb(urlFor(name, { name: APP_LOGIN, password: APP_PASSWORD }));
-    state = { db, uow: createUnitOfWork(db), owner, ownerUrl: url, tables: rows.map((r) => r.t).join(", ") };
+    state = { db, uow: createUnitOfWork(db, { cipher: testCipher() }), owner, ownerUrl: url, tables: rows.map((r) => r.t).join(", ") };
   });
 
   beforeEach(async () => {

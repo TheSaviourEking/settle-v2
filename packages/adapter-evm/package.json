@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@settle/contracts": "workspace:*",
-    "@settle/ports": "workspace:*"
+    "@settle/ports": "workspace:*",
+    "viem": "2.57.16"
   },
   "devDependencies": {
     "@settle/fakes": "workspace:*"

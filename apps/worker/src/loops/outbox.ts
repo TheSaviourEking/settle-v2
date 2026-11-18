@@ -1,16 +1,23 @@
 import { claimBatch, complete, defer, fail, type OutboxMessage } from "@settle/persistence";
+import { addressWatch, ADDRESS_WATCH_MAX_ATTEMPTS } from "../handlers/addressWatch.js";
 import { depositHint, DEPOSIT_HINT_MAX_ATTEMPTS } from "../handlers/depositHint.js";
 import { notifyPaymentReceived, NOTIFY_MAX_ATTEMPTS } from "../handlers/notifyPaymentReceived.js";
-import { walletProvision, WALLET_PROVISION_MAX_ATTEMPTS } from "../handlers/walletProvision.js";
+import { walletProvision, walletProvisionDead, WALLET_PROVISION_MAX_ATTEMPTS } from "../handlers/walletProvision.js";
 import { errorName } from "../log.js";
 import { withTimeout } from "../timeout.js";
 import { DEFAULTS, type Action, type WorkerDeps } from "../types.js";
 
-type Route = { handle: (deps: WorkerDeps, msg: OutboxMessage) => Promise<Action>; maxAttempts: number };
+type Route = {
+  handle: (deps: WorkerDeps, msg: OutboxMessage) => Promise<Action>;
+  maxAttempts: number;
+  /** Runs once the message is dead-lettered (whether its handler failed, threw or timed out on the last attempt). */
+  onDead?: (deps: WorkerDeps, msg: OutboxMessage) => Promise<void>;
+};
 
 const ROUTES: Record<string, Route> = {
   "deposit.hint": { handle: depositHint, maxAttempts: DEPOSIT_HINT_MAX_ATTEMPTS },
-  "wallet.provision": { handle: walletProvision, maxAttempts: WALLET_PROVISION_MAX_ATTEMPTS },
+  "wallet.provision": { handle: walletProvision, maxAttempts: WALLET_PROVISION_MAX_ATTEMPTS, onDead: walletProvisionDead },
+  "address.watch": { handle: addressWatch, maxAttempts: ADDRESS_WATCH_MAX_ATTEMPTS },
   "notify.payment_received": { handle: notifyPaymentReceived, maxAttempts: NOTIFY_MAX_ATTEMPTS },
 };
 
@@ -57,15 +64,24 @@ export async function runOutboxOnce(deps: WorkerDeps, shouldStop: () => boolean 
     // Release, without counting an attempt, anything we must not start: shutting down; the lease
     // might expire before the handler's own timeout does; or an earlier handler for it is still running.
     const leaseTooSpent = performance.now() - claimStarted > leaseMs - handlerMs;
-    if (shouldStop() || leaseTooSpent || inFlight.has(msg.id)) {
+    const stillRunning = inFlight.has(msg.id);
+    if (shouldStop() || leaseTooSpent || stillRunning) {
+      if (stillRunning) deps.log.warn("outbox.deferred_in_flight", { messageId: msg.id, kind: msg.topic });
       await defer(deps.db, msg.id, 1_000, deps.workerId);
       continue;
     }
     const action = await handle(deps, msg);
     if (action.do === "complete") await complete(deps.db, msg.id, deps.workerId);
     else if (action.do === "defer") await defer(deps.db, msg.id, action.delayMs, deps.workerId);
-    else await fail(deps.db, msg.id, action.error, { maxAttempts: action.maxAttempts, workerId: deps.workerId });
-    deps.log("outbox", { topic: msg.topic, key: msg.key, outcome: action.do });
+    else if ((await fail(deps.db, msg.id, action.error, { maxAttempts: action.maxAttempts, workerId: deps.workerId })) === "dead") {
+      deps.log.warn("outbox.dead_letter", { topic: msg.topic, key: msg.key });
+      try {
+        await ROUTES[msg.topic]?.onDead?.(deps, msg);
+      } catch (e) {
+        deps.log.error("outbox.on_dead", { topic: msg.topic, outcome: "error", errorName: errorName(e) }, e);
+      }
+    }
+    deps.log.info("outbox", { topic: msg.topic, key: msg.key, outcome: action.do });
     handled++;
   }
   return handled;

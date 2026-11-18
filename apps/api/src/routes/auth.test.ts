@@ -10,6 +10,24 @@ async function signIn(email: string, ip = freshIp()) {
   return api.call("POST", "/v1/auth/verify", { json: { contact: email, code }, ip });
 }
 
+describe("calm failure when the code cannot be sent", () => {
+  it.each([
+    ["unknown", { kind: "unknown" as const, evidence: "timeout" }],
+    ["rejected", { kind: "rejected" as const, code: "NOTIFY_REJECTED", message: "VENDOR_TEXT" }],
+  ])("a %s send is a 503 PROVIDER_UNAVAILABLE with no vendor text", async (_n, outcome) => {
+    const services = api.composed.services;
+    const real = services.notifier;
+    services.notifier = { send: async () => outcome };
+    try {
+      const res = await api.call("POST", "/v1/auth/code", { json: { contact: "ada@example.com" }, ip: freshIp() });
+      expect(res.status).toBe(503);
+      expect(await json(res)).toEqual({ error: { code: "PROVIDER_UNAVAILABLE", message: "Temporarily unavailable. Try again." } });
+    } finally {
+      services.notifier = real;
+    }
+  });
+});
+
 describe("sessions", () => {
   it("GET /me without session is 401", async () => {
     const res = await api.call("GET", "/v1/me");

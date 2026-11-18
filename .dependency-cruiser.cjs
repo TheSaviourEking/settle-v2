@@ -9,14 +9,14 @@ module.exports = {
       severity: "error",
       comment: "domain depends only on contracts",
       from: { path: "(^|/)packages/domain/src", pathNot: TEST_FILE },
-      to: { path: "(^|/)(packages/(persistence|adapter-[^/]+|fakes|application|ports)|apps)/" },
+      to: { path: "(^|/)(packages/(persistence|adapter-[^/]+|fakes|application|ports|observability)|apps)/" },
     },
     {
       name: "application-no-infra",
       severity: "error",
       comment: "application never imports infrastructure or apps",
       from: { path: "(^|/)packages/application/src", pathNot: TEST_FILE },
-      to: { path: "(^|/)(packages/(persistence|adapter-[^/]+|fakes)|apps)/" },
+      to: { path: "(^|/)(packages/(persistence|adapter-[^/]+|fakes|observability)|apps)/" },
     },
     {
       name: "contracts-standalone",
@@ -28,8 +28,8 @@ module.exports = {
     {
       name: "infra-never-imports-apps",
       severity: "error",
-      comment: "persistence, adapters and fakes sit below the apps and never import them",
-      from: { path: "(^|/)packages/(persistence|adapter-[^/]+|fakes)/" },
+      comment: "persistence, adapters, observability and fakes sit below the apps and never import them",
+      from: { path: "(^|/)packages/(persistence|adapter-[^/]+|fakes|observability)/" },
       to: { path: "(^|/)apps/" },
     },
     {
@@ -45,14 +45,38 @@ module.exports = {
     {
       name: "no-provider-names-outside-adapter",
       severity: "error",
-      comment: "adapter-onswitch is imported only by composition roots and its own tests",
+      comment: "provider adapters are imported only by composition roots and their own tests",
       from: {
         pathNot: [
           "(^|/)apps/[^/]+/src/compose\\.ts$",
-          "(^|/)packages/adapter-onswitch/",
+          "(^|/)packages/adapter-(onswitch|alchemy|ses|zeptomail|brevo)/",
         ],
       },
-      to: { path: "(^|/)packages/adapter-onswitch/" },
+      to: { path: "(^|/)packages/adapter-(onswitch|alchemy|ses|zeptomail|brevo)/" },
+    },
+    {
+      name: "breakglass-stays-offline",
+      severity: "error",
+      comment:
+        "escrow's open() runs only on the offline break-glass machine (ADR 0006): only the break-glass tool (tools/escrow) and adapter-escrow's own tests import it; no app, package or main entry does",
+      from: {
+        pathNot: [
+          "(^|/)packages/adapter-escrow/src/(breakglass[^/]*|[^/]*\\.test)\\.ts$",
+          // Anchored: the real tool, or its dependency-cruiser fixture. An apps/**/tools/escrow path is not exempt.
+          "^(tools/fixtures/)?tools/escrow/",
+        ],
+      },
+      to: { path: "(^|/)packages/adapter-escrow/src/breakglass\\.ts$" },
+    },
+    {
+      name: "fake-schema-is-migrator-only",
+      severity: "error",
+      comment:
+        "the fake schema is created by `migrate --with-fakes` (owner connection); apps and adapters never create it, only tests and test harnesses do",
+      from: {
+        pathNot: [TEST_FILE, "(^|/)packages/persistence/src/migrateCli\\.ts$", "(^|/)apps/[^/]+/src/testing/"],
+      },
+      to: { path: "(^|/)packages/persistence/src/fakeSchema\\.ts$" },
     },
     {
       name: "no-circular",

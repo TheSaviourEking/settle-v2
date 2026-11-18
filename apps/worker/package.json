@@ -13,15 +13,23 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
+    "@settle/adapter-alchemy": "workspace:*",
+    "@settle/adapter-brevo": "workspace:*",
+    "@settle/adapter-escrow": "workspace:*",
     "@settle/adapter-evm": "workspace:*",
+    "@settle/adapter-onswitch": "workspace:*",
+    "@settle/adapter-ses": "workspace:*",
+    "@settle/adapter-zeptomail": "workspace:*",
     "@settle/application": "workspace:*",
     "@settle/config": "workspace:*",
     "@settle/contracts": "workspace:*",
     "@settle/fakes": "workspace:*",
+    "@settle/observability": "workspace:*",
     "@settle/persistence": "workspace:*",
     "@settle/ports": "workspace:*"
   },
   "devDependencies": {
-    "postgres": "3.4.7"
+    "postgres": "3.4.7",
+    "yaml": "2.9.0"
   }
 }

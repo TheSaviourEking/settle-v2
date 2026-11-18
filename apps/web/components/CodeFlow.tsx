@@ -49,7 +49,9 @@ export function CodeFlow({ mode }: { mode: "signin" | "signup" }) {
       setStep("code");
       if (resend) setInfo("Sent again. Check your email.");
     } catch (err) {
-      fail(err);
+      if (err instanceof ApiError && err.code === "PROVIDER_UNAVAILABLE") {
+        setError("We couldn't send your code just now. Try again in a minute.");
+      } else fail(err);
     } finally {
       setBusy(false);
     }

@@ -1,9 +1,9 @@
-/* global process, console, setInterval */
-// Creates the e2e database when missing and migrates it (and the dev-only fake schema), then idles
-// so Playwright can treat this process as a web server. Contacts and usernames are unique per test,
-// so the database is never truncated. Rate limits stay real: each test sends its own x-forwarded-for.
-import { migrateFakes } from "@settle/fakes";
-import { migrate } from "@settle/persistence";
+/* global process, console, setInterval, URL */
+// Creates the e2e database when missing and runs the real migrator with --with-fakes (which also
+// creates the dev-only fake schema), then idles so Playwright can treat this process as a web
+// server. Contacts and usernames are unique per test, so the database is never truncated. Rate limits stay real: each test sends its own x-forwarded-for.
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 
 const name = process.env.E2E_DB_NAME;
@@ -19,8 +19,9 @@ try {
 } finally {
   await admin.end();
 }
-await migrate(process.env.DATABASE_URL, { appPassword: process.env.DATABASE_APP_PASSWORD });
-await migrateFakes(process.env.DATABASE_URL);
+// The same entry point the deploy's `migrate` one-off runs. Only this process holds DATABASE_URL.
+const cli = fileURLToPath(new URL("../../../packages/persistence/dist/migrate-cli.js", import.meta.url));
+execFileSync(process.execPath, [cli, "--with-fakes"], { stdio: "inherit", env: process.env });
 
 console.log("e2e.setup.ready");
 setInterval(() => {}, 1 << 30);

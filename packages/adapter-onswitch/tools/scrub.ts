@@ -87,6 +87,31 @@ const write = (name: string, body: string): void => {
 };
 const writeJson = (name: string, v: unknown): void => write(name, JSON.stringify(scrub(v), null, 2) + "\n");
 
+/**
+ * Adopt-by-name fixtures (`GET /wallets?name=`, `GET /wallet/{id}`, `POST /wallet/export`). None of these
+ * were recorded: listing is account-wide and export is never run against live wallets. They are the
+ * documented shapes built around a recorded (or already synthetic) wallet object, then scrubbed, so every
+ * id, address and key in them is a hash-derived fake. The list uses the `data.data` page wrapper the
+ * webhook history returns; the adapter also accepts a bare array.
+ */
+export function writeWalletLookupFixtures(w: { timestamp: string; data: Record<string, unknown> }): void {
+  const { private_key: _drop, ...wallet } = w.data;
+  const named = { ...wallet, name: "settle-0192f0a0-0000-7000-8000-000000000001" };
+  writeJson("wallets_list.json", {
+    success: true,
+    message: "Wallets fetched successfully",
+    timestamp: w.timestamp,
+    data: { data: [named], page: 1, limit: 20, total: 1 },
+  });
+  writeJson("wallet_get.json", { success: true, message: "Wallet fetched successfully", timestamp: w.timestamp, data: named });
+  writeJson("wallet_export.json", {
+    success: true,
+    message: "Wallet exported successfully",
+    timestamp: w.timestamp,
+    data: { id: wallet["id"], private_key: "documented-shape-only-so-this-is-replaced-by-scrub" },
+  });
+}
+
 function main(probeDir: string): void {
   const rec = (f: string): any => JSON.parse(readFileSync(join(probeDir, f), "utf8"));
 
@@ -108,6 +133,8 @@ function main(probeDir: string): void {
     timestamp: w.timestamp,
     data: { ...w.data, private_key: "recorded-shapes-have-no-key-so-this-is-replaced-by-scrub" },
   });
+
+  writeWalletLookupFixtures(w);
 
   const hist = rec("wh_p1.json").data.data;
   const sign = (name: string, request: unknown): void => {

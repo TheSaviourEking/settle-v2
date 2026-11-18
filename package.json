@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.33.0",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "turbo build",
     "typecheck": "turbo typecheck",
@@ -11,10 +13,14 @@
     "test": "turbo test",
     "test:tools": "vitest run --root tools",
     "lint:tools": "eslint tools",
-    "depcruise": "depcruise --config .dependency-cruiser.cjs --ts-config tsconfig.depcruise.json packages apps",
+    "depcruise": "depcruise --config .dependency-cruiser.cjs --ts-config tsconfig.depcruise.json packages apps tools/escrow",
     "dev": "bash scripts/dev.sh",
     "db:up": "docker compose up -d --wait",
-    "db:down": "docker compose down"
+    "db:down": "docker compose down",
+    "escrow:keygen": "turbo build --filter=@settle/tool-escrow --output-logs=errors-only && node tools/escrow/dist/keygen-cli.js",
+    "escrow:verify": "turbo build --filter=@settle/tool-escrow --output-logs=errors-only && node tools/escrow/dist/verify-cli.js",
+    "e2e:smoke": "pnpm --filter @settle/web e2e:smoke",
+    "backup:e2e": "bash deploy/postgres/e2e/backup-e2e.sh"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
@@ -24,6 +30,7 @@
     "turbo": "2.11.11",
     "typescript": "5.9.3",
     "typescript-eslint": "8.73.0",
-    "vitest": "3.2.7"
+    "vitest": "3.2.7",
+    "yaml": "2.9.0"
   }
 }

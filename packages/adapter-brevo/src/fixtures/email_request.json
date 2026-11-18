@@ -1,0 +1,11 @@
+{
+  "url": "https://api.brevo.com/v3/smtp/email",
+  "headers": { "api-key": "test-api-key", "content-type": "application/json", "accept": "application/json" },
+  "body": {
+    "sender": { "name": "Settle", "email": "no-reply@example.com" },
+    "to": [{ "email": "ada@example.com" }],
+    "subject": "Your Settle code is 482 913",
+    "textContent": "Your Settle code is 482 913",
+    "htmlContent": "<p>Your Settle code is 482 913</p>"
+  }
+}

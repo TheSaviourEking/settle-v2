@@ -1,5 +1,17 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "incremental": false },
-  "include": ["app", "lib", "components", "e2e", "playwright.config.ts", "next.config.ts"]
+  "compilerOptions": {
+    "incremental": false
+  },
+  "include": [
+    "app",
+    "lib",
+    "components",
+    "e2e",
+    "playwright.config.ts",
+    "next.config.ts",
+    "instrumentation.ts",
+    "sentry.server.config.ts",
+    "sentry.client.config.ts"
+  ]
 }

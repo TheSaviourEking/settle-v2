@@ -1,18 +1,25 @@
 import { FixedClock } from "@settle/fakes";
+import { migrateFakes } from "@settle/persistence/fake-schema";
 import { loadEnv, type Env } from "@settle/config";
 import { useTestDb, type TestDb } from "@settle/persistence/testing";
 import { provisionWallet } from "@settle/application";
 import { createHmac } from "node:crypto";
+import { createLogger } from "@settle/observability";
+import type { Logger } from "@settle/ports";
 import { beforeAll } from "vitest";
 import { compose, type Composed } from "../compose.js";
 
 export const ORIGIN = "http://localhost:3000";
 export const SERVICE_KEY = "test-onswitch-service-key";
+export const ALCHEMY_KEY = "test-alchemy-signing-key";
 export const HOOK_SECRET = "chain-hook-secret-0123456789";
 
 export function testEnv(ownerUrl: string, over: Record<string, string> = {}): Env {
   return loadEnv({
     NODE_ENV: "test",
+    SETTLE_ENV: "ci",
+    EMAIL_PROVIDER: "fake",
+    SMS_PROVIDER: "fake",
     PROVIDERS: "fake",
     DATABASE_URL: ownerUrl,
     DATABASE_APP_URL: "postgres://unused:unused@localhost:1/unused",
@@ -20,6 +27,13 @@ export function testEnv(ownerUrl: string, over: Record<string, string> = {}): En
     WEB_ORIGIN: ORIGIN,
     ONSWITCH_API_KEY: SERVICE_KEY,
     CHAIN_HOOK_SECRET: HOOK_SECRET,
+    // Synthetic: registers /v1/hooks/alchemy exactly as production config does.
+    ALCHEMY_NOTIFY_TOKEN: "test-alchemy-notify-token",
+    ALCHEMY_WEBHOOK_ID: "wh_test",
+    ALCHEMY_SIGNING_KEY: ALCHEMY_KEY,
+    // Required on staging and production; harmless elsewhere.
+    PII_KEYS: `test:${Buffer.alloc(32, 1).toString("base64")}`,
+    PII_KEY_CURRENT: "test",
     TRUST_PROXY: "true",
     ENABLE_TEST_ROUTES: "true",
     ...over,
@@ -47,12 +61,16 @@ export type Api = {
 
 export function useApi(
   over: Record<string, string> = {},
-  opts: { clock?: FixedClock; log?: (message: string, err: unknown) => void } = {},
+  opts: { clock?: FixedClock; log?: (message: string, err: unknown) => void; logger?: Logger } = {},
 ): Api {
   const t = useTestDb();
   let composed: Composed | undefined;
   beforeAll(async () => {
-    composed = await compose(testEnv(t.ownerUrl, over), { db: t.db, ...(opts.clock ? { clock: opts.clock } : {}), ...(opts.log ? { log: opts.log } : {}) });
+    // What `migrate --with-fakes` does in dev, e2e and fake-provider staging: compose never does.
+    await migrateFakes(t.ownerUrl);
+    composed = await compose(testEnv(t.ownerUrl, over), { db: t.db, ...(opts.clock ? { clock: opts.clock } : {}), ...(opts.log ? { log: opts.log } : {}),
+      // Tests stay quiet unless they pass a logger to inspect.
+      logger: opts.logger ?? createLogger({ service: "api", env: "ci", sink: () => {} }) });
   });
   const get = (): Composed => {
     if (!composed) throw new Error("useApi() is only available inside tests");
@@ -130,7 +148,7 @@ export async function giveWallet(api: Api, userId: string): Promise<string> {
   const s = api.composed.services;
   const f = s.fakes;
   if (!f) throw new Error("fakes not wired");
-  await provisionWallet({ uow: s.uow, clock: s.clock, wallet: f.wallet, vault: f.vault }, userId);
+  await provisionWallet({ uow: s.uow, clock: s.clock, wallet: f.wallet, vault: f.vault, payable: s.payable }, userId);
   const [row] = await api.t.owner<{ address: string }[]>`select address from wallet_addresses where user_id = ${userId}`;
   if (!row) throw new Error("no wallet address");
   return row.address;

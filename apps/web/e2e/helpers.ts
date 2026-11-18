@@ -4,6 +4,11 @@ import { expect, test as base, type APIRequestContext } from "@playwright/test";
 // header through untouched, so each test context gets its own address: the real per-IP limits stay
 // on and tests never share a bucket. The random part keeps repeat runs (inside the one-hour limit
 // window) from reusing the previous run's addresses.
+/** Where the web app is. Default: the local dev server; E2E_BASE_URL points the suite at a running stack (for example Caddy on https://localhost). */
+export const BASE_URL = process.env["E2E_BASE_URL"] ?? "http://localhost:3000";
+/** The e2e database, for the few tests that arrange or inspect state directly. */
+export const E2E_DB_URL = process.env["E2E_DB_URL"] ?? "postgres://settle:settle@localhost:54329/settle_e2e";
+
 const RUN = 1 + Math.floor(Math.random() * 254);
 const WORKER = Number(process.env["TEST_PARALLEL_INDEX"] ?? 0) % 256;
 let seq = 0;

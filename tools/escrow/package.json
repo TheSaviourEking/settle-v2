@@ -1,0 +1,22 @@
+{
+  "name": "@settle/tool-escrow",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@settle/adapter-escrow": "workspace:*",
+    "@settle/adapter-evm": "workspace:*",
+    "postgres": "3.4.7"
+  },
+  "devDependencies": {
+    "@settle/persistence": "workspace:*",
+    "@settle/ports": "workspace:*",
+    "viem": "2.57.16"
+  }
+}

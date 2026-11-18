@@ -1,0 +1,16 @@
+name: backup-e2e
+# Backups are rehearsed, not assumed: MinIO + the WAL-G postgres image, a base backup, more writes, then
+# the restore drill. Runs only when the postgres image or its scripts change.
+on:
+  push:
+    branches: [main]
+    paths: ["deploy/postgres/**", ".github/workflows/backup-e2e.yml"]
+  pull_request:
+    paths: ["deploy/postgres/**", ".github/workflows/backup-e2e.yml"]
+jobs:
+  backup-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: bash deploy/postgres/e2e/backup-e2e.sh

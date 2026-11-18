@@ -1,7 +1,7 @@
 import { FixedClock } from "@settle/fakes";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { HOOK_SECRET, json, sign, useApi } from "../testing/harness.js";
+import { ALCHEMY_KEY, HOOK_SECRET, json, sign, useApi } from "../testing/harness.js";
 
 const NOW = new Date("2026-11-16T10:00:00.000Z");
 const clock = new FixedClock(NOW);
@@ -129,5 +129,48 @@ describe("POST /v1/hooks/chain", () => {
     const withTime = JSON.stringify({ chain: "base", txHash: HASH, firstSeenAt: "2001-01-01T00:00:00Z" });
     expect((await post("/v1/hooks/chain", withTime, { "x-settle-hook": HOOK_SECRET })).status).toBe(200);
     expect((await hints())[0]?.payload["firstSeenAt"]).toBe(NOW.toISOString());
+  });
+});
+
+describe("POST /v1/hooks/alchemy", () => {
+  const H1 = `0x${"a".repeat(63)}1`;
+  const H2 = `0x${"b".repeat(63)}2`;
+  const activity = (hash: string) => `{ "blockNum":"0x1", "hash":"${hash}", "fromAddress":"0x${"1".repeat(40)}", "toAddress":"0x${"2".repeat(40)}", "asset":"USDC", "category":"token" }`;
+  const payload = (network: string, ...hashes: string[]) =>
+    `{ "webhookId":"wh_test", "id":"whevt_test",\n "createdAt":"2026-11-17T09:30:00.000Z", "type":"ADDRESS_ACTIVITY",\n "event":{ "network":"${network}", "activity":[ ${hashes.map(activity).join(", ")} ] } }`;
+  const BODY = payload("BASE_MAINNET", H1, H1.toUpperCase().replace("0X", "0x"), H2);
+  const hdr = (body: string, key = ALCHEMY_KEY) => ({ "x-alchemy-signature": sign(body, key) });
+
+  it("a missing or bad signature is 401 and stores nothing", async () => {
+    for (const headers of [{}, hdr(BODY, "wrong-key"), { "x-alchemy-signature": "nothex" }, hdr(JSON.stringify(JSON.parse(BODY)))]) {
+      expect((await post("/v1/hooks/alchemy", BODY, headers)).status).toBe(401);
+    }
+    expect(await hookRows()).toEqual([]);
+    expect(await hints()).toEqual([]);
+  });
+
+  it("stores the exact bytes and enqueues one hook hint per tx hash, stamped by the server clock", async () => {
+    const res = await post("/v1/hooks/alchemy", BODY, hdr(BODY));
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ received: true });
+    const rows = await hookRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ source: "alchemy", signature: sign(BODY, ALCHEMY_KEY) });
+    expect(rows[0]?.raw.toString("utf8")).toBe(BODY);
+    expect((await hints()).map((h) => h.key).sort()).toEqual([`hook:base:${H1}`, `hook:base:${H2}`]);
+    for (const h of await hints()) expect(h).toMatchObject({ topic: "deposit.hint", payload: { chain: "base", firstSeenAt: NOW.toISOString() } });
+  });
+
+  it("a replayed body is stored once and enqueues no second message", async () => {
+    expect((await post("/v1/hooks/alchemy", BODY, hdr(BODY))).status).toBe(200);
+    expect((await post("/v1/hooks/alchemy", BODY, hdr(BODY))).status).toBe(200);
+    expect(await hookRows()).toHaveLength(1);
+    expect(await hints()).toHaveLength(2);
+  });
+
+  it("a network that is not payable answers 200 and enqueues nothing", async () => {
+    const eth = payload("ETH_MAINNET", H1);
+    expect((await post("/v1/hooks/alchemy", eth, hdr(eth))).status).toBe(200);
+    expect(await hints()).toEqual([]);
   });
 });

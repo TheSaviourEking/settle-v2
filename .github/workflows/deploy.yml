@@ -1,0 +1,93 @@
+name: deploy
+# Pushes to `staging` deploy staging and run the smoke test; pushes to `main` deploy production.
+# Both run scripts/deploy.sh over SSH, the same script a person runs by hand.
+#
+# NOTE: GitHub Actions billing is currently broken, so this workflow cannot run yet. Until it is fixed,
+# deploy by hand (docs/runbooks/deploy.md).
+#
+# Setup (outside the repo, in GitHub): two environments.
+#   staging     secrets DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS, STAGING_HOST, TEST_ROUTES_KEY
+#   production  secrets DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS, PROD_HOST; "Required reviewers" turned on
+# DEPLOY_KNOWN_HOSTS is the host's ssh-keyscan line, checked once against the provider console fingerprint.
+on:
+  push:
+    branches: [staging, main]
+
+permissions:
+  contents: read
+
+jobs:
+  staging:
+    if: github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: staging
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    env:
+      STAGING_HOST: ${{ secrets.STAGING_HOST }}
+      DEPLOY_SSH_OPTS: -i /home/runner/.ssh/deploy_key -o UserKnownHostsFile=/home/runner/.ssh/known_hosts -o StrictHostKeyChecking=yes
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Install the SSH key and the pinned host key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Deploy staging
+        run: scripts/deploy.sh staging "$GITHUB_SHA"
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @settle/web exec playwright install --with-deps chromium
+      - name: Smoke test staging
+        run: pnpm e2e:smoke
+        env:
+          E2E_BASE_URL: https://${{ secrets.STAGING_HOST }}
+          TEST_ROUTES_KEY: ${{ secrets.TEST_ROUTES_KEY }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: smoke-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          if-no-files-found: ignore
+
+  production:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Configure "Required reviewers" on this environment in the repository settings: that is the approval gate.
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      PROD_HOST: ${{ secrets.PROD_HOST }}
+      DEPLOY_SSH_OPTS: -i /home/runner/.ssh/deploy_key -o UserKnownHostsFile=/home/runner/.ssh/known_hosts -o StrictHostKeyChecking=yes
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Install the SSH key and the pinned host key
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Deploy production
+        run: scripts/deploy.sh production "$GITHUB_SHA"

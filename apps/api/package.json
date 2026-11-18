@@ -11,17 +11,22 @@
     "lint": "eslint src",
     "test": "vitest run --passWithNoTests",
     "start": "node dist/main.js",
-    "dev": "tsc -p tsconfig.build.json && NODE_ENV=development ENABLE_TEST_ROUTES=true node dist/main.js"
+    "dev": "tsc -p tsconfig.build.json && NODE_ENV=development SETTLE_ENV=local EMAIL_PROVIDER=fake SMS_PROVIDER=fake ENABLE_TEST_ROUTES=true node dist/main.js"
   },
   "dependencies": {
     "@hono/node-server": "2.1.9",
+    "@settle/adapter-alchemy": "workspace:*",
+    "@settle/adapter-brevo": "workspace:*",
     "@settle/adapter-evm": "workspace:*",
     "@settle/adapter-onswitch": "workspace:*",
+    "@settle/adapter-ses": "workspace:*",
+    "@settle/adapter-zeptomail": "workspace:*",
     "@settle/application": "workspace:*",
     "@settle/config": "workspace:*",
     "@settle/contracts": "workspace:*",
     "@settle/domain": "workspace:*",
     "@settle/fakes": "workspace:*",
+    "@settle/observability": "workspace:*",
     "@settle/persistence": "workspace:*",
     "@settle/ports": "workspace:*",
     "hono": "4.13.19",

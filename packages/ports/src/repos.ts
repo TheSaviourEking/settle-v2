@@ -48,7 +48,12 @@ export interface IdentityRepo {
    * records nothing and returns false. Serialised per bucket.
    */
   consumeRate(buckets: Array<{ bucket: string; limit: number; windowMs: number }>, now: Date): Promise<boolean>;
-  insertCode(c: { contact: ContactRef; codeHmac: string; expiresAt: Date; now: Date }): Promise<void>;
+  /** Marks one event of `bucket` recorded at `at` refunded, so it no longer counts (a send that failed must not count against the person). */
+  refundRate(bucket: string, at: Date): Promise<void>;
+  /** Marks one code used. False if it was already used. */
+  consumeCode(codeId: string, now: Date): Promise<boolean>;
+  /** Returns the new code's id. */
+  insertCode(c: { contact: ContactRef; codeHmac: string; expiresAt: Date; now: Date }): Promise<string>;
   /** Atomically counts one attempt (`attempts = attempts + 1`) against the latest unused code, if it is live. */
   takeAttempt(contact: ContactRef, now: Date): Promise<CodeAttempt>;
   /** Marks every unused code of the contact used. Returns false if `codeId` was already used. */
@@ -79,6 +84,8 @@ export interface AccountRepo {
     verified: boolean;
     now: Date;
   }): Promise<void>;
+  /** The user's bank accounts, oldest first, with plaintext numbers (persistence decrypts them). */
+  listBankAccounts(userId: string): Promise<Array<{ bankCode: string; accountNumber: string; accountName: string; verified: boolean }>>;
   /** Cheap read-only check: the ticket exists, is unused and unexpired at `now`. Does not consume it. */
   ticketIsLive(tokenSha256: string, now: Date): Promise<boolean>;
   /** The signed-in user's own profile. Null if the user does not exist. */
@@ -253,7 +260,28 @@ export interface DepositRepo {
   advanceCursor(chain: Chain, block: bigint): Promise<void>;
 }
 
+/** Tables the retention loop may purge. */
+export type RetentionKind = "rate_events" | "sign_in_codes" | "sessions";
+
+/** Operational state: liveness probes, worker heartbeats and data retention. */
+export interface OpsRepo {
+  /** Makes Postgres cancel any statement or lock wait in this transaction after `ms` (`set local`), so an abandoned probe frees its connection. */
+  limitTime(ms: number): Promise<void>;
+  /** `select 1`: proves the database answers. */
+  ping(): Promise<void>;
+  /** Upserts the named loop's last-tick time. */
+  heartbeat(name: string, at: Date): Promise<void>;
+  /** Last tick of every loop that has ticked. */
+  heartbeats(): Promise<Record<string, Date>>;
+  /**
+   * Deletes up to `limit` rows of `kind` older than `cutoff` (rate_events: `at`; sign_in_codes: `expires_at`;
+   * sessions: `revoked_at` or `expires_at`). Returns how many were deleted.
+   */
+  purgeBatch(kind: RetentionKind, cutoff: Date, limit: number): Promise<number>;
+}
+
 export interface Repos {
+  ops: OpsRepo;
   accounts: AccountRepo;
   deposits: DepositRepo;
   links: LinkRepo;

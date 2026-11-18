@@ -1,0 +1,99 @@
+# The base stack of one environment. Run it with an override, from the deploy/ directory:
+#   docker compose -f compose.yml -f compose.staging.yml up -d
+# Nothing here publishes a port: Caddy (deploy/caddy) is the only public listener.
+# Tags: postgres and backup use settle-postgres:${SETTLE_TAG}. The app images (api, worker, web and the
+# migrate one-off) use ${SETTLE_APP_TAG}, falling back to ${SETTLE_TAG}: deploy.sh migrates with the new
+# {env}-{sha} images and moves the {env} tag to them only after the migration succeeded.
+x-app: &app
+  restart: unless-stopped
+  init: true
+
+services:
+  postgres:
+    <<: *app
+    # postgres:17 plus WAL-G (deploy/postgres/Dockerfile). Every WAL segment is shipped to object storage
+    # within archive_timeout seconds; the nightly `backup` job adds a base backup. WAL-G's settings are in
+    # the owner env file, which only postgres, migrate and backup read.
+    build:
+      context: postgres
+    image: settle-postgres:${SETTLE_TAG:-latest}
+    command:
+      - postgres
+      - -c
+      - max_connections=100
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=archive-wal %p
+      - -c
+      - archive_timeout=60
+    mem_limit: 1g
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # $$ defers expansion to the container's shell: the owner and database come from the owner env file.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  # One-off, never started by `up`. Run nightly from the host's cron or a systemd timer:
+  #   docker compose --profile tools run --rm backup
+  # Base backup plus retention of the newest 14 FULL backups; fails loudly (non-zero) and checks in to
+  # Sentry as pg-backup-{environment} when SENTRY_DSN is set. It reads the data volume read-only.
+  backup:
+    image: settle-postgres:${SETTLE_TAG:-latest}
+    profiles: ["tools"]
+    restart: "no"
+    user: postgres
+    command: ["settle-backup"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # One-off, never started by `up`: docker compose --profile tools run --rm migrate
+  migrate:
+    image: settle-worker:${SETTLE_APP_TAG:-${SETTLE_TAG:-latest}}
+    profiles: ["tools"]
+    restart: "no"
+    command: ["node", "packages/persistence/dist/migrate-cli.js"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *app
+    image: settle-api:${SETTLE_APP_TAG:-${SETTLE_TAG:-latest}}
+    mem_limit: 512m
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/v1/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  worker:
+    <<: *app
+    image: settle-worker:${SETTLE_APP_TAG:-${SETTLE_TAG:-latest}}
+    mem_limit: 512m
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4100/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  web:
+    <<: *app
+    image: settle-web:${SETTLE_APP_TAG:-${SETTLE_TAG:-latest}}
+    mem_limit: 768m
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:

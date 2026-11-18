@@ -3,6 +3,10 @@ on:
   push:
     branches: [main]
   pull_request:
+env:
+  SETTLE_ENV: ci
+  EMAIL_PROVIDER: fake
+  SMS_PROVIDER: fake
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -18,7 +22,8 @@ jobs:
       - run: pnpm turbo build typecheck lint test
       - run: pnpm depcruise
       - run: pnpm --filter @settle/web exec playwright install --with-deps chromium
-      # The harness starts its own database setup, api, worker and web, all on fakes.
+      # The harness creates its database and runs the migrator (--with-fakes, the only step given the
+      # owner URL), then starts the api, worker and web, all on fakes.
       - run: pnpm --filter @settle/web e2e
       - uses: actions/upload-artifact@v4
         if: failure()

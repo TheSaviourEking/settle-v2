@@ -1,0 +1,35 @@
+{
+  "name": "@settle/adapter-escrow",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./breakglass": {
+      "types": "./dist/breakglass.d.ts",
+      "default": "./dist/breakglass.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@settle/adapter-evm": "workspace:*",
+    "@settle/contracts": "workspace:*",
+    "@settle/persistence": "workspace:*",
+    "@settle/ports": "workspace:*"
+  },
+  "devDependencies": {
+    "@settle/fakes": "workspace:*",
+    "postgres": "3.4.7",
+    "viem": "2.57.16"
+  }
+}

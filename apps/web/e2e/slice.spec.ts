@@ -1,6 +1,6 @@
 import type { Locator } from "@playwright/test";
 import postgres from "postgres";
-import { BANK, expect, ipHeaders, lastCode, newContact, newUsername, test } from "./helpers";
+import { BANK, expect, ipHeaders, lastCode, newContact, newUsername, test, BASE_URL, E2E_DB_URL } from "./helpers";
 
 const FOUR_HUNDRED = "400000000"; // $400.00 in micro-units
 const HOOK_SECRET = "e2e-chain-hook-secret-0123456789";
@@ -45,7 +45,7 @@ test("slice: Ada signs up, Hans pays her $400 link, both hold the same receipt, 
   await expect(page.getByTestId("balance").getByRole("img", { name: "$0.00" })).toBeVisible();
 
   // 3. Hans, in his own context with his own address, opens the link and pays.
-  const hans = await browser.newContext({ baseURL: "http://localhost:3000", extraHTTPHeaders: ipHeaders() });
+  const hans = await browser.newContext({ baseURL: BASE_URL, extraHTTPHeaders: ipHeaders() });
   const hansPage = await hans.newPage();
   await hansPage.goto(path);
   await expect(hansPage.getByLabel("Amount")).toHaveValue("400.00");
@@ -99,7 +99,7 @@ test("slice: Ada signs up, Hans pays her $400 link, both hold the same receipt, 
   // nothing. The SQL re-queue is used because it replays the exact stored payload through the worker's
   // handler, as a lease-expiry redelivery would; the worker runs it again and must credit nothing.
   expect((await hint()).ok()).toBe(true);
-  const sql = postgres("postgres://settle:settle@localhost:54329/settle_e2e", { max: 1, onnotice: () => {} });
+  const sql = postgres(E2E_DB_URL, { max: 1, onnotice: () => {} });
   try {
     const key = `hook:base:${txHash.toLowerCase()}`;
     const before = await sql`select status from outbox where topic = 'deposit.hint' and key = ${key}`;

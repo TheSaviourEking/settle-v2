@@ -59,4 +59,5 @@ export const signupTickets = pgTable("signup_tickets", {
 export const rateEvents = pgTable("rate_events", {
   bucket: text("bucket").notNull(),
   at: timestamp("at", { withTimezone: true }).notNull(),
+  refundedAt: timestamp("refunded_at", { withTimezone: true }),
 });

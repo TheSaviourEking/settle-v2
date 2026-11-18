@@ -1,10 +1,11 @@
 import { normalizeAddress, TestConfirmBody, TestEmitBody, usd } from "@settle/contracts";
 import { Hono } from "hono";
 import { ApiError, parseJson } from "../middleware/errors.js";
-import type { AppEnv, Fakes } from "../types.js";
+import { ipOf } from "../middleware/rateLimit.js";
+import type { AppDeps, AppEnv, Fakes } from "../types.js";
 
-/** Test-only. app.ts registers this only when PROVIDERS=fake and NODE_ENV !== "production". */
-export function testRoutes(fakes: Fakes): Hono<AppEnv> {
+/** Test-only. app.ts registers this only when PROVIDERS=fake and SETTLE_ENV !== "production". */
+export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env">): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   app.post("/_test/chain/emit", async (c) => {
@@ -30,6 +31,9 @@ export function testRoutes(fakes: Fakes): Hono<AppEnv> {
     if (!code) throw new ApiError("NOT_FOUND", "No code sent");
     return c.json({ code });
   });
+
+  /** The bucket the rate limiter would use for this request: run it on staging after every Caddy change (ADR 0008). */
+  app.get("/_debug/ip", (c) => c.json({ bucket: ipOf(c, deps) }));
 
   return app;
 }

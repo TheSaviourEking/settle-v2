@@ -1,7 +1,6 @@
 import type { Asset, Chain } from "@settle/contracts";
 import type { Db } from "@settle/persistence";
-import type { ChainObserver, Clock, KeyVault, Notifier, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
-import type { Logger } from "./log.js";
+import type { AddressWatcher, ChainObserver, Clock, KeyVault, Logger, Notifier, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
 
 export type WorkerDeps = {
   /** Outbox claim/complete/fail/defer run on this connection, outside any unit of work. */
@@ -12,6 +11,7 @@ export type WorkerDeps = {
   observer: ChainObserver;
   wallet: WalletProvider;
   vault: KeyVault;
+  watcher: AddressWatcher;
   notifier: Notifier;
   payable: ReadonlyArray<{ chain: Chain; asset: Asset }>;
   /** Chains the poller scans. Phase 1: base only. */
@@ -25,6 +25,9 @@ export type WorkerDeps = {
   batchLimit?: number;
   outboxIntervalMs?: number;
   pollIntervalMs?: number;
+  retentionIntervalMs?: number;
+  /** Least time between two heartbeat-row writes of one loop (readyz allows 2 min). */
+  heartbeatWriteMs?: number;
 };
 
 export const DEFAULTS = {
@@ -33,6 +36,8 @@ export const DEFAULTS = {
   batchLimit: 10,
   outboxIntervalMs: 1_000,
   pollIntervalMs: 15_000,
+  retentionIntervalMs: 3_600_000,
+  heartbeatWriteMs: 15_000,
 } as const;
 
 /** What the runner does with a message once its handler has decided. */

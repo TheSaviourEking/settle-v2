@@ -10,6 +10,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./fake-schema": {
+      "types": "./dist/fakeSchema.d.ts",
+      "default": "./dist/fakeSchema.js"
+    },
     "./testing": {
       "types": "./dist/test/index.d.ts",
       "default": "./dist/test/index.js"
@@ -17,6 +21,10 @@
     "./testing/global-setup": {
       "types": "./dist/test/globalSetup.d.ts",
       "default": "./dist/test/globalSetup.js"
+    },
+    "./testing/vitest-limits": {
+      "types": "./dist/test/vitestLimits.d.ts",
+      "default": "./dist/test/vitestLimits.js"
     }
   },
   "scripts": {

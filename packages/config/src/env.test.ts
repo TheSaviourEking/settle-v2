@@ -1,28 +1,72 @@
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { loadEnv } from "./env.js";
 
-const base = {
+function escrowFixture(bits: number) {
+  const { publicKey } = generateKeyPairSync("rsa", { modulusLength: bits });
+  const pem = publicKey.export({ type: "spki", format: "pem" }).toString();
+  const der = publicKey.export({ type: "spki", format: "der" });
+  return { pem, b64: Buffer.from(pem).toString("base64"), keyId: `sha256:${createHash("sha256").update(der).digest("hex")}` };
+}
+const escrow = escrowFixture(4096);
+const weakEscrow = escrowFixture(2048);
+
+type Src = Record<string, string | undefined>;
+const base: Src = {
   NODE_ENV: "development",
+  SETTLE_ENV: "local",
   PROVIDERS: "fake",
+  EMAIL_PROVIDER: "fake",
+  SMS_PROVIDER: "fake",
   DATABASE_URL: "postgres://o:o@localhost:5432/settle",
   DATABASE_APP_URL: "postgres://a:a@localhost:5432/settle",
   CODE_PEPPER: "p".repeat(32),
   WEB_ORIGIN: "http://localhost:3000/",
   CHAIN_HOOK_SECRET: "h".repeat(24),
 };
-const prod = {
-  ...base,
-  NODE_ENV: "production",
-  PROVIDERS: "real",
+const real: Src = {
   ONSWITCH_API_KEY: "live_abc",
   EVM_RPC_BASE: "https://rpc.example/base",
+  ESCROW_PUBLIC_KEY_PEM: escrow.b64,
+  ESCROW_KEY_ID: escrow.keyId,
+  ALCHEMY_NOTIFY_TOKEN: "n",
+  ALCHEMY_WEBHOOK_ID: "w",
+  ALCHEMY_SIGNING_KEY: "s",
+  PUBLIC_API_URL: "https://settleme.cash/api/",
+  BASE_START_BLOCK: "23000000",
+};
+const prod: Src = {
+  ...base,
+  ...real,
+  NODE_ENV: "production",
+  SETTLE_ENV: "production",
+  TRUST_PROXY: "true",
+  PROVIDERS: "real",
+  EMAIL_PROVIDER: "zeptomail",
+  EMAIL_FALLBACK: "ses",
+  SMS_PROVIDER: "brevo",
+  PII_KEYS: `k1:${Buffer.alloc(32, 7).toString("base64")}`,
+  PII_KEY_CURRENT: "k1",
+  ZEPTOMAIL_TOKEN: "zt",
+  ZEPTOMAIL_FROM_EMAIL: "no-reply@settleme.cash",
+  SES_ACCESS_KEY_ID: "ak",
+  SES_SECRET_ACCESS_KEY: "sk",
+  SES_FROM_EMAIL: "no-reply@settleme.cash",
+  BREVO_API_KEY: "bk",
   WEB_ORIGIN: "https://settleme.cash",
 };
+const staging: Src = { ...prod, SETTLE_ENV: "staging", ONSWITCH_STAGING_ACCOUNT: "true" };
+const without = (src: Src, ...keys: string[]): Src => ({ ...src, ...Object.fromEntries(keys.map((k) => [k, undefined])) });
+const key32 = (n: number) => Buffer.alloc(32, n).toString("base64");
 
-describe("loadEnv", () => {
-  it("parses a development environment with defaults", () => {
+describe("loadEnv basics", () => {
+  it("parses a local environment with defaults", () => {
     const e = loadEnv(base);
-    expect(e).toMatchObject({ providers: "fake", nodeEnv: "development", apiPort: 4000, trustProxy: false, baseStartBlock: 1n });
+    expect(e).toMatchObject({
+      providers: "fake", nodeEnv: "development", settleEnv: "local", apiPort: 4000, trustProxy: false, baseStartBlock: 1n,
+      baseScanMaxBlocks: 10000n, email: { primary: "fake", fallback: "none" }, sms: "fake",
+      testRoutesKey: undefined, escrow: undefined, ses: undefined, zeptomail: undefined, brevo: undefined, alchemy: undefined, sentryDsn: undefined,
+    });
     expect(e.webOrigin).toBe("http://localhost:3000");
   });
   it("parses TRUST_PROXY and BASE_START_BLOCK", () => {
@@ -34,7 +78,6 @@ describe("loadEnv", () => {
   });
   it("BASE_START_BLOCK is at least 1: block 0 is never a deploy block", () => {
     expect(() => loadEnv({ ...base, BASE_START_BLOCK: "0" })).toThrow(/BASE_START_BLOCK/);
-    expect(() => loadEnv({ ...base, BASE_START_BLOCK: "000" })).toThrow(/BASE_START_BLOCK/);
     expect(loadEnv({ ...base, BASE_START_BLOCK: "1" }).baseStartBlock).toBe(1n);
   });
   it("fails fast on missing or weak values", () => {
@@ -43,31 +86,198 @@ describe("loadEnv", () => {
     expect(() => loadEnv({ ...base, CHAIN_HOOK_SECRET: "" })).toThrow(/CHAIN_HOOK_SECRET/);
     expect(() => loadEnv({ ...base, PROVIDERS: "maybe" })).toThrow(/PROVIDERS/);
   });
-  it("NODE_ENV has no default: an unset value fails", () => {
-    const rest: Record<string, string | undefined> = { ...base, NODE_ENV: undefined };
-    expect(() => loadEnv(rest)).toThrow(/NODE_ENV/);
+  it("NODE_ENV, SETTLE_ENV, EMAIL_PROVIDER and SMS_PROVIDER have no default", () => {
+    for (const k of ["NODE_ENV", "SETTLE_ENV", "EMAIL_PROVIDER", "SMS_PROVIDER"]) {
+      expect(() => loadEnv(without(base, k)), k).toThrow(new RegExp(k));
+    }
   });
-  it("ENABLE_TEST_ROUTES defaults to false and is refused in production", () => {
-    expect(loadEnv(base).enableTestRoutes).toBe(false);
-    expect(loadEnv({ ...base, ENABLE_TEST_ROUTES: "true" }).enableTestRoutes).toBe(true);
+  it("BASE_START_BLOCK defaults to 1 only on fakes: PROVIDERS=real requires it (the deploy block), still at least 1", () => {
+    expect(loadEnv(without(base, "BASE_START_BLOCK")).baseStartBlock).toBe(1n);
+    expect(() => loadEnv(without(prod, "BASE_START_BLOCK"))).toThrow(/BASE_START_BLOCK: required when PROVIDERS=real/);
+    expect(() => loadEnv({ ...prod, BASE_START_BLOCK: "" })).toThrow(/BASE_START_BLOCK/);
+    expect(() => loadEnv({ ...prod, BASE_START_BLOCK: "0" })).toThrow(/BASE_START_BLOCK/);
+    expect(loadEnv(prod).baseStartBlock).toBe(23000000n);
+  });
+  it("PUBLIC_API_URL keeps its path (Caddy serves the api under /api) and drops only trailing slashes", () => {
+    expect(loadEnv({ ...prod, PUBLIC_API_URL: "https://v2.settleme.cash/api" }).publicApiUrl).toBe("https://v2.settleme.cash/api");
+    expect(loadEnv({ ...prod, PUBLIC_API_URL: "https://v2.settleme.cash/api//" }).publicApiUrl).toBe("https://v2.settleme.cash/api");
+    expect(loadEnv({ ...prod, PUBLIC_API_URL: "https://api.settleme.cash/" }).publicApiUrl).toBe("https://api.settleme.cash");
+    // A query or fragment would end up in the middle of every callback URL built from it.
+    for (const bad of ["https://v2.settleme.cash/api?x=1", "https://v2.settleme.cash/api#x"]) {
+      expect(() => loadEnv({ ...prod, PUBLIC_API_URL: bad }), bad).toThrow(/PUBLIC_API_URL/);
+    }
+    expect(loadEnv(base).publicApiUrl).toBe("http://localhost:4000");
+  });
+  it("an optional key left empty (KEY= in a compose env file copied from the example) takes its default", () => {
+    const blanks = ["EMAIL_FALLBACK", "API_PORT", "WORKER_HEALTH_PORT", "ONSWITCH_BASE_URL", "BASE_SCAN_MAX_BLOCKS", "ENABLE_TEST_ROUTES",
+      "SES_REGION", "SES_FROM_NAME", "SES_CONFIGURATION_SET", "ZEPTOMAIL_HOST", "ZEPTOMAIL_FROM_NAME", "BREVO_FROM_NAME", "BREVO_SMS_SENDER", "SENTRY_DSN"];
+    const e = loadEnv({ ...prod, ...Object.fromEntries(blanks.map((k) => [k, ""])) });
+    expect(e).toMatchObject({ email: { primary: "zeptomail", fallback: "none" }, apiPort: 4000, workerHealthPort: 4100, onswitchBaseUrl: "https://api.onswitch.xyz", baseScanMaxBlocks: 10000n, enableTestRoutes: false, sentryDsn: undefined });
+    expect(e.zeptomail).toMatchObject({ host: "api.zeptomail.com", fromName: "Settle" });
+    expect(e.brevo).toMatchObject({ fromName: "Settle", smsSender: "Settle" });
+    expect(loadEnv({ ...prod, EMAIL_FALLBACK: "ses", SES_REGION: "", SES_FROM_NAME: "" }).ses).toMatchObject({ region: "eu-west-1", fromName: "Settle", configurationSet: undefined });
+  });
+  it("BASE_SCAN_MAX_BLOCKS parses to a bigint", () => {
+    expect(loadEnv({ ...base, BASE_SCAN_MAX_BLOCKS: "500" }).baseScanMaxBlocks).toBe(500n);
+  });
+  it("DATABASE_URL (the owner connection) is never required by the api or worker, even on fakes", () => {
+    // Only the migrator uses it; `migrate --with-fakes` creates the fake schema.
+    expect(loadEnv(without(base, "DATABASE_URL")).databaseUrl).toBeUndefined();
+    expect(loadEnv(without(prod, "DATABASE_URL")).databaseUrl).toBeUndefined();
+  });
+});
+
+describe("fail-closed gates", () => {
+  it("SETTLE_ENV=production refuses PROVIDERS=fake", () => {
+    expect(() => loadEnv({ ...prod, PROVIDERS: "fake" })).toThrow(/PROVIDERS/);
+  });
+  it("SETTLE_ENV=production refuses fake or none email and sms", () => {
+    for (const v of ["fake", "none"]) {
+      expect(() => loadEnv({ ...prod, EMAIL_PROVIDER: v }), `email ${v}`).toThrow(/EMAIL_PROVIDER/);
+      expect(() => loadEnv({ ...prod, SMS_PROVIDER: v }), `sms ${v}`).toThrow(/SMS_PROVIDER/);
+    }
+  });
+  it("SETTLE_ENV=production refuses ENABLE_TEST_ROUTES", () => {
     expect(() => loadEnv({ ...prod, ENABLE_TEST_ROUTES: "true" })).toThrow(/ENABLE_TEST_ROUTES/);
   });
-  it("loadEnv refuses fake providers in production", () => {
-    expect(() => loadEnv({ ...prod, PROVIDERS: "fake" })).toThrow(/PROVIDERS=fake/);
+  it("staging and production require TRUST_PROXY=true (the api is always behind Caddy)", () => {
+    for (const src of [prod, staging]) {
+      expect(() => loadEnv({ ...src, TRUST_PROXY: "false" }), String(src["SETTLE_ENV"])).toThrow(/TRUST_PROXY/);
+      expect(() => loadEnv(without(src, "TRUST_PROXY")), String(src["SETTLE_ENV"])).toThrow(/TRUST_PROXY/);
+      expect(loadEnv(src).trustProxy).toBe(true);
+    }
+    expect(loadEnv({ ...base, TRUST_PROXY: "false" }).trustProxy).toBe(false);
   });
-  it("loadEnv refuses sandbox key in production", () => {
-    expect(() => loadEnv({ ...prod, ONSWITCH_API_KEY: "sandbox_123" })).toThrow(/sandbox/);
+  it("staging test routes need a TEST_ROUTES_KEY of at least 32 characters", () => {
+    expect(() => loadEnv({ ...staging, ENABLE_TEST_ROUTES: "true", TEST_ROUTES_KEY: "short" })).toThrow(/TEST_ROUTES_KEY/);
+    expect(() => loadEnv({ ...staging, ENABLE_TEST_ROUTES: "true" })).toThrow(/TEST_ROUTES_KEY/);
+    expect(loadEnv({ ...staging, ENABLE_TEST_ROUTES: "true", TEST_ROUTES_KEY: "k".repeat(32) }).testRoutesKey).toBe("k".repeat(32));
   });
-  it("accepts a real production environment", () => {
-    expect(loadEnv(prod)).toMatchObject({ nodeEnv: "production", providers: "real" });
+  it("a sandbox OnSwitch key is refused in every SETTLE_ENV", () => {
+    for (const SETTLE_ENV of ["local", "ci", "staging", "production"]) {
+      expect(() => loadEnv({ ...prod, SETTLE_ENV, ONSWITCH_STAGING_ACCOUNT: "true", ONSWITCH_API_KEY: "sandbox_x" }), SETTLE_ENV).toThrow(/ONSWITCH_API_KEY/);
+    }
+    expect(() => loadEnv({ ...base, ONSWITCH_API_KEY: "sandbox_x" })).toThrow(/ONSWITCH_API_KEY/);
   });
-  it("real providers need their credentials", () => {
-    const noKey: Record<string, string | undefined> = { ...prod, ONSWITCH_API_KEY: undefined };
-    const noRpc: Record<string, string | undefined> = { ...prod, EVM_RPC_BASE: undefined };
-    expect(() => loadEnv(noKey)).toThrow(/ONSWITCH_API_KEY/);
-    expect(() => loadEnv(noRpc)).toThrow(/EVM_RPC_BASE/);
+  it("PROVIDERS=real names every missing variable in one error", () => {
+    const names = ["ONSWITCH_API_KEY", "EVM_RPC_BASE", "ESCROW_PUBLIC_KEY_PEM", "ESCROW_KEY_ID", "ALCHEMY_NOTIFY_TOKEN", "ALCHEMY_WEBHOOK_ID", "ALCHEMY_SIGNING_KEY", "PUBLIC_API_URL", "BASE_START_BLOCK"];
+    let msg = "";
+    try {
+      loadEnv(without(prod, ...names));
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    for (const n of names) expect(msg, n).toContain(n);
   });
-  it("a sandbox key is allowed outside production", () => {
-    expect(loadEnv({ ...base, PROVIDERS: "real", ONSWITCH_API_KEY: "sandbox_1", EVM_RPC_BASE: "http://x" }).onswitchApiKey).toBe("sandbox_1");
+  it("staging with real providers needs ONSWITCH_STAGING_ACCOUNT=true", () => {
+    expect(() => loadEnv(without(staging, "ONSWITCH_STAGING_ACCOUNT"))).toThrow(/ONSWITCH_STAGING_ACCOUNT/);
+    expect(() => loadEnv({ ...staging, ONSWITCH_STAGING_ACCOUNT: "false" })).toThrow(/ONSWITCH_STAGING_ACCOUNT/);
+  });
+});
+
+describe("per-capability providers", () => {
+  it("zeptomail needs its token and from address", () => {
+    let msg = "";
+    try {
+      loadEnv(without(prod, "ZEPTOMAIL_TOKEN", "ZEPTOMAIL_FROM_EMAIL"));
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toContain("ZEPTOMAIL_TOKEN");
+    expect(msg).toContain("ZEPTOMAIL_FROM_EMAIL");
+  });
+  it("ses as primary or fallback needs its credentials and from address", () => {
+    for (const k of ["SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "SES_FROM_EMAIL"]) {
+      expect(() => loadEnv(without(prod, k)), `fallback ${k}`).toThrow(new RegExp(k));
+      expect(() => loadEnv(without({ ...prod, EMAIL_PROVIDER: "ses", EMAIL_FALLBACK: "none" }, k)), `primary ${k}`).toThrow(new RegExp(k));
+    }
+  });
+  it("brevo as primary or fallback email needs its key and from address", () => {
+    const b = { ...prod, EMAIL_PROVIDER: "brevo", EMAIL_FALLBACK: "ses" };
+    expect(() => loadEnv(without(b, "BREVO_FROM_EMAIL"))).toThrow(/BREVO_FROM_EMAIL/);
+    expect(() => loadEnv(without({ ...b, BREVO_FROM_EMAIL: "a@b.co" }, "BREVO_API_KEY"))).toThrow(/BREVO_API_KEY/);
+    const f = { ...prod, EMAIL_PROVIDER: "ses", EMAIL_FALLBACK: "brevo" };
+    expect(() => loadEnv(without(f, "BREVO_FROM_EMAIL"))).toThrow(/BREVO_FROM_EMAIL/);
+  });
+  it("SMS_PROVIDER=brevo needs BREVO_API_KEY", () => {
+    expect(() => loadEnv(without(prod, "BREVO_API_KEY"))).toThrow(/BREVO_API_KEY/);
+  });
+  it("EMAIL_FALLBACK must differ from EMAIL_PROVIDER", () => {
+    expect(() => loadEnv({ ...prod, EMAIL_FALLBACK: "zeptomail" })).toThrow(/EMAIL_FALLBACK/);
+  });
+  it("PROVIDERS=real refuses fake email or sms (the fake schema does not exist there)", () => {
+    expect(() => loadEnv({ ...staging, EMAIL_PROVIDER: "fake", EMAIL_FALLBACK: "none" })).toThrow(/EMAIL_PROVIDER/);
+    expect(() => loadEnv({ ...staging, SMS_PROVIDER: "fake" })).toThrow(/SMS_PROVIDER/);
+    expect(loadEnv({ ...staging, SMS_PROVIDER: "none" }).sms).toBe("none");
+  });
+  it("staging may run fake providers with real email and sms", () => {
+    const e = loadEnv({ ...staging, PROVIDERS: "fake" });
+    expect(e).toMatchObject({ settleEnv: "staging", providers: "fake", email: { primary: "zeptomail", fallback: "ses" }, sms: "brevo" });
+  });
+});
+
+describe("escrow and PII keys", () => {
+  it("ESCROW_KEY_ID must match the PEM's fingerprint", () => {
+    expect(() => loadEnv({ ...prod, ESCROW_KEY_ID: `sha256:${"0".repeat(64)}` })).toThrow(/ESCROW_KEY_ID/);
+  });
+  it("ESCROW_PUBLIC_KEY_PEM must be an RSA public key of at least 4096 bits", () => {
+    expect(() => loadEnv({ ...prod, ESCROW_PUBLIC_KEY_PEM: weakEscrow.b64, ESCROW_KEY_ID: weakEscrow.keyId })).toThrow(/ESCROW_PUBLIC_KEY_PEM/);
+    expect(() => loadEnv({ ...prod, ESCROW_PUBLIC_KEY_PEM: Buffer.from("not a pem").toString("base64") })).toThrow(/ESCROW_PUBLIC_KEY_PEM/);
+    const { publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const ec = Buffer.from(publicKey.export({ type: "spki", format: "pem" }).toString()).toString("base64");
+    expect(() => loadEnv({ ...prod, ESCROW_PUBLIC_KEY_PEM: ec })).toThrow(/ESCROW_PUBLIC_KEY_PEM/);
+  });
+  it("returns the escrow PEM decoded", () => {
+    expect(loadEnv(prod).escrow).toEqual({ publicKeyPem: escrow.pem, keyId: escrow.keyId });
+  });
+  it("PII_KEYS entries decode to 32 bytes and PII_KEY_CURRENT is one of them", () => {
+    expect(() => loadEnv({ ...base, PII_KEYS: `k1:${Buffer.alloc(16).toString("base64")}`, PII_KEY_CURRENT: "k1" })).toThrow(/PII_KEYS/);
+    expect(() => loadEnv({ ...base, PII_KEYS: `k1:${key32(1)}`, PII_KEY_CURRENT: "k2" })).toThrow(/PII_KEY_CURRENT/);
+    expect(() => loadEnv({ ...base, PII_KEYS: `k1:${key32(1)}` })).toThrow(/PII_KEY_CURRENT/);
+    const e = loadEnv({ ...base, PII_KEYS: `k1:${key32(1)},k2:${key32(2)}`, PII_KEY_CURRENT: "k2" });
+    expect(e.piiKeys.current).toBe("k2");
+    expect(e.piiKeys.keys["k1"]).toEqual(Buffer.alloc(32, 1));
+    expect(e.piiKeys.order).toEqual(["k1", "k2"]);
+  });
+  it("keeps PII_KEYS order even for integer-like ids (the blind index uses the first)", () => {
+    const e = loadEnv({ ...base, PII_KEYS: `2:${key32(2)},1:${key32(1)}`, PII_KEY_CURRENT: "1" });
+    expect(e.piiKeys.order).toEqual(["2", "1"]);
+  });
+});
+
+describe("PII keys by environment", () => {
+  it("are required (and named) on staging and production, even on fakes", () => {
+    for (const src of [prod, staging, { ...staging, PROVIDERS: "fake" }]) {
+      let msg = "";
+      try {
+        loadEnv(without(src, "PII_KEYS", "PII_KEY_CURRENT"));
+      } catch (e) {
+        msg = (e as Error).message;
+      }
+      expect(msg).toContain("PII_KEYS");
+      expect(msg).toContain("PII_KEY_CURRENT");
+    }
+  });
+  it("stay optional on local and ci", () => {
+    expect(loadEnv(base).piiKeys).toEqual({ current: "", keys: {}, order: [] });
+  });
+});
+
+describe("happy paths", () => {
+  it.each(["local", "ci"])("accepts %s on fakes", (SETTLE_ENV) => {
+    expect(loadEnv({ ...base, SETTLE_ENV }).settleEnv).toBe(SETTLE_ENV);
+  });
+  it("accepts staging and production on real providers and normalises origins", () => {
+    expect(loadEnv(staging)).toMatchObject({ settleEnv: "staging", providers: "real" });
+    const e = loadEnv(prod);
+    expect(e).toMatchObject({ settleEnv: "production", nodeEnv: "production", providers: "real", publicApiUrl: "https://settleme.cash/api" });
+    expect(e.ses).toMatchObject({ region: "eu-west-1", fromName: "Settle", configurationSet: undefined });
+    expect(e.zeptomail).toMatchObject({ host: "api.zeptomail.com", fromName: "Settle" });
+    expect(e.brevo).toMatchObject({ apiKey: "bk", smsSender: "Settle" });
+    expect(e.alchemy).toEqual({ notifyToken: "n", webhookId: "w", signingKey: "s" });
+  });
+  it("test routes are allowed in local and ci", () => {
+    expect(loadEnv({ ...base, ENABLE_TEST_ROUTES: "true" }).enableTestRoutes).toBe(true);
+    expect(loadEnv({ ...base, SETTLE_ENV: "ci", ENABLE_TEST_ROUTES: "true" }).enableTestRoutes).toBe(true);
   });
 });

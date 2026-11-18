@@ -1,16 +1,16 @@
-import { onSwitchWebhookToHints, verifyOnSwitchWebhook } from "@settle/adapter-onswitch";
+import { alchemyWebhookToHints, verifyAlchemyWebhook } from "@settle/adapter-alchemy";
+import { createBrevoEmail, createBrevoSms } from "@settle/adapter-brevo";
+import { createOnSwitch, onSwitchWebhookToHints, verifyOnSwitchWebhook } from "@settle/adapter-onswitch";
+import { createSesEmail } from "@settle/adapter-ses";
+import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
 import { TOKENS } from "@settle/adapter-evm";
+import { createRoutedNotifier, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withSmokeSink } from "@settle/application";
 import type { Env } from "@settle/config";
-import {
-  createFakeBanks,
-  createFakeChain,
-  createFakeNotifier,
-  createFakeVault,
-  createFakeWallet,
-  migrateFakes,
-} from "@settle/fakes";
-import { createDb, createUnitOfWork, type Db } from "@settle/persistence";
-import type { Clock } from "@settle/ports";
+import { renderNotification } from "@settle/contracts";
+import { createFakeBanks, createFakeChain, createFakeNotifier, createFakeVault, createFakeWallet } from "@settle/fakes";
+import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
+import { loggerFromEnv } from "@settle/observability";
+import type { BankDirectory, Clock, EmailSender, Logger, Notifier, SmsSender, WalletProvider } from "@settle/ports";
 import type { Hono } from "hono";
 import { createApp } from "./app.js";
 import { systemClock, systemRandom } from "./system.js";
@@ -22,27 +22,145 @@ export type Composed = {
   close(): Promise<void>;
 };
 
-/**
- * The composition root: the only place that names a provider. `opts.db` and `opts.clock` are for
- * tests; by default the app connection comes from DATABASE_APP_URL and time from the system.
- */
-export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (message: string, err: unknown) => void } = {}): Promise<Composed> {
-  if (env.nodeEnv === "production" && env.providers === "fake") throw new Error("PROVIDERS=fake is refused in production");
-  if (env.providers !== "fake") {
-    // Matches the worker: real wallets need a KeyVault adapter and sign-in needs a notification
-    // channel, and neither exists yet. Refuse to start rather than serve a half-wired API.
-    throw new Error("PROVIDERS=real is not supported until Phase 2 (no KeyVault adapter or notification channel yet); the api runs with PROVIDERS=fake only");
-  }
-  const db = opts.db ?? createDb(env.databaseAppUrl);
-  const uow = createUnitOfWork(db);
+export type ComposeOptions = {
+  /** Tests: the app connection. Default: DATABASE_APP_URL. */
+  db?: Db;
+  clock?: Clock;
+  log?: (message: string, err: unknown) => void;
+  logger?: Logger;
+  /** Tests: the HTTP client of every HTTP provider adapter. Default: the global fetch. */
+  fetch?: typeof fetch;
+};
 
-  // The fake schema is dev/test only and is created with the owner connection.
-  await migrateFakes(env.databaseUrl);
-  const chain = createFakeChain({ db });
-  const notifier = createFakeNotifier({ db });
-  const wallet = createFakeWallet({ db });
-  const banks = createFakeBanks();
-  const fakes: Fakes = { chain, notifier, wallet, vault: createFakeVault({ db }) };
+type HttpOpt = { fetch?: typeof fetch };
+
+/**
+ * Refusals that hold even for an Env that did not come from loadEnv: production never runs fakes,
+ * real providers never run half-configured, and an email fallback is never the primary again.
+ */
+function assertComposable(env: Env): void {
+  if (env.settleEnv === "production") {
+    if (env.providers === "fake") throw new Error("PROVIDERS=fake is refused when SETTLE_ENV=production");
+    if (env.email.primary === "fake" || env.email.primary === "none") throw new Error(`EMAIL_PROVIDER=${env.email.primary} is refused when SETTLE_ENV=production`);
+    if (env.sms === "fake" || env.sms === "none") throw new Error(`SMS_PROVIDER=${env.sms} is refused when SETTLE_ENV=production`);
+  }
+  if (env.providers === "real") {
+    // The fake notifier's state lives in the fake schema, which real-provider environments never get.
+    if (env.email.primary === "fake") throw new Error("EMAIL_PROVIDER=fake needs PROVIDERS=fake");
+    if (env.sms === "fake") throw new Error("SMS_PROVIDER=fake needs PROVIDERS=fake");
+    // The wallet provider calls this URL back: a loopback (loadEnv's default) must never reach wallet creation.
+    if (!publicUrl(env.publicApiUrl)) throw new Error("PROVIDERS=real needs a public PUBLIC_API_URL (not empty, not loopback)");
+    const missing = Object.entries({
+      ONSWITCH_API_KEY: env.onswitchApiKey,
+      EVM_RPC_BASE: env.evmRpcBase,
+      "ESCROW_PUBLIC_KEY_PEM/ESCROW_KEY_ID": env.escrow,
+      "ALCHEMY_*": env.alchemy,
+    })
+      .filter(([, v]) => v === undefined || v === "")
+      .map(([k]) => k);
+    if (missing.length > 0) throw new Error(`PROVIDERS=real is missing ${missing.join(", ")}`);
+  }
+  if (env.email.fallback !== "none" && env.email.fallback === env.email.primary) {
+    throw new Error("EMAIL_FALLBACK must differ from EMAIL_PROVIDER: a fallback to the same sender is no fallback");
+  }
+}
+
+function publicUrl(url: string): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return false;
+  }
+  return host !== "localhost" && !host.endsWith(".localhost") && !/^127\./.test(host) && host !== "[::1]" && host !== "0.0.0.0";
+}
+
+function need<T>(v: T | undefined, what: string): T {
+  if (v === undefined) throw new Error(`missing ${what}`);
+  return v;
+}
+
+function emailSender(name: Env["email"]["fallback"], env: Env, log: Logger, http: HttpOpt): EmailSender {
+  switch (name) {
+    case "ses":
+      return createSesEmail({ ...need(env.ses, "SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY or SES_FROM_EMAIL"), log });
+    case "zeptomail": {
+      const c = need(env.zeptomail, "ZEPTOMAIL_TOKEN or ZEPTOMAIL_FROM_EMAIL");
+      return createZeptoMailEmail({ token: c.token, host: c.host, fromEmail: c.fromEmail, fromName: c.fromName, log, ...http });
+    }
+    case "brevo": {
+      const c = need(env.brevo, "BREVO_API_KEY");
+      return createBrevoEmail({ apiKey: c.apiKey, fromEmail: need(c.fromEmail, "BREVO_FROM_EMAIL"), fromName: c.fromName, log, ...http });
+    }
+    case "none":
+      return unconfiguredEmail;
+  }
+}
+
+/**
+ * Per channel: `fake` goes to the fake notifier (whose codes /_test/last-code reads), `none` fails
+ * closed, and a real sender goes through the router, with the email fallback when one is set.
+ */
+function buildNotifier(env: Env, fake: () => Notifier, log: Logger, http: HttpOpt): Notifier {
+  const base = buildChannels(env, fake, log, http);
+  // Staging smoke test: recipients @smoke.settle.test go to the fake store, everyone else keeps the real route.
+  return smokeSinkEnabled(env) ? withSmokeSink(fake(), base) : base;
+}
+
+function buildChannels(env: Env, fake: () => Notifier, log: Logger, http: HttpOpt): Notifier {
+  const emailFake = env.email.primary === "fake";
+  const smsFake = env.sms === "fake";
+  const sms: SmsSender =
+    env.sms === "brevo"
+      ? (() => {
+          const c = need(env.brevo, "BREVO_API_KEY");
+          return createBrevoSms({ apiKey: c.apiKey, sender: c.smsSender, log, ...http });
+        })()
+      : unconfiguredSms;
+  const primary = env.email.primary === "fake" ? "none" : env.email.primary;
+  const routed = createRoutedNotifier({
+    email: emailSender(primary, env, log, http),
+    ...(env.email.fallback !== "none" ? { emailFallback: emailSender(env.email.fallback, env, log, http) } : {}),
+    sms,
+    render: renderNotification,
+  });
+  if (!emailFake && !smsFake) return routed;
+  const f = fake();
+  if (emailFake && smsFake) return f;
+  return { send: (m) => ((m.channel === "sms" ? smsFake : emailFake) ? f.send(m) : routed.send(m)) };
+}
+
+/**
+ * The composition root: the only place that names a provider. Each capability is its fake
+ * (PROVIDERS=fake) or its real adapter. It never creates the fake schema (`migrate --with-fakes`
+ * does), so the api never holds the owner connection.
+ */
+export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Composed> {
+  assertComposable(env);
+  const logger = opts.logger ?? loggerFromEnv("api", env);
+  const http: HttpOpt = opts.fetch ? { fetch: opts.fetch } : {};
+  const db = opts.db ?? createDb(env.databaseAppUrl);
+  const uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env) });
+
+  let wallet: WalletProvider;
+  let banks: BankDirectory;
+  let fakes: Fakes | undefined;
+  if (env.providers === "fake") {
+    wallet = createFakeWallet({ db });
+    banks = createFakeBanks();
+    fakes = { chain: createFakeChain({ db }), notifier: createFakeNotifier({ db }), wallet, vault: createFakeVault({ db }) };
+  } else {
+    const onswitch = createOnSwitch({
+      baseUrl: env.onswitchBaseUrl,
+      apiKey: need(env.onswitchApiKey, "ONSWITCH_API_KEY"),
+      callbackUrl: `${env.publicApiUrl}/v1/hooks/onswitch`,
+      logger: logger.child({ adapter: "onswitch" }),
+      ...http,
+    });
+    wallet = onswitch.wallet;
+    banks = onswitch.banks;
+  }
+  const notifier = buildNotifier(env, () => fakes?.notifier ?? createFakeNotifier({ db }), logger, http);
 
   // Payers are only asked to pay on a chain/asset that is enabled AND that the wallet provider can receive.
   const payable = TOKENS.filter(
@@ -50,6 +168,7 @@ export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (m
   ).map((t) => ({ chain: t.chain, asset: t.asset }));
 
   const serviceKey = env.onswitchApiKey ?? "";
+  const alchemyKey = env.alchemy?.signingKey;
   const services: AppDeps = {
     env,
     uow,
@@ -62,8 +181,12 @@ export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (m
     hooks: {
       verifyOnSwitch: (raw, signature) => verifyOnSwitchWebhook(raw, signature, serviceKey),
       onSwitchHints: (raw) => onSwitchWebhookToHints(raw),
+      ...(alchemyKey
+        ? { verifyAlchemy: (raw: Uint8Array, signature: string | undefined) => verifyAlchemyWebhook(raw, signature, alchemyKey), alchemyHints: alchemyWebhookToHints }
+        : {}),
     },
-    fakes,
+    ...(fakes ? { fakes } : {}),
+    logger,
     ...(opts.log ? { log: opts.log } : {}),
   };
 

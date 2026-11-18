@@ -31,7 +31,7 @@ export async function requestCode(
   const code = deps.random.digits(6);
 
   // The limit check and the code insert share one transaction: a rejected request stores nothing.
-  const allowed = await deps.uow.run(async (r) => {
+  const issued = await deps.uow.run(async (r) => {
     const within = await r.identity.consumeRate(
       [
         { bucket: `code:contact:${contact.kind}:${contact.value}`, limit: 3, windowMs: 15 * MIN },
@@ -39,16 +39,15 @@ export async function requestCode(
       ],
       now,
     );
-    if (!within) return false;
-    await r.identity.insertCode({
+    if (!within) return null;
+    return r.identity.insertCode({
       contact,
       codeHmac: codeHmac(deps.pepper, contact, code),
       expiresAt: new Date(now.getTime() + CODE_TTL_MS),
       now,
     });
-    return true;
   });
-  if (!allowed) return rejected("RATE_LIMITED", "Too many code requests. Try again later.");
+  if (issued === null) return rejected("RATE_LIMITED", "Too many code requests. Try again later.");
 
   const sent = await deps.notifier.send({
     channel: contact.kind === "email" ? "email" : "sms",
@@ -57,7 +56,14 @@ export async function requestCode(
     data: { code },
   });
   if (sent.kind === "ok") return ok({ sent: true });
-  return sent.kind === "rejected" ? rejected(sent.code, sent.message) : sent;
+  // A code nobody received must not stay usable (only this one: an earlier delivered code stays valid),
+  // and an outage must not lock the person out: the contact bucket is refunded, the per-IP bucket still counts.
+  await deps.uow.run(async (r) => {
+    await r.identity.consumeCode(issued, deps.clock.now());
+    await r.identity.refundRate(`code:contact:${contact.kind}:${contact.value}`, now);
+  });
+  // Whatever the reason (rejected or unknown), the person sees one calm failure; the reason stays in the log detail.
+  return rejected("PROVIDER_UNAVAILABLE", sent.kind === "rejected" ? `${sent.code}: ${sent.message}` : `unknown: ${sent.evidence}`);
 }
 
 export type VerifyResult = { kind: "session"; token: string; userId: string } | { kind: "signup"; ticket: string };

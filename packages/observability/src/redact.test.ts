@@ -1,0 +1,107 @@
+import { secretHandoff } from "@settle/ports";
+import { describe, expect, it } from "vitest";
+import { redact } from "./redact.js";
+
+describe("redact", () => {
+  it("redacts keys that look like secrets", () => {
+    const out = redact({
+      privateKey: "0xabc", private_key: "x", clientSecret: "s", accessToken: "t", password: "p", codePepper: "pp",
+      apiKey: "k", api_key: "k", authorization: "Bearer z", cookie: "a=b", pem: "-----", signature: "sig", keep: "ok",
+    }) as Record<string, unknown>;
+    for (const k of Object.keys(out)) expect(out[k]).toBe(k === "keep" ? "ok" : "[redacted]");
+  });
+
+  it("redacts the key `code` only when it is a sign-in code", () => {
+    expect(redact({ code: "123456" })).toEqual({ code: "[redacted]" });
+    expect(redact({ code: "1234" })).toEqual({ code: "[redacted]" });
+    expect(redact({ code: "VALIDATION" })).toEqual({ code: "VALIDATION" });
+    expect(redact({ code: "123456789" })).toEqual({ code: "123456789" });
+  });
+
+  it("masks account numbers to the last four", () => {
+    expect(redact({ accountNumber: "0123456789", account_number: "9876543210" })).toEqual({
+      accountNumber: "******6789",
+      account_number: "******3210",
+    });
+  });
+
+  it("masks emails inside strings", () => {
+    expect(redact("sent to ada@okafor.studio today")).toBe("sent to a***@okafor.studio today");
+  });
+
+  it("masks Nigerian phone numbers", () => {
+    expect(redact("call 0803 123 4417")).toBe("call +234******4417");
+    expect(redact("call +2348031234417")).toBe("call +234******4417");
+  });
+
+  it("replaces 64-hex strings in free text but keeps txHash values", () => {
+    const hex = "ab".repeat(32);
+    expect(redact(`key ${hex} leaked`)).toBe("key [redacted-hex] leaked");
+    expect(redact({ txHash: "0x" + hex, other: hex })).toEqual({ txHash: "0x" + hex, other: "[redacted-hex]" });
+  });
+
+  it("keeps SecretHandoff as [secret]", () => {
+    expect(redact({ k: secretHandoff("hunter2") })).toEqual({ k: "[secret]" });
+    expect(JSON.stringify(redact({ k: secretHandoff("hunter2") }))).not.toContain("hunter2");
+  });
+
+  it("recurses through arrays and nested objects", () => {
+    expect(redact({ a: [{ token: "x" }, "ada@okafor.studio"] })).toEqual({ a: [{ token: "[redacted]" }, "a***@okafor.studio"] });
+  });
+
+  it("redacts Error messages and causes", () => {
+    const err = new Error("failed for ada@okafor.studio", { cause: new Error("0803 123 4417") });
+    const out = redact(err) as { name: string; message: string; cause: { message: string } };
+    expect(out.name).toBe("Error");
+    expect(out.message).toBe("failed for a***@okafor.studio");
+    expect(out.cause.message).toBe("+234******4417");
+  });
+
+  it("does not throw on cycles", () => {
+    const a: Record<string, unknown> = { name: "a" };
+    a["self"] = a;
+    expect(() => redact(a)).not.toThrow();
+    expect((redact(a) as Record<string, unknown>)["self"]).toBe("[circular]");
+  });
+
+  it("masks bare 10-digit runs (NUBAN account numbers) in free text to the last four", () => {
+    expect(redact("acct 0123456789 failed")).toBe("acct ******6789 failed");
+    expect(redact("0123456789")).toBe("******6789");
+    expect(redact({ note: "lookup 058/0123456789 timed out" })).toEqual({ note: "lookup 058/******6789 timed out" });
+    expect(redact(new Error("bad acct 0123456789")) as { message: string }).toMatchObject({ message: "bad acct ******6789" });
+    // Longer or shorter runs, and digits inside hex or other identifiers, are left alone.
+    expect(redact("ref 01234567890 and 012345678")).toBe("ref 01234567890 and 012345678");
+    expect(redact("addr 0xab0123456789cd")).toBe("addr 0xab0123456789cd");
+    const hex = "0123456789".repeat(6) + "abcd";
+    expect(redact(`key ${hex} leaked`)).toBe("key [redacted-hex] leaked");
+    expect(redact({ txHash: `0x${hex}` })).toEqual({ txHash: `0x${hex}` });
+    expect(redact("call +2348031234417")).toBe("call +234******4417");
+  });
+
+  it("never throws: an unredactable value becomes [unredactable]", () => {
+    expect(redact(new Date(Number.NaN))).toBe("[unredactable]");
+    expect(redact({ at: new Date(Number.NaN), ok: 1 })).toEqual({ at: "[unredactable]", ok: 1 });
+    const getter = Object.defineProperty({ ok: "a" }, "bad", {
+      enumerable: true,
+      get() {
+        throw new Error("boom");
+      },
+    });
+    expect(redact(getter)).toEqual({ ok: "a", bad: "[unredactable]" });
+    const trap = () => {
+      throw new Error("trap");
+    };
+    const hostile = new Proxy({}, { ownKeys: trap, has: trap, get: trap, getPrototypeOf: trap, getOwnPropertyDescriptor: trap });
+    expect(redact(hostile)).toBe("[unredactable]");
+    expect(redact({ nested: [hostile, "x"] })).toEqual({ nested: ["[unredactable]", "x"] });
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    expect(redact(proxy)).toBe("[unredactable]");
+  });
+
+  it("passes primitives through", () => {
+    expect(redact(5)).toBe(5);
+    expect(redact(null)).toBe(null);
+    expect(redact(undefined)).toBe(undefined);
+  });
+});

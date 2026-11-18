@@ -1,10 +1,14 @@
-import { Hono } from "hono";
+import { createHash, timingSafeEqual } from "node:crypto";
+import type { Logger } from "@settle/ports";
+import { Hono, type MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { handleError, handleNotFound } from "./middleware/errors.js";
+import { requestLog } from "./middleware/requestLog.js";
 import { API_BODY_LIMIT, HOOK_BODY_LIMIT, limitBody, rawBody } from "./middleware/rawBody.js";
 import { activityRoutes } from "./routes/activity.js";
 import { authRoutes } from "./routes/auth.js";
 import { bankRoutes } from "./routes/banks.js";
+import { healthRoutes } from "./routes/health.js";
 import { hookRoutes } from "./routes/hooks.js";
 import { linkRoutes } from "./routes/links.js";
 import { meRoutes } from "./routes/me.js";
@@ -14,19 +18,41 @@ import { signupRoutes } from "./routes/signup.js";
 import { testRoutes } from "./routes/testing.js";
 import type { AppDeps, AppEnv, Fakes } from "./types.js";
 
-const defaultLog = (message: string, err: unknown): void => {
-  console.error(message, err);
-};
+/** Real errors go to `logger.error` (and so to the reporter); a rejection's detail text is only a warning. */
+const loggerLog =
+  (logger: Logger | undefined) =>
+  (message: string, err: unknown): void => {
+    if (!logger) return;
+    if (err instanceof Error) logger.error("api.error", { message }, err);
+    else logger.warn("api.rejected", { message, ...(err === undefined ? {} : { detail: err }) });
+  };
 
-/** The fakes' HTTP surface needs fake providers, a non-production NODE_ENV and ENABLE_TEST_ROUTES. Anything else: absent (404). */
+/** The fakes' HTTP surface needs fake providers, SETTLE_ENV other than production and ENABLE_TEST_ROUTES. Anything else: absent (404). */
 export function testSurface(deps: AppDeps): Fakes | undefined {
-  const { providers, nodeEnv, enableTestRoutes } = deps.env;
-  return deps.fakes && providers === "fake" && nodeEnv !== "production" && enableTestRoutes ? deps.fakes : undefined;
+  const { providers, settleEnv, enableTestRoutes } = deps.env;
+  return deps.fakes && providers === "fake" && settleEnv !== "production" && enableTestRoutes ? deps.fakes : undefined;
+}
+
+const sha = (s: string): Buffer => createHash("sha256").update(s).digest();
+
+/** On staging the test routes also need `x-settle-test-key: TEST_ROUTES_KEY`; a missing or wrong key is a 404. */
+function testRoutesKeyGate(deps: AppDeps): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const { settleEnv, testRoutesKey } = deps.env;
+    if (settleEnv === "staging") {
+      const sent = c.req.header("x-settle-test-key");
+      if (!testRoutesKey || !sent || !timingSafeEqual(sha(sent), sha(testRoutesKey))) return handleNotFound(c);
+    }
+    await next();
+  };
 }
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
-  app.onError(handleError((m, e) => (deps.log ?? defaultLog)(m, e)));
+  // Resolved per call: tests swap `deps.log` after the app is built.
+  const log = (message: string, err: unknown): void => (deps.log ?? loggerLog(deps.logger))(message, err);
+  if (deps.logger) app.use("*", requestLog(deps.logger));
+  app.onError(handleError(log));
   app.notFound(handleNotFound);
 
   const v1 = new Hono<AppEnv>();
@@ -49,7 +75,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   v1.use("*", async (c, next) => {
     if (!deps.env.trustProxy && !warnedForwarded && c.req.header("x-forwarded-for") !== undefined) {
       warnedForwarded = true;
-      (deps.log ?? defaultLog)("x-forwarded-for received but TRUST_PROXY is false: the header is ignored and the socket address is used", undefined);
+      log("x-forwarded-for received but TRUST_PROXY is false: the header is ignored and the socket address is used", undefined);
     }
     await next();
   });
@@ -58,6 +84,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     c.header("cache-control", "no-store");
   });
 
+  // Probes: no rate limit on purpose (they are on the router, not behind limitByIp).
+  v1.route("/", healthRoutes(deps));
   v1.route("/", authRoutes(deps));
   v1.route("/", signupRoutes(deps));
   v1.route("/", bankRoutes(deps));
@@ -69,7 +97,11 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   v1.route("/", publicRoutes(deps));
   const fakes = testSurface(deps);
-  if (fakes) v1.route("/", testRoutes(fakes));
+  if (fakes) {
+    v1.use("/_test/*", testRoutesKeyGate(deps));
+    v1.use("/_debug/*", testRoutesKeyGate(deps));
+    v1.route("/", testRoutes(fakes, deps));
+  }
 
   app.route("/v1", v1);
   return app;

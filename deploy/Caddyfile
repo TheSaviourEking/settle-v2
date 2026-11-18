@@ -1,0 +1,43 @@
+# One Caddy for both environments. It is the only listener on 80 and 443; Let's Encrypt certificates
+# are automatic. Each environment's api and web have an alias of their own on its network.
+# Nothing sits in front of Caddy, so a client-sent X-Forwarded-For is overwritten
+# with the real peer address (no forwarding-trust list) and the api's rate limits see the real client.
+
+(site) {
+	encode zstd gzip
+
+	# HSTS only for real hosts: a browser must never pin localhost (the local rehearsal) to HTTPS.
+	@realhost not host localhost *.localhost 127.0.0.1
+	header @realhost Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Content-Security-Policy "frame-ancestors 'none'"
+		-Server
+	}
+
+	request_body {
+		max_size 1MB
+	}
+}
+
+{$PROD_HOST} {
+	import site
+	handle_path /api/* {
+		reverse_proxy api-production:4000
+	}
+	handle {
+		reverse_proxy web-production:3000
+	}
+}
+
+{$STAGING_HOST} {
+	import site
+	handle_path /api/* {
+		reverse_proxy api-staging:4000
+	}
+	handle {
+		reverse_proxy web-staging:3000
+	}
+}

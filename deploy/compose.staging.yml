@@ -1,0 +1,52 @@
+# staging override. Differs from the other environment only in project name, host, env files, SETTLE_ENV
+# and the migrator's fake schema (MIGRATE_ARGS). Run from deploy/:
+#   docker compose -f compose.yml -f compose.staging.yml up -d
+name: settle-staging
+
+networks:
+  default:
+    # Created by deploy/bootstrap.sh (and by deploy.sh if missing), so the shared Caddy stack can start
+    # before either environment is deployed. External: no compose project owns or removes it.
+    name: settle-staging
+    external: true
+
+services:
+  postgres:
+    env_file: [env/staging.owner.env]
+  backup:
+    env_file: [env/staging.owner.env]
+    environment:
+      SETTLE_ENV: staging
+  migrate:
+    # MIGRATE_ARGS (deploy/.env) defaults to --with-fakes while staging runs PROVIDERS=fake; set it to
+    # --no-fakes once staging moves to PROVIDERS=real, and the migrator stops creating the fake schema.
+    command: ["node", "packages/persistence/dist/migrate-cli.js", "${MIGRATE_ARGS:---with-fakes}"]
+    env_file: [env/staging.owner.env]
+    environment:
+      SETTLE_ENV: staging
+  api:
+    env_file: [env/staging.env]
+    environment:
+      SETTLE_ENV: staging
+      TRUST_PROXY: "true"
+      WEB_ORIGIN: https://${STAGING_HOST:?set STAGING_HOST in deploy/.env}
+      PUBLIC_API_URL: https://${STAGING_HOST}/api
+    networks:
+      default:
+        # Caddy sits on both environments' networks, so each upstream needs a name of its own.
+        aliases: [api-staging]
+  worker:
+    env_file: [env/staging.env]
+    environment:
+      SETTLE_ENV: staging
+      TRUST_PROXY: "true"
+      WEB_ORIGIN: https://${STAGING_HOST:?set STAGING_HOST in deploy/.env}
+      PUBLIC_API_URL: https://${STAGING_HOST}/api
+  web:
+    environment:
+      SETTLE_ENV: staging
+      API_ORIGIN: http://api:4000
+      SENTRY_DSN: ${WEB_SENTRY_DSN:-}
+    networks:
+      default:
+        aliases: [web-staging]

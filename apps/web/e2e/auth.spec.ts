@@ -1,4 +1,4 @@
-import { BANK, expect, ipHeaders, test, createUser, lastCode, newContact, newUsername } from "./helpers";
+import { BANK, expect, ipHeaders, test, createUser, lastCode, newContact, newUsername, BASE_URL } from "./helpers";
 
 test("new user signs up with bank and username and lands on home", async ({ page, request }) => {
   const contact = newContact();
@@ -34,7 +34,7 @@ test("new user signs up with bank and username and lands on home", async ({ page
 
 test("existing user signs in with a code", async ({ page, request, playwright }) => {
   const contact = newContact();
-  const api = await playwright.request.newContext({ baseURL: "http://localhost:3000", extraHTTPHeaders: ipHeaders() });
+  const api = await playwright.request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: ipHeaders() });
   const used = await createUser(api, contact, newUsername());
   await api.dispose();
 
@@ -50,7 +50,7 @@ test("existing user signs in with a code", async ({ page, request, playwright })
 
 test('taken username shows "That username is taken"', async ({ page, request, playwright }) => {
   const taken = newUsername();
-  const api = await playwright.request.newContext({ baseURL: "http://localhost:3000", extraHTTPHeaders: ipHeaders() });
+  const api = await playwright.request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: ipHeaders() });
   await createUser(api, newContact(), taken);
   await api.dispose();
 

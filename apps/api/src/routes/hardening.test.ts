@@ -149,10 +149,15 @@ describe("test surface fails closed", () => {
   const fakes = {} as Fakes;
   const deps = (env: Record<string, unknown>) => ({ fakes, env }) as unknown as Parameters<typeof testSurface>[0];
   it("is undefined in production, without the flag, or with real providers", () => {
-    expect(testSurface(deps({ providers: "fake", nodeEnv: "production", enableTestRoutes: true }))).toBeUndefined();
-    expect(testSurface(deps({ providers: "fake", nodeEnv: "development", enableTestRoutes: false }))).toBeUndefined();
-    expect(testSurface(deps({ providers: "real", nodeEnv: "development", enableTestRoutes: true }))).toBeUndefined();
-    expect(testSurface(deps({ providers: "fake", nodeEnv: "development", enableTestRoutes: true }))).toBe(fakes);
+    expect(testSurface(deps({ providers: "fake", settleEnv: "production", nodeEnv: "development", enableTestRoutes: true }))).toBeUndefined();
+    expect(testSurface(deps({ providers: "fake", settleEnv: "local", enableTestRoutes: false }))).toBeUndefined();
+    expect(testSurface(deps({ providers: "real", settleEnv: "local", enableTestRoutes: true }))).toBeUndefined();
+    for (const settleEnv of ["local", "ci", "staging"]) {
+      expect(testSurface(deps({ providers: "fake", settleEnv, enableTestRoutes: true })), settleEnv).toBe(fakes);
+    }
+  });
+  it("NODE_ENV is build mode only: production builds still serve test routes on a local SETTLE_ENV", () => {
+    expect(testSurface(deps({ providers: "fake", settleEnv: "local", nodeEnv: "production", enableTestRoutes: true }))).toBe(fakes);
   });
 });
 

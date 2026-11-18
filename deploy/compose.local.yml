@@ -1,0 +1,45 @@
+# Local rehearsal on one machine: fake providers, Caddy on localhost. It joins the staging network
+# name so the shared Caddy stack (STAGING_HOST=localhost) fronts it. Never deployed.
+#   docker compose -f compose.yml -f compose.local.yml up -d
+name: settle-local
+
+networks:
+  default:
+    name: settle-staging
+
+services:
+  postgres:
+    env_file: [env/local.owner.env]
+  backup:
+    env_file: [env/local.owner.env]
+    environment:
+      SETTLE_ENV: local
+  migrate:
+    command: ["node", "packages/persistence/dist/migrate-cli.js", "--with-fakes"]
+    env_file: [env/local.owner.env]
+    environment:
+      SETTLE_ENV: local
+  api:
+    env_file: [env/local.env]
+    environment:
+      SETTLE_ENV: local
+      TRUST_PROXY: "true"
+      WEB_ORIGIN: https://localhost
+      PUBLIC_API_URL: https://localhost/api
+    networks:
+      default:
+        aliases: [api-staging]
+  worker:
+    env_file: [env/local.env]
+    environment:
+      SETTLE_ENV: local
+      TRUST_PROXY: "true"
+      WEB_ORIGIN: https://localhost
+      PUBLIC_API_URL: https://localhost/api
+  web:
+    environment:
+      SETTLE_ENV: local
+      API_ORIGIN: http://api:4000
+    networks:
+      default:
+        aliases: [web-staging]

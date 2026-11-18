@@ -1,7 +1,7 @@
 import type { Env } from "@settle/config";
 import type { Asset, Chain } from "@settle/contracts";
 import type { FakeChain, FakeNotifier, FakeVault } from "@settle/fakes";
-import type { BankDirectory, Clock, Notifier, ProviderHint, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
+import type { BankDirectory, Clock, Logger, Notifier, ProviderHint, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
 
 export type AppEnv = {
   Variables: {
@@ -9,6 +9,7 @@ export type AppEnv = {
     sessionId: string;
     authKind: "cookie" | "bearer";
     rawBody: Uint8Array;
+    requestId: string;
   };
 };
 
@@ -16,7 +17,7 @@ export type Fakes = { chain: FakeChain; notifier: FakeNotifier; wallet: WalletPr
 
 /** Everything the HTTP layer needs. Built by compose.ts; the routes know no provider by name. */
 export type AppDeps = {
-  env: Pick<Env, "webOrigin" | "trustProxy" | "enableTestRoutes" | "chainHookSecret" | "providers" | "nodeEnv">;
+  env: Pick<Env, "webOrigin" | "trustProxy" | "enableTestRoutes" | "chainHookSecret" | "providers" | "settleEnv" | "testRoutesKey">;
   uow: UnitOfWork;
   clock: Clock;
   random: RandomSource;
@@ -29,8 +30,16 @@ export type AppDeps = {
     verifyOnSwitch(raw: Uint8Array, signature: string | undefined): boolean;
     /** Where to look; never what to credit. */
     onSwitchHints(raw: Uint8Array): ProviderHint[];
+    /** Both present only when a chain-webhook signing key is configured; `/hooks/alchemy` exists only then. */
+    verifyAlchemy?(raw: Uint8Array, signature: string | undefined): boolean;
+    alchemyHints?(raw: Uint8Array): ProviderHint[];
   };
+  /** Readiness probe's database budget in ms. Default 2000; tests shorten it. */
+  readyTimeoutMs?: number;
   /** Present only when the fakes are wired (PROVIDERS=fake). */
   fakes?: Fakes;
+  /** Structured logger (access log, errors). Absent: nothing is logged. */
+  logger?: Logger;
+  /** Overrides where handled/unhandled error reports go; tests use it. Default: `logger`. */
   log?: (message: string, err: unknown) => void;
 };

@@ -57,6 +57,15 @@ export interface ObservedTransfer {
   confirmations: number;
 }
 
+/**
+ * Registers addresses with the indexer so deposits to them are pushed as hints. The poller stays
+ * the source of truth: a watch that never lands only costs latency. Adding an address that is
+ * already watched is a no-op, so retries are safe.
+ */
+export interface AddressWatcher {
+  watch(chain: Chain, addresses: string[]): Promise<Outcome<void>>;
+}
+
 export interface ChainObserver {
   transfersInTx(chain: Chain, txHash: string): Promise<Outcome<ObservedTransfer[] | "not_found">>;
   /**
@@ -77,7 +86,13 @@ export interface BankDirectory {
 }
 
 export interface KeyVault {
-  escrow(ref: string, key: SecretHandoff): Promise<Outcome<void>>;
+  /**
+   * Holds `key` for recovery (ADR 0006). The vault first checks that the key derives
+   * `expect.evmAddress` (any case) and returns `rejected("ESCROW_KEY_MISMATCH")`, storing nothing, if
+   * not. Escrowing a ref again is `ok` and keeps the first key. `unknown` means it may have been
+   * stored; retrying is safe.
+   */
+  escrow(ref: string, key: SecretHandoff, expect: { evmAddress: string }): Promise<Outcome<void>>;
 }
 
 export interface Notifier {
@@ -87,6 +102,15 @@ export interface Notifier {
     template: "sign_in_code" | "payment_received";
     data: Record<string, string>;
   }): Promise<Outcome<void>>;
+}
+
+/** One transactional email. Copy is rendered by us; the sender only delivers it. */
+export interface EmailSender {
+  send(m: { to: string; subject: string; text: string; html: string }): Promise<Outcome<void>>;
+}
+
+export interface SmsSender {
+  send(m: { to: string; text: string }): Promise<Outcome<void>>;
 }
 
 /** A hint from a provider webhook: it says where to look, never what to credit. */

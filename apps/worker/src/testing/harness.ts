@@ -3,14 +3,18 @@ import { newId } from "@settle/contracts";
 import { useTestDb, type TestDb } from "@settle/persistence/testing";
 import type { FakeChain, FakeNotifier } from "@settle/fakes";
 import { createFakeChain, createFakeNotifier } from "@settle/fakes";
+import { migrateFakes } from "@settle/persistence/fake-schema";
+import type { Logger } from "@settle/ports";
 import { beforeAll } from "vitest";
 import { composeWorker } from "../compose.js";
-import type { Logger, LogFields } from "../log.js";
 import type { WorkerDeps } from "../types.js";
 
 export function testEnv(ownerUrl: string): Env {
   return loadEnv({
     NODE_ENV: "test",
+    SETTLE_ENV: "ci",
+    EMAIL_PROVIDER: "fake",
+    SMS_PROVIDER: "fake",
     PROVIDERS: "fake",
     DATABASE_URL: ownerUrl,
     DATABASE_APP_URL: "postgres://unused:unused@localhost:1/unused",
@@ -27,17 +31,22 @@ export type Harness = {
   deps(over?: Partial<WorkerDeps>): WorkerDeps;
   chain: FakeChain;
   notifier: FakeNotifier;
-  logs: Array<{ event: string } & LogFields>;
+  logs: Array<{ event: string } & Record<string, unknown>>;
 };
 
 export function useWorker(): Harness {
   const t = useTestDb();
   let base: WorkerDeps | undefined;
   const logs: Harness["logs"] = [];
-  const log: Logger = (event, fields) => {
-    logs.push({ event, ...fields });
+  const log: Logger = {
+    info: (event, fields) => void logs.push({ event, ...fields }),
+    warn: (event, fields) => void logs.push({ event, ...fields }),
+    error: (event, fields) => void logs.push({ event, ...fields }),
+    child: () => log,
   };
   beforeAll(async () => {
+    // What `migrate --with-fakes` does in dev, e2e and fake-provider staging: composeWorker never does.
+    await migrateFakes(t.ownerUrl);
     base = (await composeWorker(testEnv(t.ownerUrl), { db: t.db, log })).deps;
   });
   return {

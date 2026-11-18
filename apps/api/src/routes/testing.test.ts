@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { useTestDb } from "@settle/persistence/testing";
-import { compose } from "../compose.js";
-import { json, testEnv, useApi } from "../testing/harness.js";
+import { json, useApi } from "../testing/harness.js";
 
 const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["POST", "/v1/_test/chain/emit"],
   ["POST", "/v1/_test/chain/confirm"],
   ["GET", "/v1/_test/last-code?contact=ada@example.com"],
+  ["GET", "/v1/_debug/ip"],
 ];
 
 describe("test-only routes with PROVIDERS=fake", () => {
@@ -30,11 +29,43 @@ describe("test-only routes with PROVIDERS=fake", () => {
   });
 });
 
-describe("PROVIDERS=real is refused at startup until Phase 2", () => {
-  const t = useTestDb();
-  it.each(["development", "test", "production"])("NODE_ENV=%s", async (nodeEnv) => {
-    const env = testEnv(t.ownerUrl, { NODE_ENV: nodeEnv, ENABLE_TEST_ROUTES: "false", PROVIDERS: "real", ONSWITCH_API_KEY: "live_key_123", EVM_RPC_BASE: "http://127.0.0.1:1" });
-    await expect(compose(env, { db: t.db })).rejects.toThrow(/PROVIDERS=real .*Phase 2/);
+describe("GET /v1/_debug/ip", () => {
+  const api = useApi();
+  it("returns the right-most x-forwarded-for entry as the rate-limit bucket", async () => {
+    const res = await api.call("GET", "/v1/_debug/ip", { ip: "6.6.6.6, 203.0.113.9" });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ bucket: "203.0.113.9" });
+  });
+  it("buckets IPv6 by /64 and maps IPv4-mapped addresses to IPv4", async () => {
+    expect(await json(await api.call("GET", "/v1/_debug/ip", { ip: "2001:db8:1:2:3:4:5:6" }))).toEqual({ bucket: "2001:db8:1:2::/64" });
+    expect(await json(await api.call("GET", "/v1/_debug/ip", { ip: "::ffff:203.0.113.5" }))).toEqual({ bucket: "203.0.113.5" });
+  });
+  it("is 400 without an address", async () => {
+    expect((await api.call("GET", "/v1/_debug/ip", { ip: null })).status).toBe(400);
+  });
+});
+
+describe("staging /v1/_debug/ip needs the test key", () => {
+  const KEY = "k".repeat(32);
+  const api = useApi({ SETTLE_ENV: "staging", TEST_ROUTES_KEY: KEY });
+  it("is refused (404, like every test route) without the key and served with it", async () => {
+    expect((await api.call("GET", "/v1/_debug/ip")).status).toBe(404);
+    expect((await api.call("GET", "/v1/_debug/ip", { headers: { "x-settle-test-key": "wrong" } })).status).toBe(404);
+    const ok = await api.call("GET", "/v1/_debug/ip", { ip: "203.0.113.9", headers: { "x-settle-test-key": KEY } });
+    expect(await json(ok)).toEqual({ bucket: "203.0.113.9" });
+  });
+});
+
+describe("staging test routes need TEST_ROUTES_KEY", () => {
+  const KEY = "k".repeat(32);
+  const api = useApi({ SETTLE_ENV: "staging", TEST_ROUTES_KEY: KEY });
+  it("404 without or with a wrong key, served with the right one", async () => {
+    const path = "/v1/_test/last-code?contact=nobody@example.com";
+    expect((await api.call("GET", path)).status).toBe(404);
+    expect((await api.call("GET", path, { headers: { "x-settle-test-key": "wrong" } })).status).toBe(404);
+    // The route's own 404 ("No code sent") proves the gate let the request through.
+    const ok = await api.call("GET", path, { headers: { "x-settle-test-key": KEY } });
+    expect(JSON.stringify(await json(ok))).toContain("No code sent");
   });
 });
 

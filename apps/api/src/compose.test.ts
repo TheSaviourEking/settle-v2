@@ -1,0 +1,223 @@
+import type { Env } from "@settle/config";
+import { migrateFakes } from "@settle/persistence/fake-schema";
+import { createLogger } from "@settle/observability";
+import { useTestDb } from "@settle/persistence/testing";
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { compose, type Composed } from "./compose.js";
+import { testEnv } from "./testing/harness.js";
+import { HOSTS, providerFetch } from "./testing/providerFetch.js";
+
+// Every connection compose opens goes through createDb: record the URLs it is handed.
+const opened = vi.hoisted(() => ({ urls: [] as string[] }));
+vi.mock("@settle/persistence", async (importOriginal) => {
+  const m = await importOriginal<typeof import("@settle/persistence")>();
+  return { ...m, createDb: (url: string, o?: { max?: number }) => (opened.urls.push(url), m.createDb(url, o)) };
+});
+
+const OWNER_URL = "postgres://owner:owner-secret@localhost:54329/never_used";
+const APP_URL = "postgres://settle_app_login:app@localhost:54329/never_used";
+const KEY = "t".repeat(32);
+const quiet = createLogger({ service: "api", env: "ci", sink: () => {} });
+
+// Synthetic credentials only; the escrow key pair is generated for this run.
+const escrowKey = generateKeyPairSync("rsa", { modulusLength: 4096 }).publicKey;
+const REAL: Record<string, string> = {
+  PROVIDERS: "real",
+  ENABLE_TEST_ROUTES: "false",
+  ONSWITCH_BASE_URL: `https://${HOSTS.wallet}`,
+  ONSWITCH_API_KEY: "live_synthetic_test_key",
+  EVM_RPC_BASE: `https://${HOSTS.rpc}/v2/synthetic`,
+  PUBLIC_API_URL: "https://api.settle.test",
+  BASE_START_BLOCK: "1000",
+  ESCROW_PUBLIC_KEY_PEM: Buffer.from(escrowKey.export({ type: "spki", format: "pem" }).toString()).toString("base64"),
+  ESCROW_KEY_ID: `sha256:${createHash("sha256").update(escrowKey.export({ type: "spki", format: "der" })).digest("hex")}`,
+  ALCHEMY_NOTIFY_TOKEN: "synthetic-notify-token",
+  ALCHEMY_WEBHOOK_ID: "wh_synthetic",
+  ALCHEMY_SIGNING_KEY: "synthetic-signing-key",
+  EMAIL_PROVIDER: "zeptomail",
+  EMAIL_FALLBACK: "ses",
+  SMS_PROVIDER: "brevo",
+  ZEPTOMAIL_TOKEN: "synthetic-zepto-token",
+  ZEPTOMAIL_HOST: HOSTS.zepto,
+  ZEPTOMAIL_FROM_EMAIL: "no-reply@settle.test",
+  SES_ACCESS_KEY_ID: "AKIASYNTHETIC",
+  SES_SECRET_ACCESS_KEY: "synthetic-secret",
+  SES_FROM_EMAIL: "no-reply@settle.test",
+  BREVO_API_KEY: "synthetic-brevo-key",
+};
+const PROD = { ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" };
+
+const t = useTestDb();
+const realEnv = (over: Record<string, string> = {}): Env => testEnv(t.ownerUrl, { ...REAL, ...over });
+
+beforeAll(async () => {
+  await migrateFakes(t.ownerUrl);
+});
+// Nothing in this file may reach the network: only the injected fetch answers.
+beforeEach(() => {
+  vi.stubGlobal("fetch", () => Promise.reject(new Error("real network access in a compose test")));
+});
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+
+async function withComposed(env: Env, fn: (c: Composed, calls: ReturnType<typeof providerFetch>["calls"]) => Promise<void>): Promise<void> {
+  const p = providerFetch();
+  const c = await compose(env, { db: t.db, logger: quiet, fetch: p.fetch });
+  try {
+    await fn(c, p.calls);
+  } finally {
+    await c.close();
+  }
+}
+
+const req = (c: Composed, method: "GET" | "POST", path: string, o: { json?: unknown; headers?: Record<string, string> } = {}) =>
+  c.app.request(path, {
+    method,
+    headers: {
+      "x-forwarded-for": "203.0.113.9",
+      ...(method === "POST" ? { origin: "http://localhost:3000" } : {}),
+      ...(o.json !== undefined ? { "content-type": "application/json" } : {}),
+      ...o.headers,
+    },
+    ...(o.json !== undefined ? { body: JSON.stringify(o.json) } : {}),
+  });
+
+describe("compose with PROVIDERS=real", () => {
+  it("composes with PROVIDERS=real and every capability is the real adapter", async () => {
+    await withComposed(realEnv(), async (c, calls) => {
+      expect(c.services.fakes).toBeUndefined();
+      expect(c.services.payable).toEqual([{ chain: "base", asset: "USDC" }]);
+
+      // Banks: the wallet provider's directory, with our service key.
+      const banks = await req(c, "GET", "/v1/banks");
+      expect(banks.status).toBe(200);
+      const inst = calls.find((x) => x.host === HOSTS.wallet && x.path === "/institution");
+      expect(inst?.headers.get("x-service-key")).toBe(REAL["ONSWITCH_API_KEY"]);
+
+      // Email: the primary sender; SMS: the SMS sender. Neither falls back.
+      expect((await req(c, "POST", "/v1/auth/code", { json: { contact: "ada@example.com" } })).status).toBe(200);
+      expect(calls.filter((x) => x.host === HOSTS.zepto).map((x) => `${x.method} ${x.path}`)).toEqual(["POST /v1.1/email"]);
+      expect((await req(c, "POST", "/v1/auth/code", { json: { contact: "+2348000000000" } })).status).toBe(200);
+      expect(calls.filter((x) => x.host === HOSTS.brevo).map((x) => `${x.method} ${x.path}`)).toEqual(["POST /v3/transactionalSMS/sms"]);
+
+      // The chain webhook route is registered (signature-gated), and no test surface exists.
+      expect((await req(c, "POST", "/v1/hooks/alchemy", { json: {}, headers: { "x-alchemy-signature": "00" } })).status).toBe(401);
+      expect((await req(c, "GET", "/v1/_test/last-code?contact=ada@example.com")).status).toBe(404);
+    });
+  });
+
+  it("fails closed when real-provider config is missing, even if loadEnv was bypassed", async () => {
+    const env = realEnv();
+    for (const broken of [{ escrow: undefined }, { onswitchApiKey: undefined }, { alchemy: undefined }, { evmRpcBase: undefined }]) {
+      await expect(compose({ ...env, ...broken }, { db: t.db, logger: quiet }), JSON.stringify(Object.keys(broken))).rejects.toThrow(/PROVIDERS=real/);
+    }
+  });
+
+  it("refuses a missing or loopback PUBLIC_API_URL: no localhost callback url reaches wallet creation", async () => {
+    const env = realEnv();
+    for (const publicApiUrl of ["", "http://localhost:4000", "http://127.0.0.1:4000", "http://[::1]:4000", "http://localhost/api"]) {
+      await expect(compose({ ...env, publicApiUrl }, { db: t.db, logger: quiet }), publicApiUrl).rejects.toThrow(/PUBLIC_API_URL/);
+    }
+  });
+
+  it("refuses fake email or sms with PROVIDERS=real, even if loadEnv was bypassed", async () => {
+    const env = realEnv();
+    await expect(compose({ ...env, email: { primary: "fake", fallback: "none" } }, { db: t.db, logger: quiet })).rejects.toThrow(/EMAIL_PROVIDER=fake/);
+    await expect(compose({ ...env, sms: "fake" }, { db: t.db, logger: quiet })).rejects.toThrow(/SMS_PROVIDER=fake/);
+  });
+
+  it("EMAIL_FALLBACK equal to EMAIL_PROVIDER never reaches the router, even if loadEnv was bypassed", async () => {
+    const env = realEnv();
+    await expect(compose({ ...env, email: { primary: "zeptomail", fallback: "zeptomail" } }, { db: t.db, logger: quiet })).rejects.toThrow(/EMAIL_FALLBACK/);
+  });
+});
+
+describe("production gates", () => {
+  it("SETTLE_ENV=production refuses PROVIDERS=fake at compose, even if loadEnv was bypassed", async () => {
+    const env = testEnv(t.ownerUrl, PROD);
+    await expect(compose({ ...env, providers: "fake" }, { db: t.db, logger: quiet })).rejects.toThrow(/PROVIDERS=fake/);
+    await expect(compose({ ...env, providers: "fake", enableTestRoutes: true }, { db: t.db, logger: quiet })).rejects.toThrow(/PROVIDERS=fake/);
+  });
+
+  it("SETTLE_ENV=production refuses fake or none email and sms at compose, even if loadEnv was bypassed", async () => {
+    const env = testEnv(t.ownerUrl, PROD);
+    for (const v of ["fake", "none"] as const) {
+      await expect(compose({ ...env, email: { primary: v, fallback: "ses" } }, { db: t.db, logger: quiet }), `email ${v}`).rejects.toThrow(/EMAIL_PROVIDER/);
+      await expect(compose({ ...env, sms: v }, { db: t.db, logger: quiet }), `sms ${v}`).rejects.toThrow(/SMS_PROVIDER/);
+    }
+  });
+
+  it("test routes are not registered in production", async () => {
+    const env = testEnv(t.ownerUrl, PROD);
+    // Even with the flag forced on past loadEnv, production has no test surface.
+    for (const e of [env, { ...env, enableTestRoutes: true, testRoutesKey: KEY }]) {
+      await withComposed(e, async (c) => {
+        for (const path of ["/v1/_test/last-code?contact=ada@example.com", "/v1/_debug/ip"]) {
+          expect((await req(c, "GET", path)).status, path).toBe(404);
+          expect((await req(c, "GET", path, { headers: { "x-settle-test-key": KEY } })).status, path).toBe(404);
+        }
+        expect((await req(c, "POST", "/v1/_test/chain/emit", { json: {} })).status).toBe(404);
+      });
+    }
+  });
+
+  it("staging test routes need x-settle-test-key (404 without it, served with it)", async () => {
+    const env = testEnv(t.ownerUrl, { SETTLE_ENV: "staging", TEST_ROUTES_KEY: KEY });
+    await withComposed(env, async (c) => {
+      expect((await req(c, "GET", "/v1/_debug/ip")).status).toBe(404);
+      expect((await req(c, "GET", "/v1/_test/last-code?contact=ada@example.com")).status).toBe(404);
+      expect((await req(c, "GET", "/v1/_debug/ip", { headers: { "x-settle-test-key": "wrong" } })).status).toBe(404);
+      const ok = await req(c, "GET", "/v1/_debug/ip", { headers: { "x-settle-test-key": KEY } });
+      expect(ok.status).toBe(200);
+    });
+  });
+});
+
+describe("staging smoke sink", () => {
+  const stagingFake = (over: Record<string, string> = {}): Env =>
+    testEnv(t.ownerUrl, {
+      SETTLE_ENV: "staging", TEST_ROUTES_KEY: KEY, EMAIL_PROVIDER: "zeptomail", EMAIL_FALLBACK: "none",
+      ZEPTOMAIL_TOKEN: "synthetic-zepto-token", ZEPTOMAIL_HOST: HOSTS.zepto, ZEPTOMAIL_FROM_EMAIL: "no-reply@settle.test", ...over,
+    });
+  const sendCode = (c: Composed, contact: string) => req(c, "POST", "/v1/auth/code", { json: { contact } });
+  const lastCode = (c: Composed, contact: string) =>
+    req(c, "GET", `/v1/_test/last-code?contact=${encodeURIComponent(contact)}`, { headers: { "x-settle-test-key": KEY } });
+
+  it("a smoke recipient lands in the fake store and never reaches a real provider; a normal one the reverse", async () => {
+    await withComposed(stagingFake(), async (c, calls) => {
+      const smoke = `smoke-${Date.now()}@smoke.settle.test`;
+      expect((await sendCode(c, smoke)).status).toBe(200);
+      expect((await lastCode(c, smoke)).status).toBe(200);
+      expect(calls.filter((x) => x.host === HOSTS.zepto)).toHaveLength(0);
+
+      const normal = `ada-${Date.now()}@example.com`;
+      expect((await sendCode(c, normal)).status).toBe(200);
+      expect(calls.filter((x) => x.host === HOSTS.zepto)).toHaveLength(1);
+      expect((await lastCode(c, normal)).status).toBe(404); // never in the fake store
+    });
+  });
+  // Production never enables the sink: smokeSinkEnabled is false there (unit-tested in @settle/application),
+  // and compose already refuses PROVIDERS=fake and test routes in production ("production gates").
+});
+
+describe("wiring", () => {
+  it("the chain webhook route exists only when ALCHEMY_* is set", async () => {
+    const without = testEnv(t.ownerUrl, { ALCHEMY_NOTIFY_TOKEN: "", ALCHEMY_WEBHOOK_ID: "", ALCHEMY_SIGNING_KEY: "" });
+    expect(without.alchemy).toBeUndefined();
+    await withComposed(without, async (c) => {
+      expect((await req(c, "POST", "/v1/hooks/alchemy", { json: {}, headers: { "x-alchemy-signature": "00" } })).status).toBe(404);
+    });
+  });
+
+  it("compose never connects as the owner", async () => {
+    for (const over of [{}, REAL]) {
+      opened.urls.length = 0;
+      const env = { ...testEnv(t.ownerUrl, over), databaseUrl: OWNER_URL, databaseAppUrl: APP_URL };
+      const c = await compose(env, { logger: quiet, fetch: providerFetch().fetch });
+      await c.close();
+      expect(opened.urls).toEqual([APP_URL]);
+    }
+  });
+});

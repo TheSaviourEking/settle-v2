@@ -1,6 +1,8 @@
 import { normalizeAddress, usd, type Usd } from "@settle/contracts";
 import { secretHandoff } from "@settle/ports";
+import { migrateFakes } from "@settle/persistence/fake-schema";
 import { useTestDb } from "@settle/persistence/testing";
+import { privateKeyToAccount } from "viem/accounts";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   FixedClock,
@@ -10,11 +12,12 @@ import {
   createFakeNotifier,
   createFakeVault,
   createFakeWallet,
+  createFakeWatcher,
   memoryStore,
-  migrateFakes,
   type FakeChain,
 } from "./index.js";
 import {
+  describeAddressWatcherConformance,
   describeBankDirectoryConformance,
   describeChainObserverConformance,
   describeWalletProviderConformance,
@@ -29,6 +32,9 @@ beforeEach(async () => {
 });
 
 const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+// The well-known address of private key 1 (the same vector pins @settle/adapter-evm's deriveEvmAddress).
+const ONE = "0000000000000000000000000000000000000000000000000000000000000001";
+const ONE_ADDRESS = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
 const addr = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
 
 function chainControls(c: () => FakeChain) {
@@ -60,6 +66,13 @@ describe("SecretHandoff", () => {
     expect(inspect(secretHandoff("super-secret-key-material"))).toBe("[secret]");
   });
 });
+
+{
+  let watcher = createFakeWatcher();
+  describeAddressWatcherConformance("FakeWatcher", () => (watcher = createFakeWatcher()), {
+    watched: (chain) => watcher.watched(chain),
+  });
+}
 
 for (const mode of ["memory", "postgres"] as const) {
   describe(`fakes (${mode})`, () => {
@@ -149,7 +162,7 @@ for (const mode of ["memory", "postgres"] as const) {
     });
 
     describe("other fakes", () => {
-      it("FakeWallet is deterministic per counter and retry-safe", async () => {
+      it("FakeWallet is stable per account and retry-safe", async () => {
         const w = createFakeWallet(opts());
         expect(w.manifest).toEqual({
           provider: "fake",
@@ -164,6 +177,7 @@ for (const mode of ["memory", "postgres"] as const) {
         expect(a.value.addresses[0]?.address).not.toBe(b.value.addresses[0]?.address);
         expect(a2.value.providerAccountId).toBe(a.value.providerAccountId);
         expect(a2.value.addresses).toEqual(a.value.addresses);
+        expect(a2.value.key?.reveal()).toBe(a.value.key?.reveal());
         expect(JSON.stringify(a.value)).not.toContain(a.value.key?.reveal() ?? "missing");
       });
       it("FakeWallet createAccount is atomic under concurrency", async () => {
@@ -184,11 +198,35 @@ for (const mode of ["memory", "postgres"] as const) {
         expect(await n.lastCode("+2348000000001")).toBe("482913");
         expect(await n.lastCode("a@b.co")).toBeUndefined();
       });
-      it("FakeVault records escrowed keys", async () => {
+      it("FakeVault records escrowed keys after checking they derive the address", async () => {
         const v = createFakeVault(opts());
-        expect(await v.escrow("ref1", secretHandoff("k"))).toEqual({ kind: "ok", value: undefined });
-        expect(await v.escrowed("ref1")).toBe("k");
+        const key = ONE.toUpperCase();
+        expect(await v.escrow("ref1", secretHandoff(`0x${key}`), { evmAddress: ONE_ADDRESS.toUpperCase().replace("0X", "0x") }))
+          .toEqual({ kind: "ok", value: undefined });
+        expect(await v.escrowed("ref1")).toBe(`0x${key}`);
         expect(await v.escrowed("nope")).toBeUndefined();
+        const other = `0x${"0".repeat(39)}2`;
+        expect(await v.escrow("ref2", secretHandoff(ONE), { evmAddress: other })).toMatchObject({
+          kind: "rejected",
+          code: "ESCROW_KEY_MISMATCH",
+        });
+        expect(await v.escrow("ref3", secretHandoff("k"), { evmAddress: other })).toMatchObject({ code: "ESCROW_KEY_MISMATCH" });
+        expect(await v.escrowed("ref2")).toBeUndefined();
+        expect(await v.escrowed("ref3")).toBeUndefined();
+      });
+      it("FakeWallet keys are real secp256k1 keys that derive every EVM address it returns", async () => {
+        const w = createFakeWallet(opts());
+        const a = await w.createAccount({ userId: "u1", label: "main" });
+        if (a.kind !== "ok") throw new Error("expected ok");
+        const key = a.value.key?.reveal() ?? "";
+        expect(key).toMatch(/^[0-9a-f]{64}$/);
+        const evm = a.value.addresses.filter((x) => x.chain !== "solana");
+        expect(evm.length).toBeGreaterThan(0);
+        for (const x of evm) expect(x.address).toBe(privateKeyToAccount(`0x${key}`).address.toLowerCase());
+        const v = createFakeVault(opts());
+        const [first] = evm;
+        if (!a.value.key || !first) throw new Error("expected a key and an EVM address");
+        expect((await v.escrow("w", a.value.key, { evmAddress: first.address })).kind).toBe("ok");
       });
     });
   });

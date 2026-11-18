@@ -1,0 +1,11 @@
+{
+  "url": "https://api.zeptomail.com/v1.1/email",
+  "headers": { "authorization": "Zoho-enczapikey test-token", "content-type": "application/json", "accept": "application/json" },
+  "body": {
+    "from": { "address": "no-reply@example.com", "name": "Settle" },
+    "to": [{ "email_address": { "address": "ada@example.com" } }],
+    "subject": "Your Settle code is 482 913",
+    "textbody": "Your Settle code is 482 913",
+    "htmlbody": "<p>Your Settle code is 482 913</p>"
+  }
+}

@@ -35,7 +35,7 @@ export async function notifyPaymentReceived(deps: WorkerDeps, msg: OutboxMessage
   });
   if (sent.kind === "ok") return complete;
   if (sent.kind === "rejected") {
-    deps.log("outbox.notify_rejected", { topic: msg.topic, key: msg.key });
+    deps.log.warn("outbox.notify_rejected", { topic: msg.topic, key: msg.key });
     return complete;
   }
   return failWith("notifier outcome unknown", NOTIFY_MAX_ATTEMPTS);

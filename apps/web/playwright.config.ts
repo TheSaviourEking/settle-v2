@@ -1,19 +1,21 @@
 import { defineConfig, devices } from "@playwright/test";
+import { localTlsOnly } from "./e2e/smokeGuard";
 
 const E2E_DB = "settle_e2e";
 const BASE = "postgres://settle:settle@localhost:54329";
 const WEB = "http://localhost:3000";
+/** Against a stack that is already running (Caddy, the images): no servers are started. */
+const EXTERNAL = process.env["E2E_BASE_URL"];
 
-/** One environment for the api, the worker and the setup step. Fakes only; test routes on. */
+/** The environment of the api and the worker. Fakes only; test routes on. No owner connection. */
 const serverEnv: Record<string, string> = {
   NODE_ENV: "development",
+  SETTLE_ENV: "local",
+  EMAIL_PROVIDER: "fake",
+  SMS_PROVIDER: "fake",
   PROVIDERS: "fake",
   ENABLE_TEST_ROUTES: "true",
-  DATABASE_URL: `${BASE}/${E2E_DB}`,
   DATABASE_APP_URL: `postgres://settle_app_login:settle_app@localhost:54329/${E2E_DB}`,
-  DATABASE_APP_PASSWORD: "settle_app",
-  E2E_ADMIN_URL: `${BASE}/postgres`,
-  E2E_DB_NAME: E2E_DB,
   CODE_PEPPER: "e2e-code-pepper-0123456789abcdefghij",
   CHAIN_HOOK_SECRET: "e2e-chain-hook-secret-0123456789",
   BASE_START_BLOCK: "1",
@@ -22,6 +24,15 @@ const serverEnv: Record<string, string> = {
   WEB_ORIGIN: WEB,
   API_PORT: "4000",
   API_ORIGIN: "http://localhost:4000",
+};
+
+/** The setup step creates the database and runs the migrator (`--with-fakes`): it alone holds the owner URL. */
+const setupEnv: Record<string, string> = {
+  ...serverEnv,
+  DATABASE_URL: `${BASE}/${E2E_DB}`,
+  DATABASE_APP_PASSWORD: "settle_app",
+  E2E_ADMIN_URL: `${BASE}/postgres`,
+  E2E_DB_NAME: E2E_DB,
 };
 
 export default defineConfig({
@@ -34,18 +45,24 @@ export default defineConfig({
   timeout: 30_000,
   expect: { timeout: 7_000 },
   use: {
-    baseURL: WEB,
+    baseURL: EXTERNAL ?? WEB,
+    // The local stack's Caddy uses its own internal CA; a real host's certificate must verify.
+    ignoreHTTPSErrors: localTlsOnly(EXTERNAL),
     trace: "retain-on-failure",
     // Respect the system motion setting the way a user would: tests run with motion reduced.
     reducedMotion: "reduce",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    { name: "chromium", testIgnore: /smoke\.staging\.spec\.ts/, use: { ...devices["Desktop Chrome"] } },
+    // `pnpm e2e:smoke`: only against a running stack (E2E_BASE_URL), and the spec refuses any host but staging or localhost.
+    ...(EXTERNAL ? [{ name: "staging-smoke", testMatch: /smoke\.staging\.spec\.ts/, use: { ...devices["Desktop Chrome"] } }] : []),
+  ],
   // Started in order: database, api, worker, web. Each waits for its own readiness signal.
-  webServer: [
+  webServer: EXTERNAL ? [] : [
     {
       name: "setup",
       command: "node e2e/setup.mjs",
-      env: serverEnv,
+      env: setupEnv,
       wait: { stdout: /e2e\.setup\.ready/ },
       timeout: 60_000,
       reuseExistingServer: false,

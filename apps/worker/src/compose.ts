@@ -1,12 +1,30 @@
-import { TOKENS } from "@settle/adapter-evm";
+import { createAlchemyWatcher } from "@settle/adapter-alchemy";
+import { createBrevoEmail, createBrevoSms } from "@settle/adapter-brevo";
+import { createEscrowVault } from "@settle/adapter-escrow";
+import { createEvmObserver, TOKENS } from "@settle/adapter-evm";
+import { createOnSwitch } from "@settle/adapter-onswitch";
+import { createSesEmail } from "@settle/adapter-ses";
+import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
+import { createRoutedNotifier, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withSmokeSink } from "@settle/application";
 import type { Env } from "@settle/config";
-import type { Chain } from "@settle/contracts";
-import { createFakeChain, createFakeNotifier, createFakeVault, createFakeWallet, migrateFakes } from "@settle/fakes";
-import { createDb, createUnitOfWork, type Db } from "@settle/persistence";
-import type { Clock, RandomSource } from "@settle/ports";
+import { renderNotification, type Chain } from "@settle/contracts";
+import { createFakeChain, createFakeNotifier, createFakeVault, createFakeWallet, createFakeWatcher } from "@settle/fakes";
+import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
+import { loggerFromEnv } from "@settle/observability";
+import type {
+  AddressWatcher,
+  ChainObserver,
+  Clock,
+  EmailSender,
+  KeyVault,
+  Logger,
+  Notifier,
+  RandomSource,
+  SmsSender,
+  WalletProvider,
+} from "@settle/ports";
 import { randomBytes, randomInt } from "node:crypto";
-import { jsonLogger, type Logger } from "./log.js";
-import type { WorkerDeps } from "./types.js";
+import { DEFAULTS, type WorkerDeps } from "./types.js";
 
 const systemClock: Clock = { now: () => new Date() };
 const systemRandom: RandomSource = {
@@ -17,23 +35,153 @@ const systemRandom: RandomSource = {
 /** Phase 1 enables Base only. */
 const POLLED_CHAINS: ReadonlyArray<Chain> = ["base"];
 
+type HttpOpt = { fetch?: typeof fetch };
+
 /**
- * The worker's composition root, the counterpart of apps/api's: the only provider-aware code.
- * `opts.db` and `opts.clock` are for tests; by default the connection is DATABASE_APP_URL.
+ * Refusals that hold even for an Env that did not come from loadEnv (the api's root has the same):
+ * production never runs fakes, real providers never run half-configured (a missing escrow key would
+ * burn a provider wallet per signup), and an email fallback is never the primary again.
  */
-export async function composeWorker(
-  env: Env,
-  opts: { db?: Db; clock?: Clock; log?: Logger; workerId?: string } = {},
-): Promise<{ deps: WorkerDeps; close(): Promise<void> }> {
-  if (env.nodeEnv === "production" && env.providers === "fake") throw new Error("PROVIDERS=fake is refused in production");
-  if (env.providers !== "fake") {
-    // provisionWallet creates the provider account before it escrows the key. Without a real
-    // KeyVault every signup would burn a provider account and end in needs_review, so refuse to start.
-    throw new Error("PROVIDERS=real needs a KeyVault adapter, which does not exist yet; the worker runs with PROVIDERS=fake only");
+function assertComposable(env: Env): void {
+  if (env.settleEnv === "production") {
+    if (env.providers === "fake") throw new Error("PROVIDERS=fake is refused when SETTLE_ENV=production");
+    if (env.email.primary === "fake" || env.email.primary === "none") throw new Error(`EMAIL_PROVIDER=${env.email.primary} is refused when SETTLE_ENV=production`);
+    if (env.sms === "fake" || env.sms === "none") throw new Error(`SMS_PROVIDER=${env.sms} is refused when SETTLE_ENV=production`);
   }
+  if (env.providers === "real") {
+    // The fake notifier's state lives in the fake schema, which real-provider environments never get.
+    if (env.email.primary === "fake") throw new Error("EMAIL_PROVIDER=fake needs PROVIDERS=fake");
+    if (env.sms === "fake") throw new Error("SMS_PROVIDER=fake needs PROVIDERS=fake");
+    // The wallet provider calls this URL back: a loopback (loadEnv's default) must never reach wallet creation.
+    if (!publicUrl(env.publicApiUrl)) throw new Error("PROVIDERS=real needs a public PUBLIC_API_URL (not empty, not loopback)");
+    const missing = Object.entries({
+      ONSWITCH_API_KEY: env.onswitchApiKey,
+      EVM_RPC_BASE: env.evmRpcBase,
+      "ESCROW_PUBLIC_KEY_PEM/ESCROW_KEY_ID": env.escrow,
+      "ALCHEMY_*": env.alchemy,
+    })
+      .filter(([, v]) => v === undefined || v === "")
+      .map(([k]) => k);
+    if (missing.length > 0) throw new Error(`PROVIDERS=real is missing ${missing.join(", ")}`);
+  }
+  if (env.email.fallback !== "none" && env.email.fallback === env.email.primary) {
+    throw new Error("EMAIL_FALLBACK must differ from EMAIL_PROVIDER: a fallback to the same sender is no fallback");
+  }
+}
+
+function publicUrl(url: string): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return false;
+  }
+  return host !== "localhost" && !host.endsWith(".localhost") && !/^127\./.test(host) && host !== "[::1]" && host !== "0.0.0.0";
+}
+
+function need<T>(v: T | undefined, what: string): T {
+  if (v === undefined) throw new Error(`missing ${what}`);
+  return v;
+}
+
+function emailSender(name: Env["email"]["fallback"], env: Env, log: Logger, http: HttpOpt): EmailSender {
+  switch (name) {
+    case "ses":
+      return createSesEmail({ ...need(env.ses, "SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY or SES_FROM_EMAIL"), log });
+    case "zeptomail": {
+      const c = need(env.zeptomail, "ZEPTOMAIL_TOKEN or ZEPTOMAIL_FROM_EMAIL");
+      return createZeptoMailEmail({ token: c.token, host: c.host, fromEmail: c.fromEmail, fromName: c.fromName, log, ...http });
+    }
+    case "brevo": {
+      const c = need(env.brevo, "BREVO_API_KEY");
+      return createBrevoEmail({ apiKey: c.apiKey, fromEmail: need(c.fromEmail, "BREVO_FROM_EMAIL"), fromName: c.fromName, log, ...http });
+    }
+    case "none":
+      return unconfiguredEmail;
+  }
+}
+
+/** Per channel: `fake` to the fake notifier, `none` fails closed, a real sender via the router (with the email fallback). */
+function buildNotifier(env: Env, fake: () => Notifier, log: Logger, http: HttpOpt): Notifier {
+  const base = buildChannels(env, fake, log, http);
+  // Staging smoke test: recipients @smoke.settle.test go to the fake store, everyone else keeps the real route.
+  return smokeSinkEnabled(env) ? withSmokeSink(fake(), base) : base;
+}
+
+function buildChannels(env: Env, fake: () => Notifier, log: Logger, http: HttpOpt): Notifier {
+  const emailFake = env.email.primary === "fake";
+  const smsFake = env.sms === "fake";
+  const sms: SmsSender =
+    env.sms === "brevo"
+      ? (() => {
+          const c = need(env.brevo, "BREVO_API_KEY");
+          return createBrevoSms({ apiKey: c.apiKey, sender: c.smsSender, log, ...http });
+        })()
+      : unconfiguredSms;
+  const primary = env.email.primary === "fake" ? "none" : env.email.primary;
+  const routed = createRoutedNotifier({
+    email: emailSender(primary, env, log, http),
+    ...(env.email.fallback !== "none" ? { emailFallback: emailSender(env.email.fallback, env, log, http) } : {}),
+    sms,
+    render: renderNotification,
+  });
+  if (!emailFake && !smsFake) return routed;
+  const f = fake();
+  if (emailFake && smsFake) return f;
+  return { send: (m) => ((m.channel === "sms" ? smsFake : emailFake) ? f.send(m) : routed.send(m)) };
+}
+
+export type ComposeWorkerOptions = {
+  /** Tests: the app connection. Default: DATABASE_APP_URL. */
+  db?: Db;
+  clock?: Clock;
+  log?: Logger;
+  workerId?: string;
+  leaseMs?: number;
+  handlerTimeoutMs?: number;
+  /** Tests: the HTTP client of every HTTP provider adapter. Default: the global fetch. */
+  fetch?: typeof fetch;
+};
+
+/**
+ * The worker's composition root, the counterpart of apps/api's: the only provider-aware code. Each
+ * capability is its fake (PROVIDERS=fake) or its real adapter. It never creates the fake schema
+ * (`migrate --with-fakes` does), so the worker never holds the owner connection.
+ */
+export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): Promise<{ deps: WorkerDeps; close(): Promise<void> }> {
+  // A lease that can expire before its handler's timeout lets a second worker claim a message that is still running.
+  const leaseMs = opts.leaseMs ?? DEFAULTS.leaseMs;
+  const handlerTimeoutMs = opts.handlerTimeoutMs ?? DEFAULTS.handlerTimeoutMs;
+  if (leaseMs <= handlerTimeoutMs) throw new Error(`leaseMs (${leaseMs}) must be greater than handlerTimeoutMs (${handlerTimeoutMs})`);
+  assertComposable(env);
+  const log = opts.log ?? loggerFromEnv("worker", env);
+  const http: HttpOpt = opts.fetch ? { fetch: opts.fetch } : {};
+  const clock = opts.clock ?? systemClock;
   const db = opts.db ?? createDb(env.databaseAppUrl);
-  await migrateFakes(env.databaseUrl);
-  const wallet = createFakeWallet({ db });
+
+  let wallet: WalletProvider;
+  let observer: ChainObserver;
+  let vault: KeyVault;
+  let watcher: AddressWatcher;
+  if (env.providers === "fake") {
+    wallet = createFakeWallet({ db });
+    observer = createFakeChain({ db });
+    vault = createFakeVault({ db });
+    watcher = createFakeWatcher();
+  } else {
+    const escrow = need(env.escrow, "ESCROW_PUBLIC_KEY_PEM");
+    const alchemy = need(env.alchemy, "ALCHEMY_*");
+    wallet = createOnSwitch({
+      baseUrl: env.onswitchBaseUrl,
+      apiKey: need(env.onswitchApiKey, "ONSWITCH_API_KEY"),
+      callbackUrl: `${env.publicApiUrl}/v1/hooks/onswitch`,
+      logger: log.child({ adapter: "onswitch" }),
+      ...http,
+    }).wallet;
+    observer = createEvmObserver({ rpc: { base: need(env.evmRpcBase, "EVM_RPC_BASE") }, maxBlocks: env.baseScanMaxBlocks, ...http });
+    vault = createEscrowVault({ db, publicKeyPem: escrow.publicKeyPem, keyId: escrow.keyId, clock, logger: log.child({ adapter: "escrow" }) });
+    watcher = createAlchemyWatcher({ notifyToken: alchemy.notifyToken, webhookId: alchemy.webhookId, log: log.child({ adapter: "alchemy" }), ...http });
+  }
 
   const payable = TOKENS.filter(
     (t) => t.enabled && wallet.manifest.receive.some((r) => r.chain === t.chain && r.assets.includes(t.asset)),
@@ -41,17 +189,20 @@ export async function composeWorker(
 
   const deps: WorkerDeps = {
     db,
-    uow: createUnitOfWork(db),
-    clock: opts.clock ?? systemClock,
+    uow: createUnitOfWork(db, { cipher: fieldCipherForEnv(env) }),
+    clock,
     random: systemRandom,
-    observer: createFakeChain({ db }),
+    observer,
     wallet,
-    vault: createFakeVault({ db }),
-    notifier: createFakeNotifier({ db }),
+    vault,
+    watcher,
+    notifier: buildNotifier(env, () => createFakeNotifier({ db }), log, http),
     payable,
     chains: POLLED_CHAINS,
     baseStartBlock: env.baseStartBlock,
-    log: opts.log ?? jsonLogger,
+    log,
+    ...(opts.leaseMs !== undefined ? { leaseMs: opts.leaseMs } : {}),
+    ...(opts.handlerTimeoutMs !== undefined ? { handlerTimeoutMs: opts.handlerTimeoutMs } : {}),
     workerId: opts.workerId ?? `worker-${process.pid}-${randomBytes(4).toString("hex")}`,
   };
   return {

@@ -1,0 +1,9 @@
+{
+  "success": true,
+  "message": "Wallet exported successfully",
+  "timestamp": "2026-11-16T12:42:03.385Z",
+  "data": {
+    "id": "ad694f4a623ea10a46c5e3e9",
+    "private_key": "0xc2bc2d5d1b587c74852ccf05c8ab21113c0289600a8482cea3525c815cd5cf1d"
+  }
+}

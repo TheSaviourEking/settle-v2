@@ -1,3 +1,4 @@
+import { rejected } from "@settle/contracts";
 import { createFakeNotifier, FixedClock } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
 import { randomBytes, randomInt } from "node:crypto";
@@ -60,6 +61,65 @@ describe("identity", () => {
     expect(r2.kind === "ok" && r2.value.kind).toBe("signup");
     const [row] = await t.owner<{ n: number }[]>`select count(*)::int as n from signup_tickets`;
     expect(must(row).n).toBe(1);
+  });
+
+  it("a failed send leaves no usable code", async () => {
+    const { deps } = setup();
+    let sentCode = "";
+    const failing: IdentityDeps = {
+      ...deps,
+      notifier: {
+        async send(m) {
+          sentCode = m.data["code"] ?? "";
+          return rejected("PROVIDER_UNAVAILABLE", "down");
+        },
+      },
+    };
+    const r = await requestCode(failing, { contact: EMAIL, ip: "1.1.1.1" });
+    expect(r).toMatchObject({ kind: "rejected", code: "PROVIDER_UNAVAILABLE" });
+    expect(await verifyCode(deps, { contact: EMAIL, code: sentCode, ...verifyIn })).toMatchObject({
+      kind: "rejected",
+      code: "CODE_INVALID",
+    });
+    // The per-IP bucket still counts the attempt; the contact bucket does not.
+    const [ip] = await t.owner<{ n: number }[]>`select count(*)::int as n from rate_events where bucket like 'code:ip:%'`;
+    expect(must(ip).n).toBe(1);
+    const [row] = await t.owner<{ n: number }[]>`select count(*)::int as n from rate_events where bucket like 'code:contact:%' and refunded_at is null`;
+    expect(must(row).n).toBe(0);
+  });
+
+  it("an outage never locks a person out: failed sends do not use up the contact limit", async () => {
+    const { deps } = setup();
+    const failing: IdentityDeps = { ...deps, notifier: { async send() { return rejected("PROVIDER_UNAVAILABLE", "down"); } } };
+    for (let i = 0; i < 4; i++) {
+      expect(await requestCode(failing, { contact: EMAIL, ip: `1.1.1.${i}` })).toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+    }
+  });
+
+  it("a failed send consumes only the new code; an earlier delivered code stays valid", async () => {
+    const { deps, notifier } = setup();
+    await requestCode(deps, { contact: EMAIL, ip: "1.1.1.1" });
+    const first = must(await notifier.lastCode(EMAIL.value));
+    const failing: IdentityDeps = { ...deps, notifier: { async send() { return rejected("PROVIDER_UNAVAILABLE", "down"); } } };
+    await requestCode(failing, { contact: EMAIL, ip: "1.1.1.1" });
+    expect((await verifyCode(deps, { contact: EMAIL, code: first, ...verifyIn })).kind).toBe("ok");
+  });
+
+  it("a rejected send for another reason still reads as PROVIDER_UNAVAILABLE", async () => {
+    const { deps } = setup();
+    const failing: IdentityDeps = { ...deps, notifier: { async send() { return rejected("NOTIFY_REJECTED", "bad"); } } };
+    expect(await requestCode(failing, { contact: EMAIL, ip: "1.1.1.1" })).toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+  });
+
+  it("an unknown send outcome also leaves no usable code", async () => {
+    const { deps } = setup();
+    let sentCode = "";
+    const failing: IdentityDeps = {
+      ...deps,
+      notifier: { async send(m) { sentCode = m.data["code"] ?? ""; return { kind: "unknown", evidence: "timeout" }; } },
+    };
+    expect(await requestCode(failing, { contact: EMAIL, ip: "1.1.1.1" })).toMatchObject({ kind: "rejected", code: "PROVIDER_UNAVAILABLE" });
+    expect(await verifyCode(deps, { contact: EMAIL, code: sentCode, ...verifyIn })).toMatchObject({ code: "CODE_INVALID" });
   });
 
   it("normalises email and rejects invalid contacts", async () => {
