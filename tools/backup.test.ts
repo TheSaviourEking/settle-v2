@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- parsed YAML is untyped */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -141,6 +143,49 @@ describe("backup scripts", () => {
     expect(t).toContain("balance-check.sql");
     expect(t).toMatch(/journal_entries/);
     expect(t).not.toMatch(/pgdata|settle-(staging|production)_/);
+  });
+
+  /** Runs restore-drill.sh with a stub docker that records its calls; the stub's "container" never comes up, so the drill stops after both runs. */
+  const drill = (env: string, extra: Record<string, string> = {}): { status: number | null; calls: string[] } => {
+    const dir = mkdtempSync(join(tmpdir(), "settle-drill-test-"));
+    try {
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      const log = join(dir, "calls.log");
+      writeFileSync(join(bin, "docker"), `#!/usr/bin/env bash\necho "$*" >> "${log}"\ncase "$1" in inspect) echo false ;; esac\nexit 0\n`);
+      chmodSync(join(bin, "docker"), 0o755);
+      const envFile = join(dir, "owner.env");
+      writeFileSync(envFile, `POSTGRES_USER=o\nPOSTGRES_DB=d\nWALG_LIBSODIUM_KEY=${"ab".repeat(32)}\n`);
+      const r = spawnSync("bash", [resolve(root, "deploy/postgres/restore-drill.sh"), env], {
+        encoding: "utf8",
+        env: { PATH: `${bin}:${process.env["PATH"] ?? ""}`, SETTLE_ENV_FILE: envFile, DRILL_READY_TIMEOUT: "5", ...extra },
+      });
+      return { status: r.status, calls: existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [] };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("restore-drill.sh {env} restores with the image deploys build for that environment (settle-postgres:{env})", () => {
+    for (const env of ["staging", "production"]) {
+      const runs = drill(env).calls.filter((c) => c.startsWith("run "));
+      expect(runs, env).toHaveLength(2); // the fetch, then the throwaway server
+      for (const c of runs) expect(c, env).toContain(` settle-postgres:${env} `);
+    }
+    // A leftover SETTLE_TAG (e.g. from a shell that deployed the other environment) does not change it.
+    expect(drill("staging", { SETTLE_TAG: "production" }).calls.filter((c) => c.startsWith("run ")).every((c) => c.includes(" settle-postgres:staging "))).toBe(true);
+    // The e2e still points it at its own image.
+    expect(drill("e2e", { SETTLE_POSTGRES_IMAGE: "settle-postgres:e2e-test" }).calls.filter((c) => c.startsWith("run ")).every((c) => c.includes(" settle-postgres:e2e-test "))).toBe(true);
+  });
+
+  it("the backup e2e workflow pins actions/checkout to the same full SHA as deploy.yml", () => {
+    const pin = (f: string): string[] => [...read(f).matchAll(/uses:\s*actions\/checkout@(\S+)/g)].map((m) => m[1] ?? "");
+    const [deployPin] = pin(".github/workflows/deploy.yml");
+    expect(deployPin).toMatch(/^[0-9a-f]{40}$/);
+    expect(pin(".github/workflows/backup-e2e.yml")).toEqual([deployPin]);
+    for (const l of read(".github/workflows/backup-e2e.yml").split("\n").filter((x) => /^\s*-?\s*uses:/.test(x))) {
+      expect(l, l).toMatch(/@[0-9a-f]{40}(\s|$)/);
+    }
   });
 
   it("wires pnpm backup:e2e", () => {

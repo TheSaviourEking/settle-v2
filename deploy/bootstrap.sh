@@ -8,7 +8,8 @@
 #   2. sshd: no password logins, no root login
 #   3. ufw: allow 22, 80 and 443 only
 #   4. unattended-upgrades, fail2ban, Docker Engine with the compose plugin
-#   5. /srv/settle/{staging,production}, mode 700, owned by deploy
+#   5. /srv/settle/{staging,production}, mode 700, owned by deploy, and the Docker networks
+#      settle-{staging,production} (Caddy joins both, so it can start before any deploy)
 #   6. a nightly backup systemd timer per environment
 # Idempotent: every step checks before it changes. Contains no secret.
 set -euo pipefail
@@ -128,6 +129,8 @@ usermod -aG docker "$DEPLOY_USER"
 install -d -m 755 "$SRV"
 for e in "${ENVIRONMENTS[@]}"; do
   install -d -m 700 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$SRV/$e"
+  # External to every compose project (see deploy/compose.{env}.yml), so creating it here is safe.
+  docker network inspect "settle-$e" >/dev/null 2>&1 || docker network create "settle-$e" >/dev/null
 done
 
 # --- 6. nightly backup timers -------------------------------------------------------------------------

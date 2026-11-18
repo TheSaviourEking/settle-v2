@@ -5,8 +5,10 @@ name: settle-production
 
 networks:
   default:
-    # A fixed name so the shared Caddy stack can join it.
+    # Created by deploy/bootstrap.sh (and by deploy.sh if missing), so the shared Caddy stack can start
+    # before either environment is deployed. External: no compose project owns or removes it.
     name: settle-production
+    external: true
 
 services:
   postgres:

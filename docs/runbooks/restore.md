@@ -11,7 +11,9 @@ Monitoring: each run checks in to Sentry as `pg-backup-{environment}`. A missed 
 ## Disaster recovery onto a fresh box
 
 1. **Bootstrap** the new box and clone the checkouts ([server.md](server.md), steps 1 to 4). Restore
-   `deploy/.env` and `env/*.env` from the password manager (the owner env file holds the WAL-G settings and key).
+   `deploy/.env` and every `env/*.env` file (both per environment) from the password manager, where
+   [server.md](server.md), step 7 put them. The owner env file holds the WAL-G settings and key, the owner and app
+   passwords; the app env file holds `PII_KEYS` and `CODE_PEPPER`. Without these entries nothing below works.
 2. **Build the postgres image** without starting anything:
    `cd /srv/settle/{env}/repo/deploy && SETTLE_TAG={env} docker compose -f compose.yml -f compose.{env}.yml build postgres`.
 3. **Fetch the latest base backup** into an empty volume (the volume name is `settle-{env}_pgdata`):
@@ -37,8 +39,9 @@ Monitoring: each run checks in to Sentry as `pg-backup-{environment}`. A missed 
    ```
 
    It must print **no rows**. Rows mean the ledger does not balance: stop and escalate; do not start the app.
-6. **Start the rest**: `scripts/deploy.sh {env}` (it runs the migrator, which is a no-op on an up-to-date schema),
-   then Caddy ([server.md](server.md), step 9), then point DNS at the new box.
+6. **Start the rest**: start Caddy ([server.md](server.md), step 8), point DNS at the new box, then
+   `scripts/deploy.sh {env}` (it runs the migrator, which is a no-op on an up-to-date schema, and polls readyz
+   through Caddy).
 7. Check `readyz`, run the smoke test on staging, and note the incident.
 
 The first WAL segment archived by the new server goes to the same prefix: new server, same history. If the old
@@ -54,7 +57,9 @@ cd /srv/settle/production/repo
 deploy/postgres/restore-drill.sh production
 ```
 
-It fetches the latest base backup into a throwaway container on its own network and volume, with archiving off,
+It restores with `settle-postgres:{env}`, the image every deploy of that environment builds (so the environment must
+have been deployed on this box at least once; `SETTLE_POSTGRES_IMAGE` overrides it). It fetches the latest base
+backup into a throwaway container on its own network and volume, with archiving off,
 replays WAL, prints row counts, checks that the newest journal entry is recent, and runs `balance-check.sql`. It
 exits 0 only if that returns zero rows, and removes everything it made on every exit path.
 

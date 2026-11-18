@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Restore drill: prove the newest backup in object storage restores and the ledger still balances.
 #   deploy/postgres/restore-drill.sh {environment}
-# Reads the WAL-G settings from deploy/env/{environment}.owner.env (override with SETTLE_ENV_FILE).
+# Reads the WAL-G settings from deploy/env/{environment}.owner.env (override with SETTLE_ENV_FILE), and
+# restores with the image the deploys build, settle-postgres:{environment} (override with SETTLE_POSTGRES_IMAGE).
 # NEVER touches the live database: it starts a throwaway container on its own network with a temp
 # volume, with archiving switched off (so the copy cannot write into the real backup prefix), and
 # removes all three on every exit path. Exits 0 only if balance-check.sql returns zero rows.
@@ -12,7 +13,8 @@ case "$ENVIRONMENT" in *[!a-z0-9_-]* | "") echo "bad environment name" >&2; exit
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${SETTLE_ENV_FILE:-$HERE/../env/${ENVIRONMENT}.owner.env}"
-IMAGE="${SETTLE_POSTGRES_IMAGE:-settle-postgres:${SETTLE_TAG:-latest}}"
+# Deploys build settle-postgres:{environment} (scripts/deploy.sh); SETTLE_POSTGRES_IMAGE overrides it (the e2e).
+IMAGE="${SETTLE_POSTGRES_IMAGE:-settle-postgres:${ENVIRONMENT}}"
 READY_TIMEOUT="${DRILL_READY_TIMEOUT:-600}"
 # Newest journal entry must be no older than this (default 48h): a WAL gap that stops recovery early fails.
 MAX_AGE="${DRILL_MAX_AGE_SECONDS:-172800}"

@@ -4,9 +4,11 @@
 #
 # ref is a commit, tag or branch; the default is the tip of origin/staging or origin/main. Production
 # refuses any ref that is not on origin/main. The host builds its own images from its own checkout
-# (/srv/settle/{environment}/repo), then:  build -> migrate -> up -d -> poll /api/v1/readyz (120 s).
-# Nothing is recreated until the build and the migration have both succeeded, so a failure in either
-# leaves the previous containers running and exits non-zero.
+# (/srv/settle/{environment}/repo), then:  build {env}-{sha} -> migrate -> tag {env} -> up -d -> poll
+# /api/v1/readyz (120 s). Nothing is recreated or retagged until the build and the migration have both
+# succeeded, so a failure in either leaves the previous containers running and exits non-zero. A failure
+# after `up -d` started exits 4 and says so. MIGRATE_ARGS in the host's deploy/.env (staging: default
+# --with-fakes; --no-fakes once staging runs PROVIDERS=real) is passed to the migrator.
 #
 # Environment:
 #   STAGING_HOST / PROD_HOST   the public host of the environment (required; also the SSH host)
@@ -59,8 +61,20 @@ cd "/srv/settle/$ENVIRONMENT/repo"
 
 PREVIOUS="$(git rev-parse HEAD)"
 UP=0
-# If the build or the migration fails, put the checkout back so the tree matches what is running.
-trap 'rc=$?; if [ "$rc" -ne 0 ] && [ "$UP" -eq 0 ]; then git checkout --quiet --detach "$PREVIOUS" || true; echo "deploy: failed before anything was recreated; the previous containers are still running" >&2; fi' EXIT
+# Before `up -d`: put the checkout back so the tree matches what is running; nothing was recreated.
+# After `up -d` started: containers may already be on the new release, so say so and exit 4.
+on_exit() {
+  rc=$?
+  [ "$rc" -ne 0 ] || return 0
+  if [ "$UP" -eq 0 ]; then
+    git checkout --quiet --detach "$PREVIOUS" || true
+    echo "deploy: failed before anything was recreated; the previous containers are still running" >&2
+  else
+    echo "deploy: failed after up -d had started: some containers may already run the new release. Check 'docker compose ps'; redeploy or roll back." >&2
+    exit 4
+  fi
+}
+trap on_exit EXIT
 
 git fetch --prune origin
 # A bare branch name means the fetched origin/<name>: local branches on the host are never moved by fetch.
@@ -76,17 +90,37 @@ SHORT="$(git rev-parse --short=12 "$SHA")"
 echo "deploy: $ENVIRONMENT at $SHORT"
 
 # One tag per environment: staging and production share the box and must never share an image name.
+# postgres (and the backup timer) use {env}. The app images are built as {env}-{sha} only; {env} moves
+# to them after the migration succeeded, so a failed deploy never leaves {env} on unmigrated code.
 export SETTLE_TAG="$ENVIRONMENT"
-WEB_SENTRY_DSN_BUILD="$(sed -n 's/^WEB_SENTRY_DSN=//p' deploy/.env | head -1)"
+export SETTLE_APP_TAG="${ENVIRONMENT}-${SHORT}"
+dotenv() { sed -n "s/^$1=//p" deploy/.env 2>/dev/null | head -1; }
+WEB_SENTRY_DSN_BUILD="$(dotenv WEB_SENTRY_DSN)"
+# Migrator arguments: staging defaults to --with-fakes (PROVIDERS=fake); --no-fakes once it runs PROVIDERS=real.
+MIGRATE_ARGS="$(dotenv MIGRATE_ARGS)"
+if [ "$ENVIRONMENT" = staging ]; then MIGRATE_ARGS="${MIGRATE_ARGS:---with-fakes}"; fi
+case "$MIGRATE_ARGS" in
+  "" | --with-fakes | --no-fakes) ;;
+  *) echo "deploy: MIGRATE_ARGS in deploy/.env must be empty, --with-fakes or --no-fakes" >&2; exit 2 ;;
+esac
+if [ "$ENVIRONMENT" = production ] && [ "$MIGRATE_ARGS" = --with-fakes ]; then
+  echo "deploy: refusing MIGRATE_ARGS=--with-fakes on production" >&2; exit 2
+fi
+export MIGRATE_ARGS
+echo "deploy: migrate args: ${MIGRATE_ARGS:-(none)}"
 
-docker build -f apps/api/Dockerfile -t "settle-api:$SETTLE_TAG" -t "settle-api:$SETTLE_TAG-$SHORT" .
-docker build -f apps/worker/Dockerfile -t "settle-worker:$SETTLE_TAG" -t "settle-worker:$SETTLE_TAG-$SHORT" .
-docker build -f apps/web/Dockerfile --build-arg "NEXT_PUBLIC_SETTLE_ENV=$ENVIRONMENT" --build-arg "NEXT_PUBLIC_SENTRY_DSN=$WEB_SENTRY_DSN_BUILD" -t "settle-web:$SETTLE_TAG" -t "settle-web:$SETTLE_TAG-$SHORT" .
+docker build -f apps/api/Dockerfile -t "settle-api:$SETTLE_APP_TAG" .
+docker build -f apps/worker/Dockerfile -t "settle-worker:$SETTLE_APP_TAG" .
+docker build -f apps/web/Dockerfile --build-arg "NEXT_PUBLIC_SETTLE_ENV=$ENVIRONMENT" --build-arg "NEXT_PUBLIC_SENTRY_DSN=$WEB_SENTRY_DSN_BUILD" -t "settle-web:$SETTLE_APP_TAG" .
 
 cd deploy
+# The environment's network is external (deploy/compose.{env}.yml); bootstrap creates it, this covers older boxes.
+docker network inspect "settle-$ENVIRONMENT" >/dev/null 2>&1 || docker network create "settle-$ENVIRONMENT" >/dev/null
 docker compose -f compose.yml -f compose.$ENVIRONMENT.yml build postgres
-# Migrations first, with the owner connection (the staging override also creates the fake schema). A failure stops here.
+# Migrations first, with the owner connection and the new {env}-{sha} worker image. A failure stops here.
 docker compose -f compose.yml -f compose.$ENVIRONMENT.yml --profile tools run --rm migrate
+for app in api worker web; do docker tag "settle-$app:$SETTLE_APP_TAG" "settle-$app:$ENVIRONMENT"; done
+export SETTLE_APP_TAG="$ENVIRONMENT"
 UP=1
 docker compose -f compose.yml -f compose.$ENVIRONMENT.yml up -d
 docker compose -f compose.yml -f compose.$ENVIRONMENT.yml ps
@@ -111,8 +145,9 @@ remote_script | ssh ${ssh_opts[@]+"${ssh_opts[@]}"} -o BatchMode=yes "$SSH_TARGE
 case "$rc" in
   0) ;;
   3) die "the host refused: $REF is not on origin/main. Nothing was changed." 3 ;;
+  4) die "the deploy failed after \`up -d\` had started: some containers may already run the new release. Check 'docker compose ps' on the host, then redeploy or roll back: scripts/deploy.sh $ENVIRONMENT <previous sha>" 4 ;;
   255) die "could not reach $SSH_TARGET over ssh (exit 255). Nothing was changed." 255 ;;
-  *) die "the build or migration failed (exit $rc); the previous containers are still running" "$rc" ;;
+  *) die "the build or migration failed, or the host refused a setting (exit $rc); the previous containers are still running" "$rc" ;;
 esac
 
 url="https://$HOST/api/v1/readyz"

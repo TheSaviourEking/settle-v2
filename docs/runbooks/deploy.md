@@ -2,11 +2,14 @@
 
 One script, two callers: a person at a terminal and GitHub Actions. `scripts/deploy.sh {staging|production} [ref]`
 connects as `deploy`, checks out `ref` on the box (default: the tip of `origin/staging` or `origin/main`), builds
-the images there, runs the migrator, starts the containers and waits for `https://{host}/api/v1/readyz`
-(up to 120 s). A failed build or migration exits non-zero and leaves the previous containers running.
-`production` refuses any ref that is not on `origin/main`.
+the images there as `settle-{api,worker,web}:{env}-{sha}`, runs the migrator with those images, moves the
+`{env}` tag to them only once the migration succeeded, starts the containers and waits for
+`https://{host}/api/v1/readyz` (up to 120 s). A failed build or migration exits non-zero, retags nothing and leaves
+the previous containers running. A failure after `up -d` started exits 4 and says so: some containers may then
+already run the new release. `production` refuses any ref that is not on `origin/main`.
 
-Prerequisite: the box is set up ([server.md](server.md)).
+Prerequisite: the box is set up ([server.md](server.md)), including **Start Caddy** (server.md, step 8): deploy.sh
+polls readyz through it.
 
 ## Escrow before the first production deploy
 
@@ -15,21 +18,39 @@ Production refuses to start without `ESCROW_PUBLIC_KEY_PEM` and `ESCROW_KEY_ID`.
 
 ## First deploy
 
-From your own machine (needs `ssh deploy@host` to work, and the two hosts):
+1. Start Caddy on the box if it is not running yet (server.md, step 8). Bootstrap created both networks, so it
+   starts with neither environment deployed.
+2. From your own machine (needs `ssh deploy@host` to work, and the two hosts):
 
-```sh
-export STAGING_HOST=staging.settleme.cash PROD_HOST=v2.settleme.cash
-scripts/deploy.sh staging
-scripts/deploy.sh production        # only after staging is green and the ref is on main
-```
+   ```sh
+   export STAGING_HOST=staging.settleme.cash PROD_HOST=v2.settleme.cash
+   scripts/deploy.sh staging
+   scripts/deploy.sh production        # only after staging is green and the ref is on main
+   ```
 
-Then start Caddy once (server.md, step 9). Check `https://{host}/api/v1/readyz` answers `{"ok":true}`.
+   Check `https://{host}/api/v1/readyz` answers `{"ok":true}`.
+3. **Take the first base backup now**, on the box, once per environment, so a base backup exists before the first
+   restore drill (the nightly timer would otherwise make the first one only at 02:15 or 02:30 UTC):
+
+   ```sh
+   systemctl start settle-backup-staging        # as root; settle-backup-production after its first deploy
+   systemctl status settle-backup-staging --no-pager   # "status=0/SUCCESS"
+   ```
+
+   The `deploy` user has no sudo. As `deploy`, run what the unit runs instead (same result):
+   `cd /srv/settle/staging/repo/deploy && SETTLE_TAG=staging docker compose -f compose.yml -f compose.staging.yml --profile tools run --rm backup`.
 
 Use `DEPLOY_DRY_RUN=1 scripts/deploy.sh staging` to print the commands without running them. `DEPLOY_SSH_OPTS`
 adds ssh options (for example `-i ~/.ssh/settle_deploy`).
 
-The migrator runs as a one-off container (`--profile tools run --rm migrate`) with the owner URL; staging's
-override also creates the fake schema (`--with-fakes`). The api and worker never hold the owner URL.
+The migrator runs as a one-off container (`--profile tools run --rm migrate`) with the owner URL. The api and worker
+never hold the owner URL. Its arguments come from `MIGRATE_ARGS` in the host's `deploy/.env`, which deploy.sh
+validates and passes through:
+
+- **staging**: empty means `--with-fakes` (the fake schema, while staging runs `PROVIDERS=fake`). When staging moves
+  to `PROVIDERS=real`, set `MIGRATE_ARGS=--no-fakes` in `/srv/settle/staging/repo/deploy/.env` and deploy: the
+  migrator then stops creating the fake schema (an existing one is left in place, unused).
+- **production**: leave it empty. deploy.sh refuses `--with-fakes` there, and so does the migrator.
 
 ## Staging smoke test
 
@@ -93,8 +114,10 @@ If a release has to be undone and its migration cannot be (a data fix), restore 
 
 ## When a deploy fails
 
-- **Build or migration failed**: the previous containers are still running; fix and deploy again. The checkout is
-  put back where it was.
+- **Build or migration failed**: the previous containers are still running and the `{env}` tags were not moved;
+  fix and deploy again. The checkout is put back where it was.
+- **Failed after `up -d` started (exit 4)**: some containers may already run the new release. On the box, run
+  `docker compose -f compose.yml -f compose.{env}.yml ps` to see what is up, then deploy again or roll back.
 - **Not ready after 120 s**: the new containers are up but unhealthy. On the box:
   `cd /srv/settle/{env}/repo/deploy && docker compose -f compose.yml -f compose.{env}.yml logs --tail 100 api worker`.
   Roll back as above if it is not a quick fix.

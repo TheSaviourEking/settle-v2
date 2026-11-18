@@ -45,6 +45,13 @@ describe("runMigrator (the migrate one-off)", () => {
     expect(await fakeSchema()).toBe(false);
   });
 
+  it("--no-fakes (staging's MIGRATE_ARGS once it runs PROVIDERS=real) migrates without the fake schema, and contradicts --with-fakes", async () => {
+    await t.owner`drop schema if exists fake cascade`;
+    expect(await runMigrator(["--no-fakes"], env(), opts)).toMatch(/up to date|applied/);
+    expect(await fakeSchema()).toBe(false);
+    await expect(runMigrator(["--no-fakes", "--with-fakes"], env(), opts)).rejects.toThrow(/--no-fakes.*--with-fakes|--with-fakes.*--no-fakes/);
+  });
+
   it("needs DATABASE_URL and refuses unknown flags", async () => {
     await expect(runMigrator([], { SETTLE_ENV: "ci" }, opts)).rejects.toThrow(/DATABASE_URL/);
     await expect(runMigrator(["--with-fake"], env(), opts)).rejects.toThrow(/--with-fake/);

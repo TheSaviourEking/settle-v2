@@ -5,6 +5,8 @@ const empty = (v: unknown): unknown => (v === "" ? undefined : v);
 const bool = z.enum(["true", "false"]).transform((v) => v === "true");
 const optStr = z.preprocess(empty, z.string().min(1).optional());
 const optUrl = z.preprocess(empty, z.string().url().optional());
+/** An empty value (`KEY=` in an env file copied from the example) means unset, so the default applies. */
+const dflt = <T extends z.ZodTypeAny>(t: T) => z.preprocess(empty, t);
 
 const SETTLE_ENVS = ["local", "ci", "staging", "production"] as const;
 const EMAIL_PRIMARY = ["ses", "zeptomail", "brevo", "fake", "none"] as const;
@@ -23,7 +25,7 @@ const schema = z
     /** Wallet, banks, observer and watcher. */
     PROVIDERS: z.enum(["fake", "real"]),
     EMAIL_PROVIDER: z.enum(EMAIL_PRIMARY),
-    EMAIL_FALLBACK: z.enum(EMAIL_FALLBACKS).default("none"),
+    EMAIL_FALLBACK: dflt(z.enum(EMAIL_FALLBACKS).default("none")),
     SMS_PROVIDER: z.enum(SMS_PROVIDERS),
     /** Owner connection: read only by the migrator (`migrate`, `--with-fakes`). The api and worker never need it. */
     DATABASE_URL: optUrl,
@@ -44,10 +46,10 @@ const schema = z
         .optional(),
     ),
     /** The worker's internal health endpoint (compose healthcheck). Never publish it. */
-    WORKER_HEALTH_PORT: z.coerce.number().int().min(1).max(65535).default(4100),
-    API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    WORKER_HEALTH_PORT: dflt(z.coerce.number().int().min(1).max(65535).default(4100)),
+    API_PORT: dflt(z.coerce.number().int().min(1).max(65535).default(4000)),
     EVM_RPC_BASE: optUrl,
-    ONSWITCH_BASE_URL: z.string().url().default("https://api.onswitch.xyz"),
+    ONSWITCH_BASE_URL: dflt(z.string().url().default("https://api.onswitch.xyz")),
     ONSWITCH_API_KEY: optStr,
     /** Attestation that the OnSwitch key belongs to a separate staging account. */
     ONSWITCH_STAGING_ACCOUNT: optStr,
@@ -65,35 +67,37 @@ const schema = z
         .refine((v) => v >= 1n, "must be at least 1 (the deploy block)")
         .optional(),
     ),
-    BASE_SCAN_MAX_BLOCKS: z
-      .string()
-      .regex(/^\d+$/, "must be a whole number")
-      .default("10000")
-      .transform((v) => BigInt(v))
-      .refine((v) => v >= 1n, "must be at least 1"),
+    BASE_SCAN_MAX_BLOCKS: dflt(
+      z
+        .string()
+        .regex(/^\d+$/, "must be a whole number")
+        .default("10000")
+        .transform((v) => BigInt(v))
+        .refine((v) => v >= 1n, "must be at least 1"),
+    ),
     /** Registers the fakes' HTTP surface (/_test/*). Needs PROVIDERS=fake; refused in production. */
-    ENABLE_TEST_ROUTES: bool.default("false"),
+    ENABLE_TEST_ROUTES: dflt(bool.default("false")),
     TEST_ROUTES_KEY: optStr,
     /** Trust the right-most x-forwarded-for entry. Only behind a proxy that sets it. */
-    TRUST_PROXY: bool.default("false"),
+    TRUST_PROXY: dflt(bool.default("false")),
     ESCROW_PUBLIC_KEY_PEM: optStr,
     ESCROW_KEY_ID: optStr,
     PII_KEYS: optStr,
     PII_KEY_CURRENT: optStr,
-    SES_REGION: z.string().min(1).default("eu-west-1"),
+    SES_REGION: dflt(z.string().min(1).default("eu-west-1")),
     SES_ACCESS_KEY_ID: optStr,
     SES_SECRET_ACCESS_KEY: optStr,
     SES_FROM_EMAIL: optStr,
-    SES_FROM_NAME: z.string().min(1).default("Settle"),
+    SES_FROM_NAME: dflt(z.string().min(1).default("Settle")),
     SES_CONFIGURATION_SET: optStr,
     ZEPTOMAIL_TOKEN: optStr,
-    ZEPTOMAIL_HOST: z.string().min(1).default("api.zeptomail.com"),
+    ZEPTOMAIL_HOST: dflt(z.string().min(1).default("api.zeptomail.com")),
     ZEPTOMAIL_FROM_EMAIL: optStr,
-    ZEPTOMAIL_FROM_NAME: z.string().min(1).default("Settle"),
+    ZEPTOMAIL_FROM_NAME: dflt(z.string().min(1).default("Settle")),
     BREVO_API_KEY: optStr,
     BREVO_FROM_EMAIL: optStr,
-    BREVO_FROM_NAME: z.string().min(1).default("Settle"),
-    BREVO_SMS_SENDER: z.string().min(1).default("Settle"),
+    BREVO_FROM_NAME: dflt(z.string().min(1).default("Settle")),
+    BREVO_SMS_SENDER: dflt(z.string().min(1).default("Settle")),
     ALCHEMY_NOTIFY_TOKEN: optStr,
     ALCHEMY_WEBHOOK_ID: optStr,
     ALCHEMY_SIGNING_KEY: optStr,

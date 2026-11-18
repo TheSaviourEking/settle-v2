@@ -1,5 +1,7 @@
-# The one public listener, shared by staging and production. Start each environment's stack first
-# (they create the networks), then:  docker compose up -d   (from deploy/caddy, with deploy/.env)
+# The one public listener, shared by staging and production. deploy/bootstrap.sh creates both networks
+# (settle-staging, settle-production), so Caddy starts before either environment is deployed, and with
+# only staging deployed. From deploy/caddy:  docker compose --env-file ../.env up -d
+# Locally (no bootstrap): docker network create settle-staging; docker network create settle-production
 name: settle-caddy
 
 services:

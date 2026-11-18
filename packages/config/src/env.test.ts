@@ -108,6 +108,15 @@ describe("loadEnv basics", () => {
     }
     expect(loadEnv(base).publicApiUrl).toBe("http://localhost:4000");
   });
+  it("an optional key left empty (KEY= in a compose env file copied from the example) takes its default", () => {
+    const blanks = ["EMAIL_FALLBACK", "API_PORT", "WORKER_HEALTH_PORT", "ONSWITCH_BASE_URL", "BASE_SCAN_MAX_BLOCKS", "ENABLE_TEST_ROUTES",
+      "SES_REGION", "SES_FROM_NAME", "SES_CONFIGURATION_SET", "ZEPTOMAIL_HOST", "ZEPTOMAIL_FROM_NAME", "BREVO_FROM_NAME", "BREVO_SMS_SENDER", "SENTRY_DSN"];
+    const e = loadEnv({ ...prod, ...Object.fromEntries(blanks.map((k) => [k, ""])) });
+    expect(e).toMatchObject({ email: { primary: "zeptomail", fallback: "none" }, apiPort: 4000, workerHealthPort: 4100, onswitchBaseUrl: "https://api.onswitch.xyz", baseScanMaxBlocks: 10000n, enableTestRoutes: false, sentryDsn: undefined });
+    expect(e.zeptomail).toMatchObject({ host: "api.zeptomail.com", fromName: "Settle" });
+    expect(e.brevo).toMatchObject({ fromName: "Settle", smsSender: "Settle" });
+    expect(loadEnv({ ...prod, EMAIL_FALLBACK: "ses", SES_REGION: "", SES_FROM_NAME: "" }).ses).toMatchObject({ region: "eu-west-1", fromName: "Settle", configurationSet: undefined });
+  });
   it("BASE_SCAN_MAX_BLOCKS parses to a bigint", () => {
     expect(loadEnv({ ...base, BASE_SCAN_MAX_BLOCKS: "500" }).baseScanMaxBlocks).toBe(500n);
   });

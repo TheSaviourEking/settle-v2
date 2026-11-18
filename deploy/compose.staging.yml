@@ -1,12 +1,14 @@
 # staging override. Differs from the other environment only in project name, host, env files, SETTLE_ENV
-# and the migrator's fake schema. Run from deploy/:
+# and the migrator's fake schema (MIGRATE_ARGS). Run from deploy/:
 #   docker compose -f compose.yml -f compose.staging.yml up -d
 name: settle-staging
 
 networks:
   default:
-    # A fixed name so the shared Caddy stack can join it.
+    # Created by deploy/bootstrap.sh (and by deploy.sh if missing), so the shared Caddy stack can start
+    # before either environment is deployed. External: no compose project owns or removes it.
     name: settle-staging
+    external: true
 
 services:
   postgres:
@@ -16,7 +18,9 @@ services:
     environment:
       SETTLE_ENV: staging
   migrate:
-    command: ["node", "packages/persistence/dist/migrate-cli.js", "--with-fakes"]
+    # MIGRATE_ARGS (deploy/.env) defaults to --with-fakes while staging runs PROVIDERS=fake; set it to
+    # --no-fakes once staging moves to PROVIDERS=real, and the migrator stops creating the fake schema.
+    command: ["node", "packages/persistence/dist/migrate-cli.js", "${MIGRATE_ARGS:---with-fakes}"]
     env_file: [env/staging.owner.env]
     environment:
       SETTLE_ENV: staging

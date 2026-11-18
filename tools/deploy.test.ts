@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- parsed YAML is untyped */
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -49,6 +49,19 @@ describe("compose stacks", () => {
     expect(read("deploy/postgres/Dockerfile")).toMatch(/^FROM postgres:17/m);
     expect(pg.ports).toBeUndefined();
     expect(pg.volumes.join()).toContain("pgdata");
+  });
+
+  it("the postgres healthcheck checks the env file's owner and database, not a hard-coded name", () => {
+    const test = JSON.stringify(yaml("deploy/compose.yml").services.postgres.healthcheck.test);
+    // $$ escapes compose interpolation, so the container's shell expands the env-file values.
+    expect(test).toContain("pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}");
+    expect(test).not.toMatch(/-U settle\b|-d settle\b/);
+  });
+
+  it("api, worker, web and migrate images follow SETTLE_APP_TAG (falling back to SETTLE_TAG); postgres and backup keep SETTLE_TAG", () => {
+    const base = yaml("deploy/compose.yml").services;
+    for (const n of ["api", "worker", "web", "migrate"]) expect(base[n].image, n).toMatch(/^settle-[a-z]+:\$\{SETTLE_APP_TAG:-\$\{SETTLE_TAG:-latest\}\}$/);
+    for (const n of ["postgres", "backup"]) expect(base[n].image, n).toBe("settle-postgres:${SETTLE_TAG:-latest}");
   });
 
   it("DATABASE_URL (the owner connection) is on migrate only, in no other service's environment or env file", () => {
@@ -119,13 +132,16 @@ describe("compose stacks", () => {
     }
   });
 
-  it("migrate runs the migrate CLI from the worker image; only staging passes --with-fakes", () => {
+  it("migrate runs the migrate CLI from the worker image; only staging passes --with-fakes, by default, through MIGRATE_ARGS", () => {
     for (const env of ENVS) {
       const m = stack(env).services.migrate;
       const cmd = (m.command as string[]).join(" ");
       expect(cmd).toContain("node packages/persistence/dist/migrate-cli.js");
       expect(cmd.includes("--with-fakes")).toBe(env === "staging");
     }
+    // Staging can stop creating the fake schema (MIGRATE_ARGS=--no-fakes in deploy/.env) once it moves to PROVIDERS=real.
+    expect(yaml("deploy/compose.staging.yml").services.migrate.command).toEqual(["node", "packages/persistence/dist/migrate-cli.js", "${MIGRATE_ARGS:---with-fakes}"]);
+    expect(read("deploy/.env.example")).toMatch(/^MIGRATE_ARGS=$/m);
     expect(yaml("deploy/compose.yml").services.migrate.image).toBe(yaml("deploy/compose.yml").services.worker.image);
   });
 
@@ -135,11 +151,30 @@ describe("compose stacks", () => {
       const text = JSON.stringify(o)
         .replaceAll("PROD_HOST", "PRODUCTION_HOST").replaceAll(env, "ENV")
         .replaceAll("PROD_HOST", "PRODUCTION_HOST").replaceAll(env.toUpperCase(), "ENV")
-        .replace(/,"--with-fakes"/g, "");
+        .replace(/,"\$\{MIGRATE_ARGS:---with-fakes\}"/g, "");
       return text;
     };
     expect(norm("staging")).toBe(norm("production"));
     expect(yaml("deploy/compose.staging.yml").name).not.toBe(yaml("deploy/compose.production.yml").name);
+  });
+
+  it("the api/worker env examples list every config key the compose override does not set, optional overrides included", () => {
+    const envTs = read("packages/config/src/env.ts");
+    const schemaKeys = [...envTs.slice(0, envTs.indexOf(".superRefine")).matchAll(/^ {4}([A-Z][A-Z0-9_]+):/gm)].map((m) => m[1] ?? "");
+    const fromCompose = new Set(["NODE_ENV", "SETTLE_ENV", "TRUST_PROXY", "WEB_ORIGIN", "PUBLIC_API_URL", "DATABASE_URL", "API_PORT", "WORKER_HEALTH_PORT", "ONSWITCH_BASE_URL"]);
+    for (const env of ENVS) {
+      const t = read(`deploy/env/${env}.env.example`);
+      const names = [...t.matchAll(/^([A-Z][A-Z0-9_]+)=$/gm)].map((m) => m[1] ?? "");
+      for (const n of names) expect(schemaKeys, `${env}: ${n} is not a config key`).toContain(n);
+      for (const k of schemaKeys.filter((k) => !fromCompose.has(k))) {
+        if (env === "production" && (k === "ENABLE_TEST_ROUTES" || k === "TEST_ROUTES_KEY")) continue; // refused there
+        expect(names, `${env} lacks ${k}`).toContain(k);
+      }
+      for (const k of ["ZEPTOMAIL_HOST", "SES_REGION", "SES_CONFIGURATION_SET", "BREVO_SMS_SENDER", "SES_FROM_NAME", "ZEPTOMAIL_FROM_NAME", "BREVO_FROM_NAME", "BASE_SCAN_MAX_BLOCKS"]) {
+        expect(t, `${env} ${k}`).toMatch(new RegExp(`#[^\\n]*\\n${k}=$`, "m")); // with a comment above it
+      }
+      expect(t).toMatch(/api\.zeptomail\.eu/);
+    }
   });
 
   it("env example files list names only, and real env files are gitignored", () => {
@@ -222,8 +257,54 @@ describe("Caddy", () => {
     const nets = Object.values<any>(c.networks);
     expect(nets).toHaveLength(2);
     for (const n of nets) expect(n.external).toBe(true);
+    expect(nets.map((n) => n.name).sort()).toEqual(["settle-production", "settle-staging"]);
     expect(c.services.caddy.image).toMatch(/^caddy:2\.\d+\.\d+$/);
     expect(c.services.caddy.restart).toBe("unless-stopped");
+  });
+});
+
+describe("Caddy starts with only staging deployed", () => {
+  // Bootstrap creates both environments' networks, so no network Caddy needs waits on a production deploy.
+  const created = [...read("deploy/bootstrap.sh").matchAll(/docker network create (\S+)/g)].map((m) => m[1]);
+  const bootstrapNets = (): string[] => {
+    const envs = /ENVIRONMENTS=\(([^)]*)\)/.exec(read("deploy/bootstrap.sh"))?.[1]?.split(/\s+/).filter(Boolean) ?? [];
+    return created.flatMap((c) => (c === '"settle-$e"' || c === "settle-$e" ? envs.map((e) => `settle-${e}`) : [c ?? ""]));
+  };
+
+  it("every network the Caddy stack joins is external and created by bootstrap, not by an environment's deploy", () => {
+    const c = yaml("deploy/caddy/compose.yml");
+    const wanted = Object.values<any>(c.networks).map((n) => n.name as string);
+    expect(bootstrapNets().sort()).toEqual(expect.arrayContaining(wanted.sort()));
+    expect(read("deploy/bootstrap.sh")).toMatch(/docker network inspect "?settle-\$e"? >\/dev\/null 2>&1 \|\| docker network create "?settle-\$e"?/);
+  });
+
+  it("the environments use those networks as external (no project owns or removes them)", () => {
+    for (const env of ENVS) {
+      const net = yaml(`deploy/compose.${env}.yml`).networks.default;
+      expect(net, env).toEqual({ name: `settle-${env}`, external: true });
+    }
+  });
+
+  it("the Caddy stack resolves with only the staging host's stack deployed (docker compose config), when docker is available", () => {
+    const probe = spawnSync("docker", ["compose", "version"], { encoding: "utf8" });
+    if (probe.status !== 0) return; // no docker here: the static checks above still hold
+    const r = spawnSync("docker", ["compose", "-f", resolve(root, "deploy/caddy/compose.yml"), "config", "--quiet"], {
+      encoding: "utf8",
+      env: { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "", STAGING_HOST: "staging.example.test", PROD_HOST: "v2.example.test" },
+    });
+    expect(r.status, r.stderr).toBe(0);
+  });
+
+  it("the server runbook starts Caddy after bootstrap and before the first deploy (deploy.sh polls readyz through it)", () => {
+    const server = read("docs/runbooks/server.md");
+    const caddy = server.search(/## \d+\. Start Caddy/);
+    const firstDeploy = server.search(/## \d+\. Pin the base images/);
+    expect(caddy).toBeGreaterThan(0);
+    expect(caddy).toBeLessThan(firstDeploy);
+    expect(server).not.toMatch(/After the first deploy of \*\*both\*\* environments/);
+    const deploy = read("docs/runbooks/deploy.md");
+    expect(deploy.indexOf("Start Caddy")).toBeGreaterThanOrEqual(0);
+    expect(deploy.indexOf("Start Caddy")).toBeLessThan(deploy.indexOf("scripts/deploy.sh staging"));
   });
 });
 
@@ -288,7 +369,7 @@ describe("scripts/deploy.sh", () => {
       expect(i, String(needle)).toBeGreaterThanOrEqual(0);
       return i;
     };
-    const order = [/git fetch/, /docker build .*apps\/api\/Dockerfile/, /docker build .*apps\/worker\/Dockerfile/, /docker build .*apps\/web\/Dockerfile/, /--profile tools run --rm migrate/, /up -d/, /https:\/\/staging\.example\.test\/api\/v1\/readyz/].map(at);
+    const order = [/git fetch/, /docker build .*apps\/api\/Dockerfile/, /docker build .*apps\/worker\/Dockerfile/, /docker build .*apps\/web\/Dockerfile/, /--profile tools run --rm migrate/, /docker compose [^\n]* up -d/, /https:\/\/staging\.example\.test\/api\/v1\/readyz/].map(at);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(r.out).toMatch(/120/);
     // Connects as the deploy user, to the host's own checkout, with the environment's compose files.
@@ -299,13 +380,14 @@ describe("scripts/deploy.sh", () => {
     expect(r.out).toContain("origin/staging");
   });
 
-  it("migrates with the environment's own override (--with-fakes comes from the staging override, never a flag here)", () => {
-    expect(script).not.toContain("--with-fakes");
+  it("migrates with the environment's own override (the --with-fakes default comes from the staging override)", () => {
+    expect(script).not.toMatch(/run --rm migrate[^\n]*--with-fakes/);
     expect(script).toMatch(/migrate/);
   });
 
   it("images are tagged per environment, so staging and production never share a tag on one box", () => {
     expect(script).toMatch(/SETTLE_TAG="?\$\{?ENVIRONMENT/);
+    expect(script).toMatch(/SETTLE_APP_TAG="?\$\{?ENVIRONMENT\}?-\$\{?SHORT/);
   });
 
   it("production deploys default to origin/main and use the production host", () => {
@@ -370,6 +452,153 @@ describe("scripts/deploy.sh", () => {
     const remote = script.slice(script.indexOf("docker build"));
     expect(remote.indexOf("run --rm migrate")).toBeLessThan(remote.indexOf("up -d"));
     expect(script).not.toMatch(/docker compose[^\n]* (down|rm|stop)\b/);
+  });
+});
+
+/**
+ * Runs deploy.sh's remote half (the heredoc the host executes) locally, against a scratch "/srv/settle"
+ * with stub git and docker on PATH. `fail` makes the stub docker exit 1 on the first call matching it.
+ * Returns the docker calls (each with the SETTLE_TAG, SETTLE_APP_TAG and MIGRATE_ARGS it saw).
+ */
+function remoteRun(env: "staging" | "production", opts: { fail?: RegExp; dotenv?: string } = {}): { status: number | null; out: string; err: string; calls: string[] } {
+  const script = read("scripts/deploy.sh");
+  const body = /cat <<'REMOTE'\n([\s\S]*?)\nREMOTE\n/.exec(script)?.[1];
+  if (!body) throw new Error("no REMOTE heredoc in deploy.sh");
+  const dir = mkdtempSync(join(tmpdir(), "settle-remote-test-"));
+  try {
+    const repo = join(dir, "srv", env, "repo");
+    mkdirSync(join(repo, "deploy"), { recursive: true });
+    writeFileSync(join(repo, "deploy/.env"), opts.dotenv ?? "STAGING_HOST=s.example.test\nPROD_HOST=p.example.test\n");
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const log = join(dir, "calls.log");
+    writeFileSync(join(bin, "git"), `#!/usr/bin/env bash
+case "$*" in
+  "rev-parse --short=12 "*) echo 0123456789ab ;;
+  "rev-parse HEAD"|"rev-parse --verify"*) echo 0123456789abcdef0123456789abcdef01234567 ;;
+esac
+exit 0
+`);
+    writeFileSync(join(bin, "docker"), `#!/usr/bin/env bash
+echo "SETTLE_TAG=\${SETTLE_TAG:-} SETTLE_APP_TAG=\${SETTLE_APP_TAG:-} MIGRATE_ARGS=\${MIGRATE_ARGS-unset} :: $*" >> "${log}"
+if [ -n "\${FAIL_ON:-}" ] && [[ "$*" =~ $FAIL_ON ]]; then exit 1; fi
+case "$*" in "network inspect"*) exit 1 ;; esac
+exit 0
+`);
+    chmodSync(join(bin, "git"), 0o755);
+    chmodSync(join(bin, "docker"), 0o755);
+    const text = body.replaceAll("/srv/settle/", `${join(dir, "srv")}/`);
+    const r = spawnSync("bash", ["-s", "--", env, "main"], {
+      input: text,
+      encoding: "utf8",
+      env: { PATH: `${bin}:${process.env["PATH"] ?? ""}`, ...(opts.fail ? { FAIL_ON: opts.fail.source } : {}) },
+    });
+    const calls = existsSync(log) ? read(log).split("\n").filter(Boolean) : [];
+    return { status: r.status, out: r.stdout, err: r.stderr, calls };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("deploy.sh on the host (stub git and docker)", () => {
+  const idx = (calls: string[], re: RegExp): number => calls.findIndex((c) => re.test(c));
+
+  it("builds {env}-{sha} images, migrates with that tag, retags {env} only after migrate succeeds, then brings the stack up on {env}", () => {
+    const r = remoteRun("staging");
+    expect(r.status, r.err).toBe(0);
+    const c = r.calls;
+    for (const app of ["api", "worker", "web"]) {
+      const b = c[idx(c, new RegExp(`build -f apps/${app}/Dockerfile`))] ?? "";
+      expect(b, app).toContain(`-t settle-${app}:staging-0123456789ab`);
+      expect(b, app).not.toMatch(new RegExp(`-t settle-${app}:staging(\\s|$)`));
+    }
+    const migrate = idx(c, /run --rm migrate/);
+    expect(c[migrate]).toMatch(/SETTLE_TAG=staging SETTLE_APP_TAG=staging-0123456789ab /);
+    const tags = c.map((x, i) => [x, i] as const).filter(([x]) => / :: tag /.test(x));
+    expect(tags.map(([x]) => x.split(" :: ")[1])).toEqual([
+      "tag settle-api:staging-0123456789ab settle-api:staging",
+      "tag settle-worker:staging-0123456789ab settle-worker:staging",
+      "tag settle-web:staging-0123456789ab settle-web:staging",
+    ]);
+    for (const [, i] of tags) expect(i).toBeGreaterThan(migrate);
+    const up = idx(c, / up -d/);
+    expect(up).toBeGreaterThan(Math.max(...tags.map(([, i]) => i)));
+    expect(c[up]).toMatch(/SETTLE_TAG=staging SETTLE_APP_TAG=staging /);
+  });
+
+  it("a failed migration retags nothing, starts nothing, and says the previous containers are still running", () => {
+    const r = remoteRun("staging", { fail: /run --rm migrate/ });
+    expect(r.status).toBe(1);
+    expect(r.calls.some((x) => / :: tag /.test(x))).toBe(false);
+    expect(r.calls.some((x) => / up -d/.test(x))).toBe(false);
+    expect(r.err).toMatch(/previous containers are still running/);
+  });
+
+  it("a failed `up -d` exits 4 and never claims the previous containers are still running", () => {
+    const r = remoteRun("staging", { fail: / up -d/ });
+    expect(r.status).toBe(4);
+    expect(r.err).not.toMatch(/still running/);
+    expect(r.err).toMatch(/up -d had started/);
+  });
+
+  it("creates the environment's network when it is missing, before compose touches the stack", () => {
+    const r = remoteRun("production");
+    expect(r.status, r.err).toBe(0);
+    const create = idx(r.calls, / :: network create settle-production$/);
+    expect(create).toBeGreaterThanOrEqual(0);
+    expect(create).toBeLessThan(idx(r.calls, /run --rm migrate/));
+  });
+
+  it("passes MIGRATE_ARGS from deploy/.env through to the migrator; production refuses --with-fakes", () => {
+    expect(remoteRun("staging").calls.find((x) => /run --rm migrate/.test(x))).toMatch(/MIGRATE_ARGS=--with-fakes /);
+    const off = remoteRun("staging", { dotenv: "MIGRATE_ARGS=--no-fakes\n" });
+    expect(off.status, off.err).toBe(0);
+    expect(off.calls.find((x) => /run --rm migrate/.test(x))).toMatch(/MIGRATE_ARGS=--no-fakes /);
+    expect(remoteRun("production").calls.find((x) => /run --rm migrate/.test(x))).toMatch(/MIGRATE_ARGS= /);
+    const bad = remoteRun("staging", { dotenv: "MIGRATE_ARGS=--drop-everything\n" });
+    expect(bad.status).not.toBe(0);
+    expect(bad.calls.some((x) => /run --rm migrate/.test(x))).toBe(false);
+    const prodFakes = remoteRun("production", { dotenv: "MIGRATE_ARGS=--with-fakes\n" });
+    expect(prodFakes.status).not.toBe(0);
+    expect(prodFakes.err).toMatch(/--with-fakes/);
+  });
+});
+
+describe("deploy.sh reports the host's failure stage", () => {
+  /** Runs deploy.sh for real with a stub ssh that exits `code`, and a stub curl. */
+  const withSsh = (code: number): { status: number | null; err: string } => {
+    const dir = mkdtempSync(join(tmpdir(), "settle-ssh-test-"));
+    try {
+      mkdirSync(join(dir, "scripts"));
+      cpSync(resolve(root, "scripts/deploy.sh"), join(dir, "scripts/deploy.sh"));
+      spawnSync("git", ["-C", dir, "init", "-q"]);
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "ssh"), `#!/usr/bin/env bash\ncat >/dev/null\nexit ${code}\n`);
+      writeFileSync(join(bin, "curl"), "#!/usr/bin/env bash\nexit 0\n");
+      chmodSync(join(bin, "ssh"), 0o755);
+      chmodSync(join(bin, "curl"), 0o755);
+      const r = spawnSync("bash", [join(dir, "scripts/deploy.sh"), "staging", "main"], {
+        encoding: "utf8",
+        env: { PATH: `${bin}:${process.env["PATH"] ?? ""}`, STAGING_HOST: "staging.example.test" },
+      });
+      return { status: r.status, err: r.stderr };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("a build or migrate failure says the previous containers are still running", () => {
+    const r = withSsh(1);
+    expect(r.status).toBe(1);
+    expect(r.err).toMatch(/previous containers are still running/);
+  });
+
+  it("a failure after `up -d` started says so, and does not claim the previous containers are running", () => {
+    const r = withSsh(4);
+    expect(r.status).toBe(4);
+    expect(r.err).toMatch(/after `up -d` had started/);
+    expect(r.err).not.toMatch(/still running/);
   });
 });
 
@@ -498,6 +727,16 @@ describe("staging smoke test", () => {
     expect(spec).not.toMatch(/setExtraHTTPHeaders/);
     expect(spec).not.toMatch(/test\.use\(\{\s*extraHTTPHeaders/); // that would also reach the browser page
     expect(spec).toMatch(/newContext\(\{[^}]*baseURL[^}]*extraHTTPHeaders/);
+  });
+
+  it("ignores TLS errors only for localhost (Caddy's internal CA), never for a real staging host", async () => {
+    const { localTlsOnly } = (await import("../apps/web/e2e/smokeGuard")) as { localTlsOnly: (u: string | undefined) => boolean };
+    for (const local of ["https://localhost", "https://localhost:8443/", "https://app.localhost", "https://127.0.0.1"]) expect(localTlsOnly(local), local).toBe(true);
+    for (const real of ["https://staging.settleme.cash", "https://localhost.evil.com", undefined, "", "not a url"]) expect(localTlsOnly(real), String(real)).toBe(false);
+    const spec = read("apps/web/e2e/smoke.staging.spec.ts");
+    expect(spec).not.toMatch(/ignoreHTTPSErrors:\s*true/);
+    expect(spec.match(/ignoreHTTPSErrors: localTlsOnly\(BASE\)/g)).toHaveLength(2);
+    expect(read("apps/web/playwright.config.ts")).toMatch(/ignoreHTTPSErrors: localTlsOnly\(EXTERNAL\)/);
   });
 
   it("refuses any host without staging or localhost in it", async () => {

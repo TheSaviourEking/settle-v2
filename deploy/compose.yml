@@ -1,6 +1,9 @@
 # The base stack of one environment. Run it with an override, from the deploy/ directory:
 #   docker compose -f compose.yml -f compose.staging.yml up -d
 # Nothing here publishes a port: Caddy (deploy/caddy) is the only public listener.
+# Tags: postgres and backup use settle-postgres:${SETTLE_TAG}. The app images (api, worker, web and the
+# migrate one-off) use ${SETTLE_APP_TAG}, falling back to ${SETTLE_TAG}: deploy.sh migrates with the new
+# {env}-{sha} images and moves the {env} tag to them only after the migration succeeded.
 x-app: &app
   restart: unless-stopped
   init: true
@@ -28,7 +31,8 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U settle -d settle"]
+      # $$ defers expansion to the container's shell: the owner and database come from the owner env file.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -51,7 +55,7 @@ services:
 
   # One-off, never started by `up`: docker compose --profile tools run --rm migrate
   migrate:
-    image: settle-worker:${SETTLE_TAG:-latest}
+    image: settle-worker:${SETTLE_APP_TAG:-${SETTLE_TAG:-latest}}
     profiles: ["tools"]
     restart: "no"
     command: ["node", "packages/persistence/dist/migrate-cli.js"]
@@ -60,7 +64,7 @@ services:
 
   api:
     <<: *app
-    image: settle-api:${SETTLE_TAG:-latest}
+    image: settle-api:${SETTLE_APP_TAG:-${SETTLE_TAG:-latest}}
     mem_limit: 512m
     depends_on:
       postgres: { condition: service_healthy }
@@ -73,7 +77,7 @@ services:
 
   worker:
     <<: *app
-    image: settle-worker:${SETTLE_TAG:-latest}
+    image: settle-worker:${SETTLE_APP_TAG:-${SETTLE_TAG:-latest}}
     mem_limit: 512m
     depends_on:
       postgres: { condition: service_healthy }
@@ -86,7 +90,7 @@ services:
 
   web:
     <<: *app
-    image: settle-web:${SETTLE_TAG:-latest}
+    image: settle-web:${SETTLE_APP_TAG:-${SETTLE_TAG:-latest}}
     mem_limit: 768m
     depends_on:
       api: { condition: service_healthy }

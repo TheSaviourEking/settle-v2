@@ -2,11 +2,12 @@ import { appPasswordFrom } from "./appPassword.js";
 import { migrateFakes } from "./fakeSchema.js";
 import { migrate } from "./migrate.js";
 
-const FLAGS = new Set(["--with-fakes"]);
+const FLAGS = new Set(["--with-fakes", "--no-fakes"]);
 
 /**
  * The `migrate` one-off: the only process that holds DATABASE_URL (the owner connection).
- * `--with-fakes` also creates the fake providers' schema, for environments on PROVIDERS=fake.
+ * `--with-fakes` also creates the fake providers' schema, for environments on PROVIDERS=fake. `--no-fakes`
+ * says the opposite explicitly (staging's MIGRATE_ARGS once it runs PROVIDERS=real) and changes nothing else.
  * Returns the line to print. `opts.rotatePassword` is for tests (the login role is cluster-wide).
  */
 export async function runMigrator(
@@ -20,6 +21,7 @@ export async function runMigrator(
   const url = env["DATABASE_URL"];
   if (!url) throw new Error("DATABASE_URL is required (owner connection)");
   const withFakes = argv.includes("--with-fakes");
+  if (withFakes && argv.includes("--no-fakes")) throw new Error("--with-fakes and --no-fakes contradict each other");
   // Decided before anything is applied: production never gets the fake schema, and an unset
   // SETTLE_ENV cannot be told apart from production.
   const settleEnv = env["SETTLE_ENV"];

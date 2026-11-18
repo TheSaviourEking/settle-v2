@@ -48,7 +48,8 @@ It is safe to run again. It:
 2. sets `PasswordAuthentication no` and `PermitRootLogin no` (in `/etc/ssh/sshd_config.d/10-settle-hardening.conf`);
 3. opens ufw for 22, 80 and 443 only;
 4. installs `unattended-upgrades`, `fail2ban` and Docker Engine with the compose plugin, with bounded container logs;
-5. creates `/srv/settle/staging` and `/srv/settle/production`, mode 700, owned by `deploy`;
+5. creates `/srv/settle/staging` and `/srv/settle/production`, mode 700, owned by `deploy`, and the Docker
+   networks `settle-staging` and `settle-production` (Caddy joins both, so it can start before any deploy);
 6. installs and starts `settle-backup-staging.timer` and `settle-backup-production.timer` (02:15 and 02:30 UTC).
 
 Before you close the root session, open a **second** terminal and check `ssh deploy@<box> docker ps` works.
@@ -111,18 +112,21 @@ chmod 600 .env env/*.env
 | `STAGING_HOST` | `staging.settleme.cash` |
 | `PROD_HOST` | `v2.settleme.cash` |
 | `WEB_SENTRY_DSN` | the web project's DSN (optional) |
+| `SETTLE_TAG` | leave empty (deploy.sh and the backup timers set it) |
+| `MIGRATE_ARGS` | staging only: empty (means `--with-fakes`, the fake schema for `PROVIDERS=fake`); set `--no-fakes` once staging runs `PROVIDERS=real`. Production leaves it empty and refuses `--with-fakes`. |
 
 `env/{environment}.env` (api and worker; no owner connection, no backup keys):
 
 | Group | Names |
 |---|---|
 | Providers | `PROVIDERS`, `EMAIL_PROVIDER`, `EMAIL_FALLBACK`, `SMS_PROVIDER` |
-| Database | `DATABASE_APP_URL` (the app login, never the owner) |
+| Database | `DATABASE_APP_URL` (the app login, never the owner; template below) |
 | Secrets | `CODE_PEPPER`, `CHAIN_HOOK_SECRET`, `PII_KEYS`, `PII_KEY_CURRENT` |
-| Chain | `BASE_START_BLOCK`, `EVM_RPC_BASE`, `ALCHEMY_NOTIFY_TOKEN`, `ALCHEMY_WEBHOOK_ID`, `ALCHEMY_SIGNING_KEY` |
+| Chain | `BASE_START_BLOCK` (required with `PROVIDERS=real`, see below), `EVM_RPC_BASE`, `ALCHEMY_NOTIFY_TOKEN`, `ALCHEMY_WEBHOOK_ID`, `ALCHEMY_SIGNING_KEY` |
 | Wallet | `ONSWITCH_API_KEY`, `ONSWITCH_STAGING_ACCOUNT` |
 | Escrow | `ESCROW_PUBLIC_KEY_PEM`, `ESCROW_KEY_ID` (from the key ceremony: [escrow-exit.md](escrow-exit.md)) |
 | Email and SMS | `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`, `SES_FROM_EMAIL`, `ZEPTOMAIL_TOKEN`, `ZEPTOMAIL_FROM_EMAIL`, `BREVO_API_KEY`, `BREVO_FROM_EMAIL` |
+| Optional overrides | `ZEPTOMAIL_HOST` (EU-region ZeptoMail accounts use `api.zeptomail.eu`), `SES_REGION`, `SES_CONFIGURATION_SET`, `SES_FROM_NAME`, `ZEPTOMAIL_FROM_NAME`, `BREVO_FROM_NAME`, `BREVO_SMS_SENDER`, `BASE_SCAN_MAX_BLOCKS`. Left empty, each takes its default. |
 | Monitoring | `SENTRY_DSN` |
 | Staging only | `ENABLE_TEST_ROUTES=true`, `TEST_ROUTES_KEY` (at least 32 random characters) |
 
@@ -133,6 +137,33 @@ chmod 600 .env env/*.env
 | Owner login | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL`, `DATABASE_APP_PASSWORD` |
 | WAL-G | `WALG_S3_PREFIX`, `AWS_ENDPOINT`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `WALG_LIBSODIUM_KEY` (64 hex), `WALG_COMPRESSION_METHOD=zstd` |
 | Monitoring | `SENTRY_DSN` (enables the backup cron check-in) |
+
+The two database URLs (the host is always `postgres`, the service name on the environment's network):
+
+```sh
+# env/{environment}.owner.env: the owner, for the migrator only
+DATABASE_URL=postgres://<POSTGRES_USER>:<POSTGRES_PASSWORD>@postgres:5432/<POSTGRES_DB>
+# env/{environment}.env: the app login the api and worker use
+DATABASE_APP_URL=postgres://settle_app_login:<DATABASE_APP_PASSWORD>@postgres:5432/<POSTGRES_DB>
+```
+
+- `DATABASE_APP_PASSWORD` (owner file) and the password inside `DATABASE_APP_URL` (app file) **must be the same
+  string**: the migrator sets the login's password from the first, the api and worker log in with the second. It
+  must be at least 24 printable-ASCII characters and not the development password. Use one that needs no URL
+  escaping, for example `openssl rand -hex 24`. The same goes for `POSTGRES_PASSWORD` inside `DATABASE_URL`.
+- **`BASE_START_BLOCK`** is required with `PROVIDERS=real` and has no default there (a default would scan Base from
+  its genesis). At the first deploy of an environment, set it to the current Base block, read from the Alchemy RPC
+  without printing the URL (it carries the key):
+
+  ```sh
+  RPC="$(sed -n 's/^EVM_RPC_BASE=//p' env/production.env)"
+  curl -fsS -X POST "$RPC" -H 'content-type: application/json' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' \
+    | sed -E 's/.*"result":"(0x[0-9a-fA-F]+)".*/\1/' | xargs printf '%d\n'
+  ```
+
+  Put the decimal it prints in `BASE_START_BLOCK`. It only matters on a fresh database (the worker then keeps its
+  own cursor), so never change it later. Staging on `PROVIDERS=fake` can leave it empty.
 
 Notes:
 
@@ -147,7 +178,38 @@ Notes:
   Create both monitors in Sentry (schedule: daily, 02:15 and 02:30 UTC, with a margin of a few hours), or a
   missing backup raises no alarm.
 
-## 7. Provider callbacks
+## 7. Store every env file in the password manager
+
+Before the first deploy, copy **all five files** into the password manager, one entry each, and update the entry
+whenever a file changes: `deploy/.env`, and for each environment `env/{environment}.env` and
+`env/{environment}.owner.env`. Several values exist nowhere else and cannot be recovered if the box is lost:
+
+- `PII_KEYS` (bank account numbers are encrypted under them: lose them and those numbers are gone);
+- `CODE_PEPPER`, `CHAIN_HOOK_SECRET`, `TEST_ROUTES_KEY`;
+- `POSTGRES_PASSWORD` and `DATABASE_APP_PASSWORD` (the restored cluster keeps the owner password it was created with);
+- `WALG_LIBSODIUM_KEY` and the R2 keys (without them no backup can be read: disaster recovery starts here).
+
+Disaster recovery ([restore.md](restore.md)) restores these files from the password manager first.
+
+## 8. Start Caddy
+
+Bootstrap created both Docker networks (`settle-staging`, `settle-production`), so Caddy starts now, **before the
+first deploy** (deploy.sh polls `https://{host}/api/v1/readyz` through it) and with only staging deployed. From the
+production checkout, once its `deploy/.env` has both hosts:
+
+```sh
+cd /srv/settle/production/repo/deploy/caddy
+docker compose --env-file ../.env up -d
+```
+
+Until an environment is deployed, its host answers 502; that is expected. Certificates are issued on the first
+request, so DNS (step 2) must already point at the box.
+
+After any Caddyfile change reaches `main`, run `docker compose --env-file ../.env up -d --force-recreate` there
+(a single-file bind mount does not follow a replaced file), then the `/_debug/ip` check in
+[deploy.md](deploy.md).
+
+## 9. Provider callbacks
 
 Set these once the host answers on HTTPS:
 
@@ -156,25 +218,15 @@ Set these once the host answers on HTTPS:
 | OnSwitch | `https://{host}/api/v1/hooks/onswitch` |
 | Alchemy (Address Activity webhook, one per environment) | `https://{host}/api/v1/hooks/alchemy` |
 
-`{host}` is `staging.settleme.cash` or `v2.settleme.cash` (production, until the cutover). Webhooks are hints
-only: the poller still finds every deposit.
+`{host}` is `staging.settleme.cash` or `v2.settleme.cash` (production, until the cutover). The api registers the
+OnSwitch URL on every wallet it creates, from `PUBLIC_API_URL` (`https://{host}/api`, set by the compose override).
+Webhooks are hints only: the poller still finds every deposit.
 
-## 8. Pin the base images before the first production deploy
+## 10. Pin the base images before the first production deploy
 
 The Dockerfiles and compose files name base images by tag. Before the first production deploy, pin each by
 digest (`image@sha256:...`) so a rebuild cannot silently pick up a different image: `node:24-slim` (api, worker,
 web), `postgres:17.12` (`deploy/postgres/Dockerfile`), `caddy:2.10.2` and MinIO (the backup e2e). Find a digest
 with `docker buildx imagetools inspect <image>:<tag>`. Update on purpose, with a deploy to staging first.
 
-## 9. Start Caddy
-
-After the first deploy of **both** environments (they create the networks Caddy joins), from the production checkout:
-
-```sh
-cd /srv/settle/production/repo/deploy/caddy
-docker compose --env-file ../.env up -d
-```
-
-After any Caddyfile change reaches `main`, run `docker compose --env-file ../.env up -d --force-recreate` there
-(a single-file bind mount does not follow a replaced file), then the `/_debug/ip` check in
-[deploy.md](deploy.md).
+Next: the first deploy ([deploy.md](deploy.md)).
