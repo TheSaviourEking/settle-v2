@@ -6,7 +6,8 @@ export type ProvisionDeps = { uow: UnitOfWork; clock: Clock; wallet: WalletProvi
 
 /**
  * Creates the user's deposit wallet. The key goes to the vault before anything is stored: if it
- * cannot be held, no wallet rows exist and the user is flagged for review. Safe to re-run.
+ * cannot be held (or does not control the wallet's base address), no wallet rows exist and the
+ * user is flagged for review. Safe to re-run.
  */
 export async function provisionWallet(deps: ProvisionDeps, userId: string): Promise<"ready" | "retry" | "needs_review"> {
   const target = await deps.uow.run((r) => r.accounts.getWalletTarget(userId));
@@ -27,10 +28,14 @@ export async function provisionWallet(deps: ProvisionDeps, userId: string): Prom
   if (created.kind === "rejected") return review();
   const { providerAccountId, addresses, key } = created.value;
   if (!key) return review(); // an account whose key we do not hold is not usable
+  // The vault checks the key controls this address before holding it (ADR 0006, D2).
+  const base = addresses.find((a) => a.chain === "base");
+  if (!base) return review();
 
   let escrowed = false;
   try {
-    escrowed = (await deps.vault.escrow(`wallet:${providerAccountId}`, key)).kind === "ok";
+    const expect = { evmAddress: normalizeAddress("base", base.address) };
+    escrowed = (await deps.vault.escrow(`wallet:${providerAccountId}`, key, expect)).kind === "ok";
   } catch {
     escrowed = false;
   }

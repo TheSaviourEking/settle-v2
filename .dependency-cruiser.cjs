@@ -55,6 +55,17 @@ module.exports = {
       to: { path: "(^|/)packages/adapter-onswitch/" },
     },
     {
+      name: "breakglass-stays-offline",
+      severity: "error",
+      comment:
+        "escrow's open() runs only on the offline break-glass machine (ADR 0006): no app, package or main entry imports it",
+      from: {
+        path: "(^|/)(apps|packages)/",
+        pathNot: "(^|/)packages/adapter-escrow/src/(breakglass[^/]*|[^/]*\\.test)\\.ts$",
+      },
+      to: { path: "(^|/)packages/adapter-escrow/src/breakglass\\.ts$" },
+    },
+    {
       name: "no-circular",
       severity: "error",
       from: {},

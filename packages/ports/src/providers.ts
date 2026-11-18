@@ -77,7 +77,13 @@ export interface BankDirectory {
 }
 
 export interface KeyVault {
-  escrow(ref: string, key: SecretHandoff): Promise<Outcome<void>>;
+  /**
+   * Holds `key` for recovery (ADR 0006). The vault first checks that the key derives
+   * `expect.evmAddress` (any case) and returns `rejected("ESCROW_KEY_MISMATCH")`, storing nothing, if
+   * not. Escrowing a ref again is `ok` and keeps the first key. `unknown` means it may have been
+   * stored; retrying is safe.
+   */
+  escrow(ref: string, key: SecretHandoff, expect: { evmAddress: string }): Promise<Outcome<void>>;
 }
 
 export interface Notifier {

@@ -12,6 +12,9 @@
       "@settle/fakes/conformance": [
         "packages/fakes/src/conformance/index.ts"
       ],
+      "@settle/adapter-escrow/breakglass": [
+        "packages/adapter-escrow/src/breakglass.ts"
+      ],
       "@settle/*": [
         "packages/*/src/index.ts"
       ],

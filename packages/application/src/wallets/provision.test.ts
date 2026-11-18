@@ -27,6 +27,11 @@ const deps = (over: Partial<ProvisionDeps> = {}): ProvisionDeps => ({
   ...over,
 });
 const rejectingVault: KeyVault = { escrow: async () => rejected("VAULT_DOWN", "no") };
+/** Accepts any key and records what provisionWallet asked it to check. */
+const recordingVault = (seen: Array<{ ref: string; evmAddress: string }> = []): KeyVault & { seen: typeof seen } => ({
+  seen,
+  escrow: async (ref, _key, expect) => (seen.push({ ref, evmAddress: expect.evmAddress }), ok(undefined)),
+});
 
 describe("provisionWallet", () => {
   it("escrows the key, stores the account and holder accounts, and marks the wallet ready", async () => {
@@ -36,7 +41,7 @@ describe("provisionWallet", () => {
     expect(await status()).toBe("ready");
     const [w] = await t.owner<{ provider: string; provider_account_id: string }[]>`select * from wallet_accounts`;
     expect(w?.provider).toBe("fake");
-    expect(await vault.escrowed(`wallet:${w?.provider_account_id}`)).toMatch(/^fake-key-/);
+    expect(await vault.escrowed(`wallet:${w?.provider_account_id}`)).toMatch(/^[0-9a-f]{64}$/);
     const keys = await t.owner<{ key: string; kind: string }[]>`select key, kind from ledger_accounts order by key`;
     expect(keys).toEqual([
       { key: `holder:fake:${w?.provider_account_id}:USDC`, kind: "holder" },
@@ -71,7 +76,9 @@ describe("provisionWallet", () => {
         }),
       balances: async () => ok([]),
     };
-    expect(await provisionWallet(deps({ wallet }), USER)).toBe("ready");
+    const vault = recordingVault();
+    expect(await provisionWallet(deps({ wallet, vault }), USER)).toBe("ready");
+    expect(vault.seen).toEqual([{ ref: "wallet:acct-1", evmAddress: "0xabcdef0123456789abcdef0123456789abcdef01" }]);
     const rows = await t.owner<{ chain: string; address: string; user_id: string; provider_account_id: string }[]>`
       select * from wallet_addresses order by chain`;
     expect(rows.map((r) => [r.chain, r.address, r.user_id, r.provider_account_id])).toEqual([
@@ -94,7 +101,9 @@ describe("provisionWallet", () => {
 
   it("concurrent first provisions yield one wallet", async () => {
     await addUser();
-    const rs = await Promise.all([1, 2, 3, 4].map(() => provisionWallet(deps(), USER)));
+    // One provider (retry-safe createAccount returns the same account to every racer).
+    const wallet = createFakeWallet();
+    const rs = await Promise.all([1, 2, 3, 4].map(() => provisionWallet(deps({ wallet }), USER)));
     expect(rs.every((r) => r === "ready")).toBe(true);
     expect(await count("wallet_accounts")).toBe(1);
     expect(await count("wallet_addresses")).toBe(1);
@@ -170,11 +179,47 @@ describe("provisionWallet", () => {
         }),
       balances: async () => ok([]),
     };
-    await expect(provisionWallet({ ...deps({ wallet }) }, B)).rejects.toThrow(/address/i);
+    await expect(provisionWallet({ ...deps({ wallet, vault: recordingVault() }) }, B)).rejects.toThrow(/address/i);
     const rows = await t.owner`select 1 from wallet_accounts where user_id = ${B}`;
     expect(rows).toHaveLength(0);
     const [b] = await t.owner<{ wallet_status: string }[]>`select wallet_status from users where id = ${B}`;
     expect(b?.wallet_status).not.toBe("ready");
     expect(await count("ledger_accounts")).toBe(0);
+  });
+
+  it("a vault key mismatch is needs_review and stores nothing", async () => {
+    await addUser();
+    const base = createFakeWallet();
+    const vault = createFakeVault();
+    // The provider hands back someone else's address with this account's key.
+    const wallet: WalletProvider = {
+      ...base,
+      createAccount: async (i) => {
+        const real = await base.createAccount(i);
+        const other = await base.createAccount({ userId: "someone-else", label: "x" });
+        if (real.kind !== "ok" || other.kind !== "ok") throw new Error("expected ok");
+        return ok({ ...real.value, addresses: other.value.addresses });
+      },
+    };
+    expect(await provisionWallet(deps({ wallet, vault }), USER)).toBe("needs_review");
+    expect(await status()).toBe("needs_review");
+    expect(await count("wallet_accounts")).toBe(0);
+    expect(await count("wallet_addresses")).toBe(0);
+    expect(await count("ledger_accounts")).toBe(0);
+    expect(await vault.escrowed("wallet:fake-acct-1")).toBeUndefined();
+  });
+
+  it("a wallet without a base address is needs_review and never reaches the vault", async () => {
+    await addUser();
+    const vault = recordingVault();
+    const wallet: WalletProvider = {
+      manifest: { provider: "fake", receive: [{ chain: "solana", assets: ["USDC"] }], createAccountRetrySafe: true },
+      createAccount: async () =>
+        ok({ providerAccountId: "acct-s", addresses: [{ chain: "solana", address: "SoLaNaAddr1111" }], key: secretHandoff("k") }),
+      balances: async () => ok([]),
+    };
+    expect(await provisionWallet(deps({ wallet, vault }), USER)).toBe("needs_review");
+    expect(vault.seen).toEqual([]);
+    expect(await count("wallet_accounts")).toBe(0);
   });
 });
