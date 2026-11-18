@@ -21,6 +21,10 @@
     "./testing/global-setup": {
       "types": "./dist/test/globalSetup.d.ts",
       "default": "./dist/test/globalSetup.js"
+    },
+    "./testing/vitest-limits": {
+      "types": "./dist/test/vitestLimits.d.ts",
+      "default": "./dist/test/vitestLimits.js"
     }
   },
   "scripts": {

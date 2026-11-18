@@ -1,12 +1,11 @@
+import { DB_TEST_LIMITS } from "@settle/persistence/testing/vitest-limits";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    // RSA-4096 generation and database hooks share the CPU with every other package in a parallel turbo run.
-    // useTestDb's clone waits on the cluster-wide template lock behind every other DB package's builds
-    // and clones, which under a full parallel turbo run has exceeded 120s.
-    testTimeout: 60_000,
-    hookTimeout: 300_000,
+    // Database hooks and tests share the CPU and one Postgres cluster with every other package in a
+    // parallel turbo run: bounded workers and clone headroom (packages/persistence/src/test/vitestLimits.ts).
+    ...DB_TEST_LIMITS,
     include: ["src/**/*.test.ts"],
     globalSetup: ["@settle/persistence/testing/global-setup"],
   },
