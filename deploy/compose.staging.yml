@@ -26,7 +26,7 @@ services:
       SETTLE_ENV: staging
       TRUST_PROXY: "true"
       WEB_ORIGIN: https://${STAGING_HOST:?set STAGING_HOST in deploy/.env}
-      PUBLIC_API_ORIGIN: https://${STAGING_HOST}/api
+      PUBLIC_API_URL: https://${STAGING_HOST}/api
     networks:
       default:
         # Caddy sits on both environments' networks, so each upstream needs a name of its own.
@@ -37,7 +37,7 @@ services:
       SETTLE_ENV: staging
       TRUST_PROXY: "true"
       WEB_ORIGIN: https://${STAGING_HOST:?set STAGING_HOST in deploy/.env}
-      PUBLIC_API_ORIGIN: https://${STAGING_HOST}/api
+      PUBLIC_API_URL: https://${STAGING_HOST}/api
   web:
     environment:
       SETTLE_ENV: staging

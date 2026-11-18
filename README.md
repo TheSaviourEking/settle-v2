@@ -59,7 +59,7 @@ Set in the process environment (copy `.env.example` as a starting point; `.env` 
 | `SES_REGION`, `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`, `SES_FROM_EMAIL`, `SES_FROM_NAME`, `SES_CONFIGURATION_SET` | SES sender (an IAM user allowed `ses:SendEmail` only). Region defaults to `eu-west-1`, name to `Settle`. | When SES is used |
 | `ZEPTOMAIL_TOKEN`, `ZEPTOMAIL_HOST`, `ZEPTOMAIL_FROM_EMAIL`, `ZEPTOMAIL_FROM_NAME` | ZeptoMail sender. Host defaults to `api.zeptomail.com`. | When ZeptoMail is used |
 | `BREVO_API_KEY`, `BREVO_FROM_EMAIL`, `BREVO_FROM_NAME`, `BREVO_SMS_SENDER` | Brevo email and SMS. Name and sender default to `Settle`. | When Brevo is used |
-| `PUBLIC_API_ORIGIN` | Public origin of the api, used to build webhook callback URLs (`/v1/hooks/onswitch`). Never loopback with `PROVIDERS=real`. | Yes when `PROVIDERS=real` |
+| `PUBLIC_API_URL` | Public base URL of the api **including its path**: `https://{host}/api`, because Caddy serves the api under `/api`. Webhook callback URLs are built from it (`https://{host}/api/v1/hooks/onswitch`). Only a trailing slash is dropped; a query string or fragment is refused. Never loopback with `PROVIDERS=real`. The deploy overrides set it. | Yes when `PROVIDERS=real` |
 | `ENABLE_TEST_ROUTES` | Registers `/v1/_test/*` (emit and confirm fake transfers, read sign-in codes). Needs `PROVIDERS=fake`. Refused when `SETTLE_ENV=production`. The e2e suite needs it. | No. Must be `false` or unset |
 | `TEST_ROUTES_KEY` | At least 32 characters. On staging, test routes also need it, sent as `x-settle-test-key`. | On staging with test routes |
 | `ESCROW_PUBLIC_KEY_PEM` | Base64 of an RSA public key PEM (at least 4096 bits), on one line. | Yes when `PROVIDERS=real` |
@@ -73,7 +73,7 @@ Set in the process environment (copy `.env.example` as a starting point; `.env` 
 | `DATABASE_APP_URL` | Connection of the limited app role `settle_app_login` that the api and worker use. It cannot update or delete ledger rows. | Yes |
 | `DATABASE_APP_PASSWORD` | Password the migrator sets for that role. It sets the role's password on every run, so rotating it and redeploying rotates the role. The migrator falls back to a known password only when `SETTLE_ENV` is `local` or `ci`; on staging and production it fails if this is unset, is the dev password or is under 24 characters. | Yes |
 | `CODE_PEPPER` | Secret (at least 32 characters) mixed into stored sign-in codes. Rotating it invalidates unused codes. | Yes |
-| `PROVIDERS` | `fake` or `real`: the wallet, bank directory, chain observer, key vault and address watcher. `real` wires the wallet provider, the EVM RPC, the escrow vault and the chain webhook provider, and needs `ONSWITCH_API_KEY`, `EVM_RPC_BASE`, `ESCROW_*`, `ALCHEMY_*` and a public `PUBLIC_API_ORIGIN`; email and SMS cannot then be `fake`. `fake` needs the fake schema (`migrate --with-fakes`, refused on production). | Yes (`real`) |
+| `PROVIDERS` | `fake` or `real`: the wallet, bank directory, chain observer, key vault and address watcher. `real` wires the wallet provider, the EVM RPC, the escrow vault and the chain webhook provider, and needs `ONSWITCH_API_KEY`, `EVM_RPC_BASE`, `ESCROW_*`, `ALCHEMY_*`, `BASE_START_BLOCK` and a public `PUBLIC_API_URL`; email and SMS cannot then be `fake`. `fake` needs the fake schema (`migrate --with-fakes`, refused on production). | Yes (`real`) |
 | `WEB_ORIGIN` | The web app's public origin, used for origin checks. | Yes |
 | `API_PORT` | Port the api listens on. Default 4000. | No |
 | `API_ORIGIN` | Where the Next server reaches the api (its `/api/v1/*` rewrite and server-side calls). Default `http://localhost:4000`. | Yes, in the web app's environment |
@@ -81,7 +81,7 @@ Set in the process environment (copy `.env.example` as a starting point; `.env` 
 | `ONSWITCH_BASE_URL` | Base URL of the wallet provider's API. | No (has a default) |
 | `ONSWITCH_API_KEY` | Provider API key. Also verifies its webhooks. Sandbox keys are refused in every environment. | Yes when `PROVIDERS=real` |
 | `CHAIN_HOOK_SECRET` | Shared secret (at least 16 characters) the chain indexer sends in `x-settle-hook` to `/v1/hooks/chain`. Generate with `openssl rand -hex 32`. | Yes |
-| `BASE_START_BLOCK` | First block the worker scans on a fresh database. At least 1 (default 1); use the deploy block of the chain you watch. | Yes, set deliberately |
+| `BASE_START_BLOCK` | First block the worker scans on a fresh database. At least 1. Required with `PROVIDERS=real` (no default: set it to the current Base block at the first deploy, see `docs/runbooks/server.md`); 1 on fakes. | Yes |
 | `TRUST_PROXY` | `true` only behind one proxy that appends to `x-forwarded-for`; the right-most entry is then the client IP for rate limits. Otherwise the socket address is used. See ADR 0008. | Depends on hosting; `true` behind the edge |
 
 ## Dependency rule

@@ -31,8 +31,18 @@ const schema = z
     DATABASE_APP_URL: z.string().url(),
     CODE_PEPPER: z.string().min(32, "must be at least 32 characters"),
     WEB_ORIGIN: z.string().url(),
-    /** Public origin of the api, used to build webhook callback URLs. Defaults to localhost unless PROVIDERS=real. */
-    PUBLIC_API_ORIGIN: optUrl,
+    /**
+     * Public base URL of the api, path included (`https://{host}/api`: Caddy serves the api under /api), used
+     * to build webhook callback URLs. Defaults to localhost unless PROVIDERS=real.
+     */
+    PUBLIC_API_URL: z.preprocess(
+      empty,
+      z
+        .string()
+        .url()
+        .refine((v) => !/[?#]/.test(v), "must not carry a query string or fragment (callback paths are appended to it)")
+        .optional(),
+    ),
     /** The worker's internal health endpoint (compose healthcheck). Never publish it. */
     WORKER_HEALTH_PORT: z.coerce.number().int().min(1).max(65535).default(4100),
     API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -42,13 +52,19 @@ const schema = z
     /** Attestation that the OnSwitch key belongs to a separate staging account. */
     ONSWITCH_STAGING_ACCOUNT: optStr,
     CHAIN_HOOK_SECRET: z.string().min(16, "must be at least 16 characters"),
-    /** First block the worker scans on a fresh database: the deploy block, so never 0. */
-    BASE_START_BLOCK: z
-      .string()
-      .regex(/^\d+$/, "must be a whole number")
-      .default("1")
-      .transform((v) => BigInt(v))
-      .refine((v) => v >= 1n, "must be at least 1 (the deploy block)"),
+    /**
+     * First block the worker scans on a fresh database: the deploy block, so never 0. Required with
+     * PROVIDERS=real (a default would scan from the chain's genesis); 1 on fakes.
+     */
+    BASE_START_BLOCK: z.preprocess(
+      empty,
+      z
+        .string()
+        .regex(/^\d+$/, "must be a whole number")
+        .transform((v) => BigInt(v))
+        .refine((v) => v >= 1n, "must be at least 1 (the deploy block)")
+        .optional(),
+    ),
     BASE_SCAN_MAX_BLOCKS: z
       .string()
       .regex(/^\d+$/, "must be a whole number")
@@ -111,7 +127,7 @@ const schema = z
     if (e.PROVIDERS === "real") {
       requireAll("when PROVIDERS=real", [
         "ONSWITCH_API_KEY", "EVM_RPC_BASE", "ESCROW_PUBLIC_KEY_PEM", "ESCROW_KEY_ID",
-        "ALCHEMY_NOTIFY_TOKEN", "ALCHEMY_WEBHOOK_ID", "ALCHEMY_SIGNING_KEY", "PUBLIC_API_ORIGIN",
+        "ALCHEMY_NOTIFY_TOKEN", "ALCHEMY_WEBHOOK_ID", "ALCHEMY_SIGNING_KEY", "PUBLIC_API_URL", "BASE_START_BLOCK",
       ]);
       // The fake notifier keeps its state in the fake schema, which only `migrate --with-fakes` creates.
       if (e.EMAIL_PROVIDER === "fake") issue("EMAIL_PROVIDER", "EMAIL_PROVIDER=fake needs PROVIDERS=fake (the fake schema)");
@@ -202,8 +218,8 @@ export type Env = {
   codePepper: string;
   /** Normalised to an origin (no path, no trailing slash). */
   webOrigin: string;
-  /** Normalised origin, used to build webhook callback URLs. */
-  publicApiOrigin: string;
+  /** Public base URL of the api with its path (e.g. `https://{host}/api`), no trailing slash. Callback URLs are `${publicApiUrl}/v1/...`. */
+  publicApiUrl: string;
   apiPort: number;
   workerHealthPort: number;
   evmRpcBase: string | undefined;
@@ -243,14 +259,14 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     databaseAppUrl: e.DATABASE_APP_URL,
     codePepper: e.CODE_PEPPER,
     webOrigin: new URL(e.WEB_ORIGIN).origin,
-    publicApiOrigin: new URL(e.PUBLIC_API_ORIGIN ?? `http://localhost:${e.API_PORT}`).origin,
+    publicApiUrl: (e.PUBLIC_API_URL ?? `http://localhost:${e.API_PORT}`).replace(/\/+$/, ""),
     apiPort: e.API_PORT,
     workerHealthPort: e.WORKER_HEALTH_PORT,
     evmRpcBase: e.EVM_RPC_BASE,
     onswitchBaseUrl: e.ONSWITCH_BASE_URL,
     onswitchApiKey: e.ONSWITCH_API_KEY,
     chainHookSecret: e.CHAIN_HOOK_SECRET,
-    baseStartBlock: e.BASE_START_BLOCK,
+    baseStartBlock: e.BASE_START_BLOCK ?? 1n,
     baseScanMaxBlocks: e.BASE_SCAN_MAX_BLOCKS,
     trustProxy: e.TRUST_PROXY,
     enableTestRoutes: e.ENABLE_TEST_ROUTES,

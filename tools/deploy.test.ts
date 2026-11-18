@@ -83,12 +83,12 @@ describe("compose stacks", () => {
     }
   });
 
-  it("api and worker carry SETTLE_ENV, TRUST_PROXY and PUBLIC_API_ORIGIN", () => {
+  it("api and worker carry SETTLE_ENV, TRUST_PROXY and PUBLIC_API_URL", () => {
     for (const env of ALL_ENVS) {
       const s = stack(env);
       for (const name of ["api", "worker"]) {
         expect(s.services[name].environment.SETTLE_ENV, `${env} ${name}`).toBe(env);
-        expect(s.services[name].environment.PUBLIC_API_ORIGIN, `${env} ${name}`).toMatch(/^https:\/\/.+\/api$/);
+        expect(s.services[name].environment.PUBLIC_API_URL, `${env} ${name}`).toMatch(/^https:\/\/.+\/api$/);
         expect(String(s.services[name].environment.TRUST_PROXY)).toBe("true");
       }
     }

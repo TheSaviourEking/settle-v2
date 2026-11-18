@@ -8,7 +8,7 @@ export type { Logger } from "./http.js";
 export { verifyOnSwitchWebhook, onSwitchWebhookToHints } from "./webhook.js";
 
 export type OnSwitchConfig = HttpConfig & {
-  /** Wallet webhook URL registered on every created wallet: `${PUBLIC_API_ORIGIN}/v1/hooks/onswitch`. */
+  /** Wallet webhook URL registered on every created wallet: `${PUBLIC_API_URL}/v1/hooks/onswitch`, e.g. `https://{host}/api/v1/hooks/onswitch`. */
   callbackUrl: string;
 };
 

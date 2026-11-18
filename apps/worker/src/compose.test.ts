@@ -6,6 +6,9 @@ import { createLogger } from "@settle/observability";
 import { useTestDb } from "@settle/persistence/testing";
 import { secretHandoff } from "@settle/ports";
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { parse } from "yaml";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { composeWorker } from "./compose.js";
 import { HOSTS, providerFetch } from "./testing/providerFetch.js";
@@ -45,7 +48,8 @@ const REAL: Record<string, string> = {
   ONSWITCH_API_KEY: "live_synthetic_test_key",
   EVM_RPC_BASE: `https://${HOSTS.rpc}/v2/synthetic`,
   BASE_SCAN_MAX_BLOCKS: "500",
-  PUBLIC_API_ORIGIN: "https://api.settle.test",
+  PUBLIC_API_URL: "https://api.settle.test",
+  BASE_START_BLOCK: "1000",
   ESCROW_PUBLIC_KEY_PEM: Buffer.from(escrowKey.export({ type: "spki", format: "pem" }).toString()).toString("base64"),
   ESCROW_KEY_ID: KEY_ID,
   ALCHEMY_NOTIFY_TOKEN: "synthetic-notify-token",
@@ -135,10 +139,38 @@ describe("composeWorker with PROVIDERS=real", () => {
     }
   });
 
-  it("refuses a missing or loopback PUBLIC_API_ORIGIN, fake senders with real providers, and fake or none senders on production", async () => {
+  it("the deploy overrides' PUBLIC_API_URL, through loadEnv, registers https://{host}/api/v1/hooks/onswitch (Caddy's api route)", async () => {
+    const deployDir = resolve(import.meta.dirname, "../../../deploy");
+    for (const [name, hostVar] of [["staging", "STAGING_HOST"], ["production", "PROD_HOST"]] as const) {
+      const host = `${name}.settle.test`;
+      const override = parse(readFileSync(resolve(deployDir, `compose.${name}.yml`), "utf8")) as {
+        services: Record<string, { environment: Record<string, string> }>;
+      };
+      // Compose interpolation of ${HOST} and ${HOST:?message}.
+      const interpolate = (v: string): string => v.replace(new RegExp(`\\$\\{${hostVar}(:\\?[^}]*)?\\}`, "g"), host);
+      const fromCompose = Object.fromEntries(
+        ["PUBLIC_API_URL", "WEB_ORIGIN", "SETTLE_ENV", "TRUST_PROXY"].map((k) => [k, interpolate(String(override.services["worker"]?.environment[k]))]),
+      );
+      const key = `0x${randomBytes(32).toString("hex")}`;
+      const p = providerFetch({ wallet: { id: `w${randomBytes(8).toString("hex")}`, key, address: deriveEvmAddress(key) }, head: 1_000_000n });
+      const e = env({ ...REAL, ...fromCompose, NODE_ENV: "production", ONSWITCH_STAGING_ACCOUNT: "true" });
+      const { deps, close } = await composeWorker(e, { db: t.db, log, fetch: p.fetch });
+      try {
+        const userId = newId();
+        await deps.uow.run((r) => r.accounts.insertUser({ id: userId, username: `u${userId.slice(-8)}`, displayName: "Ada", now: new Date() }));
+        expect(await provisionWallet(deps, userId), name).toBe("ready");
+        const create = p.calls.find((c) => c.host === HOSTS.wallet && c.path === "/wallet/create");
+        expect(JSON.parse(create?.body ?? "{}").callback_url, name).toBe(`https://${host}/api/v1/hooks/onswitch`);
+      } finally {
+        await close();
+      }
+    }
+  });
+
+  it("refuses a missing or loopback PUBLIC_API_URL, fake senders with real providers, and fake or none senders on production", async () => {
     const e = env(REAL);
-    for (const publicApiOrigin of ["", "http://localhost:4000", "http://127.0.0.1:4000"]) {
-      await expect(composeWorker({ ...e, publicApiOrigin }, { db: t.db, log }), publicApiOrigin).rejects.toThrow(/PUBLIC_API_ORIGIN/);
+    for (const publicApiUrl of ["", "http://localhost:4000", "http://127.0.0.1:4000", "http://localhost:4000/api"]) {
+      await expect(composeWorker({ ...e, publicApiUrl }, { db: t.db, log }), publicApiUrl).rejects.toThrow(/PUBLIC_API_URL/);
     }
     await expect(composeWorker({ ...e, email: { primary: "fake", fallback: "none" } }, { db: t.db, log })).rejects.toThrow(/EMAIL_PROVIDER=fake/);
     await expect(composeWorker({ ...e, sms: "fake" }, { db: t.db, log })).rejects.toThrow(/SMS_PROVIDER=fake/);

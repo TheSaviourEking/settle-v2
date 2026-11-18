@@ -32,7 +32,8 @@ const real: Src = {
   ALCHEMY_NOTIFY_TOKEN: "n",
   ALCHEMY_WEBHOOK_ID: "w",
   ALCHEMY_SIGNING_KEY: "s",
-  PUBLIC_API_ORIGIN: "https://api.settleme.cash/",
+  PUBLIC_API_URL: "https://settleme.cash/api/",
+  BASE_START_BLOCK: "23000000",
 };
 const prod: Src = {
   ...base,
@@ -90,6 +91,23 @@ describe("loadEnv basics", () => {
       expect(() => loadEnv(without(base, k)), k).toThrow(new RegExp(k));
     }
   });
+  it("BASE_START_BLOCK defaults to 1 only on fakes: PROVIDERS=real requires it (the deploy block), still at least 1", () => {
+    expect(loadEnv(without(base, "BASE_START_BLOCK")).baseStartBlock).toBe(1n);
+    expect(() => loadEnv(without(prod, "BASE_START_BLOCK"))).toThrow(/BASE_START_BLOCK: required when PROVIDERS=real/);
+    expect(() => loadEnv({ ...prod, BASE_START_BLOCK: "" })).toThrow(/BASE_START_BLOCK/);
+    expect(() => loadEnv({ ...prod, BASE_START_BLOCK: "0" })).toThrow(/BASE_START_BLOCK/);
+    expect(loadEnv(prod).baseStartBlock).toBe(23000000n);
+  });
+  it("PUBLIC_API_URL keeps its path (Caddy serves the api under /api) and drops only trailing slashes", () => {
+    expect(loadEnv({ ...prod, PUBLIC_API_URL: "https://v2.settleme.cash/api" }).publicApiUrl).toBe("https://v2.settleme.cash/api");
+    expect(loadEnv({ ...prod, PUBLIC_API_URL: "https://v2.settleme.cash/api//" }).publicApiUrl).toBe("https://v2.settleme.cash/api");
+    expect(loadEnv({ ...prod, PUBLIC_API_URL: "https://api.settleme.cash/" }).publicApiUrl).toBe("https://api.settleme.cash");
+    // A query or fragment would end up in the middle of every callback URL built from it.
+    for (const bad of ["https://v2.settleme.cash/api?x=1", "https://v2.settleme.cash/api#x"]) {
+      expect(() => loadEnv({ ...prod, PUBLIC_API_URL: bad }), bad).toThrow(/PUBLIC_API_URL/);
+    }
+    expect(loadEnv(base).publicApiUrl).toBe("http://localhost:4000");
+  });
   it("BASE_SCAN_MAX_BLOCKS parses to a bigint", () => {
     expect(loadEnv({ ...base, BASE_SCAN_MAX_BLOCKS: "500" }).baseScanMaxBlocks).toBe(500n);
   });
@@ -133,7 +151,7 @@ describe("fail-closed gates", () => {
     expect(() => loadEnv({ ...base, ONSWITCH_API_KEY: "sandbox_x" })).toThrow(/ONSWITCH_API_KEY/);
   });
   it("PROVIDERS=real names every missing variable in one error", () => {
-    const names = ["ONSWITCH_API_KEY", "EVM_RPC_BASE", "ESCROW_PUBLIC_KEY_PEM", "ESCROW_KEY_ID", "ALCHEMY_NOTIFY_TOKEN", "ALCHEMY_WEBHOOK_ID", "ALCHEMY_SIGNING_KEY", "PUBLIC_API_ORIGIN"];
+    const names = ["ONSWITCH_API_KEY", "EVM_RPC_BASE", "ESCROW_PUBLIC_KEY_PEM", "ESCROW_KEY_ID", "ALCHEMY_NOTIFY_TOKEN", "ALCHEMY_WEBHOOK_ID", "ALCHEMY_SIGNING_KEY", "PUBLIC_API_URL", "BASE_START_BLOCK"];
     let msg = "";
     try {
       loadEnv(without(prod, ...names));
@@ -243,7 +261,7 @@ describe("happy paths", () => {
   it("accepts staging and production on real providers and normalises origins", () => {
     expect(loadEnv(staging)).toMatchObject({ settleEnv: "staging", providers: "real" });
     const e = loadEnv(prod);
-    expect(e).toMatchObject({ settleEnv: "production", nodeEnv: "production", providers: "real", publicApiOrigin: "https://api.settleme.cash" });
+    expect(e).toMatchObject({ settleEnv: "production", nodeEnv: "production", providers: "real", publicApiUrl: "https://settleme.cash/api" });
     expect(e.ses).toMatchObject({ region: "eu-west-1", fromName: "Settle", configurationSet: undefined });
     expect(e.zeptomail).toMatchObject({ host: "api.zeptomail.com", fromName: "Settle" });
     expect(e.brevo).toMatchObject({ apiKey: "bk", smsSender: "Settle" });

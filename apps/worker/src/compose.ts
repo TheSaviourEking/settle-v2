@@ -52,8 +52,8 @@ function assertComposable(env: Env): void {
     // The fake notifier's state lives in the fake schema, which real-provider environments never get.
     if (env.email.primary === "fake") throw new Error("EMAIL_PROVIDER=fake needs PROVIDERS=fake");
     if (env.sms === "fake") throw new Error("SMS_PROVIDER=fake needs PROVIDERS=fake");
-    // The wallet provider calls this origin back: a loopback (loadEnv's default) must never reach wallet creation.
-    if (!publicOrigin(env.publicApiOrigin)) throw new Error("PROVIDERS=real needs a public PUBLIC_API_ORIGIN (not empty, not loopback)");
+    // The wallet provider calls this URL back: a loopback (loadEnv's default) must never reach wallet creation.
+    if (!publicUrl(env.publicApiUrl)) throw new Error("PROVIDERS=real needs a public PUBLIC_API_URL (not empty, not loopback)");
     const missing = Object.entries({
       ONSWITCH_API_KEY: env.onswitchApiKey,
       EVM_RPC_BASE: env.evmRpcBase,
@@ -69,10 +69,10 @@ function assertComposable(env: Env): void {
   }
 }
 
-function publicOrigin(origin: string): boolean {
+function publicUrl(url: string): boolean {
   let host: string;
   try {
-    host = new URL(origin).hostname;
+    host = new URL(url).hostname;
   } catch {
     return false;
   }
@@ -174,7 +174,7 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     wallet = createOnSwitch({
       baseUrl: env.onswitchBaseUrl,
       apiKey: need(env.onswitchApiKey, "ONSWITCH_API_KEY"),
-      callbackUrl: `${env.publicApiOrigin}/v1/hooks/onswitch`,
+      callbackUrl: `${env.publicApiUrl}/v1/hooks/onswitch`,
       logger: log.child({ adapter: "onswitch" }),
       ...http,
     }).wallet;

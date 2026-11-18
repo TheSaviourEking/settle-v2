@@ -28,7 +28,8 @@ const REAL: Record<string, string> = {
   ONSWITCH_BASE_URL: `https://${HOSTS.wallet}`,
   ONSWITCH_API_KEY: "live_synthetic_test_key",
   EVM_RPC_BASE: `https://${HOSTS.rpc}/v2/synthetic`,
-  PUBLIC_API_ORIGIN: "https://api.settle.test",
+  PUBLIC_API_URL: "https://api.settle.test",
+  BASE_START_BLOCK: "1000",
   ESCROW_PUBLIC_KEY_PEM: Buffer.from(escrowKey.export({ type: "spki", format: "pem" }).toString()).toString("base64"),
   ESCROW_KEY_ID: `sha256:${createHash("sha256").update(escrowKey.export({ type: "spki", format: "der" })).digest("hex")}`,
   ALCHEMY_NOTIFY_TOKEN: "synthetic-notify-token",
@@ -114,10 +115,10 @@ describe("compose with PROVIDERS=real", () => {
     }
   });
 
-  it("refuses a missing or loopback PUBLIC_API_ORIGIN: no localhost callback url reaches wallet creation", async () => {
+  it("refuses a missing or loopback PUBLIC_API_URL: no localhost callback url reaches wallet creation", async () => {
     const env = realEnv();
-    for (const publicApiOrigin of ["", "http://localhost:4000", "http://127.0.0.1:4000", "http://[::1]:4000"]) {
-      await expect(compose({ ...env, publicApiOrigin }, { db: t.db, logger: quiet }), publicApiOrigin).rejects.toThrow(/PUBLIC_API_ORIGIN/);
+    for (const publicApiUrl of ["", "http://localhost:4000", "http://127.0.0.1:4000", "http://[::1]:4000", "http://localhost/api"]) {
+      await expect(compose({ ...env, publicApiUrl }, { db: t.db, logger: quiet }), publicApiUrl).rejects.toThrow(/PUBLIC_API_URL/);
     }
   });
 
