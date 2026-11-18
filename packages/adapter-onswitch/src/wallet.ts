@@ -2,6 +2,7 @@ import {
   normalizeAddress,
   ok,
   parseUsd,
+  rejected,
   unknown,
   type Asset,
   type Chain,
@@ -17,19 +18,40 @@ import type { Logger } from "./http.js";
 const NETWORKS: Record<string, Chain> = { BASE: "base", ETHEREUM: "ethereum", BSC: "bsc", SOLANA: "solana" };
 const CHAINS = new Set<string>(Object.values(NETWORKS));
 
-const created = z.object({
-  id: z.string().min(1),
-  address: z.record(z.string()),
-  private_key: z.string().min(1).optional(),
-});
+/** Addresses keyed by OnSwitch network name (BASE, ETHEREUM, ..., SOLANA). Unknown networks are ignored. */
+const addressMap = z.record(z.string());
+// private_key is required by the contract but parsed as optional so that its absence is the
+// definite WALLET_KEY_MISSING, not an `unknown` schema mismatch.
+const created = z.object({ id: z.string().min(1), address: addressMap, private_key: z.string().optional() });
+const listItem = z.object({ id: z.string().min(1), name: z.string(), address: addressMap.optional() });
+/** `GET /wallets`: a `data.data` page (as webhook history returns) or a bare array. */
+const listed = z.union([z.array(listItem), z.object({ data: z.array(listItem) })]);
+const fetched = z.object({ id: z.string().min(1), address: addressMap });
+const exported = z.object({ private_key: z.string().optional() });
 const balance = z.object({
   breakdown: z.array(z.object({ id: z.string(), balance: z.union([z.string(), z.number()]) })),
 });
 
-export function createWallet(http: Http, log: Logger): WalletProvider {
+/** Why a read failed, for evidence. A provider's rejection text is never forwarded. */
+const why = (o: { kind: "rejected"; code: string } | { kind: "unknown"; evidence: string }): string =>
+  o.kind === "unknown" ? o.evidence : `refused (${o.code})`;
+
+function toAddresses(map: Record<string, string>): ChainAddress[] {
+  const out: ChainAddress[] = [];
+  for (const [network, address] of Object.entries(map)) {
+    const chain = NETWORKS[network];
+    if (chain && address) out.push({ chain, address: normalizeAddress(chain, address) });
+  }
+  return out;
+}
+
+export function createWallet(http: Http, log: Logger, callbackUrl: string): WalletProvider {
   const manifest: WalletProvider["manifest"] = {
     provider: "onswitch",
     receive: [{ chain: "base", assets: ["USDC"] }],
+    // `/wallet/create` itself has no idempotency. Retrying is safe because createAccount adopts by
+    // name: a wallet already labelled for this user is found with `GET /wallets?name=` and its key
+    // re-fetched with `/wallet/export`, so a create that timed out is adopted, never duplicated.
     createAccountRetrySafe: true,
   };
   // Every modelled address is returned; the manifest only says which chains payers are shown.
@@ -37,15 +59,51 @@ export function createWallet(http: Http, log: Logger): WalletProvider {
     manifest,
 
     async createAccount({ label }) {
-      const r = await http.request({ method: "POST", path: "/wallet/create", body: { name: label }, schema: created });
-      if (r.kind !== "ok") return r;
-      // Wrap the key before anything else can see it.
-      const key = r.value.private_key === undefined ? null : secretHandoff(r.value.private_key);
-      const addresses: ChainAddress[] = [];
-      for (const [network, address] of Object.entries(r.value.address)) {
-        const chain = NETWORKS[network];
-        if (chain && address) addresses.push({ chain, address: normalizeAddress(chain, address) });
+      // 1. Look up by name. A lookup that fails in any way is `unknown`: it must never fall through
+      // to a create, or a wallet we could not see would be duplicated.
+      const found = await http.request({ method: "GET", path: "/wallets", query: { name: label }, schema: listed });
+      if (found.kind !== "ok") return unknown(`wallet lookup by name failed: ${why(found)}`);
+      // The filter's matching rules are undocumented: only an exact name counts.
+      const matches = (Array.isArray(found.value) ? found.value : found.value.data).filter((w) => w.name === label);
+      if (matches.length > 1) {
+        log.error("onswitch.wallet_duplicate_name", { count: matches.length, ids: matches.map((w) => w.id) });
+        return rejected("WALLET_DUPLICATE_NAME", `${matches.length} OnSwitch wallets share this label`);
       }
+
+      const match = matches[0];
+      if (match) {
+        // 2. Adopt: addresses from the list item, or from the wallet itself, then the key via export.
+        let addressSource = match.address;
+        if (addressSource === undefined || Object.keys(addressSource).length === 0) {
+          const w = await http.request({ method: "GET", path: `/wallet/${encodeURIComponent(match.id)}`, schema: fetched });
+          if (w.kind !== "ok") return unknown(`adopted wallet read failed: ${why(w)}`);
+          if (w.value.id !== match.id) return unknown("adopted wallet read returned another wallet");
+          addressSource = w.value.address;
+        }
+        const e = await http.request({ method: "POST", path: "/wallet/export", body: { wallet_id: match.id }, schema: exported });
+        // The provider's own message is dropped: on a key-bearing call it could echo the key back.
+        if (e.kind === "rejected") return rejected(e.code, "wallet export was refused");
+        if (e.kind !== "ok") return e;
+        // Wrap the key before anything else can see it.
+        if (!e.value.private_key) return rejected("WALLET_KEY_MISSING", "export returned no private key");
+        const key = secretHandoff(e.value.private_key);
+        const addresses = toAddresses(addressSource);
+        log.info("onswitch.wallet_adopted", { providerAccountId: match.id, chains: addresses.map((a) => a.chain) });
+        return ok({ providerAccountId: match.id, addresses, key });
+      }
+
+      // 3. None: create, registering our webhook.
+      const r = await http.request({
+        method: "POST",
+        path: "/wallet/create",
+        body: { name: label, callback_url: callbackUrl },
+        schema: created,
+      });
+      if (r.kind === "rejected") return rejected(r.code, "wallet create was refused");
+      if (r.kind !== "ok") return r;
+      if (!r.value.private_key) return rejected("WALLET_KEY_MISSING", "create returned no private key");
+      const key = secretHandoff(r.value.private_key);
+      const addresses = toAddresses(r.value.address);
       log.info("onswitch.wallet_created", { providerAccountId: r.value.id, chains: addresses.map((a) => a.chain) });
       return ok({ providerAccountId: r.value.id, addresses, key });
     },

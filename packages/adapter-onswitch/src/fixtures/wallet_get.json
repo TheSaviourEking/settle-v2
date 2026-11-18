@@ -1,0 +1,28 @@
+{
+  "success": true,
+  "message": "Wallet fetched successfully",
+  "timestamp": "2026-11-16T12:42:03.385Z",
+  "data": {
+    "id": "ad694f4a623ea10a46c5e3e9",
+    "callback_url": "https://www.settleme.cash/api/webhooks/onswitch",
+    "name": "settle-0192f0a0-0000-7000-8000-000000000001",
+    "address": {
+      "BASE": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "ETHEREUM": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "POLYGON": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "BSC": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "ARBITRUM": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "OPTIMISM": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "GNOSIS": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "AVALANCHE": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "MONAD": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "PLASMA": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "LINEA": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "MANTLE": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "HYPEREVM": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "BERACHAIN": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "SONIC": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+      "SOLANA": "6XWMHpC26Ru6LbJDFWgexriqyTVhUnGXe54uqNkaeyTe"
+    }
+  }
+}

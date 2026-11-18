@@ -7,9 +7,12 @@ import { silentLogger } from "./http.js";
 export type { Logger } from "./http.js";
 export { verifyOnSwitchWebhook, onSwitchWebhookToHints } from "./webhook.js";
 
-export type OnSwitchConfig = HttpConfig;
+export type OnSwitchConfig = HttpConfig & {
+  /** Wallet webhook URL registered on every created wallet: `${PUBLIC_API_ORIGIN}/v1/hooks/onswitch`. */
+  callbackUrl: string;
+};
 
 export function createOnSwitch(cfg: OnSwitchConfig): { banks: BankDirectory; wallet: WalletProvider } {
   const http = createHttp(cfg);
-  return { banks: createBanks(http), wallet: createWallet(http, cfg.logger ?? silentLogger) };
+  return { banks: createBanks(http), wallet: createWallet(http, cfg.logger ?? silentLogger, cfg.callbackUrl) };
 }

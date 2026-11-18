@@ -30,6 +30,18 @@ export function describeWalletProviderConformance(
       }
     });
 
+    it("a retry-safe createAccount repeated for the same user and label returns the same account and key", async () => {
+      const w = await makeWallet();
+      if (!w.manifest.createAccountRetrySafe) return;
+      const input = { userId: `u-${Math.random()}`, label: `settle-${Math.random()}` };
+      const a = await w.createAccount(input);
+      const b = await w.createAccount(input);
+      if (a.kind !== "ok" || b.kind !== "ok") throw new Error("expected ok");
+      expect(b.value.providerAccountId).toBe(a.value.providerAccountId);
+      expect(b.value.addresses).toEqual(a.value.addresses);
+      expect(b.value.key?.reveal()).toBe(a.value.key?.reveal());
+    });
+
     it("balances returns ok for a created account", async () => {
       const w = await makeWallet();
       const c = await w.createAccount({ userId: `u-${Math.random()}`, label: "main" });
