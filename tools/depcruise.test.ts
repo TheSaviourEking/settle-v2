@@ -12,6 +12,9 @@ function cruiseFixtures() {
       "--ts-config", "tools/fixtures/tsconfig.json",
       "--no-cache",
       "tools/fixtures/packages",
+      "tools/fixtures/apps",
+      "tools/fixtures/tools",
+      "tools/fixtures/scripts",
     ],
     { cwd: root, encoding: "utf8" },
   );
@@ -45,5 +48,20 @@ describe("dependency-cruiser", () => {
   it("resolves @settle/fakes/conformance to its source, so the purity rules see it", () => {
     const { stdout } = cruiseFixtures();
     expect(stdout).toMatch(/application-no-infra[^\n]*__conformance_violation__\.ts → packages\/fakes\/src\/conformance\/index\.ts/);
+  });
+
+  it("flags an app importing @settle/adapter-escrow/breakglass as breakglass-stays-offline", () => {
+    const { stdout } = cruiseFixtures();
+    expect(stdout).toMatch(/breakglass-stays-offline[^\n]*apps\/api\/src\/__breakglass_violation__\.ts/);
+  });
+
+  it("flags any importer of the breakglass entry outside the allowlist, not only apps and packages", () => {
+    const { stdout } = cruiseFixtures();
+    expect(stdout).toMatch(/breakglass-stays-offline[^\n]*scripts\/__breakglass_violation__\.ts/);
+  });
+
+  it("allows the offline break-glass tool (tools/escrow) to import the breakglass entry", () => {
+    const { stdout } = cruiseFixtures();
+    expect(stdout).not.toContain("__breakglass_allowed__.ts");
   });
 });

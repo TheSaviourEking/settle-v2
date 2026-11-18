@@ -401,6 +401,28 @@ importers:
         specifier: 3.2.7
         version: 3.2.7(@types/node@24.19.2)
 
+  tools/escrow:
+    dependencies:
+      '@settle/adapter-escrow':
+        specifier: workspace:*
+        version: link:../../packages/adapter-escrow
+      '@settle/adapter-evm':
+        specifier: workspace:*
+        version: link:../../packages/adapter-evm
+      postgres:
+        specifier: 3.4.7
+        version: 3.4.7
+    devDependencies:
+      '@settle/persistence':
+        specifier: workspace:*
+        version: link:../../packages/persistence
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../../packages/ports
+      viem:
+        specifier: 2.57.16
+        version: 2.57.16(typescript@5.9.3)(zod@3.25.76)
+
 packages:
 
   '@adraffy/ens-normalize@1.11.1':

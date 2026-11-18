@@ -58,10 +58,13 @@ module.exports = {
       name: "breakglass-stays-offline",
       severity: "error",
       comment:
-        "escrow's open() runs only on the offline break-glass machine (ADR 0006): no app, package or main entry imports it",
+        "escrow's open() runs only on the offline break-glass machine (ADR 0006): only the break-glass tool (tools/escrow) and adapter-escrow's own tests import it; no app, package or main entry does",
       from: {
-        path: "(^|/)(apps|packages)/",
-        pathNot: "(^|/)packages/adapter-escrow/src/(breakglass[^/]*|[^/]*\\.test)\\.ts$",
+        pathNot: [
+          "(^|/)packages/adapter-escrow/src/(breakglass[^/]*|[^/]*\\.test)\\.ts$",
+          // Anchored: the real tool, or its dependency-cruiser fixture. An apps/**/tools/escrow path is not exempt.
+          "^(tools/fixtures/)?tools/escrow/",
+        ],
       },
       to: { path: "(^|/)packages/adapter-escrow/src/breakglass\\.ts$" },
     },
