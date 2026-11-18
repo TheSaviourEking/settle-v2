@@ -3,6 +3,8 @@ import { defineConfig, devices } from "@playwright/test";
 const E2E_DB = "settle_e2e";
 const BASE = "postgres://settle:settle@localhost:54329";
 const WEB = "http://localhost:3000";
+/** Against a stack that is already running (Caddy, the images): no servers are started. */
+const EXTERNAL = process.env["E2E_BASE_URL"];
 
 /** The environment of the api and the worker. Fakes only; test routes on. No owner connection. */
 const serverEnv: Record<string, string> = {
@@ -42,14 +44,16 @@ export default defineConfig({
   timeout: 30_000,
   expect: { timeout: 7_000 },
   use: {
-    baseURL: WEB,
+    baseURL: EXTERNAL ?? WEB,
+    // The stack's Caddy uses its own internal CA on localhost.
+    ignoreHTTPSErrors: EXTERNAL !== undefined,
     trace: "retain-on-failure",
     // Respect the system motion setting the way a user would: tests run with motion reduced.
     reducedMotion: "reduce",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   // Started in order: database, api, worker, web. Each waits for its own readiness signal.
-  webServer: [
+  webServer: EXTERNAL ? [] : [
     {
       name: "setup",
       command: "node e2e/setup.mjs",

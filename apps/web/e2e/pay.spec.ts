@@ -1,6 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createUser, expect, ipHeaders, newContact, newUsername, test } from "./helpers";
+import { createUser, expect, ipHeaders, newContact, newUsername, test, BASE_URL } from "./helpers";
 
 const FOUR_HUNDRED = "400000000"; // $400.00 in micro-units
 const CRYPTO_WORDS = /USDC|chain|wallet|gas|hash|blockchain|token/i;
@@ -25,7 +25,7 @@ async function owner(request: APIRequestContext): Promise<Owner> {
 }
 
 async function makeLink(request: APIRequestContext, data: { amount?: string; note?: string }): Promise<{ id: string; slug: string }> {
-  const res = await request.post("/api/v1/links", { data, headers: { origin: "http://localhost:3000" } });
+  const res = await request.post("/api/v1/links", { data, headers: { origin: BASE_URL } });
   expect(res.ok()).toBe(true);
   return (await res.json()) as { id: string; slug: string };
 }
@@ -49,7 +49,7 @@ async function land(request: APIRequestContext, to: string, amount: string): Pro
 test("stranger sees name, mark and no bank number or email", async ({ browser, request }) => {
   const ada = await owner(request);
   // No client JavaScript: the profile is in the server-rendered HTML.
-  const context = await browser.newContext({ javaScriptEnabled: false, baseURL: "http://localhost:3000", extraHTTPHeaders: ipHeaders() });
+  const context = await browser.newContext({ javaScriptEnabled: false, baseURL: BASE_URL, extraHTTPHeaders: ipHeaders() });
   const page = await context.newPage();
   await page.goto(`/${ada.username}`);
 
@@ -132,7 +132,7 @@ test("a fixed-amount link locks the amount; a closed link shows calm copy and no
   await expect(amount).toHaveValue("400.00");
   await expect(amount).toHaveAttribute("readonly", "");
 
-  expect((await request.post(`/api/v1/links/${link.id}/close`, { headers: { origin: "http://localhost:3000" } })).ok()).toBe(true);
+  expect((await request.post(`/api/v1/links/${link.id}/close`, { headers: { origin: BASE_URL } })).ok()).toBe(true);
   await page.reload();
   await expect(page.getByText(/no longer taking payments/i)).toBeVisible();
   await expect(page.getByLabel("Your name")).toHaveCount(0);
@@ -236,8 +236,8 @@ const SHOTS = process.env["SHOTS_DIR"];
 for (const theme of ["light", "dark"] as const) {
   test(`pay page and receipt fit 400px (${theme})`, async ({ browser, request }) => {
     const ada = await owner(request);
-    const context = await browser.newContext({ viewport: { width: 400, height: 800 }, reducedMotion: "reduce", baseURL: "http://localhost:3000", extraHTTPHeaders: ipHeaders() });
-    await context.addCookies([{ name: "settle_theme", value: theme, url: "http://localhost:3000" }]);
+    const context = await browser.newContext({ viewport: { width: 400, height: 800 }, reducedMotion: "reduce", baseURL: BASE_URL, extraHTTPHeaders: ipHeaders() });
+    await context.addCookies([{ name: "settle_theme", value: theme, url: BASE_URL }]);
     const page = await context.newPage();
     if (SHOTS) mkdirSync(SHOTS, { recursive: true });
     const check = async (name: string) => {

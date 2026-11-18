@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import postgres from "postgres";
-import { createUser, expect, ipHeaders, newContact, newUsername, test } from "./helpers";
+import { createUser, expect, ipHeaders, newContact, newUsername, test, BASE_URL, E2E_DB_URL } from "./helpers";
 
 const FOUR_HUNDRED = "400000000"; // $400.00 in micro-units
 
@@ -130,7 +130,7 @@ test("Home says calmly when the account cannot receive payments yet", async ({ p
   await page.goto("/home");
   await expect(page.getByTestId("balance").getByRole("img", { name: "$0.00" })).toBeVisible();
   await expect(page.getByTestId("wallet-notice")).toHaveCount(0);
-  const sql = postgres("postgres://settle:settle@localhost:54329/settle_e2e", { max: 1, onnotice: () => {} });
+  const sql = postgres(E2E_DB_URL, { max: 1, onnotice: () => {} });
   try {
     await sql`update users set wallet_status = 'needs_review' where username = ${username}`;
     await page.reload();
@@ -192,7 +192,7 @@ test("app pages send a visitor without a session to sign in", async ({ page }) =
 });
 
 test("a stale session cookie is turned away by the API, not trusted by the middleware", async ({ page, context }) => {
-  await context.addCookies([{ name: "settle_session", value: "not-a-real-token", url: "http://localhost:3000" }]);
+  await context.addCookies([{ name: "settle_session", value: "not-a-real-token", url: BASE_URL }]);
   await page.goto("/home");
   await expect(page).toHaveURL(/\/signin$/);
 });
@@ -202,8 +202,8 @@ test("a stale session cookie is turned away by the API, not trusted by the middl
 const SHOTS = process.env["SHOTS_DIR"];
 for (const theme of ["light", "dark"] as const) {
   test(`home, links and arrive fit 400px (${theme})`, async ({ browser }) => {
-    const context = await browser.newContext({ viewport: { width: 400, height: 800 }, reducedMotion: "reduce", baseURL: "http://localhost:3000", extraHTTPHeaders: ipHeaders() });
-    await context.addCookies([{ name: "settle_theme", value: theme, url: "http://localhost:3000" }]);
+    const context = await browser.newContext({ viewport: { width: 400, height: 800 }, reducedMotion: "reduce", baseURL: BASE_URL, extraHTTPHeaders: ipHeaders() });
+    await context.addCookies([{ name: "settle_theme", value: theme, url: BASE_URL }]);
     const page = await context.newPage();
     if (SHOTS) mkdirSync(SHOTS, { recursive: true });
     const check = async (name: string) => {

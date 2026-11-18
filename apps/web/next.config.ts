@@ -1,17 +1,25 @@
+import { withSentryConfig } from "@sentry/nextjs";
 import type { NextConfig } from "next";
 
-const API_ORIGIN = process.env["API_ORIGIN"] ?? "http://localhost:4000";
+const API_ORIGIN = process.env["API_ORIGIN"];
 
 const config: NextConfig = {
   reactStrictMode: true,
   devIndicators: false,
+  // The production image runs Next's self-contained server (see Dockerfile).
+  output: "standalone",
   // Linting runs as its own task (pnpm lint), with the monorepo's config.
   eslint: { ignoreDuringBuilds: true },
-  // The browser only ever talks to its own origin; the API is reached through this rewrite,
-  // so the browser's Origin header and the session cookie stay first-party.
+  // In development the browser only ever talks to its own origin and the API is reached through this
+  // rewrite, so the browser's Origin header and the session cookie stay first-party. Deployed, the
+  // reverse proxy routes /api/* itself, so with no API_ORIGIN at build time there is no rewrite.
   async rewrites() {
-    return [{ source: "/api/v1/:path*", destination: `${API_ORIGIN}/v1/:path*` }];
+    return API_ORIGIN ? [{ source: "/api/v1/:path*", destination: `${API_ORIGIN}/v1/:path*` }] : [];
   },
 };
 
-export default config;
+export default withSentryConfig(config, {
+  silent: true,
+  telemetry: false,
+  sourcemaps: { disable: true },
+});

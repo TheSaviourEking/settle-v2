@@ -1,0 +1,32 @@
+# The one public listener, shared by staging and production. Start each environment's stack first
+# (they create the networks), then:  docker compose up -d   (from deploy/caddy, with deploy/.env)
+name: settle-caddy
+
+services:
+  caddy:
+    image: caddy:2.10.2
+    restart: unless-stopped
+    mem_limit: 128m
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      PROD_HOST: ${PROD_HOST:?set PROD_HOST in deploy/.env}
+      STAGING_HOST: ${STAGING_HOST:?set STAGING_HOST in deploy/.env}
+    volumes:
+      - ../Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [staging, production]
+
+networks:
+  staging:
+    name: settle-staging
+    external: true
+  production:
+    name: settle-production
+    external: true
+
+volumes:
+  caddy_data:
+  caddy_config:

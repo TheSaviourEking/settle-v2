@@ -1,0 +1,44 @@
+# production override. Differs from the other environment only in project name, host, env files, SETTLE_ENV
+# and the migrator's fake schema. Run from deploy/:
+#   docker compose -f compose.yml -f compose.production.yml up -d
+name: settle-production
+
+networks:
+  default:
+    # A fixed name so the shared Caddy stack can join it.
+    name: settle-production
+
+services:
+  postgres:
+    env_file: [env/production.owner.env]
+  migrate:
+    command: ["node", "packages/persistence/dist/migrate-cli.js"]
+    env_file: [env/production.owner.env]
+    environment:
+      SETTLE_ENV: production
+  api:
+    env_file: [env/production.env]
+    environment:
+      SETTLE_ENV: production
+      TRUST_PROXY: "true"
+      WEB_ORIGIN: https://${PROD_HOST:?set PROD_HOST in deploy/.env}
+      PUBLIC_API_ORIGIN: https://${PROD_HOST}/api
+    networks:
+      default:
+        # Caddy sits on both environments' networks, so each upstream needs a name of its own.
+        aliases: [api-production]
+  worker:
+    env_file: [env/production.env]
+    environment:
+      SETTLE_ENV: production
+      TRUST_PROXY: "true"
+      WEB_ORIGIN: https://${PROD_HOST:?set PROD_HOST in deploy/.env}
+      PUBLIC_API_ORIGIN: https://${PROD_HOST}/api
+  web:
+    environment:
+      SETTLE_ENV: production
+      API_ORIGIN: http://api:4000
+      SENTRY_DSN: ${WEB_SENTRY_DSN:-}
+    networks:
+      default:
+        aliases: [web-production]

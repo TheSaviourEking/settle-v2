@@ -1,0 +1,67 @@
+# The base stack of one environment. Run it with an override, from the deploy/ directory:
+#   docker compose -f compose.yml -f compose.staging.yml up -d
+# Nothing here publishes a port: Caddy (deploy/caddy) is the only public listener.
+x-app: &app
+  restart: unless-stopped
+  init: true
+
+services:
+  postgres:
+    <<: *app
+    image: postgres:17
+    # Task 14 swaps this for the WAL-G image and turns archive_mode on.
+    command: ["postgres", "-c", "max_connections=100"]
+    mem_limit: 1g
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U settle -d settle"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  # One-off, never started by `up`: docker compose --profile tools run --rm migrate
+  migrate:
+    image: settle-worker:${SETTLE_TAG:-latest}
+    profiles: ["tools"]
+    restart: "no"
+    command: ["node", "packages/persistence/dist/migrate-cli.js"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *app
+    image: settle-api:${SETTLE_TAG:-latest}
+    mem_limit: 512m
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/v1/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  worker:
+    <<: *app
+    image: settle-worker:${SETTLE_TAG:-latest}
+    mem_limit: 512m
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4100/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  web:
+    <<: *app
+    image: settle-web:${SETTLE_TAG:-latest}
+    mem_limit: 768m
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:
