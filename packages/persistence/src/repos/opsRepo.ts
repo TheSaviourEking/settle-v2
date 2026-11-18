@@ -4,6 +4,12 @@ import type { Tx } from "../db.js";
 
 export function createOpsRepo(tx: Tx): OpsRepo {
   return {
+    async limitTime(ms) {
+      const n = Math.max(1, Math.trunc(ms));
+      await tx.execute(sql.raw(`set local statement_timeout = ${n}`));
+      await tx.execute(sql.raw(`set local lock_timeout = ${n}`));
+    },
+
     async ping() {
       await tx.execute(sql`select 1`);
     },

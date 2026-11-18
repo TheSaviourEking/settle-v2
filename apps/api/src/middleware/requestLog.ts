@@ -5,6 +5,9 @@ import type { AppEnv } from "../types.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Orchestrator probes: the request id is still echoed, but they are not logged (noise). */
+const PROBES = new Set(["/v1/healthz", "/v1/readyz"]);
+
 /** The pattern that matched (`/v1/public/:username/intents`), never the raw path: no usernames, ids or tokens in the log. */
 function routePattern(c: Parameters<MiddlewareHandler<AppEnv>>[0]): string {
   const matched = c.req.matchedRoutes.filter((r) => r.method !== "ALL" || !r.path.endsWith("*"));
@@ -27,7 +30,7 @@ export function requestLog(logger: Logger): MiddlewareHandler<AppEnv> {
       await next();
     } finally {
       c.header("x-request-id", requestId);
-      logger.info("http.request", {
+      if (!PROBES.has(c.req.path)) logger.info("http.request", {
         requestId,
         method: c.req.method,
         route: routePattern(c),

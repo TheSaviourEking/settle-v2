@@ -4,6 +4,7 @@ import type { AppDeps, AppEnv } from "../types.js";
 /** A heartbeat older than this (or missing) means the worker loop is stalled. */
 export const HEARTBEAT_MAX_AGE_MS = 120_000;
 export const READY_TIMEOUT_MS = 2_000;
+const BACKSTOP_MS = 500;
 const REQUIRED = ["outbox", "poll"] as const;
 
 /** Rejects after `ms`. The timer is cleared either way, so it never holds the process open. */
@@ -29,12 +30,15 @@ export function healthRoutes(deps: AppDeps): Hono<AppEnv> {
 
   app.get("/readyz", async (c) => {
     try {
+      const budget = deps.readyTimeoutMs ?? READY_TIMEOUT_MS;
+      // Postgres cancels the work at `budget` (freeing the pooled connection); the race is only a backstop.
       const beats = await within(
         deps.uow.run(async (r) => {
+          await r.ops.limitTime(budget);
           await r.ops.ping();
           return r.ops.heartbeats();
         }),
-        deps.readyTimeoutMs ?? READY_TIMEOUT_MS,
+        budget + BACKSTOP_MS,
       );
       const now = deps.clock.now().getTime();
       const stale = REQUIRED.filter((name) => {

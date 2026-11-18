@@ -265,6 +265,8 @@ export type RetentionKind = "rate_events" | "sign_in_codes" | "sessions";
 
 /** Operational state: liveness probes, worker heartbeats and data retention. */
 export interface OpsRepo {
+  /** Makes Postgres cancel any statement or lock wait in this transaction after `ms` (`set local`), so an abandoned probe frees its connection. */
+  limitTime(ms: number): Promise<void>;
   /** `select 1`: proves the database answers. */
   ping(): Promise<void>;
   /** Upserts the named loop's last-tick time. */

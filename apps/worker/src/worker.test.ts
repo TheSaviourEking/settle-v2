@@ -5,6 +5,7 @@ import { runChainPollOnce } from "./loops/chainPoll.js";
 import { runOutboxOnce } from "./loops/outbox.js";
 import { enqueue, EMAIL, outboxRows, seedUser, testEnv, useWorker, walletAddress } from "./testing/harness.js";
 import { composeWorker } from "./compose.js";
+import { FixedClock } from "@settle/fakes";
 import { createWorker } from "./worker.js";
 
 const h = useWorker();
@@ -340,17 +341,22 @@ describe("composeWorker timing guard", () => {
 });
 
 describe("heartbeats", () => {
-  it("each loop upserts its heartbeat after a pass", async () => {
-    const worker = createWorker(h.deps({ outboxIntervalMs: 10, pollIntervalMs: 10, retentionIntervalMs: 10 }));
+  it("each loop upserts its heartbeat after a pass; health tolerates one slow handler but not a stall", async () => {
+    const clock = new FixedClock(new Date("2026-06-01T00:00:00Z"));
+    const worker = createWorker(h.deps({ clock, outboxIntervalMs: 10, pollIntervalMs: 10, retentionIntervalMs: 10 }));
     try {
       await until(async () => {
         const rows = await h.t.owner<{ name: string }[]>`select name from worker_heartbeats`;
         return ["outbox", "poll", "retention"].every((n) => rows.some((r) => r.name === n));
       });
-      // Tracker staleness (3x a 10 ms interval) is timing-sensitive under load; health.test.ts covers it with a fixed clock.
-      expect(worker.health.status().stale.length).toBeLessThanOrEqual(2);
     } finally {
       await worker.stop();
     }
+    // Ticks are frozen at the fixed clock now. Limits: 3 x 10 ms + the 30 s handler timeout.
+    expect(worker.health.status()).toEqual({ ok: true, stale: [] });
+    clock.advance(20_000);
+    expect(worker.health.status().ok).toBe(true);
+    clock.advance(20_000);
+    expect(worker.health.status()).toEqual({ ok: false, stale: ["outbox", "poll"] });
   });
 });

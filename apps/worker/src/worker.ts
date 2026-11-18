@@ -6,7 +6,7 @@ import { errorName } from "./log.js";
 import { DEFAULTS, type WorkerDeps } from "./types.js";
 
 export type Worker = {
-  /** Liveness of the outbox and poll loops (stale after 3x their interval). */
+  /** Liveness of the outbox and poll loops (stale after 3x their interval plus the handler deadline). */
   health: HealthTracker;
   /** Stops claiming, lets the in-flight message finish (bounded by the handler timeout), then resolves. */
   stop(): Promise<void>;
@@ -29,7 +29,12 @@ export function createWorker(deps: WorkerDeps): Worker {
 
   const outboxMs = deps.outboxIntervalMs ?? DEFAULTS.outboxIntervalMs;
   const pollMs = deps.pollIntervalMs ?? DEFAULTS.pollIntervalMs;
-  const health = createHealthTracker(deps.clock, { outbox: 3 * outboxMs, poll: 3 * pollMs });
+  const handlerMs = deps.handlerTimeoutMs ?? DEFAULTS.handlerTimeoutMs;
+  const health = createHealthTracker(deps.clock, {
+    // One slow handler (or RPC scan, bounded by the handler timeout) must not flip /healthz to 503.
+    outbox: 3 * outboxMs + handlerMs,
+    poll: 3 * pollMs + handlerMs * Math.max(1, deps.chains.length),
+  });
   /** After every pass, success or not: the loop is alive. A failed write is logged, never fatal. */
   const beat = async (name: HealthLoop | "retention"): Promise<void> => {
     if (name !== "retention") health.tick(name);
