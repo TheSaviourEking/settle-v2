@@ -7,6 +7,9 @@ const WEB = "http://localhost:3000";
 /** One environment for the api, the worker and the setup step. Fakes only; test routes on. */
 const serverEnv: Record<string, string> = {
   NODE_ENV: "development",
+  SETTLE_ENV: "local",
+  EMAIL_PROVIDER: "fake",
+  SMS_PROVIDER: "fake",
   PROVIDERS: "fake",
   ENABLE_TEST_ROUTES: "true",
   DATABASE_URL: `${BASE}/${E2E_DB}`,

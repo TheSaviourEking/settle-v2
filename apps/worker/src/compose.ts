@@ -25,13 +25,14 @@ export async function composeWorker(
   env: Env,
   opts: { db?: Db; clock?: Clock; log?: Logger; workerId?: string } = {},
 ): Promise<{ deps: WorkerDeps; close(): Promise<void> }> {
-  if (env.nodeEnv === "production" && env.providers === "fake") throw new Error("PROVIDERS=fake is refused in production");
+  if (env.settleEnv === "production" && env.providers === "fake") throw new Error("PROVIDERS=fake is refused when SETTLE_ENV=production");
   if (env.providers !== "fake") {
     // provisionWallet creates the provider account before it escrows the key. Without a real
     // KeyVault every signup would burn a provider account and end in needs_review, so refuse to start.
     throw new Error("PROVIDERS=real needs a KeyVault adapter, which does not exist yet; the worker runs with PROVIDERS=fake only");
   }
   const db = opts.db ?? createDb(env.databaseAppUrl);
+  if (!env.databaseUrl) throw new Error("DATABASE_URL (owner connection) is required to create the fake schema");
   await migrateFakes(env.databaseUrl);
   const wallet = createFakeWallet({ db });
 

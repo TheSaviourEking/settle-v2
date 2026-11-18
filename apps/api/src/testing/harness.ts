@@ -13,6 +13,9 @@ export const HOOK_SECRET = "chain-hook-secret-0123456789";
 export function testEnv(ownerUrl: string, over: Record<string, string> = {}): Env {
   return loadEnv({
     NODE_ENV: "test",
+    SETTLE_ENV: "ci",
+    EMAIL_PROVIDER: "fake",
+    SMS_PROVIDER: "fake",
     PROVIDERS: "fake",
     DATABASE_URL: ownerUrl,
     DATABASE_APP_URL: "postgres://unused:unused@localhost:1/unused",

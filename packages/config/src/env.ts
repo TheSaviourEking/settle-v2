@@ -1,23 +1,41 @@
+import { createHash, createPublicKey } from "node:crypto";
 import { z } from "zod";
 
 const empty = (v: unknown): unknown => (v === "" ? undefined : v);
 const bool = z.enum(["true", "false"]).transform((v) => v === "true");
+const optStr = z.preprocess(empty, z.string().min(1).optional());
+const optUrl = z.preprocess(empty, z.string().url().optional());
+
+const SETTLE_ENVS = ["local", "ci", "staging", "production"] as const;
+const EMAIL_PRIMARY = ["ses", "zeptomail", "brevo", "fake", "none"] as const;
+const EMAIL_FALLBACKS = ["ses", "zeptomail", "brevo", "none"] as const;
+const SMS_PROVIDERS = ["brevo", "fake", "none"] as const;
 
 const schema = z
   .object({
-    /** No default: an unset value must fail, never silently become non-production. */
+    /** Build mode only. Gates key off SETTLE_ENV, never this. No default. */
     NODE_ENV: z.enum(["development", "test", "production"]),
+    /** The deployment. No default: an unset value must fail, never silently become non-production. */
+    SETTLE_ENV: z.enum(SETTLE_ENVS),
+    /** Wallet, banks, observer and watcher. */
     PROVIDERS: z.enum(["fake", "real"]),
-    /** Owner connection: migrations and the dev-only fake schema. Never used to serve requests. */
-    DATABASE_URL: z.string().url(),
+    EMAIL_PROVIDER: z.enum(EMAIL_PRIMARY),
+    EMAIL_FALLBACK: z.enum(EMAIL_FALLBACKS).default("none"),
+    SMS_PROVIDER: z.enum(SMS_PROVIDERS),
+    /** Owner connection: migrations and the dev-only fake schema. Never used to serve requests. Optional at runtime with real providers. */
+    DATABASE_URL: optUrl,
     /** App connection: a LOGIN role that is a member of settle_app. */
     DATABASE_APP_URL: z.string().url(),
     CODE_PEPPER: z.string().min(32, "must be at least 32 characters"),
     WEB_ORIGIN: z.string().url(),
+    /** Public origin of the api, used to build webhook callback URLs. Defaults to localhost unless PROVIDERS=real. */
+    PUBLIC_API_ORIGIN: optUrl,
     API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-    EVM_RPC_BASE: z.preprocess(empty, z.string().url().optional()),
+    EVM_RPC_BASE: optUrl,
     ONSWITCH_BASE_URL: z.string().url().default("https://api.onswitch.xyz"),
-    ONSWITCH_API_KEY: z.preprocess(empty, z.string().min(1).optional()),
+    ONSWITCH_API_KEY: optStr,
+    /** Attestation that the OnSwitch key belongs to a separate staging account. */
+    ONSWITCH_STAGING_ACCOUNT: optStr,
     CHAIN_HOOK_SECRET: z.string().min(16, "must be at least 16 characters"),
     /** First block the worker scans on a fresh database: the deploy block, so never 0. */
     BASE_START_BLOCK: z
@@ -26,40 +44,164 @@ const schema = z
       .default("1")
       .transform((v) => BigInt(v))
       .refine((v) => v >= 1n, "must be at least 1 (the deploy block)"),
+    BASE_SCAN_MAX_BLOCKS: z
+      .string()
+      .regex(/^\d+$/, "must be a whole number")
+      .default("10000")
+      .transform((v) => BigInt(v))
+      .refine((v) => v >= 1n, "must be at least 1"),
     /** Registers the fakes' HTTP surface (/_test/*). Needs PROVIDERS=fake; refused in production. */
     ENABLE_TEST_ROUTES: bool.default("false"),
+    TEST_ROUTES_KEY: optStr,
     /** Trust the right-most x-forwarded-for entry. Only behind a proxy that sets it. */
     TRUST_PROXY: bool.default("false"),
+    ESCROW_PUBLIC_KEY_PEM: optStr,
+    ESCROW_KEY_ID: optStr,
+    PII_KEYS: optStr,
+    PII_KEY_CURRENT: optStr,
+    SES_REGION: z.string().min(1).default("eu-west-1"),
+    SES_ACCESS_KEY_ID: optStr,
+    SES_SECRET_ACCESS_KEY: optStr,
+    SES_FROM_EMAIL: optStr,
+    SES_FROM_NAME: z.string().min(1).default("Settle"),
+    SES_CONFIGURATION_SET: optStr,
+    ZEPTOMAIL_TOKEN: optStr,
+    ZEPTOMAIL_HOST: z.string().min(1).default("api.zeptomail.com"),
+    ZEPTOMAIL_FROM_EMAIL: optStr,
+    ZEPTOMAIL_FROM_NAME: z.string().min(1).default("Settle"),
+    BREVO_API_KEY: optStr,
+    BREVO_FROM_EMAIL: optStr,
+    BREVO_FROM_NAME: z.string().min(1).default("Settle"),
+    BREVO_SMS_SENDER: z.string().min(1).default("Settle"),
+    ALCHEMY_NOTIFY_TOKEN: optStr,
+    ALCHEMY_WEBHOOK_ID: optStr,
+    ALCHEMY_SIGNING_KEY: optStr,
+    SENTRY_DSN: optStr,
   })
   .superRefine((e, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
-    if (e.NODE_ENV === "production" && e.PROVIDERS === "fake") issue("PROVIDERS", "PROVIDERS=fake is refused in production");
-    if (e.NODE_ENV === "production" && e.ONSWITCH_API_KEY?.startsWith("sandbox_")) {
-      issue("ONSWITCH_API_KEY", "a sandbox key is refused in production");
+    const prod = e.SETTLE_ENV === "production";
+    const requireAll = (why: string, keys: ReadonlyArray<keyof typeof e>) => {
+      for (const k of keys) if (e[k] === undefined) issue(k, `required ${why}`);
+    };
+
+    if (prod && e.PROVIDERS === "fake") issue("PROVIDERS", "PROVIDERS=fake is refused when SETTLE_ENV=production");
+    if (prod && (e.EMAIL_PROVIDER === "fake" || e.EMAIL_PROVIDER === "none")) {
+      issue("EMAIL_PROVIDER", `EMAIL_PROVIDER=${e.EMAIL_PROVIDER} is refused when SETTLE_ENV=production`);
     }
-    if (e.NODE_ENV === "production" && e.ENABLE_TEST_ROUTES) issue("ENABLE_TEST_ROUTES", "ENABLE_TEST_ROUTES is refused in production");
+    if (prod && (e.SMS_PROVIDER === "fake" || e.SMS_PROVIDER === "none")) {
+      issue("SMS_PROVIDER", `SMS_PROVIDER=${e.SMS_PROVIDER} is refused when SETTLE_ENV=production`);
+    }
+    if (prod && e.ENABLE_TEST_ROUTES) issue("ENABLE_TEST_ROUTES", "ENABLE_TEST_ROUTES is refused when SETTLE_ENV=production");
+    if (e.SETTLE_ENV === "staging" && e.ENABLE_TEST_ROUTES && (e.TEST_ROUTES_KEY?.length ?? 0) < 32) {
+      issue("TEST_ROUTES_KEY", "required (at least 32 characters) for test routes on staging");
+    }
+    if (e.ONSWITCH_API_KEY?.startsWith("sandbox_")) issue("ONSWITCH_API_KEY", "a sandbox key is refused in every environment");
+
     if (e.PROVIDERS === "real") {
-      if (!e.ONSWITCH_API_KEY) issue("ONSWITCH_API_KEY", "required when PROVIDERS=real");
-      if (!e.EVM_RPC_BASE) issue("EVM_RPC_BASE", "required when PROVIDERS=real");
+      requireAll("when PROVIDERS=real", [
+        "ONSWITCH_API_KEY", "EVM_RPC_BASE", "ESCROW_PUBLIC_KEY_PEM", "ESCROW_KEY_ID",
+        "ALCHEMY_NOTIFY_TOKEN", "ALCHEMY_WEBHOOK_ID", "ALCHEMY_SIGNING_KEY", "PUBLIC_API_ORIGIN",
+      ]);
+      if (e.SETTLE_ENV === "staging" && e.ONSWITCH_STAGING_ACCOUNT !== "true") {
+        issue("ONSWITCH_STAGING_ACCOUNT", "must be true on staging with PROVIDERS=real: attests the OnSwitch key belongs to a separate staging account");
+      }
+    } else if (e.DATABASE_URL === undefined) {
+      issue("DATABASE_URL", "required when PROVIDERS=fake (the fake schema is created with the owner connection)");
+    }
+
+    if (e.EMAIL_FALLBACK !== "none" && e.EMAIL_FALLBACK === e.EMAIL_PROVIDER) {
+      issue("EMAIL_FALLBACK", "must differ from EMAIL_PROVIDER");
+    }
+    const emailUses = (p: string) => e.EMAIL_PROVIDER === p || e.EMAIL_FALLBACK === p;
+    if (emailUses("zeptomail")) requireAll("when ZeptoMail sends email", ["ZEPTOMAIL_TOKEN", "ZEPTOMAIL_FROM_EMAIL"]);
+    if (emailUses("ses")) requireAll("when SES sends email", ["SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "SES_FROM_EMAIL"]);
+    if (emailUses("brevo")) requireAll("when Brevo sends email", ["BREVO_API_KEY", "BREVO_FROM_EMAIL"]);
+    if (e.SMS_PROVIDER === "brevo") requireAll("when SMS_PROVIDER=brevo", ["BREVO_API_KEY"]);
+
+    if (e.ESCROW_PUBLIC_KEY_PEM !== undefined) {
+      const r = parseEscrow(e.ESCROW_PUBLIC_KEY_PEM, e.ESCROW_KEY_ID);
+      if (r.error) issue(r.path, r.error);
+    } else if (e.ESCROW_KEY_ID !== undefined) {
+      issue("ESCROW_PUBLIC_KEY_PEM", "required when ESCROW_KEY_ID is set");
+    }
+
+    if (e.PII_KEYS !== undefined || e.PII_KEY_CURRENT !== undefined) {
+      const r = parsePiiKeys(e.PII_KEYS, e.PII_KEY_CURRENT);
+      if (r.error) issue(r.path, r.error);
     }
   });
 
+type Escrow = { publicKeyPem: string; keyId: string };
+
+/** The escrow key is base64 of an RSA public key PEM (at least 4096 bits); the key id is sha256 of its SPKI DER. */
+function parseEscrow(b64: string, keyId: string | undefined): { error?: undefined; value: Escrow } | { error: string; path: string } {
+  const bad = (path: string, error: string) => ({ path, error });
+  if (keyId === undefined) return bad("ESCROW_KEY_ID", "required with ESCROW_PUBLIC_KEY_PEM");
+  const pem = Buffer.from(b64, "base64").toString("utf8");
+  let key;
+  try {
+    key = createPublicKey(pem);
+  } catch {
+    return bad("ESCROW_PUBLIC_KEY_PEM", "must be base64 of a PEM public key");
+  }
+  if (key.asymmetricKeyType !== "rsa" || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 4096) {
+    return bad("ESCROW_PUBLIC_KEY_PEM", "must be an RSA public key of at least 4096 bits");
+  }
+  const fingerprint = `sha256:${createHash("sha256").update(key.export({ type: "spki", format: "der" })).digest("hex")}`;
+  if (keyId.toLowerCase() !== fingerprint) return bad("ESCROW_KEY_ID", "does not match the fingerprint of ESCROW_PUBLIC_KEY_PEM (sha256: + hex of the SPKI DER)");
+  return { value: { publicKeyPem: pem, keyId: fingerprint } };
+}
+
+type Pii = { current: string; keys: Record<string, Buffer> };
+
+function parsePiiKeys(raw: string | undefined, current: string | undefined): { error?: undefined; value: Pii } | { error: string; path: string } {
+  if (raw === undefined) return { path: "PII_KEYS", error: "required when PII_KEY_CURRENT is set" };
+  const keys: Record<string, Buffer> = {};
+  for (const entry of raw.split(",")) {
+    const i = entry.indexOf(":");
+    const id = i < 0 ? "" : entry.slice(0, i).trim();
+    const b64 = i < 0 ? "" : entry.slice(i + 1).trim();
+    const bytes = /^[A-Za-z0-9+/]+={0,2}$/.test(b64) ? Buffer.from(b64, "base64") : Buffer.alloc(0);
+    if (!id || bytes.length !== 32) return { path: "PII_KEYS", error: "each entry must be id:base64 and decode to 32 bytes" };
+    if (id in keys) return { path: "PII_KEYS", error: `duplicate key id ${id}` };
+    keys[id] = bytes;
+  }
+  if (current === undefined || !(current in keys)) return { path: "PII_KEY_CURRENT", error: "required and must be one of the ids in PII_KEYS" };
+  return { value: { current, keys } };
+}
+
 export type Env = {
+  /** Build mode only. Production gates use settleEnv. */
   nodeEnv: "development" | "test" | "production";
+  settleEnv: (typeof SETTLE_ENVS)[number];
   providers: "fake" | "real";
-  databaseUrl: string;
+  email: { primary: (typeof EMAIL_PRIMARY)[number]; fallback: (typeof EMAIL_FALLBACKS)[number] };
+  sms: (typeof SMS_PROVIDERS)[number];
+  databaseUrl: string | undefined;
   databaseAppUrl: string;
   codePepper: string;
   /** Normalised to an origin (no path, no trailing slash). */
   webOrigin: string;
+  /** Normalised origin, used to build webhook callback URLs. */
+  publicApiOrigin: string;
   apiPort: number;
   evmRpcBase: string | undefined;
   onswitchBaseUrl: string;
   onswitchApiKey: string | undefined;
   chainHookSecret: string;
   baseStartBlock: bigint;
+  baseScanMaxBlocks: bigint;
   trustProxy: boolean;
   enableTestRoutes: boolean;
+  testRoutesKey: string | undefined;
+  escrow: Escrow | undefined;
+  piiKeys: Pii;
+  ses: { region: string; accessKeyId: string; secretAccessKey: string; fromEmail: string; fromName: string; configurationSet: string | undefined } | undefined;
+  zeptomail: { token: string; host: string; fromEmail: string; fromName: string } | undefined;
+  brevo: { apiKey: string; fromEmail: string | undefined; fromName: string; smsSender: string } | undefined;
+  alchemy: { notifyToken: string; webhookId: string; signingKey: string } | undefined;
+  sentryDsn: string | undefined;
 };
 
 /** Parses and validates the environment, throwing one error that names every bad variable. */
@@ -70,20 +212,44 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     throw new Error(`Invalid environment:\n${lines.join("\n")}`);
   }
   const e = r.data;
+  const escrow = e.ESCROW_PUBLIC_KEY_PEM === undefined ? undefined : parseEscrow(e.ESCROW_PUBLIC_KEY_PEM, e.ESCROW_KEY_ID);
+  const pii = e.PII_KEYS === undefined ? undefined : parsePiiKeys(e.PII_KEYS, e.PII_KEY_CURRENT);
   return {
     nodeEnv: e.NODE_ENV,
+    settleEnv: e.SETTLE_ENV,
     providers: e.PROVIDERS,
+    email: { primary: e.EMAIL_PROVIDER, fallback: e.EMAIL_FALLBACK },
+    sms: e.SMS_PROVIDER,
     databaseUrl: e.DATABASE_URL,
     databaseAppUrl: e.DATABASE_APP_URL,
     codePepper: e.CODE_PEPPER,
     webOrigin: new URL(e.WEB_ORIGIN).origin,
+    publicApiOrigin: new URL(e.PUBLIC_API_ORIGIN ?? `http://localhost:${e.API_PORT}`).origin,
     apiPort: e.API_PORT,
     evmRpcBase: e.EVM_RPC_BASE,
     onswitchBaseUrl: e.ONSWITCH_BASE_URL,
     onswitchApiKey: e.ONSWITCH_API_KEY,
     chainHookSecret: e.CHAIN_HOOK_SECRET,
     baseStartBlock: e.BASE_START_BLOCK,
+    baseScanMaxBlocks: e.BASE_SCAN_MAX_BLOCKS,
     trustProxy: e.TRUST_PROXY,
     enableTestRoutes: e.ENABLE_TEST_ROUTES,
+    testRoutesKey: e.TEST_ROUTES_KEY,
+    escrow: escrow && "value" in escrow ? escrow.value : undefined,
+    piiKeys: pii && "value" in pii ? pii.value : { current: "", keys: {} },
+    ses:
+      e.SES_ACCESS_KEY_ID && e.SES_SECRET_ACCESS_KEY && e.SES_FROM_EMAIL
+        ? { region: e.SES_REGION, accessKeyId: e.SES_ACCESS_KEY_ID, secretAccessKey: e.SES_SECRET_ACCESS_KEY, fromEmail: e.SES_FROM_EMAIL, fromName: e.SES_FROM_NAME, configurationSet: e.SES_CONFIGURATION_SET }
+        : undefined,
+    zeptomail:
+      e.ZEPTOMAIL_TOKEN && e.ZEPTOMAIL_FROM_EMAIL
+        ? { token: e.ZEPTOMAIL_TOKEN, host: e.ZEPTOMAIL_HOST, fromEmail: e.ZEPTOMAIL_FROM_EMAIL, fromName: e.ZEPTOMAIL_FROM_NAME }
+        : undefined,
+    brevo: e.BREVO_API_KEY ? { apiKey: e.BREVO_API_KEY, fromEmail: e.BREVO_FROM_EMAIL, fromName: e.BREVO_FROM_NAME, smsSender: e.BREVO_SMS_SENDER } : undefined,
+    alchemy:
+      e.ALCHEMY_NOTIFY_TOKEN && e.ALCHEMY_WEBHOOK_ID && e.ALCHEMY_SIGNING_KEY
+        ? { notifyToken: e.ALCHEMY_NOTIFY_TOKEN, webhookId: e.ALCHEMY_WEBHOOK_ID, signingKey: e.ALCHEMY_SIGNING_KEY }
+        : undefined,
+    sentryDsn: e.SENTRY_DSN,
   };
 }

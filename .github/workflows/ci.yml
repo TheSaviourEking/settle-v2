@@ -3,6 +3,10 @@ on:
   push:
     branches: [main]
   pull_request:
+env:
+  SETTLE_ENV: ci
+  EMAIL_PROVIDER: fake
+  SMS_PROVIDER: fake
 jobs:
   verify:
     runs-on: ubuntu-latest

@@ -22,7 +22,7 @@ pnpm install
 pnpm dev
 ```
 
-This starts Postgres (port 54329), builds and migrates the dev database `settle` (with the fake-provider schema), then starts the api on http://localhost:4000, the worker, and the web app on http://localhost:3000. Everything runs on fakes (`PROVIDERS=fake`), with `NODE_ENV=development` and `ENABLE_TEST_ROUTES=true`. No provider keys are needed. Ctrl-C stops all three.
+This starts Postgres (port 54329), builds and migrates the dev database `settle` (with the fake-provider schema), then starts the api on http://localhost:4000, the worker, and the web app on http://localhost:3000. Everything runs on fakes (`PROVIDERS=fake`), with `NODE_ENV=development`, `SETTLE_ENV=local`, `EMAIL_PROVIDER=fake`, `SMS_PROVIDER=fake` and `ENABLE_TEST_ROUTES=true`. No provider keys are needed. Ctrl-C stops all three.
 
 `pnpm dev` sets throwaway development secrets for you. Other values you export first (see the table below) win, but not the database URLs: the script pins `DATABASE_URL` and `DATABASE_APP_URL` to `localhost:54329/settle` and refuses to run against any other host or database.
 
@@ -51,11 +51,27 @@ Set in the process environment (copy `.env.example` as a starting point; `.env` 
 
 | Key | What it does | Required in production |
 |---|---|---|
-| `NODE_ENV` | `development`, `test` or `production`. No default: an unset value fails. Production refuses fakes, test routes and sandbox keys. | Yes (`production`) |
-| `ENABLE_TEST_ROUTES` | Registers `/v1/_test/*` (emit and confirm fake transfers, read sign-in codes). Needs `PROVIDERS=fake`. Refused in production. The e2e suite needs it. | No. Must be `false` or unset |
-| `DATABASE_URL` | Owner connection, used by migrations. | Yes |
+| `NODE_ENV` | Build mode only: `development`, `test` or `production`. No default. No gate reads it. | Yes (`production`) |
+| `SETTLE_ENV` | The deployment: `local`, `ci`, `staging` or `production`. No default. Production refuses fake providers, fake or `none` email and SMS, test routes and sandbox keys. | Yes (`production`) |
+| `EMAIL_PROVIDER` | `ses`, `zeptomail`, `brevo`, `fake` or `none`. No default. Production refuses `fake` and `none`. Each real one needs its own keys (`SES_*`, `ZEPTOMAIL_*`, `BREVO_API_KEY` + `BREVO_FROM_EMAIL`). | Yes |
+| `EMAIL_FALLBACK` | `ses`, `zeptomail`, `brevo` or `none` (default). Must differ from `EMAIL_PROVIDER`. | No |
+| `SMS_PROVIDER` | `brevo`, `fake` or `none`. No default. Production refuses `fake` and `none`. `brevo` needs `BREVO_API_KEY`. | Yes |
+| `SES_REGION`, `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`, `SES_FROM_EMAIL`, `SES_FROM_NAME`, `SES_CONFIGURATION_SET` | SES sender (an IAM user allowed `ses:SendEmail` only). Region defaults to `eu-west-1`, name to `Settle`. | When SES is used |
+| `ZEPTOMAIL_TOKEN`, `ZEPTOMAIL_HOST`, `ZEPTOMAIL_FROM_EMAIL`, `ZEPTOMAIL_FROM_NAME` | ZeptoMail sender. Host defaults to `api.zeptomail.com`. | When ZeptoMail is used |
+| `BREVO_API_KEY`, `BREVO_FROM_EMAIL`, `BREVO_FROM_NAME`, `BREVO_SMS_SENDER` | Brevo email and SMS. Name and sender default to `Settle`. | When Brevo is used |
+| `PUBLIC_API_ORIGIN` | Public origin of the api, used to build webhook callback URLs. | Yes when `PROVIDERS=real` |
+| `ENABLE_TEST_ROUTES` | Registers `/v1/_test/*` (emit and confirm fake transfers, read sign-in codes). Needs `PROVIDERS=fake`. Refused when `SETTLE_ENV=production`. The e2e suite needs it. | No. Must be `false` or unset |
+| `TEST_ROUTES_KEY` | At least 32 characters. On staging, test routes also need it, sent as `x-test-routes-key`. | On staging with test routes |
+| `ESCROW_PUBLIC_KEY_PEM` | Base64 of an RSA public key PEM (at least 4096 bits), on one line. | Yes when `PROVIDERS=real` |
+| `ESCROW_KEY_ID` | `sha256:` + hex of the SHA-256 of the public key's SPKI DER. Startup checks it matches the PEM. | Yes when `PROVIDERS=real` |
+| `PII_KEYS`, `PII_KEY_CURRENT` | `id1:base64key,id2:base64key` (each key 32 bytes) and the id used for new writes. | When PII encryption is on |
+| `ALCHEMY_NOTIFY_TOKEN`, `ALCHEMY_WEBHOOK_ID`, `ALCHEMY_SIGNING_KEY` | Chain webhook provider. | Yes when `PROVIDERS=real` |
+| `ONSWITCH_STAGING_ACCOUNT` | Must be `true` on staging with `PROVIDERS=real`: attests the key belongs to a separate account. | On staging |
+| `SENTRY_DSN` | Error reporting. | No |
+| `BASE_SCAN_MAX_BLOCKS` | Most blocks scanned per pass. Default 10000. | No |
+| `DATABASE_URL` | Owner connection, used by migrations. Optional for the api and worker with `PROVIDERS=real`; required with fakes. | Yes (migrator) |
 | `DATABASE_APP_URL` | Connection of the limited app role `settle_app_login` that the api and worker use. It cannot update or delete ledger rows. | Yes |
-| `DATABASE_APP_PASSWORD` | Password the migrator sets for that role. The migrator falls back to a known password only when `NODE_ENV` is `development` or `test`; anywhere else it fails if this is unset. | Yes |
+| `DATABASE_APP_PASSWORD` | Password the migrator sets for that role. It sets the role's password on every run, so rotating it and redeploying rotates the role. The migrator falls back to a known password only when `SETTLE_ENV` is `local` or `ci`; on staging and production it fails if this is unset, is the dev password or is under 24 characters. | Yes |
 | `CODE_PEPPER` | Secret (at least 32 characters) mixed into stored sign-in codes. Rotating it invalidates unused codes. | Yes |
 | `PROVIDERS` | `fake` or `real`. `real` needs `ONSWITCH_API_KEY` and `EVM_RPC_BASE`. In Phase 1 the api and the worker both refuse to start with `real` (no KeyVault adapter or notification channel yet). | Yes (`real`, from Phase 2) |
 | `WEB_ORIGIN` | The web app's public origin, used for origin checks. | Yes |
@@ -63,7 +79,7 @@ Set in the process environment (copy `.env.example` as a starting point; `.env` 
 | `API_ORIGIN` | Where the Next server reaches the api (its `/api/v1/*` rewrite and server-side calls). Default `http://localhost:4000`. | Yes, in the web app's environment |
 | `EVM_RPC_BASE` | JSON-RPC URL for Base, used to read deposits. | Yes when `PROVIDERS=real` |
 | `ONSWITCH_BASE_URL` | Base URL of the wallet provider's API. | No (has a default) |
-| `ONSWITCH_API_KEY` | Provider API key. Also verifies its webhooks. Sandbox keys are refused in production. | Yes when `PROVIDERS=real` |
+| `ONSWITCH_API_KEY` | Provider API key. Also verifies its webhooks. Sandbox keys are refused in every environment. | Yes when `PROVIDERS=real` |
 | `CHAIN_HOOK_SECRET` | Shared secret (at least 16 characters) the chain indexer sends in `x-settle-hook` to `/v1/hooks/chain`. Generate with `openssl rand -hex 32`. | Yes |
 | `BASE_START_BLOCK` | First block the worker scans on a fresh database. At least 1 (default 1); use the deploy block of the chain you watch. | Yes, set deliberately |
 | `TRUST_PROXY` | `true` only behind one proxy that appends to `x-forwarded-for`; the right-most entry is then the client IP for rate limits. Otherwise the socket address is used. See ADR 0008. | Depends on hosting; `true` behind the edge |

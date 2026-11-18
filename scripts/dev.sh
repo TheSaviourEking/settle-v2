@@ -5,6 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export NODE_ENV=development
+export SETTLE_ENV=local
+export EMAIL_PROVIDER=fake
+export SMS_PROVIDER=fake
 export ENABLE_TEST_ROUTES=true
 export PROVIDERS=fake
 # Pinned, never inherited: this script migrates whatever DATABASE_URL points at, so a stray export

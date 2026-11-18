@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { ApiError, parseJson } from "../middleware/errors.js";
 import type { AppEnv, Fakes } from "../types.js";
 
-/** Test-only. app.ts registers this only when PROVIDERS=fake and NODE_ENV !== "production". */
+/** Test-only. app.ts registers this only when PROVIDERS=fake and SETTLE_ENV !== "production". */
 export function testRoutes(fakes: Fakes): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 

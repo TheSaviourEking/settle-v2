@@ -11,7 +11,7 @@
     "lint": "eslint src",
     "test": "vitest run --passWithNoTests",
     "start": "node dist/main.js",
-    "dev": "tsc -p tsconfig.build.json && NODE_ENV=development ENABLE_TEST_ROUTES=true node dist/main.js"
+    "dev": "tsc -p tsconfig.build.json && NODE_ENV=development SETTLE_ENV=local EMAIL_PROVIDER=fake SMS_PROVIDER=fake ENABLE_TEST_ROUTES=true node dist/main.js"
   },
   "dependencies": {
     "@hono/node-server": "2.1.9",

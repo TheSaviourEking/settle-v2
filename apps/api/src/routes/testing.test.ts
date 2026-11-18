@@ -1,3 +1,4 @@
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { useTestDb } from "@settle/persistence/testing";
 import { compose } from "../compose.js";
@@ -32,9 +33,35 @@ describe("test-only routes with PROVIDERS=fake", () => {
 
 describe("PROVIDERS=real is refused at startup until Phase 2", () => {
   const t = useTestDb();
-  it.each(["development", "test", "production"])("NODE_ENV=%s", async (nodeEnv) => {
-    const env = testEnv(t.ownerUrl, { NODE_ENV: nodeEnv, ENABLE_TEST_ROUTES: "false", PROVIDERS: "real", ONSWITCH_API_KEY: "live_key_123", EVM_RPC_BASE: "http://127.0.0.1:1" });
+  const escrow = generateKeyPairSync("rsa", { modulusLength: 4096 }).publicKey;
+  const real = {
+    PROVIDERS: "real",
+    ENABLE_TEST_ROUTES: "false",
+    ONSWITCH_API_KEY: "live_key_123",
+    EVM_RPC_BASE: "http://127.0.0.1:1",
+    PUBLIC_API_ORIGIN: "https://api.example.test",
+    ESCROW_PUBLIC_KEY_PEM: Buffer.from(escrow.export({ type: "spki", format: "pem" }).toString()).toString("base64"),
+    ESCROW_KEY_ID: `sha256:${createHash("sha256").update(escrow.export({ type: "spki", format: "der" })).digest("hex")}`,
+    ALCHEMY_NOTIFY_TOKEN: "n",
+    ALCHEMY_WEBHOOK_ID: "w",
+    ALCHEMY_SIGNING_KEY: "s",
+  };
+  it.each(["local", "ci", "staging"])("SETTLE_ENV=%s", async (SETTLE_ENV) => {
+    const env = testEnv(t.ownerUrl, { SETTLE_ENV, ONSWITCH_STAGING_ACCOUNT: "true", ...real });
     await expect(compose(env, { db: t.db })).rejects.toThrow(/PROVIDERS=real .*Phase 2/);
+  });
+});
+
+describe("staging test routes need TEST_ROUTES_KEY", () => {
+  const KEY = "k".repeat(32);
+  const api = useApi({ SETTLE_ENV: "staging", TEST_ROUTES_KEY: KEY });
+  it("404 without or with a wrong key, served with the right one", async () => {
+    const path = "/v1/_test/last-code?contact=nobody@example.com";
+    expect((await api.call("GET", path)).status).toBe(404);
+    expect((await api.call("GET", path, { headers: { "x-test-routes-key": "wrong" } })).status).toBe(404);
+    // The route's own 404 ("No code sent") proves the gate let the request through.
+    const ok = await api.call("GET", path, { headers: { "x-test-routes-key": KEY } });
+    expect(JSON.stringify(await json(ok))).toContain("No code sent");
   });
 });
 

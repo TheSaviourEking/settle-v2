@@ -11,6 +11,9 @@ import type { WorkerDeps } from "../types.js";
 export function testEnv(ownerUrl: string): Env {
   return loadEnv({
     NODE_ENV: "test",
+    SETTLE_ENV: "ci",
+    EMAIL_PROVIDER: "fake",
+    SMS_PROVIDER: "fake",
     PROVIDERS: "fake",
     DATABASE_URL: ownerUrl,
     DATABASE_APP_URL: "postgres://unused:unused@localhost:1/unused",

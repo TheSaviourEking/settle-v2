@@ -27,7 +27,7 @@ export type Composed = {
  * tests; by default the app connection comes from DATABASE_APP_URL and time from the system.
  */
 export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (message: string, err: unknown) => void } = {}): Promise<Composed> {
-  if (env.nodeEnv === "production" && env.providers === "fake") throw new Error("PROVIDERS=fake is refused in production");
+  if (env.settleEnv === "production" && env.providers === "fake") throw new Error("PROVIDERS=fake is refused when SETTLE_ENV=production");
   if (env.providers !== "fake") {
     // Matches the worker: real wallets need a KeyVault adapter and sign-in needs a notification
     // channel, and neither exists yet. Refuse to start rather than serve a half-wired API.
@@ -37,6 +37,7 @@ export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (m
   const uow = createUnitOfWork(db);
 
   // The fake schema is dev/test only and is created with the owner connection.
+  if (!env.databaseUrl) throw new Error("DATABASE_URL (owner connection) is required to create the fake schema");
   await migrateFakes(env.databaseUrl);
   const chain = createFakeChain({ db });
   const notifier = createFakeNotifier({ db });

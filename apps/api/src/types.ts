@@ -16,7 +16,7 @@ export type Fakes = { chain: FakeChain; notifier: FakeNotifier; wallet: WalletPr
 
 /** Everything the HTTP layer needs. Built by compose.ts; the routes know no provider by name. */
 export type AppDeps = {
-  env: Pick<Env, "webOrigin" | "trustProxy" | "enableTestRoutes" | "chainHookSecret" | "providers" | "nodeEnv">;
+  env: Pick<Env, "webOrigin" | "trustProxy" | "enableTestRoutes" | "chainHookSecret" | "providers" | "settleEnv" | "testRoutesKey">;
   uow: UnitOfWork;
   clock: Clock;
   random: RandomSource;
