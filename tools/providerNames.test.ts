@@ -14,6 +14,9 @@ function files(dir: string): string[] {
   });
 }
 
+// "ses" is too short a token to search for, so the Amazon SES adapter is covered by the dependency rule only.
+const NAMES = /onswitch|zeptomail|brevo/i;
+
 /**
  * The provider's name may appear in env key names (config) and in its webhook route path (the api),
  * never in UI copy or in domain or application code. This checks the places it must never be.
@@ -21,7 +24,7 @@ function files(dir: string): string[] {
 describe("provider names", () => {
   it.each(["packages/domain", "packages/application", "apps/web"])("never appear under %s", (dir) => {
     const hits = files(resolve(root, dir))
-      .filter((f) => /onswitch/i.test(f) || /onswitch/i.test(readFileSync(f, "latin1")))
+      .filter((f) => NAMES.test(f) || NAMES.test(readFileSync(f, "latin1")))
       .map((f) => relative(root, f));
     expect(hits).toEqual([]);
   });

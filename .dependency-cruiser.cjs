@@ -45,14 +45,14 @@ module.exports = {
     {
       name: "no-provider-names-outside-adapter",
       severity: "error",
-      comment: "adapter-onswitch is imported only by composition roots and its own tests",
+      comment: "provider adapters are imported only by composition roots and their own tests",
       from: {
         pathNot: [
           "(^|/)apps/[^/]+/src/compose\\.ts$",
-          "(^|/)packages/adapter-onswitch/",
+          "(^|/)packages/adapter-(onswitch|ses|zeptomail|brevo)/",
         ],
       },
-      to: { path: "(^|/)packages/adapter-onswitch/" },
+      to: { path: "(^|/)packages/adapter-(onswitch|ses|zeptomail|brevo)/" },
     },
     {
       name: "breakglass-stays-offline",

@@ -95,6 +95,15 @@ export interface Notifier {
   }): Promise<Outcome<void>>;
 }
 
+/** One transactional email. Copy is rendered by us; the sender only delivers it. */
+export interface EmailSender {
+  send(m: { to: string; subject: string; text: string; html: string }): Promise<Outcome<void>>;
+}
+
+export interface SmsSender {
+  send(m: { to: string; text: string }): Promise<Outcome<void>>;
+}
+
 /** A hint from a provider webhook: it says where to look, never what to credit. */
 export type ProviderHint =
   | { kind: "deposit"; chain: Chain; txHash: string }

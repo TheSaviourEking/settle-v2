@@ -31,7 +31,7 @@ export async function requestCode(
   const code = deps.random.digits(6);
 
   // The limit check and the code insert share one transaction: a rejected request stores nothing.
-  const allowed = await deps.uow.run(async (r) => {
+  const issued = await deps.uow.run(async (r) => {
     const within = await r.identity.consumeRate(
       [
         { bucket: `code:contact:${contact.kind}:${contact.value}`, limit: 3, windowMs: 15 * MIN },
@@ -39,16 +39,15 @@ export async function requestCode(
       ],
       now,
     );
-    if (!within) return false;
-    await r.identity.insertCode({
+    if (!within) return null;
+    return r.identity.insertCode({
       contact,
       codeHmac: codeHmac(deps.pepper, contact, code),
       expiresAt: new Date(now.getTime() + CODE_TTL_MS),
       now,
     });
-    return true;
   });
-  if (!allowed) return rejected("RATE_LIMITED", "Too many code requests. Try again later.");
+  if (issued === null) return rejected("RATE_LIMITED", "Too many code requests. Try again later.");
 
   const sent = await deps.notifier.send({
     channel: contact.kind === "email" ? "email" : "sms",
@@ -57,7 +56,10 @@ export async function requestCode(
     data: { code },
   });
   if (sent.kind === "ok") return ok({ sent: true });
-  return sent.kind === "rejected" ? rejected(sent.code, sent.message) : sent;
+  // A code nobody received must not stay usable. The rate-limit event stays counted.
+  await deps.uow.run((r) => r.identity.consumeCodes(contact, issued, deps.clock.now()));
+  // Whatever the reason, the person sees one calm failure; the reason stays in our logs.
+  return sent.kind === "rejected" ? rejected("PROVIDER_UNAVAILABLE", `${sent.code}: ${sent.message}`) : sent;
 }
 
 export type VerifyResult = { kind: "session"; token: string; userId: string } | { kind: "signup"; ticket: string };

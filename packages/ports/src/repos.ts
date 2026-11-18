@@ -48,7 +48,8 @@ export interface IdentityRepo {
    * records nothing and returns false. Serialised per bucket.
    */
   consumeRate(buckets: Array<{ bucket: string; limit: number; windowMs: number }>, now: Date): Promise<boolean>;
-  insertCode(c: { contact: ContactRef; codeHmac: string; expiresAt: Date; now: Date }): Promise<void>;
+  /** Returns the new code's id. */
+  insertCode(c: { contact: ContactRef; codeHmac: string; expiresAt: Date; now: Date }): Promise<string>;
   /** Atomically counts one attempt (`attempts = attempts + 1`) against the latest unused code, if it is live. */
   takeAttempt(contact: ContactRef, now: Date): Promise<CodeAttempt>;
   /** Marks every unused code of the contact used. Returns false if `codeId` was already used. */

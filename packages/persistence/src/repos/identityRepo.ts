@@ -29,14 +29,16 @@ export function createIdentityRepo(tx: Tx): IdentityRepo {
     },
 
     async insertCode({ contact, codeHmac, expiresAt, now }) {
+      const id = newId();
       await tx.insert(signInCodes).values({
-        id: newId(),
+        id,
         contactKind: contact.kind,
         contactValue: contact.value,
         codeHmac,
         expiresAt,
         createdAt: now,
       });
+      return id;
     },
 
     async takeAttempt(contact, now) {

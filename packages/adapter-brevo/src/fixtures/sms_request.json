@@ -1,0 +1,5 @@
+{
+  "url": "https://api.brevo.com/v3/transactionalSMS/sms",
+  "headers": { "api-key": "test-api-key", "content-type": "application/json", "accept": "application/json" },
+  "body": { "sender": "Settle", "recipient": "+2348000000000", "content": "Your Settle code is 482913. It expires in 10 minutes.", "type": "transactional" }
+}
