@@ -25,6 +25,7 @@ export type WorkerDeps = {
   batchLimit?: number;
   outboxIntervalMs?: number;
   pollIntervalMs?: number;
+  retentionIntervalMs?: number;
 };
 
 export const DEFAULTS = {
@@ -33,6 +34,7 @@ export const DEFAULTS = {
   batchLimit: 10,
   outboxIntervalMs: 1_000,
   pollIntervalMs: 15_000,
+  retentionIntervalMs: 3_600_000,
 } as const;
 
 /** What the runner does with a message once its handler has decided. */

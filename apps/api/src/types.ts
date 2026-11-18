@@ -34,6 +34,8 @@ export type AppDeps = {
     verifyAlchemy?(raw: Uint8Array, signature: string | undefined): boolean;
     alchemyHints?(raw: Uint8Array): ProviderHint[];
   };
+  /** Readiness probe's database budget in ms. Default 2000; tests shorten it. */
+  readyTimeoutMs?: number;
   /** Present only when the fakes are wired (PROVIDERS=fake). */
   fakes?: Fakes;
   /** Structured logger (access log, errors). Absent: nothing is logged. */

@@ -1,14 +1,18 @@
+import { createHealthTracker, type HealthLoop, type HealthTracker } from "./health.js";
+import { runRetentionOnce } from "./loops/retention.js";
 import { runChainPollOnce } from "./loops/chainPoll.js";
 import { runOutboxOnce } from "./loops/outbox.js";
 import { errorName } from "./log.js";
 import { DEFAULTS, type WorkerDeps } from "./types.js";
 
 export type Worker = {
+  /** Liveness of the outbox and poll loops (stale after 3x their interval). */
+  health: HealthTracker;
   /** Stops claiming, lets the in-flight message finish (bounded by the handler timeout), then resolves. */
   stop(): Promise<void>;
 };
 
-/** Starts both loops immediately. Closing the database and exiting is the caller's job (main.ts). */
+/** Starts the outbox, poll and retention loops immediately. Closing the database and exiting is the caller's job (main.ts). */
 export function createWorker(deps: WorkerDeps): Worker {
   let stopping = false;
   const wakers = new Set<() => void>();
@@ -23,6 +27,20 @@ export function createWorker(deps: WorkerDeps): Worker {
       wakers.add(done);
     });
 
+  const outboxMs = deps.outboxIntervalMs ?? DEFAULTS.outboxIntervalMs;
+  const pollMs = deps.pollIntervalMs ?? DEFAULTS.pollIntervalMs;
+  const health = createHealthTracker(deps.clock, { outbox: 3 * outboxMs, poll: 3 * pollMs });
+  /** After every pass, success or not: the loop is alive. A failed write is logged, never fatal. */
+  const beat = async (name: HealthLoop | "retention"): Promise<void> => {
+    if (name !== "retention") health.tick(name);
+    try {
+      const at = deps.clock.now();
+      await deps.uow.run((r) => r.ops.heartbeat(name, at));
+    } catch (e) {
+      deps.log.warn("heartbeat", { name, outcome: "error", errorName: errorName(e) });
+    }
+  };
+
   const outboxLoop = async (): Promise<void> => {
     while (!stopping) {
       let handled = 0;
@@ -31,6 +49,7 @@ export function createWorker(deps: WorkerDeps): Worker {
       } catch (e) {
         deps.log.error("outbox", { outcome: "error", errorName: errorName(e) }, e);
       }
+      await beat("outbox");
       // A full batch means more is probably due: go straight back for it.
       if (handled < (deps.batchLimit ?? DEFAULTS.batchLimit) && !stopping) await sleep(deps.outboxIntervalMs ?? DEFAULTS.outboxIntervalMs);
     }
@@ -42,12 +61,22 @@ export function createWorker(deps: WorkerDeps): Worker {
         if (stopping) break;
         await runChainPollOnce(deps, chain);
       }
-      if (!stopping) await sleep(deps.pollIntervalMs ?? DEFAULTS.pollIntervalMs);
+      await beat("poll");
+      if (!stopping) await sleep(pollMs);
     }
   };
 
-  const running = Promise.all([outboxLoop(), pollLoop()]);
+  const retentionLoop = async (): Promise<void> => {
+    while (!stopping) {
+      await runRetentionOnce(deps);
+      await beat("retention");
+      if (!stopping) await sleep(deps.retentionIntervalMs ?? DEFAULTS.retentionIntervalMs);
+    }
+  };
+
+  const running = Promise.all([outboxLoop(), pollLoop(), retentionLoop()]);
   return {
+    health,
     async stop() {
       stopping = true;
       for (const wake of [...wakers]) wake();

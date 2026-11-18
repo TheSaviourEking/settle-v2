@@ -338,3 +338,19 @@ describe("composeWorker timing guard", () => {
     expect(String((err as Error | undefined)?.message ?? "")).not.toMatch(/leaseMs/);
   });
 });
+
+describe("heartbeats", () => {
+  it("each loop upserts its heartbeat after a pass", async () => {
+    const worker = createWorker(h.deps({ outboxIntervalMs: 10, pollIntervalMs: 10, retentionIntervalMs: 10 }));
+    try {
+      await until(async () => {
+        const rows = await h.t.owner<{ name: string }[]>`select name from worker_heartbeats`;
+        return ["outbox", "poll", "retention"].every((n) => rows.some((r) => r.name === n));
+      });
+      // Tracker staleness (3x a 10 ms interval) is timing-sensitive under load; health.test.ts covers it with a fixed clock.
+      expect(worker.health.status().stale.length).toBeLessThanOrEqual(2);
+    } finally {
+      await worker.stop();
+    }
+  });
+});

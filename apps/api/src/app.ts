@@ -8,6 +8,7 @@ import { API_BODY_LIMIT, HOOK_BODY_LIMIT, limitBody, rawBody } from "./middlewar
 import { activityRoutes } from "./routes/activity.js";
 import { authRoutes } from "./routes/auth.js";
 import { bankRoutes } from "./routes/banks.js";
+import { healthRoutes } from "./routes/health.js";
 import { hookRoutes } from "./routes/hooks.js";
 import { linkRoutes } from "./routes/links.js";
 import { meRoutes } from "./routes/me.js";
@@ -83,6 +84,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     c.header("cache-control", "no-store");
   });
 
+  // Probes: no rate limit on purpose (they are on the router, not behind limitByIp).
+  v1.route("/", healthRoutes(deps));
   v1.route("/", authRoutes(deps));
   v1.route("/", signupRoutes(deps));
   v1.route("/", bankRoutes(deps));

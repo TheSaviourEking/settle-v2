@@ -1,6 +1,7 @@
 import type { Repos, UnitOfWork } from "@settle/ports";
 import type { FieldCipher } from "./crypto/fieldCipher.js";
 import type { Db, Tx } from "./db.js";
+import { createOpsRepo } from "./repos/opsRepo.js";
 import { createOutboxRepo } from "./outbox.js";
 import { createAccountRepo } from "./repos/accountRepo.js";
 import { createDepositRepo } from "./repos/depositRepo.js";
@@ -19,6 +20,7 @@ export function createUnitOfWork(db: Db, opts: { cipher: FieldCipher }): UnitOfW
 
 function reposFor(tx: Tx, cipher: FieldCipher): Repos {
   return {
+    ops: createOpsRepo(tx),
     ledger: createLedgerRepo(tx),
     outbox: createOutboxRepo(tx),
     identity: createIdentityRepo(tx),

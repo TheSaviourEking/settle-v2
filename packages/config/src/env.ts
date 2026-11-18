@@ -33,6 +33,8 @@ const schema = z
     WEB_ORIGIN: z.string().url(),
     /** Public origin of the api, used to build webhook callback URLs. Defaults to localhost unless PROVIDERS=real. */
     PUBLIC_API_ORIGIN: optUrl,
+    /** The worker's internal health endpoint (compose healthcheck). Never publish it. */
+    WORKER_HEALTH_PORT: z.coerce.number().int().min(1).max(65535).default(4100),
     API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
     EVM_RPC_BASE: optUrl,
     ONSWITCH_BASE_URL: z.string().url().default("https://api.onswitch.xyz"),
@@ -203,6 +205,7 @@ export type Env = {
   /** Normalised origin, used to build webhook callback URLs. */
   publicApiOrigin: string;
   apiPort: number;
+  workerHealthPort: number;
   evmRpcBase: string | undefined;
   onswitchBaseUrl: string;
   onswitchApiKey: string | undefined;
@@ -242,6 +245,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     webOrigin: new URL(e.WEB_ORIGIN).origin,
     publicApiOrigin: new URL(e.PUBLIC_API_ORIGIN ?? `http://localhost:${e.API_PORT}`).origin,
     apiPort: e.API_PORT,
+    workerHealthPort: e.WORKER_HEALTH_PORT,
     evmRpcBase: e.EVM_RPC_BASE,
     onswitchBaseUrl: e.ONSWITCH_BASE_URL,
     onswitchApiKey: e.ONSWITCH_API_KEY,

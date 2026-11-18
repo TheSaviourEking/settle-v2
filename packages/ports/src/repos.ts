@@ -260,7 +260,26 @@ export interface DepositRepo {
   advanceCursor(chain: Chain, block: bigint): Promise<void>;
 }
 
+/** Tables the retention loop may purge. */
+export type RetentionKind = "rate_events" | "sign_in_codes" | "sessions";
+
+/** Operational state: liveness probes, worker heartbeats and data retention. */
+export interface OpsRepo {
+  /** `select 1`: proves the database answers. */
+  ping(): Promise<void>;
+  /** Upserts the named loop's last-tick time. */
+  heartbeat(name: string, at: Date): Promise<void>;
+  /** Last tick of every loop that has ticked. */
+  heartbeats(): Promise<Record<string, Date>>;
+  /**
+   * Deletes up to `limit` rows of `kind` older than `cutoff` (rate_events: `at`; sign_in_codes: `expires_at`;
+   * sessions: `revoked_at` or `expires_at`). Returns how many were deleted.
+   */
+  purgeBatch(kind: RetentionKind, cutoff: Date, limit: number): Promise<number>;
+}
+
 export interface Repos {
+  ops: OpsRepo;
   accounts: AccountRepo;
   deposits: DepositRepo;
   links: LinkRepo;
