@@ -24,7 +24,7 @@ pnpm dev
 
 This starts Postgres (port 54329), builds and migrates the dev database `settle` (with the fake-provider schema), then starts the api on http://localhost:4000, the worker, and the web app on http://localhost:3000. Everything runs on fakes (`PROVIDERS=fake`), with `NODE_ENV=development`, `SETTLE_ENV=local`, `EMAIL_PROVIDER=fake`, `SMS_PROVIDER=fake` and `ENABLE_TEST_ROUTES=true`. No provider keys are needed. Ctrl-C stops all three.
 
-`pnpm dev` sets throwaway development secrets for you. Other values you export first (see the table below) win, but not the database URLs: the script pins `DATABASE_URL` and `DATABASE_APP_URL` to `localhost:54329/settle` and refuses to run against any other host or database.
+`pnpm dev` sets throwaway development secrets for you. Other values you export first (see the table below) win, but not the database URLs: the script pins the owner URL (handed only to the migrator) and `DATABASE_APP_URL` to `localhost:54329/settle` and refuses to run against any other host or database.
 
 Postgres runs with `max_connections=300` (see `docker-compose.yml`). If you change that, or anything else in the compose file, recreate the container: `pnpm db:down && pnpm db:up`.
 
@@ -69,7 +69,7 @@ Set in the process environment (copy `.env.example` as a starting point; `.env` 
 | `ONSWITCH_STAGING_ACCOUNT` | Must be `true` on staging with `PROVIDERS=real`: attests the key belongs to a separate account. | On staging |
 | `SENTRY_DSN` | Error reporting. | No |
 | `BASE_SCAN_MAX_BLOCKS` | Most blocks scanned per pass. Default 10000. | No |
-| `DATABASE_URL` | Owner connection, used by migrations. Optional for the api and worker with `PROVIDERS=real`; required with fakes. | Yes (migrator) |
+| `DATABASE_URL` | Owner connection, used only by the migrator (`migrate`, plus `--with-fakes` to create the fake providers' schema). Never given to the api or worker. | Yes (migrator) |
 | `DATABASE_APP_URL` | Connection of the limited app role `settle_app_login` that the api and worker use. It cannot update or delete ledger rows. | Yes |
 | `DATABASE_APP_PASSWORD` | Password the migrator sets for that role. It sets the role's password on every run, so rotating it and redeploying rotates the role. The migrator falls back to a known password only when `SETTLE_ENV` is `local` or `ci`; on staging and production it fails if this is unset, is the dev password or is under 24 characters. | Yes |
 | `CODE_PEPPER` | Secret (at least 32 characters) mixed into stored sign-in codes. Rotating it invalidates unused codes. | Yes |

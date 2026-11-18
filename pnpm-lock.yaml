@@ -41,12 +41,21 @@ importers:
       '@settle/adapter-alchemy':
         specifier: workspace:*
         version: link:../../packages/adapter-alchemy
+      '@settle/adapter-brevo':
+        specifier: workspace:*
+        version: link:../../packages/adapter-brevo
       '@settle/adapter-evm':
         specifier: workspace:*
         version: link:../../packages/adapter-evm
       '@settle/adapter-onswitch':
         specifier: workspace:*
         version: link:../../packages/adapter-onswitch
+      '@settle/adapter-ses':
+        specifier: workspace:*
+        version: link:../../packages/adapter-ses
+      '@settle/adapter-zeptomail':
+        specifier: workspace:*
+        version: link:../../packages/adapter-zeptomail
       '@settle/application':
         specifier: workspace:*
         version: link:../../packages/application
@@ -127,9 +136,27 @@ importers:
 
   apps/worker:
     dependencies:
+      '@settle/adapter-alchemy':
+        specifier: workspace:*
+        version: link:../../packages/adapter-alchemy
+      '@settle/adapter-brevo':
+        specifier: workspace:*
+        version: link:../../packages/adapter-brevo
+      '@settle/adapter-escrow':
+        specifier: workspace:*
+        version: link:../../packages/adapter-escrow
       '@settle/adapter-evm':
         specifier: workspace:*
         version: link:../../packages/adapter-evm
+      '@settle/adapter-onswitch':
+        specifier: workspace:*
+        version: link:../../packages/adapter-onswitch
+      '@settle/adapter-ses':
+        specifier: workspace:*
+        version: link:../../packages/adapter-ses
+      '@settle/adapter-zeptomail':
+        specifier: workspace:*
+        version: link:../../packages/adapter-zeptomail
       '@settle/application':
         specifier: workspace:*
         version: link:../../packages/application

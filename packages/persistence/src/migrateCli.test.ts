@@ -21,7 +21,7 @@ describe("runMigrator (the migrate one-off)", () => {
   it("--with-fakes creates the fake schema, usable by the app role, and is idempotent", async () => {
     await t.owner`drop schema if exists fake cascade`;
     await runMigrator(["--with-fakes"], env(), opts);
-    await runMigrator(["--with-fakes"], env(), opts);
+    await runMigrator(["--", "--with-fakes"], env(), opts);
     expect(await fakeSchema()).toBe(true);
     const name = new URL(t.ownerUrl).pathname.slice(1);
     const app = postgres(urlFor(name, { name: APP_LOGIN, password: APP_PASSWORD }), { max: 1, onnotice: () => {} });

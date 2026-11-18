@@ -1,0 +1,58 @@
+/**
+ * A `fetch` that answers every provider host the composition root can reach with a canned 200,
+ * and records each call. Anything else throws: an integration test must never reach the network.
+ * Hosts and paths only; the bodies are the smallest shape each adapter accepts.
+ */
+export type ProviderCall = { host: string; method: string; path: string; headers: Headers; body: string };
+
+export const HOSTS = {
+  wallet: "onswitch.test",
+  rpc: "rpc.base.test",
+  indexer: "dashboard.alchemy.com",
+  zepto: "mail.zepto.test",
+  brevo: "api.brevo.com",
+} as const;
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+export type CannedOpts = {
+  /** Private key and lowercased base address the wallet provider hands out on create. */
+  wallet?: { id: string; key: string; address: string };
+  /** eth_blockNumber. */
+  head?: bigint;
+};
+
+export function providerFetch(opts: CannedOpts = {}): { fetch: typeof fetch; calls: ProviderCall[] } {
+  const calls: ProviderCall[] = [];
+  const f = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    const url = new URL(typeof input === "string" || input instanceof URL ? String(input) : input.url);
+    const body = typeof init.body === "string" ? init.body : "";
+    calls.push({ host: url.host, method: init.method ?? "GET", path: url.pathname, headers: new Headers(init.headers), body });
+    switch (url.host) {
+      case HOSTS.wallet: {
+        if (url.pathname === "/institution") return json({ success: true, message: "ok", data: [{ code: "000013", name: "Test Bank" }] });
+        if (url.pathname === "/wallets") return json({ success: true, message: "ok", data: { data: [], page: 1, limit: 20, total: 0, pages: 0 } });
+        if (url.pathname === "/wallet/create" && opts.wallet) {
+          const w = opts.wallet;
+          return json({ success: true, message: "ok", data: { id: w.id, name: JSON.parse(body).name, address: { BASE: w.address }, private_key: w.key } });
+        }
+        return json({ success: false, message: "not canned" }, 404);
+      }
+      case HOSTS.rpc: {
+        const req = JSON.parse(body) as { id: number; method: string };
+        const result = req.method === "eth_blockNumber" ? `0x${(opts.head ?? 1_000_000n).toString(16)}` : req.method === "eth_getLogs" ? [] : null;
+        return json({ jsonrpc: "2.0", id: req.id, result });
+      }
+      case HOSTS.indexer:
+        return json({});
+      case HOSTS.zepto:
+        return json({ data: [{ code: "EM_104", message: "Email request received" }] });
+      case HOSTS.brevo:
+        return json({ messageId: 1 }, 201);
+      default:
+        throw new Error(`providerFetch: unexpected host ${url.host}`);
+    }
+  };
+  return { fetch: f as typeof fetch, calls };
+}

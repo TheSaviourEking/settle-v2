@@ -14,7 +14,8 @@ export async function runMigrator(
   env: Record<string, string | undefined>,
   opts: { rotatePassword?: boolean } = {},
 ): Promise<string> {
-  const bad = argv.filter((a) => !FLAGS.has(a));
+  // A bare `--` is what `pnpm run db:migrate -- --with-fakes` may forward.
+  const bad = argv.filter((a) => a !== "--" && !FLAGS.has(a));
   if (bad.length > 0) throw new Error(`unknown argument(s): ${bad.join(" ")} (allowed: ${[...FLAGS].join(" ")})`);
   const url = env["DATABASE_URL"];
   if (!url) throw new Error("DATABASE_URL is required (owner connection)");

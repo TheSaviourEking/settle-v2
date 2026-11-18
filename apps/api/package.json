@@ -16,8 +16,11 @@
   "dependencies": {
     "@hono/node-server": "2.1.9",
     "@settle/adapter-alchemy": "workspace:*",
+    "@settle/adapter-brevo": "workspace:*",
     "@settle/adapter-evm": "workspace:*",
     "@settle/adapter-onswitch": "workspace:*",
+    "@settle/adapter-ses": "workspace:*",
+    "@settle/adapter-zeptomail": "workspace:*",
     "@settle/application": "workspace:*",
     "@settle/config": "workspace:*",
     "@settle/contracts": "workspace:*",

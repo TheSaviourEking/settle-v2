@@ -1,8 +1,5 @@
-import { createHash, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { useTestDb } from "@settle/persistence/testing";
-import { compose } from "../compose.js";
-import { json, testEnv, useApi } from "../testing/harness.js";
+import { json, useApi } from "../testing/harness.js";
 
 const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["POST", "/v1/_test/chain/emit"],
@@ -56,27 +53,6 @@ describe("staging /v1/_debug/ip needs the test key", () => {
     expect((await api.call("GET", "/v1/_debug/ip", { headers: { "x-settle-test-key": "wrong" } })).status).toBe(404);
     const ok = await api.call("GET", "/v1/_debug/ip", { ip: "203.0.113.9", headers: { "x-settle-test-key": KEY } });
     expect(await json(ok)).toEqual({ bucket: "203.0.113.9" });
-  });
-});
-
-describe("PROVIDERS=real is refused at startup until Phase 2", () => {
-  const t = useTestDb();
-  const escrow = generateKeyPairSync("rsa", { modulusLength: 4096 }).publicKey;
-  const real = {
-    PROVIDERS: "real",
-    ENABLE_TEST_ROUTES: "false",
-    ONSWITCH_API_KEY: "live_key_123",
-    EVM_RPC_BASE: "http://127.0.0.1:1",
-    PUBLIC_API_ORIGIN: "https://api.example.test",
-    ESCROW_PUBLIC_KEY_PEM: Buffer.from(escrow.export({ type: "spki", format: "pem" }).toString()).toString("base64"),
-    ESCROW_KEY_ID: `sha256:${createHash("sha256").update(escrow.export({ type: "spki", format: "der" })).digest("hex")}`,
-    ALCHEMY_NOTIFY_TOKEN: "n",
-    ALCHEMY_WEBHOOK_ID: "w",
-    ALCHEMY_SIGNING_KEY: "s",
-  };
-  it.each(["local", "ci", "staging"])("SETTLE_ENV=%s", async (SETTLE_ENV) => {
-    const env = testEnv(t.ownerUrl, { SETTLE_ENV, ONSWITCH_STAGING_ACCOUNT: "true", ...real });
-    await expect(compose(env, { db: t.db })).rejects.toThrow(/PROVIDERS=real .*Phase 2/);
   });
 });
 

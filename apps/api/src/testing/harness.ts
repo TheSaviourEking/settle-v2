@@ -26,6 +26,10 @@ export function testEnv(ownerUrl: string, over: Record<string, string> = {}): En
     WEB_ORIGIN: ORIGIN,
     ONSWITCH_API_KEY: SERVICE_KEY,
     CHAIN_HOOK_SECRET: HOOK_SECRET,
+    // Synthetic: registers /v1/hooks/alchemy exactly as production config does.
+    ALCHEMY_NOTIFY_TOKEN: "test-alchemy-notify-token",
+    ALCHEMY_WEBHOOK_ID: "wh_test",
+    ALCHEMY_SIGNING_KEY: ALCHEMY_KEY,
     // Required on staging and production; harmless elsewhere.
     PII_KEYS: `test:${Buffer.alloc(32, 1).toString("base64")}`,
     PII_KEY_CURRENT: "test",
@@ -63,7 +67,7 @@ export function useApi(
   beforeAll(async () => {
     // What `migrate --with-fakes` does in dev, e2e and fake-provider staging: compose never does.
     await migrateFakes(t.ownerUrl);
-    composed = await compose(testEnv(t.ownerUrl, over), { db: t.db, alchemySigningKey: ALCHEMY_KEY, ...(opts.clock ? { clock: opts.clock } : {}), ...(opts.log ? { log: opts.log } : {}),
+    composed = await compose(testEnv(t.ownerUrl, over), { db: t.db, ...(opts.clock ? { clock: opts.clock } : {}), ...(opts.log ? { log: opts.log } : {}),
       // Tests stay quiet unless they pass a logger to inspect.
       logger: opts.logger ?? createLogger({ service: "api", env: "ci", sink: () => {} }) });
   });
