@@ -9,7 +9,7 @@ import {
   createFakeWallet,
   migrateFakes,
 } from "@settle/fakes";
-import { createDb, createUnitOfWork, type Db } from "@settle/persistence";
+import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { loggerFromEnv } from "@settle/observability";
 import type { Clock, Logger } from "@settle/ports";
 import type { Hono } from "hono";
@@ -35,7 +35,7 @@ export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (m
     throw new Error("PROVIDERS=real is not supported until Phase 2 (no KeyVault adapter or notification channel yet); the api runs with PROVIDERS=fake only");
   }
   const db = opts.db ?? createDb(env.databaseAppUrl);
-  const uow = createUnitOfWork(db);
+  const uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env) });
 
   // The fake schema is dev/test only and is created with the owner connection.
   if (!env.databaseUrl) throw new Error("DATABASE_URL (owner connection) is required to create the fake schema");

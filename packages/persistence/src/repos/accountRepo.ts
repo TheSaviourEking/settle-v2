@@ -1,11 +1,13 @@
 import { newId } from "@settle/contracts";
 import type { AccountRepo } from "@settle/ports";
 import { and, eq, gt, isNull, ne } from "drizzle-orm";
+import type { FieldCipher } from "../crypto/fieldCipher.js";
 import type { Tx } from "../db.js";
 import { bankAccounts, contacts, signupTickets, users, walletAccounts, walletAddresses } from "../schema/index.js";
 
 /** Conflicts are reported as `false` via ON CONFLICT DO NOTHING: a unique violation would abort the transaction. */
-export function createAccountRepo(tx: Tx): AccountRepo {
+/** Bank account numbers are sealed on write and opened on read: callers never see sealed values. */
+export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
   return {
     async consumeSignupTicket(tokenSha256, now) {
       const [row] = await tx
@@ -37,9 +39,31 @@ export function createAccountRepo(tx: Tx): AccountRepo {
     },
 
     async insertBankAccount({ userId, bankCode, accountNumber, accountName, verified, now }) {
-      await tx
-        .insert(bankAccounts)
-        .values({ id: newId(), userId, bankCode, accountNumber, accountName, verified, createdAt: now });
+      await tx.insert(bankAccounts).values({
+        id: newId(),
+        userId,
+        bankCode,
+        accountNumberSealed: cipher.seal(accountNumber),
+        accountNumberBidx: cipher.index(accountNumber),
+        accountNumberLast4: cipher.last4(accountNumber),
+        accountName,
+        verified,
+        createdAt: now,
+      });
+    },
+
+    async listBankAccounts(userId) {
+      const rows = await tx
+        .select({
+          bankCode: bankAccounts.bankCode,
+          sealed: bankAccounts.accountNumberSealed,
+          accountName: bankAccounts.accountName,
+          verified: bankAccounts.verified,
+        })
+        .from(bankAccounts)
+        .where(eq(bankAccounts.userId, userId))
+        .orderBy(bankAccounts.createdAt, bankAccounts.id);
+      return rows.map(({ sealed, ...r }) => ({ ...r, accountNumber: cipher.open(sealed) }));
     },
 
     async ticketIsLive(tokenSha256, now) {

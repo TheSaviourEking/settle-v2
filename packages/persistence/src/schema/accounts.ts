@@ -1,20 +1,25 @@
-import { boolean, index, pgTable, primaryKey, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { boolean, char, index, pgTable, primaryKey, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { users } from "./identity.js";
 
-// Mirrors migrations/0004_accounts.sql, which is the source of truth (checks, grants, the
-// public_profiles view).
+// Mirrors migrations/0004_accounts.sql and 0009_bank_account_encryption.sql, which are the source
+// of truth (checks, grants, the public_profiles view). The number is never stored in plaintext.
 export const bankAccounts = pgTable(
   "bank_accounts",
   {
     id: uuid("id").primaryKey(),
     userId: uuid("user_id").notNull().references(() => users.id),
     bankCode: text("bank_code").notNull(),
-    accountNumber: text("account_number").notNull(),
+    accountNumberSealed: text("account_number_sealed").notNull(),
+    accountNumberBidx: text("account_number_bidx").notNull(),
+    accountNumberLast4: char("account_number_last4", { length: 4 }).notNull(),
     accountName: text("account_name").notNull(),
     verified: boolean("verified").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [unique().on(t.userId, t.bankCode, t.accountNumber)],
+  (t) => [
+    unique("bank_accounts_user_id_bank_code_account_number_bidx_key").on(t.userId, t.bankCode, t.accountNumberBidx),
+    index("bank_accounts_bank_code_bidx_idx").on(t.bankCode, t.accountNumberBidx),
+  ],
 );
 
 export const walletAccounts = pgTable(

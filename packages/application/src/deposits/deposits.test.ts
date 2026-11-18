@@ -28,8 +28,9 @@ const cryptoRandom: RandomSource = {
 async function setup(): Promise<void> {
   await t.owner`insert into users (id, username, display_name, wallet_status) values
     (${ADA}, 'ada', 'Ada Okonkwo', 'ready'), (${BOB}, 'bob', 'Bob', 'ready')`;
-  await t.owner`insert into bank_accounts (id, user_id, bank_code, account_number, account_name, verified) values
-    ('0192f0a0-0000-7000-8000-0000000000b1', ${ADA}, '058', '0123456789', 'ADA OKONKWO', true)`;
+  await t.uow.run((r) =>
+    r.accounts.insertBankAccount({ userId: ADA, bankCode: "058", accountNumber: "0123456789", accountName: "ADA OKONKWO", verified: true, now: NOW }),
+  );
   await t.owner`insert into wallet_accounts (id, user_id, provider, provider_account_id) values
     ('0192f0a0-0000-7000-8000-0000000000a1', ${ADA}, 'fake', 'acct-ada'),
     ('0192f0a0-0000-7000-8000-0000000000a2', ${BOB}, 'fake', 'acct-bob')`;

@@ -2,7 +2,7 @@ import { TOKENS } from "@settle/adapter-evm";
 import type { Env } from "@settle/config";
 import type { Chain } from "@settle/contracts";
 import { createFakeChain, createFakeNotifier, createFakeVault, createFakeWallet, migrateFakes } from "@settle/fakes";
-import { createDb, createUnitOfWork, type Db } from "@settle/persistence";
+import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { loggerFromEnv } from "@settle/observability";
 import type { Clock, Logger, RandomSource } from "@settle/ports";
 import { randomBytes, randomInt } from "node:crypto";
@@ -46,7 +46,7 @@ export async function composeWorker(
 
   const deps: WorkerDeps = {
     db,
-    uow: createUnitOfWork(db),
+    uow: createUnitOfWork(db, { cipher: fieldCipherForEnv(env) }),
     clock: opts.clock ?? systemClock,
     random: systemRandom,
     observer: createFakeChain({ db }),

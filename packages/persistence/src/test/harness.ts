@@ -3,6 +3,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach } from "vitest";
 import { createDb, type Db } from "../db.js";
 import { createUnitOfWork } from "../uow.js";
+import { testCipher } from "./cipher.js";
 import { migrate } from "../migrate.js";
 import { ADMIN_URL, APP_LOGIN, APP_PASSWORD, TEMPLATE_LOCK_ID, testDbNames, urlFor } from "./config.js";
 
@@ -45,7 +46,7 @@ export function useTestDb(): TestDb {
       select quote_ident(tablename) as t from pg_tables
       where schemaname = 'public' and tablename <> 'schema_migrations'`;
     const db = createDb(urlFor(name, { name: APP_LOGIN, password: APP_PASSWORD }));
-    state = { db, uow: createUnitOfWork(db), owner, ownerUrl: url, tables: rows.map((r) => r.t).join(", ") };
+    state = { db, uow: createUnitOfWork(db, { cipher: testCipher() }), owner, ownerUrl: url, tables: rows.map((r) => r.t).join(", ") };
   });
 
   beforeEach(async () => {

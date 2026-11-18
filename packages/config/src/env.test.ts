@@ -195,6 +195,11 @@ describe("escrow and PII keys", () => {
     const e = loadEnv({ ...base, PII_KEYS: `k1:${key32(1)},k2:${key32(2)}`, PII_KEY_CURRENT: "k2" });
     expect(e.piiKeys.current).toBe("k2");
     expect(e.piiKeys.keys["k1"]).toEqual(Buffer.alloc(32, 1));
+    expect(e.piiKeys.order).toEqual(["k1", "k2"]);
+  });
+  it("keeps PII_KEYS order even for integer-like ids (the blind index uses the first)", () => {
+    const e = loadEnv({ ...base, PII_KEYS: `2:${key32(2)},1:${key32(1)}`, PII_KEY_CURRENT: "1" });
+    expect(e.piiKeys.order).toEqual(["2", "1"]);
   });
 });
 
@@ -212,7 +217,7 @@ describe("PII keys by environment", () => {
     }
   });
   it("stay optional on local and ci", () => {
-    expect(loadEnv(base).piiKeys).toEqual({ current: "", keys: {} });
+    expect(loadEnv(base).piiKeys).toEqual({ current: "", keys: {}, order: [] });
   });
 });
 

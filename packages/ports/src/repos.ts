@@ -79,6 +79,8 @@ export interface AccountRepo {
     verified: boolean;
     now: Date;
   }): Promise<void>;
+  /** The user's bank accounts, oldest first, with plaintext numbers (persistence decrypts them). */
+  listBankAccounts(userId: string): Promise<Array<{ bankCode: string; accountNumber: string; accountName: string; verified: boolean }>>;
   /** Cheap read-only check: the ticket exists, is unused and unexpired at `now`. Does not consume it. */
   ticketIsLive(tokenSha256: string, now: Date): Promise<boolean>;
   /** The signed-in user's own profile. Null if the user does not exist. */

@@ -162,22 +162,26 @@ function parseEscrow(b64: string, keyId: string | undefined): { error?: undefine
   return { value: { publicKeyPem: pem, keyId: fingerprint } };
 }
 
-type Pii = { current: string; keys: Record<string, Buffer> };
+/** `order` is the key ids in PII_KEYS order (object key order is not insertion order for integer-like ids); the blind index uses the first. */
+type Pii = { current: string; keys: Record<string, Buffer>; order: string[] };
 
 function parsePiiKeys(raw: string | undefined, current: string | undefined): { error?: undefined; value: Pii } | { error: string; path: string } {
   if (raw === undefined) return { path: "PII_KEYS", error: "required when PII_KEY_CURRENT is set" };
   const keys: Record<string, Buffer> = {};
+  const order: string[] = [];
   for (const entry of raw.split(",")) {
     const i = entry.indexOf(":");
     const id = i < 0 ? "" : entry.slice(0, i).trim();
     const b64 = i < 0 ? "" : entry.slice(i + 1).trim();
     const bytes = /^[A-Za-z0-9+/]+={0,2}$/.test(b64) ? Buffer.from(b64, "base64") : Buffer.alloc(0);
     if (!id || bytes.length !== 32) return { path: "PII_KEYS", error: "each entry must be id:base64 and decode to 32 bytes" };
-    if (id in keys) return { path: "PII_KEYS", error: `duplicate key id ${id}` };
+    if (id.includes(".")) return { path: "PII_KEYS", error: 'key ids must not contain "."' };
+    if (Object.hasOwn(keys, id)) return { path: "PII_KEYS", error: `duplicate key id ${id}` };
     keys[id] = bytes;
+    order.push(id);
   }
-  if (current === undefined || !(current in keys)) return { path: "PII_KEY_CURRENT", error: "required and must be one of the ids in PII_KEYS" };
-  return { value: { current, keys } };
+  if (current === undefined || !Object.hasOwn(keys, current)) return { path: "PII_KEY_CURRENT", error: "required and must be one of the ids in PII_KEYS" };
+  return { value: { current, keys, order } };
 }
 
 export type Env = {
@@ -244,7 +248,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     enableTestRoutes: e.ENABLE_TEST_ROUTES,
     testRoutesKey: e.TEST_ROUTES_KEY,
     escrow: parsed.escrow,
-    piiKeys: parsed.pii ?? { current: "", keys: {} },
+    piiKeys: parsed.pii ?? { current: "", keys: {}, order: [] },
     ses:
       e.SES_ACCESS_KEY_ID && e.SES_SECRET_ACCESS_KEY && e.SES_FROM_EMAIL
         ? { region: e.SES_REGION, accessKeyId: e.SES_ACCESS_KEY_ID, secretAccessKey: e.SES_SECRET_ACCESS_KEY, fromEmail: e.SES_FROM_EMAIL, fromName: e.SES_FROM_NAME, configurationSet: e.SES_CONFIGURATION_SET }
