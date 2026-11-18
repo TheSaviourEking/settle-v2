@@ -20,7 +20,8 @@ export async function provisionWallet(deps: ProvisionDeps, userId: string): Prom
     return "needs_review";
   };
 
-  const created = await deps.wallet.createAccount({ userId, label: target.username });
+  // A stable per-user label: adopt-by-name providers find a wallet a timed-out create left behind.
+  const created = await deps.wallet.createAccount({ userId, label: `settle-${userId}` });
   if (created.kind === "unknown") {
     // A retry could create a duplicate account unless the provider says it is safe.
     return deps.wallet.manifest.createAccountRetrySafe ? "retry" : review();
@@ -31,28 +32,43 @@ export async function provisionWallet(deps: ProvisionDeps, userId: string): Prom
   // The vault checks the key controls this address before holding it (ADR 0006, D2).
   const base = addresses.find((a) => a.chain === "base");
   if (!base) return review();
+  const evmAddress = normalizeAddress("base", base.address);
+  // One key, one EVM address: an EVM address the escrowed key does not control would take deposits
+  // we could not recover. Solana has its own key and is not escrowed here.
+  if (addresses.some((a) => a.chain !== "solana" && normalizeAddress(a.chain, a.address) !== evmAddress)) return review();
 
   let escrowed = false;
   try {
-    const expect = { evmAddress: normalizeAddress("base", base.address) };
-    escrowed = (await deps.vault.escrow(`wallet:${providerAccountId}`, key, expect)).kind === "ok";
+    // The ref names the address as well as the account. Escrow keeps the first envelope per ref, and
+    // the vault checks the key derives this address, so a ref can only ever hold this address's key:
+    // racers that were handed different keys for one account cannot shadow each other's envelope.
+    const ref = `wallet:${providerAccountId}:${evmAddress}`;
+    escrowed = (await deps.vault.escrow(ref, key, { evmAddress })).kind === "ok";
   } catch {
     escrowed = false;
   }
   if (!escrowed) return review();
 
   const provider = deps.wallet.manifest.provider;
-  await deps.uow.run(async (r) => {
-    await r.accounts.insertWallet({
-      userId,
-      provider,
-      providerAccountId,
-      addresses: addresses.map((a) => ({ chain: a.chain, address: normalizeAddress(a.chain, a.address) })),
-      now: deps.clock.now(),
+  try {
+    await deps.uow.run(async (r) => {
+      await r.accounts.insertWallet({
+        userId,
+        provider,
+        providerAccountId,
+        addresses: addresses.map((a) => ({ chain: a.chain, address: normalizeAddress(a.chain, a.address) })),
+        now: deps.clock.now(),
+      });
+      await r.ledger.ensureAccount(holder(provider, providerAccountId, "USDC"), "holder");
+      await r.ledger.ensureAccount(holder(provider, providerAccountId, "USDT"), "holder");
+      await r.accounts.setWalletStatus(userId, "ready");
     });
-    await r.ledger.ensureAccount(holder(provider, providerAccountId, "USDC"), "holder");
-    await r.ledger.ensureAccount(holder(provider, providerAccountId, "USDT"), "holder");
-    await r.accounts.setWalletStatus(userId, "ready");
-  });
+  } catch (e) {
+    // A concurrent provision stored this user's wallet first, with its own key escrowed under its
+    // own ref. Ours is refused rather than appended (insertWallet); a re-run sees the stored wallet.
+    const after = await deps.uow.run((r) => r.accounts.getWalletTarget(userId));
+    if (after?.hasWallet) return "retry";
+    throw e;
+  }
   return "ready";
 }

@@ -116,10 +116,11 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
     },
 
     async insertWallet({ userId, provider, providerAccountId, addresses, now }) {
-      await tx
+      const inserted = await tx
         .insert(walletAccounts)
         .values({ id: newId(), userId, provider, providerAccountId, createdAt: now })
-        .onConflictDoNothing();
+        .onConflictDoNothing()
+        .returning({ id: walletAccounts.id });
       // Whatever the conflict was, the stored row must be this user's wallet at this provider account.
       const [stored] = await tx
         .select({ provider: walletAccounts.provider, providerAccountId: walletAccounts.providerAccountId })
@@ -127,6 +128,19 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
         .where(eq(walletAccounts.userId, userId));
       if (!stored || stored.provider !== provider || stored.providerAccountId !== providerAccountId) {
         throw new Error(`Wallet account for user ${userId} conflicts with an existing wallet`);
+      }
+      if (inserted.length === 0) {
+        // The account was already stored. Its addresses are the ones whose key was escrowed, so a
+        // replay must bring exactly that set: appending would store an address we hold no key for.
+        const have = await tx
+          .select({ chain: walletAddresses.chain, address: walletAddresses.address })
+          .from(walletAddresses)
+          .where(and(eq(walletAddresses.userId, userId), eq(walletAddresses.providerAccountId, providerAccountId)));
+        const norm = (xs: Array<{ chain: string; address: string }>) => [...new Set(xs.map((a) => `${a.chain}:${a.address}`))].sort();
+        if (norm(have).join(",") !== norm(addresses).join(",")) {
+          throw new Error(`Wallet ${provider}:${providerAccountId} is already stored with a different address set`);
+        }
+        return;
       }
       if (addresses.length > 0) {
         await tx

@@ -7,7 +7,7 @@ CREATE SCHEMA escrow;
 REVOKE ALL ON SCHEMA escrow FROM PUBLIC;
 
 CREATE TABLE escrow.keys (
-  -- e.g. wallet:{providerAccountId}. Escrowing a ref twice keeps the first envelope
+  -- wallet:{providerAccountId}:{evmAddress}. Escrowing a ref twice keeps the first envelope
   -- (INSERT ... ON CONFLICT DO NOTHING). The primary key must stay the only unique constraint:
   -- the app's ON CONFLICT has no target, because naming one needs SELECT on its columns.
   ref         text PRIMARY KEY CHECK (ref <> ''),
@@ -41,5 +41,7 @@ BEGIN
 EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 END
 $$;
+-- A pre-existing role of this name may have been created with LOGIN: it must never sign in itself.
+ALTER ROLE settle_escrow_reader NOLOGIN;
 GRANT USAGE ON SCHEMA escrow TO settle_escrow_reader;
 GRANT SELECT ON escrow.keys TO settle_escrow_reader;

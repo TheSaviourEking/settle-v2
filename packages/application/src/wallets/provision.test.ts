@@ -41,7 +41,8 @@ describe("provisionWallet", () => {
     expect(await status()).toBe("ready");
     const [w] = await t.owner<{ provider: string; provider_account_id: string }[]>`select * from wallet_accounts`;
     expect(w?.provider).toBe("fake");
-    expect(await vault.escrowed(`wallet:${w?.provider_account_id}`)).toMatch(/^[0-9a-f]{64}$/);
+    const [a] = await t.owner<{ address: string }[]>`select address from wallet_addresses where chain = 'base'`;
+    expect(await vault.escrowed(`wallet:${w?.provider_account_id}:${a?.address}`)).toMatch(/^[0-9a-f]{64}$/);
     const keys = await t.owner<{ key: string; kind: string }[]>`select key, kind from ledger_accounts order by key`;
     expect(keys).toEqual([
       { key: `holder:fake:${w?.provider_account_id}:USDC`, kind: "holder" },
@@ -78,7 +79,12 @@ describe("provisionWallet", () => {
     };
     const vault = recordingVault();
     expect(await provisionWallet(deps({ wallet, vault }), USER)).toBe("ready");
-    expect(vault.seen).toEqual([{ ref: "wallet:acct-1", evmAddress: "0xabcdef0123456789abcdef0123456789abcdef01" }]);
+    expect(vault.seen).toEqual([
+      {
+        ref: "wallet:acct-1:0xabcdef0123456789abcdef0123456789abcdef01",
+        evmAddress: "0xabcdef0123456789abcdef0123456789abcdef01",
+      },
+    ]);
     const rows = await t.owner<{ chain: string; address: string; user_id: string; provider_account_id: string }[]>`
       select * from wallet_addresses order by chain`;
     expect(rows.map((r) => [r.chain, r.address, r.user_id, r.provider_account_id])).toEqual([
@@ -107,6 +113,117 @@ describe("provisionWallet", () => {
     expect(rs.every((r) => r === "ready")).toBe(true);
     expect(await count("wallet_accounts")).toBe(1);
     expect(await count("wallet_addresses")).toBe(1);
+  });
+
+  it("labels the provider account settle-{userId}", async () => {
+    await addUser();
+    const base = createFakeWallet();
+    const seen: Array<{ userId: string; label: string }> = [];
+    const wallet: WalletProvider = { ...base, createAccount: (i) => (seen.push(i), base.createAccount(i)) };
+    expect(await provisionWallet(deps({ wallet }), USER)).toBe("ready");
+    expect(seen).toEqual([{ userId: USER, label: `settle-${USER}` }]);
+  });
+
+  it("concurrent provisions against providers that disagree on the key store only an escrowed address", async () => {
+    await addUser();
+    // Separate FakeWallet instances: each returns the same provider account id (fake-acct-1) with its own key.
+    const vault = createFakeVault();
+    const issued = new Map<string, string>(); // base address -> key
+    const racer = (): WalletProvider => {
+      const w = createFakeWallet();
+      return {
+        ...w,
+        createAccount: async (i) => {
+          const r = await w.createAccount(i);
+          const address = r.kind === "ok" ? r.value.addresses[0]?.address : undefined;
+          if (r.kind === "ok" && r.value.key && address) issued.set(address, r.value.key.reveal());
+          return r;
+        },
+      };
+    };
+    // Every racer escrows before any stores, then they store in reverse order: the last to escrow
+    // stores first, which is the interleaving that would pair a stored address with another's key.
+    const N = 4;
+    let arrived = 0;
+    const gates: Array<() => void> = [];
+    const allIn = new Promise<void>((res) => {
+      const check = setInterval(() => arrived === N && (clearInterval(check), res()), 1);
+    });
+    const gated: KeyVault = {
+      escrow: async (ref, key, expect) => {
+        const r = await vault.escrow(ref, key, expect);
+        const mine = new Promise<void>((res) => gates.push(res));
+        arrived++;
+        await mine;
+        return r;
+      },
+    };
+    const runs = Array.from({ length: N }, () =>
+      provisionWallet(deps({ wallet: racer(), vault: gated }), USER).then(
+        (r) => r,
+        (e: Error) => `threw: ${e.message}`,
+      ),
+    );
+    await allIn;
+    for (const open of gates.reverse()) {
+      open();
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const rs = await Promise.all(runs);
+
+    expect(await count("wallet_accounts")).toBe(1);
+    const rows = await t.owner<{ chain: string; address: string; provider_account_id: string }[]>`
+      select chain, address, provider_account_id from wallet_addresses`;
+    expect(rows).toHaveLength(1);
+    const stored = rows[0];
+    if (!stored) throw new Error("expected a stored address");
+    // The stored address's own key is what the vault holds for it.
+    expect(await vault.escrowed(`wallet:${stored.provider_account_id}:${stored.address}`)).toBe(issued.get(stored.address));
+    expect(rs.filter((r) => r === "ready")).toHaveLength(1);
+    for (const r of rs) expect(["ready", "retry", "needs_review"]).toContain(r);
+    expect(await status()).toBe("ready");
+    // A loser re-run finds the stored wallet.
+    expect(await provisionWallet(deps({ wallet: racer(), vault }), USER)).toBe("ready");
+  });
+
+  it("concurrent provisions with disagreeing providers, ungated, are equally safe", async () => {
+    await addUser();
+    const vault = createFakeVault();
+    const rs = await Promise.all(
+      [1, 2, 3, 4, 5, 6].map(() => provisionWallet(deps({ wallet: createFakeWallet(), vault }), USER)),
+    );
+    for (const r of rs) expect(["ready", "retry", "needs_review"]).toContain(r);
+    const rows = await t.owner<{ address: string; provider_account_id: string }[]>`select address, provider_account_id from wallet_addresses`;
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    const key = await vault.escrowed(`wallet:${row?.provider_account_id}:${row?.address}`);
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("an EVM address that differs from the base address is needs_review, never escrowed or stored", async () => {
+    await addUser();
+    const vault = recordingVault();
+    const wallet: WalletProvider = {
+      manifest: { provider: "fake", receive: [{ chain: "base", assets: ["USDC"] }], createAccountRetrySafe: true },
+      createAccount: async () =>
+        ok({
+          providerAccountId: "acct-m",
+          addresses: [
+            { chain: "base", address: "0xabcdef0123456789abcdef0123456789abcdef01" },
+            { chain: "ethereum", address: "0xABCDEF0123456789ABCDEF0123456789ABCDEF01" }, // same, other case: fine
+            { chain: "bsc", address: "0x1111111111111111111111111111111111111111" },
+            { chain: "solana", address: "SoLaNaAddr1111" },
+          ],
+          key: secretHandoff("k"),
+        }),
+      balances: async () => ok([]),
+    };
+    expect(await provisionWallet(deps({ wallet, vault }), USER)).toBe("needs_review");
+    expect(vault.seen).toEqual([]);
+    expect(await status()).toBe("needs_review");
+    expect(await count("wallet_accounts")).toBe(0);
+    expect(await count("wallet_addresses")).toBe(0);
+    expect(await count("ledger_accounts")).toBe(0);
   });
 
   it("an unknown provider outcome is retry; rejected or a missing key is needs_review", async () => {

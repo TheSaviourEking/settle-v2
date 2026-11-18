@@ -73,3 +73,35 @@ describe("bank accounts at rest", () => {
     ]);
   });
 });
+
+describe("wallet rows", () => {
+  const base = "0xabc0000000000000000000000000000000000001";
+  const other = "0xabc0000000000000000000000000000000000002";
+  const wallet = (addresses: Array<{ chain: "base" | "solana"; address: string }>) => ({
+    userId: ADA,
+    provider: "fake",
+    providerAccountId: "acct-1",
+    addresses,
+    now: NOW,
+  });
+  const addresses = () => t.owner<{ chain: string; address: string }[]>`select chain, address from wallet_addresses order by chain`;
+
+  it("re-inserting the same wallet with the same address set is a no-op", async () => {
+    const set = [{ chain: "base" as const, address: base }, { chain: "solana" as const, address: "SoLaNa1" }];
+    await t.uow.run((r) => r.accounts.insertWallet(wallet(set)));
+    await t.uow.run((r) => r.accounts.insertWallet(wallet([...set].reverse())));
+    expect(await addresses()).toEqual([{ chain: "base", address: base }, { chain: "solana", address: "SoLaNa1" }]);
+  });
+
+  it("refuses a different address set for a stored provider account, and changes nothing", async () => {
+    await t.uow.run((r) => r.accounts.insertWallet(wallet([{ chain: "base", address: base }])));
+    for (const set of [
+      [{ chain: "base" as const, address: other }],
+      [{ chain: "base" as const, address: base }, { chain: "solana" as const, address: "SoLaNa1" }],
+      [] as Array<{ chain: "base" | "solana"; address: string }>,
+    ]) {
+      await expect(t.uow.run((r) => r.accounts.insertWallet(wallet(set)))).rejects.toThrow(/address set/i);
+    }
+    expect(await addresses()).toEqual([{ chain: "base", address: base }]);
+  });
+});
