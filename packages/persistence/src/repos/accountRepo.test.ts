@@ -42,7 +42,7 @@ describe("bank accounts at rest", () => {
     expect(JSON.stringify(rest)).not.toMatch(/\d{10}/);
     expect(row["account_number_last4"]).toBe("6789");
     expect(row["account_number_bidx"]).toBe(testCipher().index("0123456789"));
-    expect(testCipher().open(row["account_number_sealed"] as string)).toBe("0123456789");
+    expect(testCipher().open(row["account_number_sealed"] as string, "bank_accounts.account_number")).toBe("0123456789");
   });
 
   it("reads the plaintext number back for the use case", async () => {

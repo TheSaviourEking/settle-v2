@@ -6,6 +6,8 @@ import type { Tx } from "../db.js";
 import { bankAccounts, contacts, signupTickets, users, walletAccounts, walletAddresses } from "../schema/index.js";
 
 /** Conflicts are reported as `false` via ON CONFLICT DO NOTHING: a unique violation would abort the transaction. */
+const ACCOUNT_NUMBER = "bank_accounts.account_number";
+
 /** Bank account numbers are sealed on write and opened on read: callers never see sealed values. */
 export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
   return {
@@ -43,7 +45,7 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
         id: newId(),
         userId,
         bankCode,
-        accountNumberSealed: cipher.seal(accountNumber),
+        accountNumberSealed: cipher.seal(accountNumber, ACCOUNT_NUMBER),
         accountNumberBidx: cipher.index(accountNumber),
         accountNumberLast4: cipher.last4(accountNumber),
         accountName,
@@ -63,7 +65,7 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
         .from(bankAccounts)
         .where(eq(bankAccounts.userId, userId))
         .orderBy(bankAccounts.createdAt, bankAccounts.id);
-      return rows.map(({ sealed, ...r }) => ({ ...r, accountNumber: cipher.open(sealed) }));
+      return rows.map(({ sealed, ...r }) => ({ ...r, accountNumber: cipher.open(sealed, ACCOUNT_NUMBER) }));
     },
 
     async ticketIsLive(tokenSha256, now) {

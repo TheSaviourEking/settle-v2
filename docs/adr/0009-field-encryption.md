@@ -14,6 +14,8 @@ Account names, bank codes and the verified flag stay in plaintext. `public_profi
 
 Persistence does the work (`createFieldCipher` in `packages/persistence/src/crypto/fieldCipher.ts`, passed to `createUnitOfWork(db, { cipher })`). The repo seals on write and opens on read, so the application and the apps only ever see plaintext numbers, and sealed values never leave persistence. Database dumps, WAL archives and read replicas hold no account numbers. A driver or ORM error that echoes query parameters carries the sealed value, not the number.
 
+Each sealed value is bound to its key id and its column. The GCM additional authenticated data is `v1.{keyId}.{field}`, where `field` is the label the repo passes to `seal` and `open` (`bank_accounts.account_number`). A sealed value copied into another column, or relabelled under another key id, fails authentication instead of opening.
+
 Only `node:crypto` is used. Each 32-byte key in `PII_KEYS` is never used directly. HKDF-SHA256 derives a sealing subkey (`settle/seal/v1`) and an index subkey (`settle/bidx/v1`), so no key is used for two algorithms.
 
 ## Keys and rotation
@@ -34,10 +36,10 @@ Rotating the index key itself means re-indexing every row (open, recompute and w
 
 ## Environments
 
-`loadEnv` requires `PII_KEYS` and `PII_KEY_CURRENT` on staging and production. On `local` and `ci` they may be unset, and the composition roots then fall back to `devFieldCipher()`. That cipher uses a fixed, publicly known key that protects nothing, so dev databases stay readable across restarts. `fieldCipherForEnv` refuses the fallback on any other `SETTLE_ENV`. Tests use `testCipher()` from `@settle/persistence/testing`, which uses a random key per process.
+`loadEnv` requires `PII_KEYS` and `PII_KEY_CURRENT` on staging and production. On `local` and `ci` they may be unset, and the composition roots then fall back to a dev cipher that is internal to `fieldCipherForEnv` and not exported. That cipher uses a fixed, publicly known key that protects nothing, so dev databases stay readable across restarts. `fieldCipherForEnv` refuses the fallback on any other `SETTLE_ENV`. Tests use `testCipher()` from `@settle/persistence/testing`, which uses a random key per process.
 
 Migration `0009` has no backfill. It refuses to run if `bank_accounts` has rows, and dev databases are recreated with `pnpm db:up`.
 
 ## Phase 5: BVN and NIN
 
-BVN and NIN will be stored the same way, with the same cipher, the same keys, and the `_sealed` / `_bidx` (and, where display needs it, `_last4`) columns. Each will have its own HKDF index subkey label (for example `settle/bidx/bvn/v1`). That way equal digit strings in different fields don't share an index value, and an index of one kind can't be used to probe another.
+BVN and NIN will be stored the same way, with the same cipher, the same keys, their own AAD field labels (`users.bvn`, `users.nin`), and the `_sealed` / `_bidx` (and, where display needs it, `_last4`) columns. Each will have its own HKDF index subkey label (for example `settle/bidx/bvn/v1`). That way equal digit strings in different fields don't share an index value, and an index of one kind can't be used to probe another.
