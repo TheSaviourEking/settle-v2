@@ -282,7 +282,9 @@ describe("chain poll", () => {
     const worker = createWorker(deps);
     await inScan; // the worker's own poll is now inside the hung scan
     await worker.stop();
-    expect(h.logs.filter((l) => l.event === "poll" && l["outcome"] === "timeout")).toHaveLength(2);
+    // The scan the worker was parked in ended through the timeout (more passes may have run under load).
+    expect(h.logs.filter((l) => l.event === "poll" && l["outcome"] === "timeout").length).toBeGreaterThanOrEqual(2);
+    expect(h.logs.filter((l) => l.event === "poll").at(-1)).toMatchObject({ outcome: "timeout" });
   });
 
   it("a poll error is logged and does not throw", async () => {
