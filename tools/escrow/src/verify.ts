@@ -22,7 +22,7 @@ export type VerifyIo = Console & {
 };
 
 export const EXIT = { match: 0, mismatch: 1, notFound: 2, keyUnusable: 3, error: 4 } as const;
-const USAGE = "usage: pnpm escrow:verify --account <providerAccountId> --key <escrow-private.pem> [--i-am-offline]";
+const USAGE = "usage: node tools/escrow/dist/verify-cli.js --account <providerAccountId> --key <escrow-private.pem> [--i-am-offline]";
 const EVM = /^0x[0-9a-f]{40}$/;
 
 /** The escrow key file could not be read, decrypted or used. Carries no key material or passphrase. */

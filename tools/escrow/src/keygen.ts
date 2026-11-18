@@ -22,7 +22,7 @@ export type KeygenIo = Console & {
   networkInterfaces?: () => NodeJS.Dict<NetworkInterfaceInfo[]>;
 };
 
-const USAGE = "usage: pnpm escrow:keygen --out <dir> [--i-am-offline]";
+const USAGE = "usage: node tools/escrow/dist/keygen-cli.js --out <dir> [--i-am-offline]";
 const REFUSED = 2;
 
 /**

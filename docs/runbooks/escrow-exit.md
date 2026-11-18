@@ -4,8 +4,23 @@ Why this exists: every wallet key is sealed under an offline RSA-4096 escrow key
 wallet provider fails, or we move to our own wallet layer, this key is how we sweep users' money out.
 The private half never touches a networked machine, a server, CI or a developer laptop.
 
-Tools: `pnpm escrow:keygen` and `pnpm escrow:verify` (`tools/escrow`). Both refuse to run while a
-non-loopback network interface is up, unless given `--i-am-offline`.
+Tools: `tools/escrow/dist/keygen-cli.js` and `tools/escrow/dist/verify-cli.js`, run with plain `node`. Both
+refuse to run while a non-loopback network interface is up, unless given `--i-am-offline`.
+
+**Build them online, run them offline.** `pnpm escrow:keygen` and `pnpm escrow:verify` rebuild first, and pnpm
+(through corepack) may try to download itself: that fails, or worse, needs a network, on the offline machine. So
+on an online machine prepare the folder once:
+
+```sh
+pnpm install
+pnpm turbo build --filter=@settle/tool-escrow...    # the tool and the packages it imports
+```
+
+Copy the whole repository folder (with `node_modules` and every `dist/`) to a USB drive as one archive
+(`tar czf settle-escrow.tgz <repo folder>`): pnpm's `node_modules` is made of symlinks, which a FAT32 or exFAT stick
+cannot hold, so extract it on the offline machine's own disk (`tar xzf`). The offline machine needs
+Node 22 or later, and never runs `pnpm` or `corepack`: only `node tools/escrow/dist/keygen-cli.js` and
+`node tools/escrow/dist/verify-cli.js`.
 
 ## Passphrase holders
 
@@ -24,14 +39,14 @@ Fill this table in at the ceremony and commit it. No one else is told the passph
 You need: the offline machine (a laptop with its wireless hardware disabled, or a live USB booted with
 networking off), two new USB drives, a printer that is not on a network (or one connected by cable to the
 offline machine only), both passphrase holders, and a copy of this repository on a USB drive with
-dependencies already installed (`pnpm install` on an online machine, then copy the whole folder).
+dependencies installed and the tools built (see "Build them online, run them offline" above).
 
 1. Boot the offline machine with networking off. Unplug any network cable.
 2. Copy the repository onto the offline machine's local disk.
 3. Run keygen, writing **outside** the repository (keygen refuses a git working tree):
 
    ```sh
-   pnpm escrow:keygen --out ~/escrow-ceremony
+   node tools/escrow/dist/keygen-cli.js --out ~/escrow-ceremony
    ```
 
    `--out` must be on a filesystem that supports hard links (ext4, APFS, NTFS), not FAT32 or exFAT:
@@ -78,30 +93,45 @@ The app refuses to start if the fingerprint is not the key's (`packages/config`)
 Proves the key, the passphrase and the envelopes still work together. Takes about 30 minutes. Do it every
 quarter and after any change to the escrow code.
 
-**On an online operations machine** (never the offline one):
+**On the box, as `deploy`** (never the offline machine). Postgres publishes no port, so the export runs inside the
+environment's postgres container with `docker compose exec -T`, and `\copy ... to stdout` writes to files on the
+box. Inside the container the local socket needs no password, so the drill login gets none: it cannot log in over
+the network at all, and it expires tomorrow even if the drop below is missed.
 
-1. As the database owner, create a drill login for today only. Set its password with `\password`, which
-   sends a hash, so the password never appears in server logs:
+1. Set up a scratch folder outside the checkout and two helpers (production shown; use `staging` the same way):
 
-   ```sql
-   CREATE ROLE escrow_drill_20270215 LOGIN VALID UNTIL '2027-02-16' IN ROLE settle_escrow_reader;
-   \password escrow_drill_20270215
+   ```sh
+   E=production
+   D=/srv/settle/$E/repo/deploy
+   mkdir -m 700 ~/escrow-drill-$(date +%F) && cd ~/escrow-drill-$(date +%F)
+   dc() { docker compose --project-directory "$D" -f "$D/compose.yml" -f "$D/compose.$E.yml" "$@"; }
+   OWNER="$(sed -n 's/^POSTGRES_USER=//p' "$D/env/$E.owner.env")"; DB="$(sed -n 's/^POSTGRES_DB=//p' "$D/env/$E.owner.env")"
+   ```
+
+   As the owner, create a drill login for today only:
+
+   ```sh
+   dc exec -T postgres psql -X -v ON_ERROR_STOP=1 -U "$OWNER" -d "$DB" \
+     -c "CREATE ROLE escrow_drill_20270215 LOGIN VALID UNTIL '2027-02-16' IN ROLE settle_escrow_reader"
    ```
 
    `settle_escrow_reader` can read `escrow.keys` and the address columns of `wallet_addresses`, nothing else.
-2. As the drill login, pick 3 random accounts and export their rows. Read the password with `read -s` so
-   it is never echoed, typed on a command line or kept in shell history; the URL carries no password:
+2. As the drill login, pick 3 random accounts and export their rows to files here:
 
    ```sh
-   printf 'drill login password: '; read -rs PGPASSWORD; export PGPASSWORD; echo   # bash and zsh
-   DATABASE_ESCROW_URL=postgres://escrow_drill_20270215@host/settle
-   psql "$DATABASE_ESCROW_URL" -At -c "select provider_account_id from wallet_addresses where chain = 'base' order by random() limit 3" > accounts.txt
-   psql "$DATABASE_ESCROW_URL" -c "\copy (select chain, address, provider_account_id from wallet_addresses where chain = 'base' and provider_account_id in ($(sed "s/.*/'&'/" accounts.txt | paste -sd, -))) to 'wallet_addresses.csv' csv"
-   psql "$DATABASE_ESCROW_URL" -c "\copy (select k.ref, k.key_id, k.envelope, k.evm_address, k.created_at from escrow.keys k join wallet_addresses w on k.ref = 'wallet:' || w.provider_account_id || ':' || w.address where w.chain = 'base' and w.provider_account_id in ($(sed "s/.*/'&'/" accounts.txt | paste -sd, -))) to 'escrow_keys.csv' csv"
+   q() { dc exec -T postgres psql -X -v ON_ERROR_STOP=1 -U escrow_drill_20270215 -d "$DB" -At "$@"; }
+   q -c "select provider_account_id from wallet_addresses where chain = 'base' order by random() limit 3" > accounts.txt
+   IN="$(sed "s/.*/'&'/" accounts.txt | paste -sd, -)"
+   q -c "\copy (select chain, address, provider_account_id from wallet_addresses where chain = 'base' and provider_account_id in ($IN)) to stdout csv" > wallet_addresses.csv
+   q -c "\copy (select k.ref, k.key_id, k.envelope, k.evm_address, k.created_at from escrow.keys k join wallet_addresses w on k.ref = 'wallet:' || w.provider_account_id || ':' || w.address where w.chain = 'base' and w.provider_account_id in ($IN)) to stdout csv" > escrow_keys.csv
+   wc -l accounts.txt wallet_addresses.csv escrow_keys.csv    # 3 lines each
    ```
 
-3. `unset PGPASSWORD`, then, as the owner, drop the drill login straight away: `DROP ROLE escrow_drill_20270215;`
-4. Copy `accounts.txt` and the two CSV files to a USB drive. They hold ciphertext and addresses only.
+3. Drop the drill login straight away:
+   `dc exec -T postgres psql -X -U "$OWNER" -d "$DB" -c "DROP ROLE escrow_drill_20270215"`.
+4. From your operations machine, copy the three files off the box (`scp 'deploy@<box>:escrow-drill-*/*' .`), then
+   delete the folder on the box (`rm -r ~/escrow-drill-*`), and copy the files to a USB drive. They hold ciphertext
+   and addresses only.
 
 **On the offline machine** (networking off), with Postgres 16 installed on its image:
 
@@ -120,7 +150,7 @@ quarter and after any change to the escrow code.
 
    ```sh
    export DATABASE_ESCROW_URL=postgres://localhost/escrow_drill
-   for a in $(cat accounts.txt); do pnpm -s escrow:verify --account "$a" --key /media/escrow-a/escrow-private.pem; done
+   for a in $(cat accounts.txt); do node tools/escrow/dist/verify-cli.js --account "$a" --key /media/escrow-a/escrow-private.pem; done
    ```
 
    verify finds the account's single base address, builds the exact ref, opens the envelope with the
