@@ -20,6 +20,9 @@ export function scrubEvent<T extends Sentry.ErrorEvent>(event: T): T {
   for (const ex of event.exception?.values ?? []) if (ex.value) ex.value = redact(ex.value) as string;
   const req = event.request;
   if (req) {
+    // Pay and link URLs can carry amounts, notes and contacts in the query: keep the path only (as the web app does).
+    if (req.url) req.url = req.url.replace(/[?#].*$/s, "");
+    delete req.query_string;
     delete req.cookies;
     if (req.headers) {
       const kept: Record<string, string> = {};

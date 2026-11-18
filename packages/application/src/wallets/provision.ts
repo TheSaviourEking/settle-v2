@@ -44,17 +44,21 @@ export async function provisionWallet(deps: ProvisionDeps, userId: string): Prom
   // we could not recover. Solana has its own key and is not escrowed here.
   if (addresses.some((a) => a.chain !== "solana" && normalizeAddress(a.chain, a.address) !== evmAddress)) return review();
 
-  let escrowed = false;
+  let escrow: "ok" | "rejected" | "unknown" = "rejected";
   try {
     // The ref names the address as well as the account. Escrow keeps the first envelope per ref, and
     // the vault checks the key derives this address, so a ref can only ever hold this address's key:
     // racers that were handed different keys for one account cannot shadow each other's envelope.
     const ref = `wallet:${providerAccountId}:${evmAddress}`;
-    escrowed = (await deps.vault.escrow(ref, key, { evmAddress })).kind === "ok";
+    escrow = (await deps.vault.escrow(ref, key, { evmAddress })).kind;
   } catch {
-    escrowed = false;
+    escrow = "rejected";
   }
-  if (!escrowed) return review();
+  // unknown (a transient database error) is retried: the provider adopts the wallet by name and the
+  // first envelope per ref wins, so a retry escrows the same wallet's key. Unless a retry could create
+  // a second provider account.
+  if (escrow === "unknown") return deps.wallet.manifest.createAccountRetrySafe ? "retry" : review();
+  if (escrow !== "ok") return review();
 
   const provider = deps.wallet.manifest.provider;
   try {

@@ -6,7 +6,7 @@ import { runOutboxOnce } from "./loops/outbox.js";
 import { enqueue, EMAIL, outboxRows, seedUser, testEnv, useWorker, walletAddress } from "./testing/harness.js";
 import { composeWorker } from "./compose.js";
 import { FixedClock } from "@settle/fakes";
-import { createWorker } from "./worker.js";
+import { createHeartbeat, createWorker } from "./worker.js";
 
 const h = useWorker();
 
@@ -142,6 +142,31 @@ describe("wallet.provision outcomes", () => {
     expect((await outboxRows(h))[0]).toMatchObject({ status: "dead", attempts: 10 });
   });
 
+  it("a wallet.provision dead-lettered at max attempts flags the user needs_review (never stuck at pending)", async () => {
+    const retry = { ...w(), manifest: { ...w().manifest, createAccountRetrySafe: true }, createAccount: async () => unknown<never>("t") } as never;
+    const userId = await seedUser(h);
+    const walletStatus = async () => (await h.t.owner<{ wallet_status: string }[]>`select wallet_status from users where id = ${userId}`)[0]?.wallet_status;
+    await runOutboxOnce(h.deps({ wallet: retry }));
+    expect(await walletStatus()).toBe("pending"); // attempts left: still retrying
+    await h.t.owner`update outbox set attempts = 9, available_at = now()`;
+    await runOutboxOnce(h.deps({ wallet: retry }));
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "dead", attempts: 10 });
+    expect(await walletStatus()).toBe("needs_review");
+    expect(h.logs.some((l) => l.event === "outbox.dead_letter" && l["topic"] === "wallet.provision")).toBe(true);
+  });
+
+  it.each([
+    ["throws", (): Promise<never> => Promise.reject(new Error("boom"))],
+    ["times out", (): Promise<never> => new Promise(() => {})],
+  ])("a wallet.provision that %s on its last attempt also flags needs_review", async (_, createAccount) => {
+    const userId = await seedUser(h);
+    await h.t.owner`update outbox set attempts = 9`;
+    await runOutboxOnce(h.deps({ wallet: { ...w(), createAccount } as never, handlerTimeoutMs: 100 }));
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "dead", attempts: 10 });
+    const [u] = await h.t.owner<{ wallet_status: string }[]>`select wallet_status from users where id = ${userId}`;
+    expect(u?.wallet_status).toBe("needs_review");
+  });
+
   it("needs_review is stored and the message completes", async () => {
     const reject = { ...w(), createAccount: async () => rejected<never>("PROVIDER_UNAVAILABLE", "no") } as never;
     const userId = await seedUser(h);
@@ -244,21 +269,25 @@ describe("one message is never handled twice at once", () => {
 
 describe("chain poll", () => {
   it("a poll that never resolves times out, is logged, and does not block shutdown", async () => {
-    const hang = { ...h.chain, transfersTo: () => new Promise(() => {}) } as never;
+    // Deterministic: no wall-clock limit. The scan never settles, so stop() can only resolve through the
+    // handler timeout; a stop that waited on the scan itself would never resolve (the test would time out).
+    let entries = 0;
+    let workerInScan: () => void = () => {};
+    const inScan = new Promise<void>((r) => (workerInScan = r));
+    const hang = { ...h.chain, transfersTo: () => (++entries === 2 && workerInScan(), new Promise(() => {})) } as never;
     const deps = h.deps({ observer: hang, handlerTimeoutMs: 100, outboxIntervalMs: 10, pollIntervalMs: 10 });
-    await runChainPollOnce(deps, "base");
+    expect(await runChainPollOnce(deps, "base")).toBe(false);
     expect(h.logs.at(-1)).toMatchObject({ event: "poll", chain: "base", outcome: "timeout" });
 
     const worker = createWorker(deps);
-    await sleep(50);
-    const started = Date.now();
+    await inScan; // the worker's own poll is now inside the hung scan
     await worker.stop();
-    expect(Date.now() - started).toBeLessThan(1000);
+    expect(h.logs.filter((l) => l.event === "poll" && l["outcome"] === "timeout")).toHaveLength(2);
   });
 
   it("a poll error is logged and does not throw", async () => {
     const boom = { ...h.chain, transfersTo: () => Promise.reject(new Error("rpc down")) } as never;
-    await expect(runChainPollOnce(h.deps({ observer: boom }), "base")).resolves.toBeUndefined();
+    await expect(runChainPollOnce(h.deps({ observer: boom }), "base")).resolves.toBe(false);
     expect(h.logs.at(-1)).toMatchObject({ event: "poll", chain: "base", outcome: "error", errorName: "Error" });
   });
 
@@ -289,30 +318,30 @@ describe("shutdown", () => {
     await h.t.owner`delete from outbox`;
     await enqueue(h, "notify.payment_received", "deposit:s1", { userId, depositId: "s1", serial: "S", amount: "1000000", payerName: null });
 
-    let entered = false;
+    let entered: () => void = () => {};
+    const inHandler = new Promise<void>((r) => (entered = r));
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => { release = r; });
     const slow: Notifier["send"] = async () => {
-      entered = true;
+      entered();
       await gate;
       return ok(undefined);
     };
     const worker = createWorker(h.deps({ notifier: { send: slow }, outboxIntervalMs: 10, pollIntervalMs: 10 }));
-    await until(async () => entered);
+    await inHandler;
 
     let stopped = false;
     const stopping = worker.stop().then(() => { stopped = true; });
-    await sleep(150);
-    expect(stopped).toBe(false); // waits for the in-flight message
+    // The handler is parked on the gate, so stop() cannot have resolved, however long this takes.
     expect((await outboxRows(h))[0]).toMatchObject({ status: "pending" });
+    expect(stopped).toBe(false); // waits for the in-flight message
 
     release();
     await stopping;
     expect((await outboxRows(h))[0]).toMatchObject({ status: "done" });
 
-    // Stopped: a message enqueued now is never claimed.
+    // Stopped: every loop has returned, so a message enqueued now is never claimed.
     await enqueue(h, "mystery.topic", "late", {});
-    await sleep(150);
     expect((await outboxRows(h, "mystery.topic"))[0]).toMatchObject({ status: "pending", attempts: 0 });
   });
 
@@ -341,6 +370,54 @@ describe("composeWorker timing guard", () => {
 });
 
 describe("heartbeats", () => {
+  it("writes each loop's heartbeat row at most every 15 s; a failed write is retried on the next pass", async () => {
+    const clock = new FixedClock(new Date("2026-06-01T00:00:00Z"));
+    const at = async (name: string) => (await h.t.owner<{ at: Date }[]>`select at from worker_heartbeats where name = ${name}`)[0]?.at.toISOString();
+    const beat = createHeartbeat({ uow: h.deps().uow, clock, log: h.deps().log });
+    expect(await beat("outbox")).toBe(true);
+    expect(await at("outbox")).toBe("2026-06-01T00:00:00.000Z");
+    clock.advance(14_999);
+    expect(await beat("outbox")).toBe(false); // throttled: no write
+    expect(await at("outbox")).toBe("2026-06-01T00:00:00.000Z");
+    expect(await beat("poll")).toBe(true); // per loop
+    clock.advance(1);
+    expect(await beat("outbox")).toBe(true);
+    expect(await at("outbox")).toBe("2026-06-01T00:00:15.000Z");
+
+    let fail = true;
+    const flaky = { run: (f: never) => (fail ? Promise.reject(new Error("db down")) : h.deps().uow.run(f)) } as never;
+    const beat2 = createHeartbeat({ uow: flaky, clock, log: h.deps().log });
+    expect(await beat2("retention")).toBe(false);
+    fail = false;
+    expect(await beat2("retention")).toBe(true); // not throttled by the failed attempt
+    expect(h.logs.some((l) => l.event === "heartbeat" && l["outcome"] === "error")).toBe(true);
+  });
+
+  it("poll counts only successful scans: scans that keep failing make poll stale (health and readyz row) while outbox stays fresh", async () => {
+    const clock = new FixedClock(new Date("2026-06-01T00:00:00Z"));
+    let scans = 0;
+    let secondScan: () => void = () => {};
+    const twoScans = new Promise<void>((r) => (secondScan = r));
+    const boom = { ...h.chain, transfersTo: () => (++scans === 2 && secondScan(), Promise.reject(new Error("rpc down"))) } as never;
+    let handled: () => void = () => {};
+    const afterAdvance = new Promise<void>((r) => (handled = r));
+    const base = h.deps().log;
+    const log = { ...base, info: (event: string, fields?: Record<string, unknown>) => (event === "outbox" && fields?.["key"] === "after" && handled(), base.info(event, fields)), child: () => log };
+    const worker = createWorker(h.deps({ clock, log, observer: boom, outboxIntervalMs: 10, pollIntervalMs: 10, retentionIntervalMs: 3_600_000 }));
+    try {
+      await twoScans; // one full poll pass has failed
+      clock.advance(31_000); // past the poll limit (3 x 10 ms + the 30 s handler timeout)
+      await enqueue(h, "mystery.topic", "after", {});
+      await afterAdvance; // an outbox pass ran at the advanced time
+    } finally {
+      await worker.stop(); // the pass's heartbeat has run once stop resolves
+    }
+    expect(worker.health.status()).toEqual({ ok: false, stale: ["poll"] });
+    const rows = await h.t.owner<{ name: string }[]>`select name from worker_heartbeats order by name`;
+    expect(rows.map((r) => r.name)).toContain("outbox");
+    expect(rows.map((r) => r.name)).not.toContain("poll");
+  });
+
   it("each loop upserts its heartbeat after a pass; health tolerates one slow handler but not a stall", async () => {
     const clock = new FixedClock(new Date("2026-06-01T00:00:00Z"));
     const worker = createWorker(h.deps({ clock, outboxIntervalMs: 10, pollIntervalMs: 10, retentionIntervalMs: 10 }));

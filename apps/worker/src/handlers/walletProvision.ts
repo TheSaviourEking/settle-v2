@@ -4,10 +4,25 @@ import { complete, failWith, type Action, type WorkerDeps } from "../types.js";
 
 export const WALLET_PROVISION_MAX_ATTEMPTS = 10;
 
-export async function walletProvision(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
+const userIdOf = (msg: OutboxMessage): string | undefined => {
   const p = msg.payload;
   const userId = typeof p === "object" && p !== null ? (p as Record<string, unknown>)["userId"] : undefined;
-  if (typeof userId !== "string" || userId === "") return failWith("malformed wallet.provision payload", 1);
+  return typeof userId === "string" && userId !== "" ? userId : undefined;
+};
+
+/**
+ * A wallet.provision that ran out of attempts leaves the user flagged for review, never stuck at
+ * pending. setWalletStatus never overwrites ready, so a wallet stored meanwhile wins.
+ */
+export async function walletProvisionDead(deps: WorkerDeps, msg: OutboxMessage): Promise<void> {
+  const userId = userIdOf(msg);
+  if (userId === undefined) return;
+  await deps.uow.run((r) => r.accounts.setWalletStatus(userId, "needs_review"));
+}
+
+export async function walletProvision(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
+  const userId = userIdOf(msg);
+  if (userId === undefined) return failWith("malformed wallet.provision payload", 1);
   const result = await provisionWallet(
     { uow: deps.uow, clock: deps.clock, wallet: deps.wallet, vault: deps.vault, payable: deps.payable },
     userId,

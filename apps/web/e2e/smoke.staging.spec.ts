@@ -1,5 +1,5 @@
 import { expect, test as base, type APIRequestContext } from "@playwright/test";
-import { assertSmokeHost } from "./smokeGuard";
+import { assertSmokeHost, localTlsOnly } from "./smokeGuard";
 
 // `pnpm e2e:smoke` after every staging deploy (and against the local Caddy stack):
 //   E2E_BASE_URL=https://staging.example TEST_ROUTES_KEY=... pnpm e2e:smoke
@@ -15,7 +15,7 @@ const AMOUNT = "25000000"; // $25.00 in micro-units
 // No x-forwarded-for here, on purpose: the address Caddy sees is the runner's own.
 const test = base.extend<{ request: APIRequestContext }>({
   request: async ({ playwright }, use) => {
-    const ctx = await playwright.request.newContext({ baseURL: BASE ?? "", ignoreHTTPSErrors: true, extraHTTPHeaders: { "x-settle-test-key": TEST_KEY } });
+    const ctx = await playwright.request.newContext({ baseURL: BASE ?? "", ignoreHTTPSErrors: localTlsOnly(BASE), extraHTTPHeaders: { "x-settle-test-key": TEST_KEY } });
     await use(ctx);
     await ctx.dispose();
   },
@@ -92,7 +92,7 @@ test("the rate-limit bucket is the caller's own address, not a forged x-forwarde
 test("the test routes answer 404, not 401, without the key", async ({ playwright }) => {
   // The key gate is a staging rule (SETTLE_ENV=staging); the local rehearsal stack runs as `local`.
   test.skip(new URL(BASE ?? "https://x.invalid").hostname.endsWith("localhost"), "the key gate applies on staging only");
-  const bare = await playwright.request.newContext({ baseURL: BASE ?? "", ignoreHTTPSErrors: true });
+  const bare = await playwright.request.newContext({ baseURL: BASE ?? "", ignoreHTTPSErrors: localTlsOnly(BASE) });
   for (const path of ["/api/v1/_test/last-code?contact=x@example.com", "/api/v1/_debug/ip"]) {
     expect((await bare.get(path)).status(), path).toBe(404);
   }

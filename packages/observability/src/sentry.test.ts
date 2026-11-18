@@ -32,6 +32,17 @@ describe("scrubEvent", () => {
     expect(out.breadcrumbs).toEqual([{ message: "hi a***@okafor.studio", data: { apiKey: "[redacted]" } }]);
   });
 
+  it("strips the request URL's query string and fragment and drops query_string, like the web scrubber", () => {
+    const out = scrubEvent({
+      type: undefined,
+      request: { url: "https://v2.settleme.cash/api/v1/pay/ada?amount=5000000&note=rent#x", query_string: "amount=5000000&note=rent", method: "POST" },
+    });
+    expect(out.request?.url).toBe("https://v2.settleme.cash/api/v1/pay/ada");
+    expect(out.request?.query_string).toBeUndefined();
+    expect(out.request?.method).toBe("POST");
+    expect(scrubEvent({ type: undefined, request: { url: "https://x.test/v1/readyz" } }).request?.url).toBe("https://x.test/v1/readyz");
+  });
+
   it("drops settle credential headers and any ticket, token, secret or *-key header", () => {
     const headers = {
       "x-settle-ticket": "t", "X-Settle-Test-Key": "k", "x-signup-ticket": "t", "x-access-token": "t",

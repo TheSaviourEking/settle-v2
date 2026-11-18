@@ -5,8 +5,38 @@ import { runOutboxOnce } from "./loops/outbox.js";
 import { errorName } from "./log.js";
 import { DEFAULTS, type WorkerDeps } from "./types.js";
 
+type HeartbeatName = HealthLoop | "retention";
+
+/**
+ * Writes a loop's heartbeat row (what the api's /readyz reads), at most once per `everyMs` per loop:
+ * readyz allows 2 minutes, so a write per pass (every second for the outbox) would be wasted load.
+ * Returns whether it wrote. A failed write is logged, never fatal, and retried on the next call.
+ */
+export function createHeartbeat(
+  deps: Pick<WorkerDeps, "uow" | "clock" | "log">,
+  everyMs: number = DEFAULTS.heartbeatWriteMs,
+): (name: HeartbeatName) => Promise<boolean> {
+  const lastWrite = new Map<HeartbeatName, number>();
+  return async (name) => {
+    const at = deps.clock.now();
+    const last = lastWrite.get(name);
+    if (last !== undefined && at.getTime() - last < everyMs) return false;
+    try {
+      await deps.uow.run((r) => r.ops.heartbeat(name, at));
+      lastWrite.set(name, at.getTime());
+      return true;
+    } catch (e) {
+      deps.log.warn("heartbeat", { name, outcome: "error", errorName: errorName(e) });
+      return false;
+    }
+  };
+}
+
 export type Worker = {
-  /** Liveness of the outbox and poll loops (stale after 3x their interval plus the handler deadline). */
+  /**
+   * Liveness of the outbox loop (every pass) and of the poll loop's last successful scan (stale after 3x
+   * their interval plus the handler deadline): scans that keep failing make poll stale.
+   */
   health: HealthTracker;
   /** Stops claiming, lets the in-flight message finish (bounded by the handler timeout), then resolves. */
   stop(): Promise<void>;
@@ -35,15 +65,11 @@ export function createWorker(deps: WorkerDeps): Worker {
     outbox: 3 * outboxMs + handlerMs,
     poll: 3 * pollMs + handlerMs * Math.max(1, deps.chains.length),
   });
-  /** After every pass, success or not: the loop is alive. A failed write is logged, never fatal. */
-  const beat = async (name: HealthLoop | "retention"): Promise<void> => {
+  const writeHeartbeat = createHeartbeat(deps, deps.heartbeatWriteMs ?? DEFAULTS.heartbeatWriteMs);
+  /** The in-memory tracker ticks on every call; the heartbeat row is written at most every 15 s. */
+  const beat = async (name: HeartbeatName): Promise<void> => {
     if (name !== "retention") health.tick(name);
-    try {
-      const at = deps.clock.now();
-      await deps.uow.run((r) => r.ops.heartbeat(name, at));
-    } catch (e) {
-      deps.log.warn("heartbeat", { name, outcome: "error", errorName: errorName(e) });
-    }
+    await writeHeartbeat(name);
   };
 
   const outboxLoop = async (): Promise<void> => {
@@ -62,11 +88,13 @@ export function createWorker(deps: WorkerDeps): Worker {
 
   const pollLoop = async (): Promise<void> => {
     while (!stopping) {
+      let scanned = true;
       for (const chain of deps.chains) {
         if (stopping) break;
-        await runChainPollOnce(deps, chain);
+        scanned = (await runChainPollOnce(deps, chain)) && scanned;
       }
-      await beat("poll");
+      // Only a pass whose every scan succeeded counts: a poller that keeps failing is not live.
+      if (scanned) await beat("poll");
       if (!stopping) await sleep(pollMs);
     }
   };

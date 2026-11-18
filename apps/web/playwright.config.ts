@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { localTlsOnly } from "./e2e/smokeGuard";
 
 const E2E_DB = "settle_e2e";
 const BASE = "postgres://settle:settle@localhost:54329";
@@ -45,8 +46,8 @@ export default defineConfig({
   expect: { timeout: 7_000 },
   use: {
     baseURL: EXTERNAL ?? WEB,
-    // The stack's Caddy uses its own internal CA on localhost.
-    ignoreHTTPSErrors: EXTERNAL !== undefined,
+    // The local stack's Caddy uses its own internal CA; a real host's certificate must verify.
+    ignoreHTTPSErrors: localTlsOnly(EXTERNAL),
     trace: "retain-on-failure",
     // Respect the system motion setting the way a user would: tests run with motion reduced.
     reducedMotion: "reduce",

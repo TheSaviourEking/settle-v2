@@ -146,31 +146,33 @@ describe("provisionWallet", () => {
     };
     // Every racer escrows before any stores, then they store in reverse order: the last to escrow
     // stores first, which is the interleaving that would pair a stored address with another's key.
+    // Deterministic: each racer holds after its escrow until released, and the next racer is released
+    // only once the previous one has settled. No sleeps, no polling.
     const N = 4;
-    let arrived = 0;
-    const gates: Array<() => void> = [];
-    const allIn = new Promise<void>((res) => {
-      const check = setInterval(() => arrived === N && (clearInterval(check), res()), 1);
-    });
-    const gated: KeyVault = {
+    const arrivals: number[] = []; // racer indices, in the order they finished escrowing
+    const release: Array<() => void> = [];
+    let allIn: () => void = () => {};
+    const everyoneEscrowed = new Promise<void>((res) => (allIn = res));
+    const gatedFor = (i: number): KeyVault => ({
       escrow: async (ref, key, expect) => {
         const r = await vault.escrow(ref, key, expect);
-        const mine = new Promise<void>((res) => gates.push(res));
-        arrived++;
-        await mine;
+        const held = new Promise<void>((res) => (release[i] = res));
+        arrivals.push(i);
+        if (arrivals.length === N) allIn();
+        await held;
         return r;
       },
-    };
-    const runs = Array.from({ length: N }, () =>
-      provisionWallet(deps({ wallet: racer(), vault: gated }), USER).then(
+    });
+    const runs = Array.from({ length: N }, (_, i) =>
+      provisionWallet(deps({ wallet: racer(), vault: gatedFor(i) }), USER).then(
         (r) => r,
         (e: Error) => `threw: ${e.message}`,
       ),
     );
-    await allIn;
-    for (const open of gates.reverse()) {
-      open();
-      await new Promise((r) => setTimeout(r, 20));
+    await everyoneEscrowed;
+    for (const i of [...arrivals].reverse()) {
+      release[i]?.();
+      await runs[i]; // settled (stored, retry or needs_review) before the next racer may store
     }
     const rs = await Promise.all(runs);
 
@@ -305,6 +307,26 @@ describe("provisionWallet", () => {
     const [b] = await t.owner<{ wallet_status: string }[]>`select wallet_status from users where id = ${B}`;
     expect(b?.wallet_status).not.toBe("ready");
     expect(await count("ledger_accounts")).toBe(0);
+  });
+
+  it("a vault that answers unknown (a transient database error) is retry, not needs_review, and a retry adopts the same wallet", async () => {
+    await addUser();
+    const wallet = createFakeWallet();
+    const flaky: KeyVault = { escrow: async () => unknown("escrow insert failed (57P01)") };
+    expect(await provisionWallet(deps({ wallet, vault: flaky }), USER)).toBe("retry");
+    expect(await status()).toBe("pending");
+    expect(await count("wallet_accounts")).toBe(0);
+    // The retry finds the provider account by name (the fake adopts by label) and the vault now answers.
+    const vault = createFakeVault();
+    expect(await provisionWallet(deps({ wallet, vault }), USER)).toBe("ready");
+    expect(await count("wallet_accounts")).toBe(1);
+  });
+
+  it("a vault unknown with a non-retry-safe provider is needs_review (a retry could create a second account)", async () => {
+    await addUser();
+    const base = createFakeWallet();
+    const wallet: WalletProvider = { ...base, manifest: { ...base.manifest, createAccountRetrySafe: false } };
+    expect(await provisionWallet(deps({ wallet, vault: { escrow: async () => unknown("t") } }), USER)).toBe("needs_review");
   });
 
   it("a vault key mismatch is needs_review and stores nothing", async () => {

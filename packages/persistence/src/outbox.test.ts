@@ -87,7 +87,7 @@ describe("outbox ownership fencing", () => {
     expect(b?.id).toBe(a.id);
 
     await complete(ctx.db, a.id, "A"); // late: no-op
-    await fail(ctx.db, a.id, "late", { maxAttempts: 1, workerId: "A" });
+    expect(await fail(ctx.db, a.id, "late", { maxAttempts: 1, workerId: "A" })).toBe("lost");
     await defer(ctx.db, a.id, 5000, "A");
     expect(await row(a.id)).toMatchObject({ status: "pending", attempts: 0, last_error: null, leased: true });
 
@@ -149,7 +149,7 @@ describe("outbox worker", () => {
 
     const first = await claimOne();
     expect(first.attempts).toBe(0);
-    await fail(ctx.db, first.id, "e1", { ...opts, workerId: "w1" });
+    expect(await fail(ctx.db, first.id, "e1", { ...opts, workerId: "w1" })).toBe("pending");
     let r = await row(first.id);
     expect(r).toMatchObject({ status: "pending", attempts: 1, last_error: "e1", leased: false });
     expect(r.delay_s).toBeGreaterThan(1.5); // 2^1 s, minus the time since fail()
@@ -159,7 +159,7 @@ describe("outbox worker", () => {
     await makeDue(first.id);
     const second = await claimOne();
     expect(second.attempts).toBe(1);
-    await fail(ctx.db, second.id, "e2", { ...opts, workerId: "w1" });
+    expect(await fail(ctx.db, second.id, "e2", { ...opts, workerId: "w1" })).toBe("pending");
     r = await row(first.id);
     expect(r).toMatchObject({ status: "pending", attempts: 2, last_error: "e2", leased: false });
     expect(r.delay_s).toBeGreaterThan(3.5); // 2^2 s
@@ -168,7 +168,7 @@ describe("outbox worker", () => {
     await makeDue(first.id);
     const third = await claimOne();
     expect(third.attempts).toBe(2);
-    await fail(ctx.db, third.id, "e3", { ...opts, workerId: "w1" });
+    expect(await fail(ctx.db, third.id, "e3", { ...opts, workerId: "w1" })).toBe("dead"); // the caller learns it dead-lettered
     r = await row(first.id);
     expect(r).toMatchObject({ status: "dead", attempts: 3, last_error: "e3", leased: false });
 

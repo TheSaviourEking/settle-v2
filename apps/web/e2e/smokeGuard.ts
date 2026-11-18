@@ -19,3 +19,17 @@ export function assertSmokeHost(baseUrl: string | undefined): void {
   if (subdomains.some((label) => label.includes("staging"))) return;
   return refuse(`${hostname} is not a staging host`);
 }
+
+/**
+ * TLS errors are ignored only for a local stack, whose Caddy signs with its own internal CA. A real
+ * staging host has a public certificate, and a bad one must fail the run.
+ */
+export function localTlsOnly(baseUrl: string | undefined): boolean {
+  if (!baseUrl) return false;
+  try {
+    const hostname = new URL(baseUrl).hostname.toLowerCase();
+    return hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "127.0.0.1";
+  } catch {
+    return false;
+  }
+}

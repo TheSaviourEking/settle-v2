@@ -100,12 +100,13 @@ export async function defer(db: Db, id: string, delayMs: number, workerId: strin
 /**
  * Records a failed delivery and releases the lease. Retries after min(2^attempts s, 15 min),
  * where attempts includes this failure; at `maxAttempts` the message is dead (never retried).
- * No-op if the message is already done or dead.
+ * No-op if the message is already done or dead. Returns the message's new status, or "lost" when this
+ * worker no longer held it (nothing changed), so the caller can react to a dead-letter.
  */
-export async function fail(db: Db, id: string, error: string, opts: { maxAttempts: number; workerId: string }): Promise<void> {
+export async function fail(db: Db, id: string, error: string, opts: { maxAttempts: number; workerId: string }): Promise<"pending" | "dead" | "lost"> {
   boundedInt("maxAttempts", opts.maxAttempts);
   // The exponent is capped (2^10 s > 15 min) so the power never overflows.
-  await db.execute(sql`
+  const rows = await db.execute<{ status: "pending" | "dead" }>(sql`
     update outbox set
       attempts = attempts + 1,
       last_error = ${error},
@@ -116,7 +117,9 @@ export async function fail(db: Db, id: string, error: string, opts: { maxAttempt
         when attempts + 1 >= ${opts.maxAttempts}::int then available_at
         else now() + least(interval '1 second' * power(2, least(attempts + 1, 10)), interval '15 minutes')
       end
-    where id = ${id} and status = 'pending' and leased_by = ${opts.workerId}`);
+    where id = ${id} and status = 'pending' and leased_by = ${opts.workerId}
+    returning status`);
+  return rows[0]?.status ?? "lost";
 }
 
 const MAX_LEASE_MS = 3_600_000; // 1 h
