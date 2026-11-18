@@ -1,11 +1,11 @@
-import { generateKeyPair } from "node:crypto";
+import { generateKeyPair, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { link, mkdir, rmdir, unlink, writeFile } from "node:fs/promises";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { escrowKeyId } from "@settle/adapter-escrow";
-import { fromInvocation, gitWorkingTree, onlineInterfaces, parseArgs, type Console } from "./io.js";
+import { errorCode, fromInvocation, gitWorkingTree, onlineInterfaces, parseArgs, type Console } from "./io.js";
 import { encryptPrivateKeyPem } from "./pkcs8.js";
 
 export const MIN_PASSPHRASE_CHARS = 16;
@@ -24,6 +24,35 @@ export type KeygenIo = Console & {
 
 const USAGE = "usage: pnpm escrow:keygen --out <dir> [--i-am-offline]";
 const REFUSED = 2;
+
+/**
+ * Writes every file under a temporary name in `out`, then links each to its final name. `link` never
+ * replaces an existing file (EEXIST), unlike `rename`. On any failure the files this call created are
+ * removed (never one that was already there), and so is `out` if this call created it.
+ */
+async function writeAllOrNothing(out: string, files: [name: string, data: string][]): Promise<void> {
+  const created = await mkdir(out, { recursive: true, mode: 0o700 });
+  const tag = randomBytes(6).toString("hex");
+  const temps: string[] = [];
+  const linked: string[] = [];
+  try {
+    for (const [name, data] of files) {
+      const tmp = join(out, `.${name}.${tag}.tmp`);
+      await writeFile(tmp, data, { flag: "wx", mode: 0o600 });
+      temps.push(tmp);
+    }
+    for (const [i, [name]] of files.entries()) {
+      await link(temps[i] ?? "", join(out, name));
+      linked.push(join(out, name));
+    }
+  } catch (e) {
+    await Promise.allSettled(linked.map((f) => unlink(f)));
+    throw e;
+  } finally {
+    await Promise.allSettled(temps.map((f) => unlink(f)));
+    if (created !== undefined && linked.length < files.length) await rmdir(out).catch(() => undefined);
+  }
+}
 
 /**
  * `pnpm escrow:keygen` (ADR 0006): generates the offline escrow key pair on the offline machine.
@@ -78,17 +107,21 @@ export async function runKeygen(argv: string[], io: KeygenIo): Promise<number> {
   }
 
   io.err("generating an RSA-4096 key pair (this takes a few seconds)...");
-  const { publicKey, privateKey } = await promisify(generateKeyPair)("rsa", { modulusLength: 4096 });
-  const encrypted = encryptPrivateKeyPem(privateKey, passphrase);
-  const publicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
-  const keyId = escrowKeyId(publicPem);
-
-  await mkdir(out, { recursive: true, mode: 0o700 });
-  // `wx`: never overwrite, even if a file appeared since the check above.
-  const write = (name: string, data: string) => writeFile(join(out, name), data, { flag: "wx", mode: 0o600 });
-  await write(FILES.privateKey, encrypted);
-  await write(FILES.publicKey, Buffer.from(publicPem, "utf8").toString("base64"));
-  await write(FILES.keyId, keyId);
+  let keyId: string;
+  try {
+    const { publicKey, privateKey } = await promisify(generateKeyPair)("rsa", { modulusLength: 4096 });
+    const publicPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+    keyId = escrowKeyId(publicPem);
+    await writeAllOrNothing(out, [
+      [FILES.privateKey, encryptPrivateKeyPem(privateKey, passphrase)],
+      [FILES.publicKey, Buffer.from(publicPem, "utf8").toString("base64")],
+      [FILES.keyId, keyId],
+    ]);
+  } catch (e) {
+    const exists = errorCode(e) === "EEXIST";
+    io.err(`${exists ? "a target file appeared while keygen ran" : `could not write the key (${errorCode(e)})`}; nothing was written.`);
+    return REFUSED;
+  }
 
   io.out(`wrote ${join(out, FILES.privateKey)} (encrypted; keep offline)`);
   io.out(`wrote ${join(out, FILES.publicKey)} (ESCROW_PUBLIC_KEY_PEM)`);

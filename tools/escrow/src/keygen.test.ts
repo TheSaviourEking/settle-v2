@@ -1,5 +1,5 @@
 import { createPrivateKey, createPublicKey } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import type { NetworkInterfaceInfo } from "node:os";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -92,6 +92,47 @@ describe("escrow:keygen", () => {
     const b = io();
     expect(await runKeygen(["--out", resolve(import.meta.dirname, "keys-out")], b.io)).toBe(2);
     expect(b.lines.err.join("\n")).toContain("git working tree");
+  });
+
+  it("keygen refuses a git repo reached through a symlink", async () => {
+    const repo = join(scratch, "linked-repo");
+    await mkdir(join(repo, ".git"), { recursive: true });
+    await mkdir(join(repo, "inside"), { recursive: true });
+    const outsideDir = join(scratch, "links");
+    await mkdir(outsideDir, { recursive: true });
+
+    // --out is itself a symlink into the repo.
+    await symlink(join(repo, "inside"), join(outsideDir, "to-inside"));
+    const a = io();
+    expect(await runKeygen(["--out", join(outsideDir, "to-inside")], a.io)).toBe(2);
+    expect(a.lines.err.join("\n")).toContain("git working tree");
+
+    // --out passes through a symlinked directory and names a directory that does not exist yet.
+    await symlink(repo, join(outsideDir, "to-repo"));
+    const b = io();
+    expect(await runKeygen(["--out", join(outsideDir, "to-repo", "new", "keys")], b.io)).toBe(2);
+    expect(b.lines.err.join("\n")).toContain("git working tree");
+    await expect(stat(join(repo, "new"))).rejects.toThrow();
+    expect(await readdir(join(repo, "inside"))).toEqual([]);
+  });
+
+  it("keygen writes atomically: a file that appears mid-run leaves no partial key and is not overwritten", async () => {
+    const out = join(scratch, "race");
+    await mkdir(out);
+    let calls = 0;
+    const a = io({
+      readPassphrase: async () => {
+        // While the operator types, another process creates one of the target files.
+        if (++calls === 2) await writeFile(join(out, "escrow-key-id.txt"), "intruder");
+        return PASS;
+      },
+    });
+    expect(await runKeygen(["--out", out], a.io)).toBe(2);
+    const err = a.lines.err.join("\n");
+    expect(err).toContain("nothing was written");
+    expect(err).not.toMatch(/\n\s+at /); // no stack trace
+    expect(await readdir(out)).toEqual(["escrow-key-id.txt"]);
+    expect(await readFile(join(out, "escrow-key-id.txt"), "utf8")).toBe("intruder");
   });
 
   it("keygen refuses to run with a network interface up, unless --i-am-offline", async () => {

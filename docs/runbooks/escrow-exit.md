@@ -84,16 +84,18 @@ quarter and after any change to the escrow code.
    ```
 
    `settle_escrow_reader` can read `escrow.keys` and the address columns of `wallet_addresses`, nothing else.
-2. As the drill login (`export DATABASE_ESCROW_URL=postgres://escrow_drill_20270215:…@host/settle`), pick
-   3 random accounts and export their rows:
+2. As the drill login, pick 3 random accounts and export their rows. Read the password with `read -s` so
+   it is never echoed, typed on a command line or kept in shell history; the URL carries no password:
 
    ```sh
+   printf 'drill login password: '; read -rs PGPASSWORD; export PGPASSWORD; echo   # bash and zsh
+   DATABASE_ESCROW_URL=postgres://escrow_drill_20270215@host/settle
    psql "$DATABASE_ESCROW_URL" -At -c "select provider_account_id from wallet_addresses where chain = 'base' order by random() limit 3" > accounts.txt
    psql "$DATABASE_ESCROW_URL" -c "\copy (select chain, address, provider_account_id from wallet_addresses where chain = 'base' and provider_account_id in ($(sed "s/.*/'&'/" accounts.txt | paste -sd, -))) to 'wallet_addresses.csv' csv"
    psql "$DATABASE_ESCROW_URL" -c "\copy (select k.ref, k.key_id, k.envelope, k.evm_address, k.created_at from escrow.keys k join wallet_addresses w on k.ref = 'wallet:' || w.provider_account_id || ':' || w.address where w.chain = 'base' and w.provider_account_id in ($(sed "s/.*/'&'/" accounts.txt | paste -sd, -))) to 'escrow_keys.csv' csv"
    ```
 
-3. Drop the drill login straight away: `DROP ROLE escrow_drill_20270215;`
+3. `unset PGPASSWORD`, then, as the owner, drop the drill login straight away: `DROP ROLE escrow_drill_20270215;`
 4. Copy `accounts.txt` and the two CSV files to a USB drive. They hold ciphertext and addresses only.
 
 **On the offline machine** (networking off), with Postgres 16 installed on its image:

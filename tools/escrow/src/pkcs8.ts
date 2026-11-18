@@ -54,7 +54,13 @@ export function encryptPrivateKeyPem(privateKey: KeyObject, passphrase: string):
   const salt = randomBytes(SALT_BYTES);
   const iv = randomBytes(IV_BYTES);
   const plain = privateKey.export({ type: "pkcs8", format: "der" });
-  const kek = pbkdf2Sync(Buffer.from(passphrase, "utf8"), salt, PBKDF2_ITERATIONS, 32, "sha256");
+  const pass = Buffer.from(passphrase, "utf8");
+  let kek: Buffer;
+  try {
+    kek = pbkdf2Sync(pass, salt, PBKDF2_ITERATIONS, 32, "sha256");
+  } finally {
+    pass.fill(0);
+  }
   let encrypted: Buffer;
   try {
     const cipher = createCipheriv("aes-256-cbc", kek, iv);

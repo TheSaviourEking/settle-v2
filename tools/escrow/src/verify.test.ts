@@ -9,7 +9,7 @@ import postgres from "postgres";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { encryptPrivateKeyPem } from "./pkcs8.js";
-import { runVerify, type VerifyIo } from "./verify.js";
+import { fileKeyUnwrap, runVerify, type VerifyIo } from "./verify.js";
 
 const t = useTestDb();
 const PASS = "drill passphrase, held by two people";
@@ -190,30 +190,83 @@ describe("escrow:verify", () => {
 
   it("verifies against the offline machine's local copy (drill-schema.sql), as the runbook does", async () => {
     const w = await provision();
-    const drillDb = `${testDbNames().worker}_offline`.slice(0, 63);
-    const admin = postgres(ADMIN_URL, { max: 1, onnotice: () => {} });
-    await admin.unsafe(`drop database if exists ${drillDb} with (force)`);
-    await admin.unsafe(`create database ${drillDb}`);
-    const local = postgres(urlFor(drillDb), { max: 1, onnotice: () => {} });
-    try {
-      await local.unsafe(await readFile(join(import.meta.dirname, "..", "drill-schema.sql"), "utf8"));
-      // What the export carries: the reader-visible columns only.
-      const keys = await t.owner<{ ref: string; key_id: string; envelope: unknown; evm_address: string; created_at: Date }[]>`
-        select ref, key_id, envelope, evm_address, created_at from escrow.keys where ref = ${w.ref}`;
-      const addrs = await t.owner<{ chain: string; address: string; provider_account_id: string }[]>`
-        select chain, address, provider_account_id from wallet_addresses where provider_account_id = ${w.account}`;
-      for (const k of keys) {
-        await local`insert into escrow.keys values (${k.ref}, ${k.key_id}, ${JSON.stringify(k.envelope)}::text::jsonb, ${k.evm_address}, ${k.created_at})`;
-      }
-      for (const a of addrs) await local`insert into wallet_addresses values (${a.chain}, ${a.address}, ${a.provider_account_id})`;
-
-      const v = io({ env: { DATABASE_ESCROW_URL: urlFor(drillDb) } });
+    await withLocalCopy(w, async (url) => {
+      const v = io({ env: { DATABASE_ESCROW_URL: url } });
       expect(await runVerify(["--account", w.account, "--key", keyPath], v.io)).toBe(0);
       expect(v.lines.out).toEqual(["match"]);
-    } finally {
-      await local.end();
-      await admin.unsafe(`drop database if exists ${drillDb} with (force)`);
-      await admin.end();
-    }
+    });
+  });
+
+  it("an envelope whose keyId differs from the row's key_id gives exit 3 before unwrapping", async () => {
+    const w = await provision();
+    // The real table's CHECK forbids this; a hand-loaded local copy does not.
+    await withLocalCopy(
+      w,
+      async (url) => {
+        let unwrapped = false;
+        const v = io({ env: { DATABASE_ESCROW_URL: url } });
+        const code = await runVerify(["--account", w.account, "--key", keyPath], v.io, (path, pass) => {
+          const real = fileKeyUnwrap(path, pass);
+          return Object.assign(async (d: Uint8Array) => ((unwrapped = true), real(d)), { keyId: real.keyId });
+        });
+        expect(code).toBe(3);
+        expect(v.lines.err.join("\n")).toContain("could not open the escrow key");
+        expect(v.lines.out).toEqual([]);
+        expect(unwrapped).toBe(false);
+      },
+      (local) => local`update escrow.keys set envelope = jsonb_set(envelope, '{keyId}', to_jsonb(${`sha256:${"0".repeat(64)}`}::text))`,
+    );
+  });
+
+  it("zeroes every data key the unwrap returned", async () => {
+    const w = await provision();
+    const outputs: Uint8Array[] = [];
+    const v = io();
+    const code = await runVerify(["--account", w.account, "--key", keyPath], v.io, (path, pass) => {
+      const real = fileKeyUnwrap(path, pass);
+      return Object.assign(
+        async (d: Uint8Array) => {
+          const dek = await real(d);
+          outputs.push(dek);
+          return dek;
+        },
+        { keyId: real.keyId },
+      );
+    });
+    expect(code).toBe(0);
+    expect(outputs).toHaveLength(1);
+    expect(outputs[0]?.length).toBe(32);
+    expect(outputs[0]?.every((b) => b === 0)).toBe(true);
   });
 });
+
+/** Loads the account's exported rows into a fresh database built from drill-schema.sql, as on the offline machine. */
+async function withLocalCopy(
+  w: { ref: string; account: string },
+  fn: (url: string) => Promise<void>,
+  mutate?: (local: postgres.Sql) => PromiseLike<unknown>,
+) {
+  const drillDb = `${testDbNames().worker}_offline`.slice(0, 63);
+  const admin = postgres(ADMIN_URL, { max: 1, onnotice: () => {} });
+  await admin.unsafe(`drop database if exists ${drillDb} with (force)`);
+  await admin.unsafe(`create database ${drillDb}`);
+  const local = postgres(urlFor(drillDb), { max: 1, onnotice: () => {} });
+  try {
+    await local.unsafe(await readFile(join(import.meta.dirname, "..", "drill-schema.sql"), "utf8"));
+    // What the export carries: the reader-visible columns only.
+    const keys = await t.owner<{ ref: string; key_id: string; envelope: unknown; evm_address: string; created_at: Date }[]>`
+      select ref, key_id, envelope, evm_address, created_at from escrow.keys where ref = ${w.ref}`;
+    const addrs = await t.owner<{ chain: string; address: string; provider_account_id: string }[]>`
+      select chain, address, provider_account_id from wallet_addresses where provider_account_id = ${w.account}`;
+    for (const k of keys) {
+      await local`insert into escrow.keys values (${k.ref}, ${k.key_id}, ${JSON.stringify(k.envelope)}::text::jsonb, ${k.evm_address}, ${k.created_at})`;
+    }
+    for (const a of addrs) await local`insert into wallet_addresses values (${a.chain}, ${a.address}, ${a.provider_account_id})`;
+    if (mutate) await mutate(local);
+    await fn(urlFor(drillDb));
+  } finally {
+    await local.end();
+    await admin.unsafe(`drop database if exists ${drillDb} with (force)`);
+    await admin.end();
+  }
+}

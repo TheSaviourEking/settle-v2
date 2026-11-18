@@ -50,8 +50,9 @@ export function fileKeyUnwrap(pemPath: string, passphrase: string): Unwrap {
   }
   if (key.asymmetricKeyType !== "rsa") throw new EscrowKeyError("not an RSA key");
   const keyId = escrowKeyId(createPublicKey(key).export({ type: "spki", format: "pem" }).toString());
-  const unwrap = async (wrappedDek: Uint8Array) =>
-    new Uint8Array(privateDecrypt({ key, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" }, wrappedDek));
+  // The Buffer itself (a Uint8Array), not a copy, so the caller can zero it.
+  const unwrap = async (wrappedDek: Uint8Array): Promise<Uint8Array> =>
+    privateDecrypt({ key, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" }, wrappedDek);
   return Object.assign(unwrap, { keyId });
 }
 
@@ -139,16 +140,30 @@ export async function runVerify(argv: string[], io: VerifyIo, unwrapFor: (pemPat
     io.err(e instanceof EscrowKeyError ? e.message : "could not open the escrow key");
     return EXIT.keyUnusable;
   }
-  if (unwrap.keyId !== row.key_id) {
+  // A hand-loaded copy may hold the envelope as a JSON string rather than an object.
+  let envelope: EscrowEnvelope | undefined;
+  try {
+    envelope = (typeof row.envelope === "string" ? JSON.parse(row.envelope) : row.envelope) as EscrowEnvelope;
+  } catch {
+    envelope = undefined; // corrupt: MISMATCH below
+  }
+  // Envelope, row and key must all name the same escrow key before anything is unwrapped.
+  if (envelope !== undefined && (envelope.keyId !== row.key_id || unwrap.keyId !== row.key_id)) {
     io.err("could not open the escrow key: this envelope was sealed for a different escrow key");
     return EXIT.keyUnusable;
   }
 
+  // open() copies the data key it is given; the unwrap's own output is zeroed here.
+  const deks: Uint8Array[] = [];
+  const tracked = async (wrappedDek: Uint8Array) => {
+    const dek = await unwrap(wrappedDek);
+    deks.push(dek);
+    return dek;
+  };
   let derived: string | undefined;
   try {
-    // A hand-loaded copy may hold the envelope as a JSON string rather than an object.
-    const envelope = (typeof row.envelope === "string" ? JSON.parse(row.envelope) : row.envelope) as EscrowEnvelope;
-    const secret = await open(envelope, unwrap);
+    if (envelope === undefined) throw new Error("corrupt envelope");
+    const secret = await open(envelope, tracked);
     try {
       // A view over `secret`, not a copy, so zeroing it below leaves no stray key bytes.
       derived = deriveEvmAddress(Buffer.from(secret.buffer, secret.byteOffset, secret.byteLength).toString("hex"));
@@ -158,6 +173,8 @@ export async function runVerify(argv: string[], io: VerifyIo, unwrapFor: (pemPat
   } catch {
     // A tampered or corrupt envelope: authentication or unwrapping failed. Nothing about why is printed.
     derived = undefined;
+  } finally {
+    for (const dek of deks) dek.fill(0);
   }
 
   if (derived !== undefined && derived === row.evm_address && derived === address) {
