@@ -19,9 +19,14 @@ export async function runMigrator(
   if (bad.length > 0) throw new Error(`unknown argument(s): ${bad.join(" ")} (allowed: ${[...FLAGS].join(" ")})`);
   const url = env["DATABASE_URL"];
   if (!url) throw new Error("DATABASE_URL is required (owner connection)");
+  const withFakes = argv.includes("--with-fakes");
+  // Decided before anything is applied: production never gets the fake schema, and an unset
+  // SETTLE_ENV cannot be told apart from production.
+  const settleEnv = env["SETTLE_ENV"];
+  if (withFakes && settleEnv === "production") throw new Error("--with-fakes is refused when SETTLE_ENV=production");
+  if (withFakes && !settleEnv) throw new Error("--with-fakes needs SETTLE_ENV (local, ci or staging)");
   const appPassword = appPasswordFrom(env);
   const applied = await migrate(url, { appPassword, ...(opts.rotatePassword !== undefined ? { rotatePassword: opts.rotatePassword } : {}) });
-  const withFakes = argv.includes("--with-fakes");
   if (withFakes) await migrateFakes(url);
   return `${applied.length ? `applied: ${applied.join(", ")}` : "up to date"}${withFakes ? " (fake schema ready)" : ""}`;
 }

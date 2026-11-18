@@ -66,6 +66,16 @@ module.exports = {
       to: { path: "(^|/)packages/adapter-escrow/src/breakglass\\.ts$" },
     },
     {
+      name: "fake-schema-is-migrator-only",
+      severity: "error",
+      comment:
+        "the fake schema is created by `migrate --with-fakes` (owner connection); apps and adapters never create it, only tests and test harnesses do",
+      from: {
+        pathNot: [TEST_FILE, "(^|/)packages/persistence/src/migrateCli\\.ts$", "(^|/)apps/[^/]+/src/testing/"],
+      },
+      to: { path: "(^|/)packages/persistence/src/fakeSchema\\.ts$" },
+    },
+    {
       name: "no-circular",
       severity: "error",
       from: {},

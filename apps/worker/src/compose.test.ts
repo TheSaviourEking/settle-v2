@@ -135,6 +135,20 @@ describe("composeWorker with PROVIDERS=real", () => {
     }
   });
 
+  it("refuses a missing or loopback PUBLIC_API_ORIGIN, fake senders with real providers, and fake or none senders on production", async () => {
+    const e = env(REAL);
+    for (const publicApiOrigin of ["", "http://localhost:4000", "http://127.0.0.1:4000"]) {
+      await expect(composeWorker({ ...e, publicApiOrigin }, { db: t.db, log }), publicApiOrigin).rejects.toThrow(/PUBLIC_API_ORIGIN/);
+    }
+    await expect(composeWorker({ ...e, email: { primary: "fake", fallback: "none" } }, { db: t.db, log })).rejects.toThrow(/EMAIL_PROVIDER=fake/);
+    await expect(composeWorker({ ...e, sms: "fake" }, { db: t.db, log })).rejects.toThrow(/SMS_PROVIDER=fake/);
+    const prod = env({ ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" });
+    for (const v of ["fake", "none"] as const) {
+      await expect(composeWorker({ ...prod, email: { primary: v, fallback: "ses" } }, { db: t.db, log }), `email ${v}`).rejects.toThrow(/EMAIL_PROVIDER/);
+      await expect(composeWorker({ ...prod, sms: v }, { db: t.db, log }), `sms ${v}`).rejects.toThrow(/SMS_PROVIDER/);
+    }
+  });
+
   it("EMAIL_FALLBACK equal to EMAIL_PROVIDER never reaches the router, even if loadEnv was bypassed", async () => {
     await expect(composeWorker({ ...env(REAL), email: { primary: "ses", fallback: "ses" } }, { db: t.db, log })).rejects.toThrow(/EMAIL_FALLBACK/);
   });

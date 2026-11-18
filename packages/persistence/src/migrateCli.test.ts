@@ -33,6 +33,18 @@ describe("runMigrator (the migrate one-off)", () => {
     }
   });
 
+  it("--with-fakes is refused on production and with SETTLE_ENV unset, before anything is applied", async () => {
+    // An unreachable database: a refusal that came after migrate() started would be a connection error.
+    const nowhere = "postgres://owner:owner@127.0.0.1:1/nowhere";
+    const prod = { DATABASE_URL: nowhere, SETTLE_ENV: "production", DATABASE_APP_PASSWORD: "x".repeat(32) };
+    await expect(runMigrator(["--with-fakes"], prod, opts)).rejects.toThrow(/--with-fakes is refused when SETTLE_ENV=production/);
+    await expect(runMigrator(["--", "--with-fakes"], { DATABASE_URL: nowhere }, opts)).rejects.toThrow(/--with-fakes needs SETTLE_ENV/);
+    // And against a real database, nothing fake appears.
+    await t.owner`drop schema if exists fake cascade`;
+    await expect(runMigrator(["--with-fakes"], { ...prod, DATABASE_URL: t.ownerUrl }, opts)).rejects.toThrow(/production/);
+    expect(await fakeSchema()).toBe(false);
+  });
+
   it("needs DATABASE_URL and refuses unknown flags", async () => {
     await expect(runMigrator([], { SETTLE_ENV: "ci" }, opts)).rejects.toThrow(/DATABASE_URL/);
     await expect(runMigrator(["--with-fake"], env(), opts)).rejects.toThrow(/--with-fake/);

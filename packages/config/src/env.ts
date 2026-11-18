@@ -111,6 +111,9 @@ const schema = z
         "ONSWITCH_API_KEY", "EVM_RPC_BASE", "ESCROW_PUBLIC_KEY_PEM", "ESCROW_KEY_ID",
         "ALCHEMY_NOTIFY_TOKEN", "ALCHEMY_WEBHOOK_ID", "ALCHEMY_SIGNING_KEY", "PUBLIC_API_ORIGIN",
       ]);
+      // The fake notifier keeps its state in the fake schema, which only `migrate --with-fakes` creates.
+      if (e.EMAIL_PROVIDER === "fake") issue("EMAIL_PROVIDER", "EMAIL_PROVIDER=fake needs PROVIDERS=fake (the fake schema)");
+      if (e.SMS_PROVIDER === "fake") issue("SMS_PROVIDER", "SMS_PROVIDER=fake needs PROVIDERS=fake (the fake schema)");
       if (e.SETTLE_ENV === "staging" && e.ONSWITCH_STAGING_ACCOUNT !== "true") {
         issue("ONSWITCH_STAGING_ACCOUNT", "must be true on staging with PROVIDERS=real: attests the OnSwitch key belongs to a separate staging account");
       }

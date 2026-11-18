@@ -59,7 +59,7 @@ Set in the process environment (copy `.env.example` as a starting point; `.env` 
 | `SES_REGION`, `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`, `SES_FROM_EMAIL`, `SES_FROM_NAME`, `SES_CONFIGURATION_SET` | SES sender (an IAM user allowed `ses:SendEmail` only). Region defaults to `eu-west-1`, name to `Settle`. | When SES is used |
 | `ZEPTOMAIL_TOKEN`, `ZEPTOMAIL_HOST`, `ZEPTOMAIL_FROM_EMAIL`, `ZEPTOMAIL_FROM_NAME` | ZeptoMail sender. Host defaults to `api.zeptomail.com`. | When ZeptoMail is used |
 | `BREVO_API_KEY`, `BREVO_FROM_EMAIL`, `BREVO_FROM_NAME`, `BREVO_SMS_SENDER` | Brevo email and SMS. Name and sender default to `Settle`. | When Brevo is used |
-| `PUBLIC_API_ORIGIN` | Public origin of the api, used to build webhook callback URLs. | Yes when `PROVIDERS=real` |
+| `PUBLIC_API_ORIGIN` | Public origin of the api, used to build webhook callback URLs (`/v1/hooks/onswitch`). Never loopback with `PROVIDERS=real`. | Yes when `PROVIDERS=real` |
 | `ENABLE_TEST_ROUTES` | Registers `/v1/_test/*` (emit and confirm fake transfers, read sign-in codes). Needs `PROVIDERS=fake`. Refused when `SETTLE_ENV=production`. The e2e suite needs it. | No. Must be `false` or unset |
 | `TEST_ROUTES_KEY` | At least 32 characters. On staging, test routes also need it, sent as `x-settle-test-key`. | On staging with test routes |
 | `ESCROW_PUBLIC_KEY_PEM` | Base64 of an RSA public key PEM (at least 4096 bits), on one line. | Yes when `PROVIDERS=real` |
@@ -73,7 +73,7 @@ Set in the process environment (copy `.env.example` as a starting point; `.env` 
 | `DATABASE_APP_URL` | Connection of the limited app role `settle_app_login` that the api and worker use. It cannot update or delete ledger rows. | Yes |
 | `DATABASE_APP_PASSWORD` | Password the migrator sets for that role. It sets the role's password on every run, so rotating it and redeploying rotates the role. The migrator falls back to a known password only when `SETTLE_ENV` is `local` or `ci`; on staging and production it fails if this is unset, is the dev password or is under 24 characters. | Yes |
 | `CODE_PEPPER` | Secret (at least 32 characters) mixed into stored sign-in codes. Rotating it invalidates unused codes. | Yes |
-| `PROVIDERS` | `fake` or `real`. `real` needs `ONSWITCH_API_KEY` and `EVM_RPC_BASE`. In Phase 1 the api and the worker both refuse to start with `real` (no KeyVault adapter or notification channel yet). | Yes (`real`, from Phase 2) |
+| `PROVIDERS` | `fake` or `real`: the wallet, bank directory, chain observer, key vault and address watcher. `real` wires the wallet provider, the EVM RPC, the escrow vault and the chain webhook provider, and needs `ONSWITCH_API_KEY`, `EVM_RPC_BASE`, `ESCROW_*`, `ALCHEMY_*` and a public `PUBLIC_API_ORIGIN`; email and SMS cannot then be `fake`. `fake` needs the fake schema (`migrate --with-fakes`, refused on production). | Yes (`real`) |
 | `WEB_ORIGIN` | The web app's public origin, used for origin checks. | Yes |
 | `API_PORT` | Port the api listens on. Default 4000. | No |
 | `API_ORIGIN` | Where the Next server reaches the api (its `/api/v1/*` rewrite and server-side calls). Default `http://localhost:4000`. | Yes, in the web app's environment |

@@ -1,5 +1,5 @@
 import type { Env } from "@settle/config";
-import { migrateFakes } from "@settle/fakes";
+import { migrateFakes } from "@settle/persistence/fake-schema";
 import { createLogger } from "@settle/observability";
 import { useTestDb } from "@settle/persistence/testing";
 import { createHash, generateKeyPairSync } from "node:crypto";
@@ -114,6 +114,19 @@ describe("compose with PROVIDERS=real", () => {
     }
   });
 
+  it("refuses a missing or loopback PUBLIC_API_ORIGIN: no localhost callback url reaches wallet creation", async () => {
+    const env = realEnv();
+    for (const publicApiOrigin of ["", "http://localhost:4000", "http://127.0.0.1:4000", "http://[::1]:4000"]) {
+      await expect(compose({ ...env, publicApiOrigin }, { db: t.db, logger: quiet }), publicApiOrigin).rejects.toThrow(/PUBLIC_API_ORIGIN/);
+    }
+  });
+
+  it("refuses fake email or sms with PROVIDERS=real, even if loadEnv was bypassed", async () => {
+    const env = realEnv();
+    await expect(compose({ ...env, email: { primary: "fake", fallback: "none" } }, { db: t.db, logger: quiet })).rejects.toThrow(/EMAIL_PROVIDER=fake/);
+    await expect(compose({ ...env, sms: "fake" }, { db: t.db, logger: quiet })).rejects.toThrow(/SMS_PROVIDER=fake/);
+  });
+
   it("EMAIL_FALLBACK equal to EMAIL_PROVIDER never reaches the router, even if loadEnv was bypassed", async () => {
     const env = realEnv();
     await expect(compose({ ...env, email: { primary: "zeptomail", fallback: "zeptomail" } }, { db: t.db, logger: quiet })).rejects.toThrow(/EMAIL_FALLBACK/);
@@ -125,6 +138,14 @@ describe("production gates", () => {
     const env = testEnv(t.ownerUrl, PROD);
     await expect(compose({ ...env, providers: "fake" }, { db: t.db, logger: quiet })).rejects.toThrow(/PROVIDERS=fake/);
     await expect(compose({ ...env, providers: "fake", enableTestRoutes: true }, { db: t.db, logger: quiet })).rejects.toThrow(/PROVIDERS=fake/);
+  });
+
+  it("SETTLE_ENV=production refuses fake or none email and sms at compose, even if loadEnv was bypassed", async () => {
+    const env = testEnv(t.ownerUrl, PROD);
+    for (const v of ["fake", "none"] as const) {
+      await expect(compose({ ...env, email: { primary: v, fallback: "ses" } }, { db: t.db, logger: quiet }), `email ${v}`).rejects.toThrow(/EMAIL_PROVIDER/);
+      await expect(compose({ ...env, sms: v }, { db: t.db, logger: quiet }), `sms ${v}`).rejects.toThrow(/SMS_PROVIDER/);
+    }
   });
 
   it("test routes are not registered in production", async () => {

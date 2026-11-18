@@ -258,6 +258,17 @@ describe("wallet", () => {
     }
   });
 
+  it("a partial page logs page metadata only", async () => {
+    const lines: Array<{ m: string; c: Record<string, unknown> | undefined }> = [];
+    const logger: Logger = { info() {}, warn: (m, c) => void lines.push({ m, c }), error() {} };
+    const other = { ...listedWallet, id: "eeeeeeeeeeeeeeeeeeeeeeee", name: "settle-someone-else" };
+    const data = { data: [other], page: 1, limit: 1, total: 2, pages: 2, next_cursor: "cursor-secret" };
+    await make(adoptRoutes({ list: () => json({ ...listed, data }) }), { logger }).wallet.createAccount({ userId: "u1", label: LABEL });
+    expect(lines).toEqual([{ m: "onswitch.wallet_lookup_partial_page", c: { returned: 1, page: 1, total: 2, pages: 2, hasCursor: true } }]);
+    expect(JSON.stringify(lines)).not.toContain(other.id);
+    expect(JSON.stringify(lines)).not.toContain(LABEL);
+  });
+
   it("a partial page that holds the exact match still adopts", async () => {
     const { wallet, calls } = make(adoptRoutes({ list: () => json({ ...listed, data: { data: [listedWallet], page: 1, limit: 1, total: 5, pages: 5 } }) }));
     const r = await wallet.createAccount({ userId: "u1", label: LABEL });

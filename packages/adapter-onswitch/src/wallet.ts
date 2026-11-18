@@ -92,7 +92,18 @@ export function createWallet(http: Http, log: Logger, callbackUrl: string): Wall
       }
       // Only the first page is read. If the provider says there is more and this page has no exact
       // match, the wallet may be on a later page: creating now could duplicate it.
-      if (matches.length === 0 && hasMore(found.value)) return unknown("wallet lookup by name returned a partial page without a match");
+      const page = found.value;
+      if (matches.length === 0 && !Array.isArray(page) && hasMore(page)) {
+        // Page metadata only: never names, ids or the cursor itself.
+        log.warn("onswitch.wallet_lookup_partial_page", {
+          returned: page.data.length,
+          page: page.page,
+          total: page.total,
+          pages: page.pages,
+          hasCursor: [page.next, page.next_cursor, page.next_page].some((v) => v !== undefined && v !== null && v !== "") || page.has_more === true,
+        });
+        return unknown("wallet lookup by name returned a partial page without a match");
+      }
 
       const match = matches[0];
       if (match) {

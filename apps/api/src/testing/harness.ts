@@ -1,4 +1,5 @@
-import { FixedClock, migrateFakes } from "@settle/fakes";
+import { FixedClock } from "@settle/fakes";
+import { migrateFakes } from "@settle/persistence/fake-schema";
 import { loadEnv, type Env } from "@settle/config";
 import { useTestDb, type TestDb } from "@settle/persistence/testing";
 import { provisionWallet } from "@settle/application";

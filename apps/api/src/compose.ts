@@ -39,8 +39,17 @@ type HttpOpt = { fetch?: typeof fetch };
  * real providers never run half-configured, and an email fallback is never the primary again.
  */
 function assertComposable(env: Env): void {
-  if (env.settleEnv === "production" && env.providers === "fake") throw new Error("PROVIDERS=fake is refused when SETTLE_ENV=production");
+  if (env.settleEnv === "production") {
+    if (env.providers === "fake") throw new Error("PROVIDERS=fake is refused when SETTLE_ENV=production");
+    if (env.email.primary === "fake" || env.email.primary === "none") throw new Error(`EMAIL_PROVIDER=${env.email.primary} is refused when SETTLE_ENV=production`);
+    if (env.sms === "fake" || env.sms === "none") throw new Error(`SMS_PROVIDER=${env.sms} is refused when SETTLE_ENV=production`);
+  }
   if (env.providers === "real") {
+    // The fake notifier's state lives in the fake schema, which real-provider environments never get.
+    if (env.email.primary === "fake") throw new Error("EMAIL_PROVIDER=fake needs PROVIDERS=fake");
+    if (env.sms === "fake") throw new Error("SMS_PROVIDER=fake needs PROVIDERS=fake");
+    // The wallet provider calls this origin back: a loopback (loadEnv's default) must never reach wallet creation.
+    if (!publicOrigin(env.publicApiOrigin)) throw new Error("PROVIDERS=real needs a public PUBLIC_API_ORIGIN (not empty, not loopback)");
     const missing = Object.entries({
       ONSWITCH_API_KEY: env.onswitchApiKey,
       EVM_RPC_BASE: env.evmRpcBase,
@@ -54,6 +63,16 @@ function assertComposable(env: Env): void {
   if (env.email.fallback !== "none" && env.email.fallback === env.email.primary) {
     throw new Error("EMAIL_FALLBACK must differ from EMAIL_PROVIDER: a fallback to the same sender is no fallback");
   }
+}
+
+function publicOrigin(origin: string): boolean {
+  let host: string;
+  try {
+    host = new URL(origin).hostname;
+  } catch {
+    return false;
+  }
+  return host !== "localhost" && !host.endsWith(".localhost") && !/^127\./.test(host) && host !== "[::1]" && host !== "0.0.0.0";
 }
 
 function need<T>(v: T | undefined, what: string): T {

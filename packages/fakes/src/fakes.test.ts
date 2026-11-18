@@ -1,5 +1,6 @@
 import { normalizeAddress, usd, type Usd } from "@settle/contracts";
 import { secretHandoff } from "@settle/ports";
+import { migrateFakes } from "@settle/persistence/fake-schema";
 import { useTestDb } from "@settle/persistence/testing";
 import { privateKeyToAccount } from "viem/accounts";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -13,7 +14,6 @@ import {
   createFakeWallet,
   createFakeWatcher,
   memoryStore,
-  migrateFakes,
   type FakeChain,
 } from "./index.js";
 import {

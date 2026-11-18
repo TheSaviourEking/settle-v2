@@ -104,6 +104,3 @@ export function postgresStore(db: Db): FakeStore {
 }
 
 export const storeFor = (db?: Db): FakeStore => (db ? postgresStore(db) : memoryStore());
-
-/** Re-exported for tests and tools: the fake schema lives with the migrator (`migrate --with-fakes`). */
-export { migrateFakes } from "@settle/persistence";

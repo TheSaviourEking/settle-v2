@@ -178,6 +178,11 @@ describe("per-capability providers", () => {
   it("EMAIL_FALLBACK must differ from EMAIL_PROVIDER", () => {
     expect(() => loadEnv({ ...prod, EMAIL_FALLBACK: "zeptomail" })).toThrow(/EMAIL_FALLBACK/);
   });
+  it("PROVIDERS=real refuses fake email or sms (the fake schema does not exist there)", () => {
+    expect(() => loadEnv({ ...staging, EMAIL_PROVIDER: "fake", EMAIL_FALLBACK: "none" })).toThrow(/EMAIL_PROVIDER/);
+    expect(() => loadEnv({ ...staging, SMS_PROVIDER: "fake" })).toThrow(/SMS_PROVIDER/);
+    expect(loadEnv({ ...staging, SMS_PROVIDER: "none" }).sms).toBe("none");
+  });
   it("staging may run fake providers with real email and sms", () => {
     const e = loadEnv({ ...staging, PROVIDERS: "fake" });
     expect(e).toMatchObject({ settleEnv: "staging", providers: "fake", email: { primary: "zeptomail", fallback: "ses" }, sms: "brevo" });

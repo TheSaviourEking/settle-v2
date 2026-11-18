@@ -10,6 +10,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./fake-schema": {
+      "types": "./dist/fakeSchema.d.ts",
+      "default": "./dist/fakeSchema.js"
+    },
     "./testing": {
       "types": "./dist/test/index.d.ts",
       "default": "./dist/test/index.js"

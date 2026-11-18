@@ -9,6 +9,9 @@
       "@settle/persistence/testing/global-setup": [
         "packages/persistence/src/test/globalSetup.ts"
       ],
+      "@settle/persistence/fake-schema": [
+        "packages/persistence/src/fakeSchema.ts"
+      ],
       "@settle/fakes/conformance": [
         "packages/fakes/src/conformance/index.ts"
       ],
