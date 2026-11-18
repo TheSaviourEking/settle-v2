@@ -38,8 +38,9 @@ async function writeAllOrNothing(out: string, files: [name: string, data: string
   try {
     for (const [name, data] of files) {
       const tmp = join(out, `.${name}.${tag}.tmp`);
-      await writeFile(tmp, data, { flag: "wx", mode: 0o600 });
+      // Tracked before the write: a write that creates the file and then fails must still be cleaned up.
       temps.push(tmp);
+      await writeFile(tmp, data, { flag: "wx", mode: 0o600 });
     }
     for (const [i, [name]] of files.entries()) {
       await link(temps[i] ?? "", join(out, name));
