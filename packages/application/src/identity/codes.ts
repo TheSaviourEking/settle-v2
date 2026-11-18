@@ -56,10 +56,14 @@ export async function requestCode(
     data: { code },
   });
   if (sent.kind === "ok") return ok({ sent: true });
-  // A code nobody received must not stay usable. The rate-limit event stays counted.
-  await deps.uow.run((r) => r.identity.consumeCodes(contact, issued, deps.clock.now()));
-  // Whatever the reason, the person sees one calm failure; the reason stays in our logs.
-  return sent.kind === "rejected" ? rejected("PROVIDER_UNAVAILABLE", `${sent.code}: ${sent.message}`) : sent;
+  // A code nobody received must not stay usable (only this one: an earlier delivered code stays valid),
+  // and an outage must not lock the person out: the contact bucket is refunded, the per-IP bucket still counts.
+  await deps.uow.run(async (r) => {
+    await r.identity.consumeCode(issued, deps.clock.now());
+    await r.identity.refundRate(`code:contact:${contact.kind}:${contact.value}`, now);
+  });
+  // Whatever the reason (rejected or unknown), the person sees one calm failure; the reason stays in the log detail.
+  return rejected("PROVIDER_UNAVAILABLE", sent.kind === "rejected" ? `${sent.code}: ${sent.message}` : `unknown: ${sent.evidence}`);
 }
 
 export type VerifyResult = { kind: "session"; token: string; userId: string } | { kind: "signup"; ticket: string };

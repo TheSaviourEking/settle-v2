@@ -21,11 +21,26 @@ export function createIdentityRepo(tx: Tx): IdentityRepo {
         const [row] = await tx
           .select({ n: sql<number>`count(*)::int` })
           .from(rateEvents)
-          .where(and(eq(rateEvents.bucket, b.bucket), gt(rateEvents.at, since)));
+          .where(and(eq(rateEvents.bucket, b.bucket), gt(rateEvents.at, since), isNull(rateEvents.refundedAt)));
         if ((row?.n ?? 0) >= b.limit) return false;
       }
       await tx.insert(rateEvents).values(sorted.map((b) => ({ bucket: b.bucket, at: now })));
       return true;
+    },
+
+    async refundRate(bucket, at) {
+      await tx.execute(
+        sql`update rate_events set refunded_at = ${at.toISOString()}::timestamptz where ctid = (select ctid from rate_events where bucket = ${bucket} and at = ${at.toISOString()}::timestamptz and refunded_at is null limit 1)`,
+      );
+    },
+
+    async consumeCode(codeId, now) {
+      const rows = await tx
+        .update(signInCodes)
+        .set({ usedAt: now })
+        .where(and(eq(signInCodes.id, codeId), isNull(signInCodes.usedAt)))
+        .returning({ id: signInCodes.id });
+      return rows.length > 0;
     },
 
     async insertCode({ contact, codeHmac, expiresAt, now }) {

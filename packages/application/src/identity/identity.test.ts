@@ -81,9 +81,28 @@ describe("identity", () => {
       kind: "rejected",
       code: "CODE_INVALID",
     });
-    // The attempt still counted against the rate limit.
-    const [row] = await t.owner<{ n: number }[]>`select count(*)::int as n from rate_events where bucket like 'code:contact:%'`;
-    expect(must(row).n).toBe(1);
+    // The per-IP bucket still counts the attempt; the contact bucket does not.
+    const [ip] = await t.owner<{ n: number }[]>`select count(*)::int as n from rate_events where bucket like 'code:ip:%'`;
+    expect(must(ip).n).toBe(1);
+    const [row] = await t.owner<{ n: number }[]>`select count(*)::int as n from rate_events where bucket like 'code:contact:%' and refunded_at is null`;
+    expect(must(row).n).toBe(0);
+  });
+
+  it("an outage never locks a person out: failed sends do not use up the contact limit", async () => {
+    const { deps } = setup();
+    const failing: IdentityDeps = { ...deps, notifier: { async send() { return rejected("PROVIDER_UNAVAILABLE", "down"); } } };
+    for (let i = 0; i < 4; i++) {
+      expect(await requestCode(failing, { contact: EMAIL, ip: `1.1.1.${i}` })).toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+    }
+  });
+
+  it("a failed send consumes only the new code; an earlier delivered code stays valid", async () => {
+    const { deps, notifier } = setup();
+    await requestCode(deps, { contact: EMAIL, ip: "1.1.1.1" });
+    const first = must(await notifier.lastCode(EMAIL.value));
+    const failing: IdentityDeps = { ...deps, notifier: { async send() { return rejected("PROVIDER_UNAVAILABLE", "down"); } } };
+    await requestCode(failing, { contact: EMAIL, ip: "1.1.1.1" });
+    expect((await verifyCode(deps, { contact: EMAIL, code: first, ...verifyIn })).kind).toBe("ok");
   });
 
   it("a rejected send for another reason still reads as PROVIDER_UNAVAILABLE", async () => {
@@ -99,7 +118,7 @@ describe("identity", () => {
       ...deps,
       notifier: { async send(m) { sentCode = m.data["code"] ?? ""; return { kind: "unknown", evidence: "timeout" }; } },
     };
-    expect((await requestCode(failing, { contact: EMAIL, ip: "1.1.1.1" })).kind).toBe("unknown");
+    expect(await requestCode(failing, { contact: EMAIL, ip: "1.1.1.1" })).toMatchObject({ kind: "rejected", code: "PROVIDER_UNAVAILABLE" });
     expect(await verifyCode(deps, { contact: EMAIL, code: sentCode, ...verifyIn })).toMatchObject({ code: "CODE_INVALID" });
   });
 

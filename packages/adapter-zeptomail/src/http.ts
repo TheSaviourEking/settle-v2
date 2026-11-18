@@ -38,6 +38,7 @@ export async function postJson(o: {
   o.log.info(o.event, { status: res.status });
   if (res.status >= 200 && res.status < 300) return ok(undefined);
   if (res.status === 401 || res.status === 403) return rejected("PROVIDER_UNAVAILABLE", `sender refused our credentials (${res.status})`);
+  // 429 is deliberately transient (unknown), so the router can fall back to the other sender.
   if (res.status >= 500 || res.status === 429) return unknown(`status ${res.status}`);
   return rejected("NOTIFY_REJECTED", `sender rejected the message (${res.status})`);
 }

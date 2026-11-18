@@ -22,5 +22,6 @@ describe("renderNotification", () => {
   it("escapes html in names", () => {
     const r = renderNotification("payment_received", { payer: "<b>x</b>", amount: "$1.00" });
     expect(r.html).not.toContain("<b>x</b>");
+    expect(r.html).toContain("&lt;b&gt;x&lt;/b&gt; paid you $1.00");
   });
 });

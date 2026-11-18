@@ -48,6 +48,10 @@ export interface IdentityRepo {
    * records nothing and returns false. Serialised per bucket.
    */
   consumeRate(buckets: Array<{ bucket: string; limit: number; windowMs: number }>, now: Date): Promise<boolean>;
+  /** Marks one event of `bucket` recorded at `at` refunded, so it no longer counts (a send that failed must not count against the person). */
+  refundRate(bucket: string, at: Date): Promise<void>;
+  /** Marks one code used. False if it was already used. */
+  consumeCode(codeId: string, now: Date): Promise<boolean>;
   /** Returns the new code's id. */
   insertCode(c: { contact: ContactRef; codeHmac: string; expiresAt: Date; now: Date }): Promise<string>;
   /** Atomically counts one attempt (`attempts = attempts + 1`) against the latest unused code, if it is live. */
