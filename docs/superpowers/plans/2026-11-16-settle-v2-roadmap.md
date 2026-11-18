@@ -16,7 +16,7 @@ Settle V2 is built in ten phases. Each phase gets its own detailed implementatio
 | 6 | **Reconciliation and admin** | Reconciliation every 15 minutes; recon cases; two-approver adjustments; the admin console from `settle-admin.html` (users, journal, reconciliation, fees and limits, flags, audit log, roles, passkeys). | Phases 3–5 |
 | 7 | **More ways to pay** | `CollectionProvider` naira bank transfer (flagged); Ethereum, BNB Chain and Solana receive; payer-side "any coin" option shell behind a flag. | Phase 6 |
 | 8 | **Mobile** | Expo app at parity with web for every launch flow; SecureStore sessions; push. | Phase 4 (starts in parallel with 5–7) |
-| 9 | **Comms and site** | 14 emails, SMS, push copy; link previews and share cards; marketing site from `settle-site.html`. | Notification provider choice |
+| 9 | **Comms and site** | 14 emails, SMS, push copy; marketing email through Brevo campaigns from its own subdomain, with consent and unsubscribe; link previews and share cards; marketing site from `settle-site.html`. | Notification provider choice |
 | 10 | **Cutover and launch** | V1 import (freeze, on-chain opening balances, reviewed differences, two rehearsals); callback re-pointing; key escrow of V1 keys; exit-runbook rehearsal; founder's $10 smoke test; security review; go-live checklist. | Lawyer's custody answer; OnSwitch written approval |
 
 **Rules that hold across every phase:**

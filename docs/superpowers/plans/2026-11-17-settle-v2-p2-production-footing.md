@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Run the Phase 1 slice on real infrastructure, and safely: real OnSwitch wallets with keys escrowed under AWS KMS, real sign-in codes (ZeptoMail and Brevo email, Brevo SMS), Alchemy address webhooks as hints, Sentry with redaction, and staging and production on one self-managed server with backed-up Postgres.
+**Goal:** Run the Phase 1 slice on real infrastructure, and safely: real OnSwitch wallets with keys escrowed under an offline key, real sign-in codes (SES, ZeptoMail and Brevo email, Brevo SMS), Alchemy address webhooks as hints, Sentry with redaction, and staging and production on one self-managed server with backed-up Postgres.
 
 **Architecture:** Same modular monolith. New capabilities arrive as ports with their own adapter packages:
 - `KeyVault`, which exists, gets a real envelope-escrow adapter.
@@ -21,7 +21,7 @@ Caddy routes `/api/*` straight to the api and everything else to web. Staging an
 
 **Tech Stack:** As Phase 1 (TypeScript, pnpm 10, Turborepo, Hono, Next.js 15.5, Postgres 16, Drizzle, postgres.js, zod, vitest, Playwright). New:
 - `node:crypto` for the escrow envelope and field encryption (no new crypto dependency)
-- `@aws-sdk/client-kms`, used only in the break-glass escrow tool
+- `@aws-sdk/client-sesv2` for the Amazon SES email adapter
 - `@sentry/node` for api and worker, and `@sentry/nextjs` for web
 - Docker Compose, Caddy 2, and WAL-G (Postgres backups to S3-compatible storage)
 - `viem`, used only to derive an address from a key at escrow time; `@settle/adapter-evm` uses it already, so check before adding it
@@ -36,13 +36,13 @@ Caddy routes `/api/*` straight to the api and everything else to web. Staging an
 
 | # | Decision | Why | Cost if wrong |
 |---|---|---|---|
-| D1 | **Escrow is envelope encryption under a KMS RSA public key.** The app encrypts each key locally: an AES-256-GCM data key wraps the secret, and RSA-OAEP-SHA256 wraps that data key using the public key of an AWS KMS asymmetric `RSA_4096` key, pinned in config as PEM. The app holds no decrypt capability and makes no KMS call at runtime. Ciphertext goes to schema `escrow`, where `settle_app` may INSERT and never SELECT. A break-glass CLI decrypts through KMS `Decrypt`. | Meets ADR 0006 and anti-goal "a private key is readable by application code" with no runtime KMS dependency, and the exit path stays real. | Swap the wrapper for KMS `Encrypt` calls; the stored format is versioned (`v1`). |
+| D1 | **Escrow is envelope encryption under an offline RSA-4096 public key.** The app encrypts each key locally: an AES-256-GCM data key wraps the secret, and RSA-OAEP-SHA256 wraps that data key using the escrow public key, pinned in config as PEM. The **private half never touches any server**. It is generated on an offline machine, encrypted with a passphrase, and kept as three copies: two USB drives in different places, plus a paper backup of the passphrase-encrypted key. The app holds no decrypt capability. Ciphertext goes to schema `escrow`, where `settle_app` may INSERT and never SELECT. A break-glass CLI, run on the offline machine, decrypts with the private key file. `ESCROW_KEY_ID` is the public key's SHA-256 fingerprint. | Meets ADR 0006 and anti-goal "a private key is readable by application code" at zero cost. The founder can't fund KMS now. | No decrypt audit log, and the exit depends on keeping the copies safe. Moving to KMS later re-wraps only each envelope's small data key, in a one-time batch on the offline machine; wallet keys are never decrypted for it. The stored format is versioned (`v1`). |
 | D2 | **Before escrowing, the vault adapter checks that the key derives the wallet's EVM address**, and rejects with `ESCROW_KEY_MISMATCH` if not. | The app can never read escrow back, so a wrong key would only be discovered at the exit, too late. | One extra derivation per signup. |
-| D3 | **Email: ZeptoMail first, Brevo as fallback. SMS: Brevo.** A `routedNotifier` chooses an adapter by channel. On email, if ZeptoMail returns `unknown` or a provider-unavailable rejection, the same message is sent through Brevo. The copy is ours, from templates in `@settle/contracts`. | ZeptoMail is a transactional-only sender, and Brevo covers SMS and gives a second route for email. A duplicate sign-in email is harmless, since it carries the same code. | One extra adapter; the fallback can be turned off with `EMAIL_FALLBACK=none`. |
+| D3 | **Transactional email goes through a routed notifier with a configurable primary and fallback.** The adapters are **Amazon SES** (the ideal: cheapest and most reliable, enabled once SES grants production access), **ZeptoMail** and **Brevo**. The default until SES is approved is ZeptoMail first, with Brevo as fallback. Once SES is approved it becomes SES first, with ZeptoMail as fallback. **SMS goes through Brevo.** On email, if the primary returns `unknown` or a provider-unavailable rejection, the same message is resent through the fallback. The copy is ours, from templates in `@settle/contracts`. **Marketing email stays separate.** It goes through Brevo campaigns from its own subdomain (`news.settleme.cash`), so it can never hurt the deliverability of sign-in codes. It needs consent and unsubscribe handling, so it lands in Phase 9 (comms), not here. | ZeptoMail is transactional-only. SES is the long-term choice. A duplicate sign-in email is harmless, since it carries the same code. | One adapter per vendor, and the choice is env-only. |
 | D4 | **AddressWatcher and chain webhooks use Alchemy** (Notify "Address Activity"), and the Base RPC is Alchemy too. | One vendor for RPC and address webhooks. Webhooks stay hints only (§15.3). | A new adapter; the poller still finds every deposit. |
 | D5 | **Hosting is one self-managed VPS** with at least 2 vCPU, 4 GB RAM and 80 GB disk, in an EU region (for example a Hetzner CX22/CX32 or a DigitalOcean 4 GB droplet). It runs Docker Compose with Caddy, web, api, worker and Postgres 16. Staging and production are separate compose projects (`settle-staging`, `settle-prod`), each with its own Postgres container and volume, secrets file and subdomain. Only Caddy publishes ports (80 and 443); every other service is on an internal Docker network. | Fits the budget. The founder ruled out Vercel Pro and Neon, and Vercel Hobby forbids commercial use. A long-running host suits the worker (§14). | One box is a single point of failure, and the budget accepts that at current volume. Off-box backups (D13) bound data loss. Images are host-agnostic, so moving off later is a new compose target. |
 | D6 | **`SETTLE_ENV` (`local`, `ci`, `staging`, `production`) separates the deployment from `NODE_ENV`, which becomes build mode only.** The production gates key off `SETTLE_ENV=production`. | Staging must run `NODE_ENV=production` builds on fakes, which today's gate forbids. | An env rename. |
-| D7 | **Providers are chosen per capability:**<br>• `PROVIDERS` (`fake`, `real`): wallet, banks, observer and watcher<br>• `EMAIL_PROVIDER` (`zeptomail`, `brevo`, `fake`, `none`)<br>• `EMAIL_FALLBACK` (`brevo`, `none`)<br>• `SMS_PROVIDER` (`brevo`, `fake`, `none`)<br>Staging is `PROVIDERS=fake` with real email and SMS until a separate OnSwitch account exists (§15.1). | A staging site on fakes still needs real sign-in codes. | More knobs. |
+| D7 | **Providers are chosen per capability:**<br>• `PROVIDERS` (`fake`, `real`): wallet, banks, observer and watcher<br>• `EMAIL_PROVIDER` (`ses`, `zeptomail`, `brevo`, `fake`, `none`)<br>• `EMAIL_FALLBACK` (`ses`, `zeptomail`, `brevo`, `none`), which must differ from the primary<br>• `SMS_PROVIDER` (`brevo`, `fake`, `none`)<br>Staging is `PROVIDERS=fake` with real email and SMS until a separate OnSwitch account exists (§15.1). | A staging site on fakes still needs real sign-in codes. | More knobs. |
 | D8 | **Test routes off production:** allowed when `SETTLE_ENV` ≠ `production`. On `staging` they also need header `x-settle-test-key` matching `TEST_ROUTES_KEY` (min 32 characters). | Staging is public, and `/_test/last-code` would otherwise hand out sign-in codes. | One more secret. |
 | D9 | **Caddy is the single edge (ADR 0008 rule 1).** Caddy's `reverse_proxy` replaces any client-sent `X-Forwarded-For` with the real peer address, unless `trusted_proxies` is set (it never is), so the existing right-most-XFF rule (`TRUST_PROXY=true`) is correct as is. Browser and mobile both reach `https://{host}/api/v1/*`, which Caddy routes straight to the api (no Next hop). The Next rewrite stays only for `next dev`. | No proxy chain, so no forgery. The api and web containers are unreachable except through Caddy (rule 2). | Confirm on staging with `/v1/_debug/ip` (Task 15). |
 | D10 | **Wallet label becomes `settle-{userId}`**, and the OnSwitch adapter looks the wallet up by name before creating one. If it finds one, it re-fetches the key with `/wallet/export`. | `/wallet/create` has no idempotency, so a timed-out create would leave an orphan wallet holding a key we don't have. This closes the "cross-process wallet.provision duplication" deferral. | A recorded-shape test, plus a staging check once a separate account exists. |
@@ -82,7 +82,8 @@ Caddy routes `/api/*` straight to the api and everything else to web. Staging an
 **Interfaces:**
 - Produces: `Env` gains these fields:
   - `settleEnv: "local" | "ci" | "staging" | "production"`
-  - `email: { primary: "zeptomail" | "brevo" | "fake" | "none"; fallback: "brevo" | "none" }`
+  - `email: { primary: "ses" | "zeptomail" | "brevo" | "fake" | "none"; fallback: "ses" | "zeptomail" | "brevo" | "none" }`
+  - `ses: { region: string; accessKeyId: string; secretAccessKey: string; fromEmail: string; fromName: string; configurationSet: string | undefined } | undefined`
   - `sms: "brevo" | "fake" | "none"`
   - `zeptomail: { token: string; host: string; fromEmail: string; fromName: string } | undefined`
   - `publicApiOrigin: string` (used to build webhook callback URLs)
@@ -98,12 +99,13 @@ Caddy routes `/api/*` straight to the api and everything else to web. Staging an
 New env keys:
 - `SETTLE_ENV`: required, no default.
 - `EMAIL_PROVIDER` and `SMS_PROVIDER`: required, no default. `EMAIL_FALLBACK`: default `none`.
+- `SES_REGION` (default `eu-west-1`), `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY` (an IAM user allowed `ses:SendEmail` only), `SES_FROM_EMAIL`, `SES_FROM_NAME` (default `Settle`), `SES_CONFIGURATION_SET` (optional)
 - `ZEPTOMAIL_TOKEN`, `ZEPTOMAIL_HOST` (default `api.zeptomail.com`), `ZEPTOMAIL_FROM_EMAIL`, `ZEPTOMAIL_FROM_NAME` (default `Settle`)
 - `DATABASE_URL` (owner): becomes optional for the api and worker at runtime; the migrator still requires it.
 - `PUBLIC_API_ORIGIN`
 - `TEST_ROUTES_KEY`
 - `ESCROW_PUBLIC_KEY_PEM`: base64 of the PEM, so it fits on one line.
-- `ESCROW_KEY_ID`: the KMS key ARN, used only by the break-glass tool and recorded with each envelope.
+- `ESCROW_KEY_ID`: the escrow public key's fingerprint (`sha256:` + hex of its DER), recorded with each envelope. At startup, `loadEnv` checks that it matches the PEM.
 - `PII_KEYS`: `id1:base64key,id2:base64key`.
 - `PII_KEY_CURRENT`
 - `BREVO_API_KEY`, `BREVO_FROM_EMAIL`, `BREVO_FROM_NAME` (default `Settle`), `BREVO_SMS_SENDER` (default `Settle`)
@@ -119,6 +121,9 @@ New env keys:
   - `ONSWITCH_API_KEY=sandbox_x` in **any** `SETTLE_ENV` → `ONSWITCH_API_KEY`.
   - `PROVIDERS=real` missing any of `ONSWITCH_API_KEY`, `EVM_RPC_BASE`, `ESCROW_PUBLIC_KEY_PEM`, `ESCROW_KEY_ID`, `ALCHEMY_*` or `PUBLIC_API_ORIGIN` → **all** missing names in one error.
   - `EMAIL_PROVIDER=zeptomail` missing `ZEPTOMAIL_TOKEN` or `ZEPTOMAIL_FROM_EMAIL` → both named.
+  - SES used for email (as primary or fallback) missing `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY` or `SES_FROM_EMAIL` → named.
+  - `EMAIL_FALLBACK` equal to `EMAIL_PROVIDER` → named.
+  - `ESCROW_KEY_ID` that doesn't match the PEM's fingerprint → named.
   - Brevo used for email (as primary or fallback) missing `BREVO_API_KEY` or `BREVO_FROM_EMAIL` → named.
   - `SMS_PROVIDER=brevo` missing `BREVO_API_KEY` → named.
   - `PII_KEYS` with a key that doesn't decode to 32 bytes, or `PII_KEY_CURRENT` not present in `PII_KEYS` → named.
@@ -226,7 +231,7 @@ New env keys:
   - BVN and NIN joining the same cipher in Phase 5
 - [ ] **Step 7:** Commit `feat(persistence): encrypt bank account numbers at rest`.
 
-### Task 4: KeyVault escrow adapter (envelope under a KMS public key)
+### Task 4: KeyVault escrow adapter (envelope under an offline public key)
 
 **Files:**
 - Create:
@@ -274,11 +279,12 @@ New env keys:
 - [ ] **Step 5:** Run `pnpm turbo build typecheck lint test`. Expected: pass.
 - [ ] **Step 6:** Amend ADR 0006 with:
   - the envelope format
-  - why there is no runtime KMS call
-  - who holds `kms:Decrypt`: a break-glass IAM role with MFA, used only by `tools/escrow`
+  - why the private key is offline: cost now, with KMS as the upgrade path
+  - where the private key lives: an offline machine, passphrase-encrypted, three copies
+  - who may hold the passphrase: the founder, and one named second person
   - the insert-only grants
   - the address check (D2)
-- [ ] **Step 7:** Commit `feat(escrow): KMS-public-key envelope KeyVault with address check`.
+- [ ] **Step 7:** Commit `feat(escrow): offline-public-key envelope KeyVault with address check`.
 
 ### Task 5: OnSwitch WalletProvider for real: callback URL, adopt-by-name, export
 
@@ -317,10 +323,11 @@ New env keys:
 - [ ] **Step 5:** Run `pnpm turbo build typecheck lint test`. Expected: pass.
 - [ ] **Step 6:** Commit `feat(onswitch): adopt-by-name wallet creation with callback url`.
 
-### Task 6: Notifiers (ZeptoMail and Brevo), routing, and calm failure on sign-in
+### Task 6: Notifiers (SES, ZeptoMail and Brevo), routing, and calm failure on sign-in
 
 **Files:**
 - Create:
+  - `packages/adapter-ses/` (`src/email.ts`, `src/index.ts`, tests)
   - `packages/adapter-zeptomail/` (`src/email.ts`, `src/index.ts`, `src/fixtures/`, tests)
   - `packages/adapter-brevo/` (`src/email.ts`, `src/sms.ts`, `src/index.ts`, `src/fixtures/`, tests)
   - `packages/contracts/src/notifications.ts`: template ids, and the exact copy for each
@@ -340,6 +347,9 @@ New env keys:
   - On email, it falls back only when the primary returns `unknown` or `rejected("PROVIDER_UNAVAILABLE")`, never on other rejections.
   - `unconfiguredEmail` and `unconfiguredSms` always return `rejected("PROVIDER_UNAVAILABLE")`. They are used for `none`, and are the fail-closed restore item.
 - Produces in adapters, each with a 10 s deadline:
+  - `createSesEmail({ region, accessKeyId, secretAccessKey, fromEmail, fromName, configurationSet?, client?, log })`: SES v2 `SendEmail` through `@aws-sdk/client-sesv2`, with a simple content subject, text and HTML. An injected `client` is used in tests.
+    - Map these errors to `rejected("PROVIDER_UNAVAILABLE")`, so the router falls back: `AccountSuspendedException`, `SendingPausedException`, and `MessageRejected` while the account is in the SES sandbox.
+    - Throttling, 5xx and timeouts are `unknown`.
   - `createZeptoMailEmail({ token, fromEmail, fromName, fetch?, log })`: `POST https://api.zeptomail.com/v1.1/email` with header `Authorization: Zoho-enczapikey {token}`. The EU account host may be `api.zeptomail.eu`, so take the host from config `ZEPTOMAIL_HOST` (default `api.zeptomail.com`).
   - `createBrevoEmail({ apiKey, fromEmail, fromName, fetch?, log })`: `POST https://api.brevo.com/v3/smtp/email` with header `api-key`.
   - `createBrevoSms({ apiKey, sender, fetch?, log })`: `POST https://api.brevo.com/v3/transactionalSMS/sms` with `type: "transactional"`.
@@ -358,6 +368,7 @@ New env keys:
   - the exact request body and headers for each adapter
   - the subject `Your Settle code is 482 913` for code `482913`
   - a 401 is rejected with the vendor's message text **absent** from the outcome
+  - SES `SendingPausedException` → `PROVIDER_UNAVAILABLE`, so the router falls back to ZeptoMail
   - a 503 is `unknown`
   - a timeout is `unknown`
   - no log line contains the code or the full recipient address (redacted by the logger from Task 2)
@@ -369,7 +380,7 @@ New env keys:
 - [ ] **Step 3: Write a failing test** `a failed send leaves no usable code`. In `codes.ts`, when `notifier.send` isn't `ok`, the issued code row is marked consumed in the same request, so verifying it gives `CODE_INVALID`, and the API returns `PROVIDER_UNAVAILABLE`. The rate-limit event still counts.
 - [ ] **Step 4:** Implement. In the web, check that `PROVIDER_UNAVAILABLE` already shows calm copy; if it doesn't, use `We couldn't send your code just now. Try again in a minute.`
 - [ ] **Step 5:** Run `pnpm turbo build typecheck lint test`. Expected: pass.
-- [ ] **Step 6:** Commit `feat(notify): ZeptoMail and Brevo senders, routed notifier with email fallback`.
+- [ ] **Step 6:** Commit `feat(notify): SES, ZeptoMail and Brevo senders, routed notifier with email fallback`.
 
 ### Task 7: Alchemy chain webhooks as hints
 
@@ -514,31 +525,45 @@ New env keys:
 - [ ] **Step 2:** Implement, and run `pnpm turbo build typecheck lint test`. Expected: pass.
 - [ ] **Step 3:** Commit `feat(ops): heartbeats, health endpoints and retention`.
 
-### Task 12: Break-glass escrow tool and the exit runbook
+### Task 12: Offline escrow key, break-glass tool and the exit runbook
 
 **Files:**
 - Create:
-  - `tools/escrow/` (`verify.ts`, `kms.ts`, `verify.test.ts`, `package.json` with `@aws-sdk/client-kms`)
+  - `tools/escrow/` (`keygen.ts`, `verify.ts`, `verify.test.ts`, `keygen.test.ts`, `package.json`)
   - `docs/runbooks/escrow-exit.md`
 
 **Interfaces:**
-- `pnpm escrow:verify --ref wallet:{providerAccountId}` reads from `escrow.keys` and decrypts the data key through KMS `Decrypt` (`RSAES_OAEP_SHA_256`, key `ESCROW_KEY_ID`). It needs `DATABASE_ESCROW_URL`: a login in role `settle_escrow_reader`, provisioned only for the drill.
-- It opens the envelope, derives the EVM address, compares it with `escrow.keys.evm_address` and with `wallet_addresses`, and prints exactly `match` or `MISMATCH`, with exit code 0 or 1. **It never prints, writes or returns key material.**
-- It refuses to run when `SETTLE_ENV` is `local` or `ci` with a real KMS key id. Tests inject the unwrap function.
+- `pnpm escrow:keygen --out <dir>` runs **on the offline machine only**:
+  - generates an RSA-4096 key pair
+  - writes `escrow-private.pem`, encrypted with a passphrase prompted twice: PKCS#8 with AES-256-CBC, scrypt or PBKDF2 with at least 600k iterations
+  - writes `escrow-public.pem.b64`, ready for `ESCROW_PUBLIC_KEY_PEM`
+  - writes `escrow-key-id.txt`, the fingerprint for `ESCROW_KEY_ID`
+  - refuses to write into a git working tree
+  - refuses to run if a network interface other than loopback is up, unless `--i-am-offline` is given
+- `pnpm escrow:verify --ref wallet:{providerAccountId} --key <escrow-private.pem>`:
+  - prompts for the passphrase
+  - reads from `escrow.keys`. It needs `DATABASE_ESCROW_URL`: a login in role `settle_escrow_reader`, created only for the drill and dropped afterwards.
+  - unwraps the data key with `privateDecrypt` (RSA-OAEP-SHA256), opens the envelope, and derives the EVM address
+  - compares it with `escrow.keys.evm_address` and with `wallet_addresses`
+  - prints exactly `match` or `MISMATCH`, with exit code 0 or 1. **It never prints, writes or returns key material.**
+- The unwrap step is an injected function, `(wrappedDek: Uint8Array) => Promise<Uint8Array>`, with a single `fileKeyUnwrap(pemPath, passphrase)` implementation. A KMS implementation can be added later without touching the envelope format.
 
-- [ ] **Step 1: Write failing tests** with a local RSA pair as the injected unwrap:
+- [ ] **Step 1: Write failing tests:**
+  - `keygen writes an encrypted private key and a matching fingerprint`: the private PEM can't be loaded without the passphrase.
+  - keygen refuses a target inside a git repo.
   - `verify reports match without printing the key`: capture stdout and stderr and assert no 64-hex string appears.
   - A tampered envelope gives `MISMATCH` and exit code 1.
+  - A wrong passphrase gives exit code 3, with `could not open the escrow key`.
   - A missing ref gives exit code 2 with `not found`.
 - [ ] **Step 2:** Implement.
 - [ ] **Step 3: Write `docs/runbooks/escrow-exit.md`:**
-  - creating the KMS key: `RSA_4096`, `ENCRYPT_DECRYPT`
-  - exporting its public key as base64 PEM into `ESCROW_PUBLIC_KEY_PEM`
-  - the break-glass IAM role with MFA
-  - the quarterly drill: verify 3 random wallets
-  - the full exit procedure: sweep a test wallet with only the escrowed key, as spec §9 requires before launch, and marked as a Phase 10 rehearsal
+  - **Key ceremony:** an offline machine or a live USB, run keygen, and three copies of the encrypted private key (two USB drives in separate places, plus a printed copy of the PEM). The passphrase is stored apart from the key, with the founder and one named second person. Then wipe the machine's copy.
+  - Putting the public key and fingerprint into each environment's env file.
+  - The quarterly drill: verify 3 random wallets.
+  - The full exit procedure: sweep a test wallet with only the escrowed key, as spec §9 requires before launch, and marked as a Phase 10 rehearsal.
+  - **Upgrade to KMS later:** create the KMS key, then on the offline machine re-wrap each envelope's data key from the offline key to the KMS public key, as a batch script added at that time. Wallet keys are never decrypted for this.
 - [ ] **Step 4:** Run `pnpm turbo build typecheck lint test`. Expected: pass.
-- [ ] **Step 5:** Commit `feat(escrow): break-glass verify tool and exit runbook`.
+- [ ] **Step 5:** Commit `feat(escrow): offline key ceremony, break-glass verify tool and exit runbook`.
 
 ### Task 13: Container images, Compose stacks and Caddy
 
@@ -724,8 +749,9 @@ None of these block Tasks 1–15; they block the first real deploy.
    - **A VPS:** about $8 a month, with 2 vCPU, 4 GB RAM and 80 GB disk, in an EU region, on Ubuntu 24.04. Add my deploy SSH public key, or run `deploy/bootstrap.sh` yourself.
    - **DNS:** A records for `settleme.cash` and `staging.settleme.cash` pointing at the box. Cut over production DNS only at the Phase 10 launch: V1 keeps the domain until then, so production can use a temporary host such as `v2.settleme.cash`.
    - **Cloudflare R2:** a bucket `settle-backups` and an access key (free tier).
-   - **AWS:** a KMS `RSA_4096` key per environment, and the break-glass IAM role with MFA. KMS costs about $1 per key per month, and the app never calls it at runtime.
+   - **Escrow key ceremony:** about 30 minutes, free. Use an offline laptop or live USB, two USB drives and a printer, following `docs/runbooks/escrow-exit.md`. Choose the second passphrase holder.
    - **ZeptoMail:** a mail agent with a verified sending domain.
+   - **Amazon SES** (when you're ready to apply): verify the domain, request production access, and create an IAM user allowed only `ses:SendEmail`. Until SES approves, it stays unused.
    - **Brevo:** an API key, a verified sender as the email fallback, and SMS credits with a sender id.
    - **Alchemy:** a Base app and an Address Activity webhook per environment (free tier).
    - **Sentry:** projects for web, api and worker (free tier).
