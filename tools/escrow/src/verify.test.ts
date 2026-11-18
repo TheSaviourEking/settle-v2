@@ -39,6 +39,17 @@ beforeAll(async () => {
   otherKeyPath = join(scratch, "other-private.pem");
   await writeFile(otherKeyPath, encryptPrivateKeyPem(other.privateKey, PASS), { mode: 0o600 });
 
+  // Roles are cluster-wide and named by pid: a run that was killed leaves its login behind. Drop the ones
+  // whose process is gone (never a live run's), so the reader role is back to "granted to nobody".
+  const stale = await t.owner<{ rolname: string }[]>`select rolname from pg_roles where rolname like 'escrow\_drill\_%'`;
+  for (const { rolname } of stale) {
+    const pid = Number(/^escrow_drill_(\d+)_/.exec(rolname)?.[1]);
+    if (!Number.isInteger(pid) || pid === process.pid) continue;
+    let alive = true;
+    try { process.kill(pid, 0); } catch { alive = false; }
+    if (!alive) await t.owner.unsafe(`drop role if exists "${rolname}"`);
+  }
+
   // The drill login: a member of settle_escrow_reader, nothing else.
   await t.owner.unsafe(`drop role if exists ${DRILL_LOGIN}`);
   await t.owner.unsafe(`create role ${DRILL_LOGIN} login password '${DRILL_PASSWORD}' in role settle_escrow_reader`);

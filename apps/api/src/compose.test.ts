@@ -174,6 +174,33 @@ describe("production gates", () => {
   });
 });
 
+describe("staging smoke sink", () => {
+  const stagingFake = (over: Record<string, string> = {}): Env =>
+    testEnv(t.ownerUrl, {
+      SETTLE_ENV: "staging", TEST_ROUTES_KEY: KEY, EMAIL_PROVIDER: "zeptomail", EMAIL_FALLBACK: "none",
+      ZEPTOMAIL_TOKEN: "synthetic-zepto-token", ZEPTOMAIL_HOST: HOSTS.zepto, ZEPTOMAIL_FROM_EMAIL: "no-reply@settle.test", ...over,
+    });
+  const sendCode = (c: Composed, contact: string) => req(c, "POST", "/v1/auth/code", { json: { contact } });
+  const lastCode = (c: Composed, contact: string) =>
+    req(c, "GET", `/v1/_test/last-code?contact=${encodeURIComponent(contact)}`, { headers: { "x-settle-test-key": KEY } });
+
+  it("a smoke recipient lands in the fake store and never reaches a real provider; a normal one the reverse", async () => {
+    await withComposed(stagingFake(), async (c, calls) => {
+      const smoke = `smoke-${Date.now()}@smoke.settle.test`;
+      expect((await sendCode(c, smoke)).status).toBe(200);
+      expect((await lastCode(c, smoke)).status).toBe(200);
+      expect(calls.filter((x) => x.host === HOSTS.zepto)).toHaveLength(0);
+
+      const normal = `ada-${Date.now()}@example.com`;
+      expect((await sendCode(c, normal)).status).toBe(200);
+      expect(calls.filter((x) => x.host === HOSTS.zepto)).toHaveLength(1);
+      expect((await lastCode(c, normal)).status).toBe(404); // never in the fake store
+    });
+  });
+  // Production never enables the sink: smokeSinkEnabled is false there (unit-tested in @settle/application),
+  // and compose already refuses PROVIDERS=fake and test routes in production ("production gates").
+});
+
 describe("wiring", () => {
   it("the chain webhook route exists only when ALCHEMY_* is set", async () => {
     const without = testEnv(t.ownerUrl, { ALCHEMY_NOTIFY_TOKEN: "", ALCHEMY_WEBHOOK_ID: "", ALCHEMY_SIGNING_KEY: "" });

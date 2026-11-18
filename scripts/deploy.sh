@@ -34,13 +34,17 @@ REF="${2:-$DEFAULT_REF}"
 [[ "$HOST" =~ ^[A-Za-z0-9.-]+$ ]] || die "bad host in $HOST_VAR" 2
 
 SSH_TARGET="${DEPLOY_SSH_TARGET:-deploy@$HOST}"
+[[ "$SSH_TARGET" =~ ^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$ ]] || die "bad DEPLOY_SSH_TARGET" 2
 READY_TIMEOUT="${DEPLOY_READY_TIMEOUT:-120}"
 DRY="${DEPLOY_DRY_RUN:-}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # Local guard, so a bad production ref fails before any connection. The host checks again on its own clone.
-if [ "$ENVIRONMENT" = production ] && git -C "$ROOT" rev-parse --verify --quiet "$REF^{commit}" >/dev/null; then
-  sha="$(git -C "$ROOT" rev-parse "$REF^{commit}")"
+# A bare branch name means the fetched origin/<name>, never a stale local branch.
+local_ref="$REF"
+git -C "$ROOT" rev-parse --verify --quiet "origin/$REF^{commit}" >/dev/null && local_ref="origin/$REF"
+if [ "$ENVIRONMENT" = production ] && git -C "$ROOT" rev-parse --verify --quiet "$local_ref^{commit}" >/dev/null; then
+  sha="$(git -C "$ROOT" rev-parse "$local_ref^{commit}")"
   git -C "$ROOT" merge-base --is-ancestor "$sha" origin/main \
     || die "refusing: $REF is not on origin/main, and production deploys only what is on main" 3
 fi
@@ -59,7 +63,11 @@ UP=0
 trap 'rc=$?; if [ "$rc" -ne 0 ] && [ "$UP" -eq 0 ]; then git checkout --quiet --detach "$PREVIOUS" || true; echo "deploy: failed before anything was recreated; the previous containers are still running" >&2; fi' EXIT
 
 git fetch --prune origin
-SHA="$(git rev-parse --verify "$REF^{commit}")"
+# A bare branch name means the fetched origin/<name>: local branches on the host are never moved by fetch.
+TARGET="$REF"
+if git rev-parse --verify --quiet "origin/$REF^{commit}" >/dev/null; then TARGET="origin/$REF"; fi
+SHA="$(git rev-parse --verify "$TARGET^{commit}")"
+echo "deploy: $REF resolves to $TARGET"
 if [ "$ENVIRONMENT" = production ]; then
   git merge-base --is-ancestor "$SHA" origin/main || { echo "deploy: refusing: $REF is not on origin/main" >&2; exit 3; }
 fi
@@ -98,8 +106,14 @@ if [ -n "$DRY" ]; then
 fi
 
 echo "deploy: $ENVIRONMENT -> $SSH_TARGET (ref $REF)"
-remote_script | ssh ${ssh_opts[@]+"${ssh_opts[@]}"} -o BatchMode=yes "$SSH_TARGET" bash -s -- "$ENVIRONMENT" "$REF" \
-  || die "build or migration failed; the previous containers are still running"
+rc=0
+remote_script | ssh ${ssh_opts[@]+"${ssh_opts[@]}"} -o BatchMode=yes "$SSH_TARGET" bash -s -- "$ENVIRONMENT" "$REF" || rc=$?
+case "$rc" in
+  0) ;;
+  3) die "the host refused: $REF is not on origin/main. Nothing was changed." 3 ;;
+  255) die "could not reach $SSH_TARGET over ssh (exit 255). Nothing was changed." 255 ;;
+  *) die "the build or migration failed (exit $rc); the previous containers are still running" "$rc" ;;
+esac
 
 url="https://$HOST/api/v1/readyz"
 echo "deploy: waiting for $url (up to ${READY_TIMEOUT}s)"

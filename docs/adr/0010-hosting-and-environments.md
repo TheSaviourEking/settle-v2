@@ -25,7 +25,7 @@ rules out managed Postgres and Vercel Pro (Vercel Hobby forbids commercial use).
   wallet, banks, observer and watcher. Email has a primary and a fallback that must differ: Amazon SES (the ideal,
   once it grants production access), ZeptoMail and Brevo, defaulting to ZeptoMail with Brevo as fallback until SES is
   approved. SMS goes through Brevo. Marketing email is separate and comes later. Each adapter returns `Outcome`
-  with a 10 s deadline, and a failure of the primary email resends through the fallback.
+  with a 10 s deadline, and a failure of the primary email resends through the fallback. Where test routes are on and `SETTLE_ENV` is not production, recipients at the reserved domain `@smoke.settle.test` are delivered to the fake notifier only (never to a real provider), so staging smoke tests read their sign-in codes while staging keeps real email and SMS for everyone else.
 - **Caddy is the single edge.** It is the only service that publishes ports (80 and 443), terminates TLS with
   automatic certificates and replaces any client-sent `X-Forwarded-For` with the real peer address (it never has
   `trusted_proxies`), which makes the right-most-XFF rule of ADR 0008 correct. `/api/*` goes straight to the api

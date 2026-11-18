@@ -244,7 +244,7 @@ describe("web Sentry", () => {
 });
 
 /** Runs a copy of scripts/deploy.sh inside a throwaway git repo (the script finds its repo from its own path). */
-function deployDryRun(args: string[], extraEnv: Record<string, string> = {}): { status: number | null; out: string; err: string; sha: Record<string, string> } {
+function deployDryRun(args: string[], extraEnv: Record<string, string> = {}, staleLocalMain = false): { status: number | null; out: string; err: string; sha: Record<string, string> } {
   const dir = mkdtempSync(join(tmpdir(), "settle-deploy-test-"));
   try {
     mkdirSync(join(dir, "scripts"));
@@ -259,6 +259,8 @@ function deployDryRun(args: string[], extraEnv: Record<string, string> = {}): { 
     git("commit", "-q", "--allow-empty", "-m", "side only");
     const side = git("rev-parse", "HEAD");
     git("update-ref", "refs/remotes/origin/staging", side);
+    // A stale local branch: `main` here points at a commit that is NOT on origin/main.
+    if (staleLocalMain) git("branch", "-f", "main", side);
     const r = spawnSync("bash", [join(dir, "scripts/deploy.sh"), ...args.map((a) => a.replace("$MAIN", main).replace("$SIDE", side))], {
       encoding: "utf8",
       env: { PATH: process.env["PATH"] ?? "", DEPLOY_DRY_RUN: "1", STAGING_HOST: "staging.example.test", PROD_HOST: "v2.example.test", ...extraEnv },
@@ -325,6 +327,28 @@ describe("scripts/deploy.sh", () => {
     // The host re-checks on its own clone: the same refusal sits in the remote script.
     expect(script).toMatch(/merge-base --is-ancestor .*origin\/main/);
     expect(on.out).toMatch(/merge-base --is-ancestor/);
+  });
+
+  it("a bare branch name deploys the fetched origin tip, never a stale local branch (host and local guard)", () => {
+    expect(script).toMatch(/origin\/\$REF\^\{commit\}/);
+    const r = deployDryRun(["staging", "main"]);
+    expect(r.status, r.err).toBe(0);
+    expect(r.out).toMatch(/TARGET="origin\/\$REF"|origin\/\$REF/);
+    // In the dry-run repo a local `main` exists and so does origin/main; a stale local branch must not
+    // win: make origin/main differ from local main and check production judges origin's tip.
+    const bare = deployDryRun(["production", "main"], {}, true);
+    expect(bare.status, bare.err).toBe(0); // origin/main (on main) wins over the stale local main
+    const stale = deployDryRun(["production", "side"]);
+    expect(stale.status).not.toBe(0); // origin/side does not exist; the local `side` is off main
+    expect(stale.err).toMatch(/not on origin\/main/);
+  });
+
+  it("distinguishes the host's production refusal from a build or migration failure, and validates the ssh target", () => {
+    expect(script).toMatch(/3\) die "the host refused/);
+    expect(script).toMatch(/the build or migration failed/);
+    const bad = deployDryRun(["staging"], { DEPLOY_SSH_TARGET: "-oProxyCommand=evil" });
+    expect(bad.status).not.toBe(0);
+    expect(bad.err).toContain("DEPLOY_SSH_TARGET");
   });
 
   it("staging accepts any ref; bad environments and odd refs are refused", () => {
@@ -405,6 +429,7 @@ describe("deploy/bootstrap.sh", () => {
     expect(text).toMatch(/PasswordAuthentication no/);
     expect(text).toMatch(/PermitRootLogin no/);
     expect(text).toMatch(/sshd -t/); // validates before reloading
+    expect(text).toMatch(/if ! sshd -t[\s\S]*rm -f "\$SSHD_DROPIN"/); // and reverts a rejected drop-in
     // It refuses to lock the door before a key is in place.
     expect(text).toMatch(/authorized_keys/);
   });
@@ -467,6 +492,14 @@ describe("staging smoke test", () => {
     expect(spec).toMatch(/View receipt|\/r\/STL-/);
   });
 
+  it("signs up with the reserved smoke recipient domain and sends the test key to the staging origin only", () => {
+    const spec = read("apps/web/e2e/smoke.staging.spec.ts");
+    expect(spec).toContain("@smoke.settle.test");
+    expect(spec).not.toMatch(/setExtraHTTPHeaders/);
+    expect(spec).not.toMatch(/test\.use\(\{\s*extraHTTPHeaders/); // that would also reach the browser page
+    expect(spec).toMatch(/newContext\(\{[^}]*baseURL[^}]*extraHTTPHeaders/);
+  });
+
   it("refuses any host without staging or localhost in it", async () => {
     const { assertSmokeHost } = (await import("../apps/web/e2e/smokeGuard")) as { assertSmokeHost: (u: string | undefined) => void };
     for (const ok of ["https://staging.settleme.cash", "https://localhost", "https://localhost:8443/", "https://app.localhost"]) {
@@ -485,7 +518,11 @@ describe("docs", () => {
       expect(server, n).toContain(n);
     }
     const deploy = read("docs/runbooks/deploy.md");
-    for (const n of ["scripts/deploy.sh production", "forward-only", "additive", "escrow-exit.md", "Actions billing", "x-settle-test-key", "_debug/ip"]) {
+    expect(deploy).toMatch(/image prune.*--filter/);
+    expect(deploy).toMatch(/other environment/i);
+    expect(server).not.toMatch(/EMAIL_PROVIDER=fake/);
+    expect(deploy).not.toMatch(/EMAIL_PROVIDER=fake/);
+    for (const n of ["@smoke.settle.test", "scripts/deploy.sh production", "forward-only", "additive", "escrow-exit.md", "Actions billing", "x-settle-test-key", "_debug/ip"]) {
       expect(deploy, n).toContain(n);
     }
     const restore = read("docs/runbooks/restore.md");

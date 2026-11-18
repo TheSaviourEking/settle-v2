@@ -97,7 +97,9 @@ describe("escrow vault", () => {
     await expect(app`truncate escrow.keys`).rejects.toThrow(/permission denied/);
     const [reader] = await t.owner<{ login: boolean; members: number; select: boolean; insert: boolean }[]>`
       select r.rolcanlogin as login,
-        (select count(*)::int from pg_auth_members m where m.roleid = r.oid) as members,
+        (select count(*)::int from pg_auth_members m where m.roleid = r.oid
+          -- the escrow:verify drill tests (tools/escrow) grant a short-lived, pid-named login in this role
+          and m.member::regrole::text not like 'escrow\_drill\_%') as members,
         has_table_privilege(r.oid, 'escrow.keys', 'SELECT') as select,
         has_table_privilege(r.oid, 'escrow.keys', 'INSERT') as insert
       from pg_roles r where r.rolname = 'settle_escrow_reader'`;

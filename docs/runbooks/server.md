@@ -136,9 +136,9 @@ chmod 600 .env env/*.env
 
 Notes:
 
-- **Staging** is `PROVIDERS=fake` until OnSwitch gives us a separate staging account. The smoke test reads
-  sign-in codes from the fake notifier, so staging needs `EMAIL_PROVIDER=fake` while you use it. Real email
-  and SMS on staging are checked by hand.
+- **Staging** is `PROVIDERS=fake` until OnSwitch gives us a separate staging account, but keeps its real
+  `EMAIL_PROVIDER`/`SMS_PROVIDER`. The smoke test signs up `@smoke.settle.test` addresses, which the api delivers
+  to the fake notifier only (test routes on, not production); real addresses use the real providers.
 - **Production**: `PROVIDERS=real`, real email, no test routes (they are refused there). A sandbox OnSwitch key
   is refused in every environment.
 - `POSTGRES_PASSWORD` is applied only when the cluster is first created. Changing it in the file later does

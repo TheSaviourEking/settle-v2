@@ -1,23 +1,31 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, test as base, type APIRequestContext } from "@playwright/test";
 import { assertSmokeHost } from "./smokeGuard";
 
 // `pnpm e2e:smoke` after every staging deploy (and against the local Caddy stack):
 //   E2E_BASE_URL=https://staging.example TEST_ROUTES_KEY=... pnpm e2e:smoke
 // Staging runs on fakes, so the "deposit" is the fake chain's. The api's test routes answer only with
-// the x-settle-test-key header. The sign-in code is read from the fake notifier, so the environment
-// needs the fake channel for the contact used here (EMAIL_PROVIDER=fake).
+// the x-settle-test-key header. Smoke accounts use the reserved recipient domain @smoke.settle.test: the api
+// delivers those to the fake notifier (readable through last-code) and never to a real provider, so staging
+// keeps its real email and SMS providers.
 const BASE = process.env["E2E_BASE_URL"];
 const TEST_KEY = process.env["TEST_ROUTES_KEY"] ?? "";
 const AMOUNT = "25000000"; // $25.00 in micro-units
+
+// `request` carries the test key and talks only to the staging origin. The browser page does not get it.
+// No x-forwarded-for here, on purpose: the address Caddy sees is the runner's own.
+const test = base.extend<{ request: APIRequestContext }>({
+  request: async ({ playwright }, use) => {
+    const ctx = await playwright.request.newContext({ baseURL: BASE ?? "", ignoreHTTPSErrors: true, extraHTTPHeaders: { "x-settle-test-key": TEST_KEY } });
+    await use(ctx);
+    await ctx.dispose();
+  },
+});
 
 test.skip(!BASE, "E2E_BASE_URL is not set");
 test.beforeAll(() => {
   assertSmokeHost(BASE);
   if (TEST_KEY.length < 32) throw new Error("smoke test: set TEST_ROUTES_KEY to the environment's test-routes key");
 });
-
-// No x-forwarded-for here, on purpose: the address Caddy sees is the runner's own.
-test.use({ extraHTTPHeaders: { "x-settle-test-key": TEST_KEY } });
 
 async function readCode(request: APIRequestContext, contact: string): Promise<string> {
   let code = "";
@@ -31,7 +39,7 @@ async function readCode(request: APIRequestContext, contact: string): Promise<st
 
 test("sign up, create a link, pay it from the fake chain, see the receipt", async ({ page, request }) => {
   const stamp = Date.now();
-  const contact = `smoke-${stamp}@example.com`;
+  const contact = `smoke-${stamp}@smoke.settle.test`;
   const username = `smoke_${stamp.toString(36)}`; // 3-20 chars, lowercase, no hyphen
 
   // 1. Sign up.
@@ -52,7 +60,6 @@ test("sign up, create a link, pay it from the fake chain, see the receipt", asyn
   const link = (await created.json()) as { slug: string };
 
   // 3. Pay it: the payer's page shows an address, the fake chain sends to it, the indexer sees it.
-  await page.context().setExtraHTTPHeaders({ "x-settle-test-key": TEST_KEY });
   await page.goto(`/${username}/${link.slug}`);
   await page.getByLabel("Your name").fill("Smoke Payer");
   await page.getByRole("button", { name: /^Pay / }).click();

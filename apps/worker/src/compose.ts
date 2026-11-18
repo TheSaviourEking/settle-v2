@@ -5,7 +5,7 @@ import { createEvmObserver, TOKENS } from "@settle/adapter-evm";
 import { createOnSwitch } from "@settle/adapter-onswitch";
 import { createSesEmail } from "@settle/adapter-ses";
 import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
-import { createRoutedNotifier, unconfiguredEmail, unconfiguredSms } from "@settle/application";
+import { createRoutedNotifier, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withSmokeSink } from "@settle/application";
 import type { Env } from "@settle/config";
 import { renderNotification, type Chain } from "@settle/contracts";
 import { createFakeChain, createFakeNotifier, createFakeVault, createFakeWallet, createFakeWatcher } from "@settle/fakes";
@@ -103,6 +103,12 @@ function emailSender(name: Env["email"]["fallback"], env: Env, log: Logger, http
 
 /** Per channel: `fake` to the fake notifier, `none` fails closed, a real sender via the router (with the email fallback). */
 function buildNotifier(env: Env, fake: () => Notifier, log: Logger, http: HttpOpt): Notifier {
+  const base = buildChannels(env, fake, log, http);
+  // Staging smoke test: recipients @smoke.settle.test go to the fake store, everyone else keeps the real route.
+  return smokeSinkEnabled(env) ? withSmokeSink(fake(), base) : base;
+}
+
+function buildChannels(env: Env, fake: () => Notifier, log: Logger, http: HttpOpt): Notifier {
   const emailFake = env.email.primary === "fake";
   const smsFake = env.sms === "fake";
   const sms: SmsSender =

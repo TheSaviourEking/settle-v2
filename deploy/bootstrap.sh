@@ -60,9 +60,16 @@ PubkeyAuthentication yes
 CONF
 )"
 if [ ! -f "$SSHD_DROPIN" ] || [ "$(cat "$SSHD_DROPIN")" != "$want_sshd" ]; then
+  backup=""
+  if [ -f "$SSHD_DROPIN" ]; then backup="$(mktemp)"; cp -p "$SSHD_DROPIN" "$backup"; fi
   printf '%s\n' "$want_sshd" > "$SSHD_DROPIN"
   chmod 644 "$SSHD_DROPIN"
-  sshd -t # a broken config must never be reloaded
+  if ! sshd -t; then # a broken config must never be reloaded: put the previous state back
+    if [ -n "$backup" ]; then mv "$backup" "$SSHD_DROPIN"; else rm -f "$SSHD_DROPIN"; fi
+    echo "bootstrap: sshd -t rejected the hardening drop-in; it was reverted and sshd was not reloaded" >&2
+    exit 1
+  fi
+  [ -z "$backup" ] || rm -f "$backup"
   log "reloading sshd"
   systemctl reload ssh
 fi

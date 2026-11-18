@@ -40,8 +40,7 @@ E2E_BASE_URL=https://staging.settleme.cash TEST_ROUTES_KEY=<the staging key> pnp
 ```
 
 It signs up `smoke_{timestamp}`, creates a link, simulates a deposit on the fake chain, checks the receipt and
-checks `/api/v1/_debug/ip`. It needs `EMAIL_PROVIDER=fake` on staging (it reads the code from the fake
-notifier). The test routes answer 404, not 401, without header `x-settle-test-key`. It refuses a host that
+checks `/api/v1/_debug/ip`. Smoke accounts use the reserved address `smoke-{timestamp}@smoke.settle.test`: when test routes are on and `SETTLE_ENV` is not production, the api delivers mail to that domain to the fake notifier (so `last-code` can read it) and never to a real provider. Every other address still goes through the real email and SMS providers, so staging keeps them. The test routes answer 404, not 401, without header `x-settle-test-key`. It refuses a host that
 contains neither `staging` nor `localhost`.
 
 **After every Caddy change**, also confirm the edge replaces a forged `x-forwarded-for` (ADR 0008):
@@ -99,5 +98,7 @@ If a release has to be undone and its migration cannot be (a data fix), restore 
 - **Not ready after 120 s**: the new containers are up but unhealthy. On the box:
   `cd /srv/settle/{env}/repo/deploy && docker compose -f compose.yml -f compose.{env}.yml logs --tail 100 api worker`.
   Roll back as above if it is not a quick fix.
-- Old images accumulate (each deploy keeps a `{env}-{sha}` tag for rollback): `docker image prune -a --filter until=720h`
-  once in a while.
+- Old images accumulate (each deploy keeps a `{env}-{sha}` tag for rollback). Both environments share this box,
+  so a blanket `docker image prune -a` can remove the other environment's rollback images (and any image no running
+  container uses). Prune with a filter instead: `docker image prune -a --filter until=720h`, or remove old
+  `settle-*:{env}-{sha}` tags of one environment by hand.
