@@ -49,10 +49,10 @@ module.exports = {
       from: {
         pathNot: [
           "(^|/)apps/[^/]+/src/compose\\.ts$",
-          "(^|/)packages/adapter-(onswitch|ses|zeptomail|brevo)/",
+          "(^|/)packages/adapter-(onswitch|alchemy|ses|zeptomail|brevo)/",
         ],
       },
-      to: { path: "(^|/)packages/adapter-(onswitch|ses|zeptomail|brevo)/" },
+      to: { path: "(^|/)packages/adapter-(onswitch|alchemy|ses|zeptomail|brevo)/" },
     },
     {
       name: "breakglass-stays-offline",

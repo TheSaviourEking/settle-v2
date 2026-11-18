@@ -1,0 +1,50 @@
+{
+  "webhookId": "wh_test0000000000",
+  "id": "whevt_test0000000001",
+  "createdAt": "2026-11-17T09:30:00.000Z",
+  "type": "ADDRESS_ACTIVITY",
+  "event": {
+    "network": "BASE_MAINNET",
+    "activity": [
+      {
+        "blockNum": "0x1a2b3c",
+        "hash": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1",
+        "fromAddress": "0x1111111111111111111111111111111111111111",
+        "toAddress": "0x2222222222222222222222222222222222222222",
+        "value": 25,
+        "asset": "USDC",
+        "category": "token",
+        "rawContract": {
+          "rawValue": "0x0000000000000000000000000000000000000000000000000000000001312d00",
+          "address": "0x3333333333333333333333333333333333333333",
+          "decimals": 6
+        },
+        "log": { "logIndex": "0x4", "transactionHash": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1" }
+      },
+      {
+        "blockNum": "0x1a2b3c",
+        "hash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1",
+        "fromAddress": "0x2222222222222222222222222222222222222222",
+        "toAddress": "0x4444444444444444444444444444444444444444",
+        "value": 0.5,
+        "asset": "ETH",
+        "category": "external",
+        "rawContract": { "rawValue": "0x6f05b59d3b20000", "decimals": 18 }
+      },
+      {
+        "blockNum": "0x1a2b3d",
+        "hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2",
+        "fromAddress": "0x1111111111111111111111111111111111111111",
+        "toAddress": "0x2222222222222222222222222222222222222222",
+        "value": 10,
+        "asset": "USDC",
+        "category": "token",
+        "rawContract": {
+          "rawValue": "0x0000000000000000000000000000000000000000000000000000000000989680",
+          "address": "0x3333333333333333333333333333333333333333",
+          "decimals": 6
+        }
+      }
+    ]
+  }
+}

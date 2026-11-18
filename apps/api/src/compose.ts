@@ -1,3 +1,4 @@
+import { alchemyWebhookToHints, verifyAlchemyWebhook } from "@settle/adapter-alchemy";
 import { onSwitchWebhookToHints, verifyOnSwitchWebhook } from "@settle/adapter-onswitch";
 import { TOKENS } from "@settle/adapter-evm";
 import type { Env } from "@settle/config";
@@ -27,7 +28,7 @@ export type Composed = {
  * The composition root: the only place that names a provider. `opts.db` and `opts.clock` are for
  * tests; by default the app connection comes from DATABASE_APP_URL and time from the system.
  */
-export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (message: string, err: unknown) => void; logger?: Logger } = {}): Promise<Composed> {
+export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (message: string, err: unknown) => void; logger?: Logger; alchemySigningKey?: string } = {}): Promise<Composed> {
   if (env.settleEnv === "production" && env.providers === "fake") throw new Error("PROVIDERS=fake is refused when SETTLE_ENV=production");
   if (env.providers !== "fake") {
     // Matches the worker: real wallets need a KeyVault adapter and sign-in needs a notification
@@ -52,6 +53,7 @@ export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (m
   ).map((t) => ({ chain: t.chain, asset: t.asset }));
 
   const serviceKey = env.onswitchApiKey ?? "";
+  const alchemyKey = opts.alchemySigningKey ?? env.alchemy?.signingKey;
   const services: AppDeps = {
     env,
     uow,
@@ -64,6 +66,9 @@ export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (m
     hooks: {
       verifyOnSwitch: (raw, signature) => verifyOnSwitchWebhook(raw, signature, serviceKey),
       onSwitchHints: (raw) => onSwitchWebhookToHints(raw),
+      ...(alchemyKey
+        ? { verifyAlchemy: (raw: Uint8Array, signature: string | undefined) => verifyAlchemyWebhook(raw, signature, alchemyKey), alchemyHints: alchemyWebhookToHints }
+        : {}),
     },
     fakes,
     logger: opts.logger ?? loggerFromEnv("api", env),

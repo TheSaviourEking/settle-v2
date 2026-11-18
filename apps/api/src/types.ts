@@ -30,6 +30,9 @@ export type AppDeps = {
     verifyOnSwitch(raw: Uint8Array, signature: string | undefined): boolean;
     /** Where to look; never what to credit. */
     onSwitchHints(raw: Uint8Array): ProviderHint[];
+    /** Both present only when a chain-webhook signing key is configured; `/hooks/alchemy` exists only then. */
+    verifyAlchemy?(raw: Uint8Array, signature: string | undefined): boolean;
+    alchemyHints?(raw: Uint8Array): ProviderHint[];
   };
   /** Present only when the fakes are wired (PROVIDERS=fake). */
   fakes?: Fakes;

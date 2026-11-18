@@ -38,6 +38,9 @@ importers:
       '@hono/node-server':
         specifier: 2.1.9
         version: 2.1.9(hono@4.13.19)
+      '@settle/adapter-alchemy':
+        specifier: workspace:*
+        version: link:../../packages/adapter-alchemy
       '@settle/adapter-evm':
         specifier: workspace:*
         version: link:../../packages/adapter-evm
@@ -152,6 +155,18 @@ importers:
       postgres:
         specifier: 3.4.7
         version: 3.4.7
+
+  packages/adapter-alchemy:
+    dependencies:
+      '@settle/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: 3.25.76
+        version: 3.25.76
 
   packages/adapter-brevo:
     dependencies:

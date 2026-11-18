@@ -15,7 +15,7 @@ function files(dir: string): string[] {
 }
 
 // "ses" is too short a token to search for, so the Amazon SES adapter is covered by the dependency rule only.
-const NAMES = /onswitch|zeptomail|brevo/i;
+const NAMES = /onswitch|alchemy|zeptomail|brevo/i;
 
 /**
  * The provider's name may appear in env key names (config) and in its webhook route path (the api),

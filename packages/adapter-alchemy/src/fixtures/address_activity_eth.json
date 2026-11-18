@@ -1,0 +1,21 @@
+{
+  "webhookId": "wh_test0000000000",
+  "id": "whevt_test0000000002",
+  "createdAt": "2026-11-17T09:31:00.000Z",
+  "type": "ADDRESS_ACTIVITY",
+  "event": {
+    "network": "ETH_MAINNET",
+    "activity": [
+      {
+        "blockNum": "0x9f0001",
+        "hash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc30",
+        "fromAddress": "0x1111111111111111111111111111111111111111",
+        "toAddress": "0x2222222222222222222222222222222222222222",
+        "value": 5,
+        "asset": "USDC",
+        "category": "token",
+        "rawContract": { "rawValue": "0x4c4b40", "address": "0x3333333333333333333333333333333333333333", "decimals": 6 }
+      }
+    ]
+  }
+}

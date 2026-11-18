@@ -45,6 +45,26 @@ export function hookRoutes(deps: AppDeps): Hono<AppEnv> {
     return c.json({ received: true as const });
   });
 
+  const { verifyAlchemy, alchemyHints } = deps.hooks;
+  if (verifyAlchemy && alchemyHints) {
+    app.post("/hooks/alchemy", async (c) => {
+      const raw = c.get("rawBody");
+      const signature = c.req.header("x-alchemy-signature");
+      if (!verifyAlchemy(raw, signature)) throw new ApiError("UNAUTHENTICATED", "Invalid signature");
+
+      // Only chains that are paid on produce hints; anything else is stored and acknowledged.
+      const hints = alchemyHints(raw).filter((h) => h.kind === "deposit" && deps.payable.some((p) => p.chain === h.chain));
+      const now = deps.clock.now();
+      await deps.uow.run(async (r) => {
+        await r.webhooks.storeInbound({ source: "alchemy", raw, signature: signature ?? null, bodySha256: sha256(raw).toString("hex"), receivedAt: now });
+        for (const h of hints) {
+          if (h.kind === "deposit") await enqueueDepositHint(r.outbox, { source: "hook", chain: h.chain, txHash: h.txHash, firstSeenAt: now });
+        }
+      });
+      return c.json({ received: true as const });
+    });
+  }
+
   app.post("/hooks/chain", async (c) => {
     if (!secretEquals(c.req.header("x-settle-hook"), deps.env.chainHookSecret)) {
       throw new ApiError("UNAUTHENTICATED", "Invalid hook secret");

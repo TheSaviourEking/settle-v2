@@ -10,6 +10,7 @@ import { compose, type Composed } from "../compose.js";
 
 export const ORIGIN = "http://localhost:3000";
 export const SERVICE_KEY = "test-onswitch-service-key";
+export const ALCHEMY_KEY = "test-alchemy-signing-key";
 export const HOOK_SECRET = "chain-hook-secret-0123456789";
 
 export function testEnv(ownerUrl: string, over: Record<string, string> = {}): Env {
@@ -60,7 +61,7 @@ export function useApi(
   const t = useTestDb();
   let composed: Composed | undefined;
   beforeAll(async () => {
-    composed = await compose(testEnv(t.ownerUrl, over), { db: t.db, ...(opts.clock ? { clock: opts.clock } : {}), ...(opts.log ? { log: opts.log } : {}),
+    composed = await compose(testEnv(t.ownerUrl, over), { db: t.db, alchemySigningKey: ALCHEMY_KEY, ...(opts.clock ? { clock: opts.clock } : {}), ...(opts.log ? { log: opts.log } : {}),
       // Tests stay quiet unless they pass a logger to inspect.
       logger: opts.logger ?? createLogger({ service: "api", env: "ci", sink: () => {} }) });
   });
