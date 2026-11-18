@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- parsed YAML is untyped */
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -9,6 +9,24 @@ import { parse } from "yaml";
 const root = resolve(import.meta.dirname, "..");
 const read = (p: string): string => readFileSync(resolve(root, p), "utf8");
 const yaml = (p: string): any => parse(read(p), { merge: true });
+
+/**
+ * spawn, awaited. Never spawnSync in these tests: a blocked worker thread misses vitest's RPC
+ * heartbeat ("Timeout calling onTaskUpdate") when a parallel turbo run starves the CPU.
+ */
+function run(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: string; cwd?: string } = {}): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((done, fail) => {
+    const p = spawn(cmd, args, { env: opts.env, cwd: opts.cwd });
+    let stdout = "";
+    let stderr = "";
+    p.stdout.on("data", (d: Buffer) => (stdout += d.toString()));
+    p.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+    p.on("error", fail);
+    p.on("close", (status) => done({ status, stdout, stderr }));
+    p.stdin.on("error", () => {}); // a child that exits without reading stdin
+    p.stdin.end(opts.input ?? "");
+  });
+}
 
 type Service = Record<string, any>;
 const merge = (a: any, b: any): any => {
@@ -30,7 +48,7 @@ const DOCKERFILES = ["apps/api/Dockerfile", "apps/worker/Dockerfile", "apps/web/
 describe("compose stacks", () => {
   const files = ["deploy/compose.yml", "deploy/compose.staging.yml", "deploy/compose.production.yml"];
 
-  it("never publish ports: only the Caddy stack does", () => {
+  it("never publish ports: only the Caddy stack does", async () => {
     for (const f of files) {
       for (const [name, svc] of Object.entries<Service>(yaml(f).services ?? {})) {
         expect(svc["ports"], `${f} ${name}`).toBeUndefined();
@@ -43,7 +61,7 @@ describe("compose stacks", () => {
     );
   });
 
-  it("postgres is the postgres:17 + WAL-G image with a volume and no ports", () => {
+  it("postgres is the postgres:17 + WAL-G image with a volume and no ports", async () => {
     const pg = yaml("deploy/compose.yml").services.postgres;
     expect(pg.image).toMatch(/^settle-postgres:/);
     expect(read("deploy/postgres/Dockerfile")).toMatch(/^FROM postgres:17/m);
@@ -51,20 +69,20 @@ describe("compose stacks", () => {
     expect(pg.volumes.join()).toContain("pgdata");
   });
 
-  it("the postgres healthcheck checks the env file's owner and database, not a hard-coded name", () => {
+  it("the postgres healthcheck checks the env file's owner and database, not a hard-coded name", async () => {
     const test = JSON.stringify(yaml("deploy/compose.yml").services.postgres.healthcheck.test);
     // $$ escapes compose interpolation, so the container's shell expands the env-file values.
     expect(test).toContain("pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}");
     expect(test).not.toMatch(/-U settle\b|-d settle\b/);
   });
 
-  it("api, worker, web and migrate images follow SETTLE_APP_TAG (falling back to SETTLE_TAG); postgres and backup keep SETTLE_TAG", () => {
+  it("api, worker, web and migrate images follow SETTLE_APP_TAG (falling back to SETTLE_TAG); postgres and backup keep SETTLE_TAG", async () => {
     const base = yaml("deploy/compose.yml").services;
     for (const n of ["api", "worker", "web", "migrate"]) expect(base[n].image, n).toMatch(/^settle-[a-z]+:\$\{SETTLE_APP_TAG:-\$\{SETTLE_TAG:-latest\}\}$/);
     for (const n of ["postgres", "backup"]) expect(base[n].image, n).toBe("settle-postgres:${SETTLE_TAG:-latest}");
   });
 
-  it("DATABASE_URL (the owner connection) is on migrate only, in no other service's environment or env file", () => {
+  it("DATABASE_URL (the owner connection) is on migrate only, in no other service's environment or env file", async () => {
     for (const env of ALL_ENVS) {
       const s = stack(env);
       for (const [name, svc] of Object.entries<Service>(s.services)) {
@@ -96,7 +114,7 @@ describe("compose stacks", () => {
     }
   });
 
-  it("api and worker carry SETTLE_ENV, TRUST_PROXY and PUBLIC_API_URL", () => {
+  it("api and worker carry SETTLE_ENV, TRUST_PROXY and PUBLIC_API_URL", async () => {
     for (const env of ALL_ENVS) {
       const s = stack(env);
       for (const name of ["api", "worker"]) {
@@ -107,7 +125,7 @@ describe("compose stacks", () => {
     }
   });
 
-  it("every service restarts unless stopped (migrate runs once) and has a memory limit", () => {
+  it("every service restarts unless stopped (migrate runs once) and has a memory limit", async () => {
     const limits: Record<string, string> = { postgres: "1g", api: "512m", worker: "512m", web: "768m" };
     const base = yaml("deploy/compose.yml").services;
     for (const [name, svc] of Object.entries<Service>(base)) {
@@ -121,7 +139,7 @@ describe("compose stacks", () => {
     }
   });
 
-  it("api and worker healthchecks hit /v1/readyz on 4000 and :4100/healthz, with room for a slow handler", () => {
+  it("api and worker healthchecks hit /v1/readyz on 4000 and :4100/healthz, with room for a slow handler", async () => {
     const base = yaml("deploy/compose.yml").services;
     expect(JSON.stringify(base.api.healthcheck.test)).toContain("4000/v1/readyz");
     expect(JSON.stringify(base.worker.healthcheck.test)).toContain("4100/healthz");
@@ -132,7 +150,7 @@ describe("compose stacks", () => {
     }
   });
 
-  it("migrate runs the migrate CLI from the worker image; only staging passes --with-fakes, by default, through MIGRATE_ARGS", () => {
+  it("migrate runs the migrate CLI from the worker image; only staging passes --with-fakes, by default, through MIGRATE_ARGS", async () => {
     for (const env of ENVS) {
       const m = stack(env).services.migrate;
       const cmd = (m.command as string[]).join(" ");
@@ -145,7 +163,7 @@ describe("compose stacks", () => {
     expect(yaml("deploy/compose.yml").services.migrate.image).toBe(yaml("deploy/compose.yml").services.worker.image);
   });
 
-  it("the staging and production overrides differ only in project name, host, env file, SETTLE_ENV, network and --with-fakes", () => {
+  it("the staging and production overrides differ only in project name, host, env file, SETTLE_ENV, network and --with-fakes", async () => {
     const norm = (env: string): string => {
       const o = yaml(`deploy/compose.${env}.yml`);
       const text = JSON.stringify(o)
@@ -158,7 +176,7 @@ describe("compose stacks", () => {
     expect(yaml("deploy/compose.staging.yml").name).not.toBe(yaml("deploy/compose.production.yml").name);
   });
 
-  it("the api/worker env examples list every config key the compose override does not set, optional overrides included", () => {
+  it("the api/worker env examples list every config key the compose override does not set, optional overrides included", async () => {
     const envTs = read("packages/config/src/env.ts");
     const schemaKeys = [...envTs.slice(0, envTs.indexOf(".superRefine")).matchAll(/^ {4}([A-Z][A-Z0-9_]+):/gm)].map((m) => m[1] ?? "");
     const fromCompose = new Set(["NODE_ENV", "SETTLE_ENV", "TRUST_PROXY", "WEB_ORIGIN", "PUBLIC_API_URL", "DATABASE_URL", "API_PORT", "WORKER_HEALTH_PORT", "ONSWITCH_BASE_URL"]);
@@ -177,7 +195,7 @@ describe("compose stacks", () => {
     }
   });
 
-  it("env example files list names only, and real env files are gitignored", () => {
+  it("env example files list names only, and real env files are gitignored", async () => {
     for (const f of readdirSync(resolve(root, "deploy/env")).filter((n) => n.endsWith(".example"))) {
       for (const line of read(`deploy/env/${f}`).split("\n").filter((l) => /^[A-Z]/.test(l))) {
         expect(line, `${f}: ${line}`).toMatch(/^[A-Z0-9_]+=$/);
@@ -192,7 +210,7 @@ function svcFiles(svc: Service): unknown {
 }
 
 describe("images", () => {
-  it.each(DOCKERFILES)("%s is multi-stage node:24-slim and runs as a non-root user", (f) => {
+  it.each(DOCKERFILES)("%s is multi-stage node:24-slim and runs as a non-root user", async (f) => {
     const text = read(f);
     expect(text.match(/^FROM /gm)?.length).toBeGreaterThanOrEqual(2);
     expect(text).toMatch(/^FROM node:24-slim/m);
@@ -202,19 +220,19 @@ describe("images", () => {
     expect(users.at(-1)).toBe("node");
   });
 
-  it("the worker image carries the migrations and the migrate CLI; api and worker use pnpm deploy --prod", () => {
+  it("the worker image carries the migrations and the migrate CLI; api and worker use pnpm deploy --prod", async () => {
     expect(read("apps/worker/Dockerfile")).toMatch(/pnpm.*deploy.*--prod/);
     expect(read("apps/api/Dockerfile")).toMatch(/pnpm.*deploy.*--prod/);
     // persistence is a workspace dependency of the worker, so its dist and migrations ship with it.
     expect(read("apps/worker/Dockerfile")).toMatch(/migrations/);
   });
 
-  it("the web image is Next's standalone output", () => {
+  it("the web image is Next's standalone output", async () => {
     expect(read("apps/web/Dockerfile")).toContain(".next/standalone");
     expect(read("apps/web/next.config.ts")).toMatch(/output:\s*"standalone"/);
   });
 
-  it(".dockerignore keeps env files, docs, fixtures and tests out of the build context", () => {
+  it(".dockerignore keeps env files, docs, fixtures and tests out of the build context", async () => {
     expect(existsSync(resolve(root, ".dockerignore"))).toBe(true);
     const lines = read(".dockerignore").split("\n").map((l) => l.trim());
     for (const want of [".env*", "**/.env*", "docs", "**/fixtures", "**/*.test.ts", "deploy/env", "node_modules", ".git"]) {
@@ -226,12 +244,12 @@ describe("images", () => {
 describe("Caddy", () => {
   const caddyfile = read("deploy/Caddyfile");
 
-  it("never configures trusted_proxies, and strips /api with handle_path", () => {
+  it("never configures trusted_proxies, and strips /api with handle_path", async () => {
     expect(caddyfile).not.toMatch(/trusted_proxies/);
     expect(caddyfile).toMatch(/handle_path \/api\/\*/);
   });
 
-  it("sends HSTS only to real hosts, never to localhost", () => {
+  it("sends HSTS only to real hosts, never to localhost", async () => {
     const m = /(@\w+) not host ([^\n]*)\n\s*header \1 Strict-Transport-Security/.exec(caddyfile);
     expect(m, "HSTS must sit behind a not-host matcher").not.toBeNull();
     expect(m?.[2]).toMatch(/\blocalhost\b/);
@@ -240,7 +258,7 @@ describe("Caddy", () => {
     expect(caddyfile.replace(/header @\w+ Strict-Transport-Security[^\n]*/, "")).not.toMatch(/Strict-Transport-Security/);
   });
 
-  it("serves both hosts, compresses, sets security headers and caps bodies at 1 MB", () => {
+  it("serves both hosts, compresses, sets security headers and caps bodies at 1 MB", async () => {
     expect(caddyfile).toContain("{$PROD_HOST}");
     expect(caddyfile).toContain("{$STAGING_HOST}");
     expect(caddyfile).toMatch(/encode zstd gzip/);
@@ -252,7 +270,7 @@ describe("Caddy", () => {
     expect(caddyfile).toMatch(/reverse_proxy api[-a-z]*:4000/);
   });
 
-  it("the Caddy stack joins both environments' networks and is shared", () => {
+  it("the Caddy stack joins both environments' networks and is shared", async () => {
     const c = yaml("deploy/caddy/compose.yml");
     const nets = Object.values<any>(c.networks);
     expect(nets).toHaveLength(2);
@@ -271,31 +289,30 @@ describe("Caddy starts with only staging deployed", () => {
     return created.flatMap((c) => (c === '"settle-$e"' || c === "settle-$e" ? envs.map((e) => `settle-${e}`) : [c ?? ""]));
   };
 
-  it("every network the Caddy stack joins is external and created by bootstrap, not by an environment's deploy", () => {
+  it("every network the Caddy stack joins is external and created by bootstrap, not by an environment's deploy", async () => {
     const c = yaml("deploy/caddy/compose.yml");
     const wanted = Object.values<any>(c.networks).map((n) => n.name as string);
     expect(bootstrapNets().sort()).toEqual(expect.arrayContaining(wanted.sort()));
     expect(read("deploy/bootstrap.sh")).toMatch(/docker network inspect "?settle-\$e"? >\/dev\/null 2>&1 \|\| docker network create "?settle-\$e"?/);
   });
 
-  it("the environments use those networks as external (no project owns or removes them)", () => {
+  it("the environments use those networks as external (no project owns or removes them)", async () => {
     for (const env of ENVS) {
       const net = yaml(`deploy/compose.${env}.yml`).networks.default;
       expect(net, env).toEqual({ name: `settle-${env}`, external: true });
     }
   });
 
-  it("the Caddy stack resolves with only the staging host's stack deployed (docker compose config), when docker is available", () => {
-    const probe = spawnSync("docker", ["compose", "version"], { encoding: "utf8" });
+  it("the Caddy stack resolves with only the staging host's stack deployed (docker compose config), when docker is available", async () => {
+    const probe = await run("docker", ["compose", "version"]).catch(() => ({ status: 1 }));
     if (probe.status !== 0) return; // no docker here: the static checks above still hold
-    const r = spawnSync("docker", ["compose", "-f", resolve(root, "deploy/caddy/compose.yml"), "config", "--quiet"], {
-      encoding: "utf8",
+    const r = await run("docker", ["compose", "-f", resolve(root, "deploy/caddy/compose.yml"), "config", "--quiet"], {
       env: { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "", STAGING_HOST: "staging.example.test", PROD_HOST: "v2.example.test" },
     });
     expect(r.status, r.stderr).toBe(0);
   });
 
-  it("the server runbook starts Caddy after bootstrap and before the first deploy (deploy.sh polls readyz through it)", () => {
+  it("the server runbook starts Caddy after bootstrap and before the first deploy (deploy.sh polls readyz through it)", async () => {
     const server = read("docs/runbooks/server.md");
     const caddy = server.search(/## \d+\. Start Caddy/);
     const firstDeploy = server.search(/## \d+\. Pin the base images/);
@@ -309,7 +326,7 @@ describe("Caddy starts with only staging deployed", () => {
 });
 
 describe("web Sentry", () => {
-  it("scrubs: no default PII, redact in beforeSend, query strings stripped, replay off", () => {
+  it("scrubs: no default PII, redact in beforeSend, query strings stripped, replay off", async () => {
     // Next inlines only dot access of NEXT_PUBLIC_* in client code.
     expect(read("apps/web/sentry.client.config.ts")).toMatch(/process\.env\.NEXT_PUBLIC_SENTRY_DSN/);
     for (const f of ["apps/web/sentry.server.config.ts", "apps/web/sentry.client.config.ts"]) {
@@ -325,25 +342,24 @@ describe("web Sentry", () => {
 });
 
 /** Runs a copy of scripts/deploy.sh inside a throwaway git repo (the script finds its repo from its own path). */
-function deployDryRun(args: string[], extraEnv: Record<string, string> = {}, staleLocalMain = false): { status: number | null; out: string; err: string; sha: Record<string, string> } {
+async function deployDryRun(args: string[], extraEnv: Record<string, string> = {}, staleLocalMain = false): Promise<{ status: number | null; out: string; err: string; sha: Record<string, string> }> {
   const dir = mkdtempSync(join(tmpdir(), "settle-deploy-test-"));
   try {
     mkdirSync(join(dir, "scripts"));
     cpSync(resolve(root, "scripts/deploy.sh"), join(dir, "scripts/deploy.sh"));
-    const git = (...a: string[]): string =>
-      spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" }).stdout.trim();
-    git("init", "-q", "-b", "main");
-    git("commit", "-q", "--allow-empty", "-m", "on main");
-    const main = git("rev-parse", "HEAD");
-    git("update-ref", "refs/remotes/origin/main", main);
-    git("checkout", "-q", "-b", "side");
-    git("commit", "-q", "--allow-empty", "-m", "side only");
-    const side = git("rev-parse", "HEAD");
-    git("update-ref", "refs/remotes/origin/staging", side);
+    const git = async (...a: string[]): Promise<string> =>
+      (await run("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a])).stdout.trim();
+    await git("init", "-q", "-b", "main");
+    await git("commit", "-q", "--allow-empty", "-m", "on main");
+    const main = await git("rev-parse", "HEAD");
+    await git("update-ref", "refs/remotes/origin/main", main);
+    await git("checkout", "-q", "-b", "side");
+    await git("commit", "-q", "--allow-empty", "-m", "side only");
+    const side = await git("rev-parse", "HEAD");
+    await git("update-ref", "refs/remotes/origin/staging", side);
     // A stale local branch: `main` here points at a commit that is NOT on origin/main.
-    if (staleLocalMain) git("branch", "-f", "main", side);
-    const r = spawnSync("bash", [join(dir, "scripts/deploy.sh"), ...args.map((a) => a.replace("$MAIN", main).replace("$SIDE", side))], {
-      encoding: "utf8",
+    if (staleLocalMain) await git("branch", "-f", "main", side);
+    const r = await run("bash", [join(dir, "scripts/deploy.sh"), ...args.map((a) => a.replace("$MAIN", main).replace("$SIDE", side))], {
       env: { PATH: process.env["PATH"] ?? "", DEPLOY_DRY_RUN: "1", STAGING_HOST: "staging.example.test", PROD_HOST: "v2.example.test", ...extraEnv },
     });
     return { status: r.status, out: r.stdout, err: r.stderr, sha: { main, side } };
@@ -355,14 +371,14 @@ function deployDryRun(args: string[], extraEnv: Record<string, string> = {}, sta
 describe("scripts/deploy.sh", () => {
   const script = read("scripts/deploy.sh");
 
-  it("is strict bash and has a dry-run mode that echoes instead of running", () => {
+  it("is strict bash and has a dry-run mode that echoes instead of running", async () => {
     expect(script).toMatch(/^#!\/usr\/bin\/env bash/);
     expect(script).toMatch(/^set -euo pipefail/m);
     expect(script).toContain("DEPLOY_DRY_RUN");
   });
 
-  it("builds, then migrates, then brings the stack up, then polls readyz for 120 s", () => {
-    const r = deployDryRun(["staging"]);
+  it("builds, then migrates, then brings the stack up, then polls readyz for 120 s", async () => {
+    const r = await deployDryRun(["staging"]);
     expect(r.status, r.err).toBe(0);
     const at = (needle: RegExp): number => {
       const i = r.out.search(needle);
@@ -380,18 +396,18 @@ describe("scripts/deploy.sh", () => {
     expect(r.out).toContain("origin/staging");
   });
 
-  it("migrates with the environment's own override (the --with-fakes default comes from the staging override)", () => {
+  it("migrates with the environment's own override (the --with-fakes default comes from the staging override)", async () => {
     expect(script).not.toMatch(/run --rm migrate[^\n]*--with-fakes/);
     expect(script).toMatch(/migrate/);
   });
 
-  it("images are tagged per environment, so staging and production never share a tag on one box", () => {
+  it("images are tagged per environment, so staging and production never share a tag on one box", async () => {
     expect(script).toMatch(/SETTLE_TAG="?\$\{?ENVIRONMENT/);
     expect(script).toMatch(/SETTLE_APP_TAG="?\$\{?ENVIRONMENT\}?-\$\{?SHORT/);
   });
 
-  it("production deploys default to origin/main and use the production host", () => {
-    const r = deployDryRun(["production"]);
+  it("production deploys default to origin/main and use the production host", async () => {
+    const r = await deployDryRun(["production"]);
     expect(r.status, r.err).toBe(0);
     expect(r.out).toContain("origin/main");
     expect(r.out).toContain("deploy@v2.example.test");
@@ -399,55 +415,55 @@ describe("scripts/deploy.sh", () => {
     expect(r.out).toContain("https://v2.example.test/api/v1/readyz");
   });
 
-  it("refuses production for a ref that is not on origin/main, before touching the host", () => {
-    const off = deployDryRun(["production", "$SIDE"]);
+  it("refuses production for a ref that is not on origin/main, before touching the host", async () => {
+    const off = await deployDryRun(["production", "$SIDE"]);
     expect(off.status).not.toBe(0);
     expect(off.err).toMatch(/not on origin\/main/);
     expect(off.out).not.toMatch(/ssh /);
-    const on = deployDryRun(["production", "$MAIN"]);
+    const on = await deployDryRun(["production", "$MAIN"]);
     expect(on.status, on.err).toBe(0);
     // The host re-checks on its own clone: the same refusal sits in the remote script.
     expect(script).toMatch(/merge-base --is-ancestor .*origin\/main/);
     expect(on.out).toMatch(/merge-base --is-ancestor/);
   });
 
-  it("a bare branch name deploys the fetched origin tip, never a stale local branch (host and local guard)", () => {
+  it("a bare branch name deploys the fetched origin tip, never a stale local branch (host and local guard)", async () => {
     expect(script).toMatch(/origin\/\$REF\^\{commit\}/);
-    const r = deployDryRun(["staging", "main"]);
+    const r = await deployDryRun(["staging", "main"]);
     expect(r.status, r.err).toBe(0);
     expect(r.out).toMatch(/TARGET="origin\/\$REF"|origin\/\$REF/);
     // In the dry-run repo a local `main` exists and so does origin/main; a stale local branch must not
     // win: make origin/main differ from local main and check production judges origin's tip.
-    const bare = deployDryRun(["production", "main"], {}, true);
+    const bare = await deployDryRun(["production", "main"], {}, true);
     expect(bare.status, bare.err).toBe(0); // origin/main (on main) wins over the stale local main
-    const stale = deployDryRun(["production", "side"]);
+    const stale = await deployDryRun(["production", "side"]);
     expect(stale.status).not.toBe(0); // origin/side does not exist; the local `side` is off main
     expect(stale.err).toMatch(/not on origin\/main/);
   });
 
-  it("distinguishes the host's production refusal from a build or migration failure, and validates the ssh target", () => {
+  it("distinguishes the host's production refusal from a build or migration failure, and validates the ssh target", async () => {
     expect(script).toMatch(/3\) die "the host refused/);
     expect(script).toMatch(/the build or migration failed/);
-    const bad = deployDryRun(["staging"], { DEPLOY_SSH_TARGET: "-oProxyCommand=evil" });
+    const bad = await deployDryRun(["staging"], { DEPLOY_SSH_TARGET: "-oProxyCommand=evil" });
     expect(bad.status).not.toBe(0);
     expect(bad.err).toContain("DEPLOY_SSH_TARGET");
   });
 
-  it("staging accepts any ref; bad environments and odd refs are refused", () => {
-    expect(deployDryRun(["staging", "$SIDE"]).status).toBe(0);
-    expect(deployDryRun(["qa"]).status).not.toBe(0);
-    expect(deployDryRun([]).status).not.toBe(0);
-    expect(deployDryRun(["staging", "--upload-pack=evil"]).status).not.toBe(0);
-    expect(deployDryRun(["staging", "a b; rm -rf /"]).status).not.toBe(0);
+  it("staging accepts any ref; bad environments and odd refs are refused", async () => {
+    expect((await deployDryRun(["staging", "$SIDE"])).status).toBe(0);
+    expect((await deployDryRun(["qa"])).status).not.toBe(0);
+    expect((await deployDryRun([])).status).not.toBe(0);
+    expect((await deployDryRun(["staging", "--upload-pack=evil"])).status).not.toBe(0);
+    expect((await deployDryRun(["staging", "a b; rm -rf /"])).status).not.toBe(0);
   });
 
-  it("needs the environment's host", () => {
-    const r = deployDryRun(["staging"], { STAGING_HOST: "" });
+  it("needs the environment's host", async () => {
+    const r = await deployDryRun(["staging"], { STAGING_HOST: "" });
     expect(r.status).not.toBe(0);
     expect(r.err).toContain("STAGING_HOST");
   });
 
-  it("a failed build or migrate leaves the running containers alone (nothing is recreated before them)", () => {
+  it("a failed build or migrate leaves the running containers alone (nothing is recreated before them)", async () => {
     expect(script).toMatch(/set -euo pipefail/);
     const remote = script.slice(script.indexOf("docker build"));
     expect(remote.indexOf("run --rm migrate")).toBeLessThan(remote.indexOf("up -d"));
@@ -460,7 +476,7 @@ describe("scripts/deploy.sh", () => {
  * with stub git and docker on PATH. `fail` makes the stub docker exit 1 on the first call matching it.
  * Returns the docker calls (each with the SETTLE_TAG, SETTLE_APP_TAG and MIGRATE_ARGS it saw).
  */
-function remoteRun(env: "staging" | "production", opts: { fail?: RegExp; dotenv?: string } = {}): { status: number | null; out: string; err: string; calls: string[] } {
+async function remoteRun(env: "staging" | "production", opts: { fail?: RegExp; dotenv?: string } = {}): Promise<{ status: number | null; out: string; err: string; calls: string[] }> {
   const script = read("scripts/deploy.sh");
   const body = /cat <<'REMOTE'\n([\s\S]*?)\nREMOTE\n/.exec(script)?.[1];
   if (!body) throw new Error("no REMOTE heredoc in deploy.sh");
@@ -488,9 +504,8 @@ exit 0
     chmodSync(join(bin, "git"), 0o755);
     chmodSync(join(bin, "docker"), 0o755);
     const text = body.replaceAll("/srv/settle/", `${join(dir, "srv")}/`);
-    const r = spawnSync("bash", ["-s", "--", env, "main"], {
+    const r = await run("bash", ["-s", "--", env, "main"], {
       input: text,
-      encoding: "utf8",
       env: { PATH: `${bin}:${process.env["PATH"] ?? ""}`, ...(opts.fail ? { FAIL_ON: opts.fail.source } : {}) },
     });
     const calls = existsSync(log) ? read(log).split("\n").filter(Boolean) : [];
@@ -503,8 +518,8 @@ exit 0
 describe("deploy.sh on the host (stub git and docker)", () => {
   const idx = (calls: string[], re: RegExp): number => calls.findIndex((c) => re.test(c));
 
-  it("builds {env}-{sha} images, migrates with that tag, retags {env} only after migrate succeeds, then brings the stack up on {env}", () => {
-    const r = remoteRun("staging");
+  it("builds {env}-{sha} images, migrates with that tag, retags {env} only after migrate succeeds, then brings the stack up on {env}", async () => {
+    const r = await remoteRun("staging");
     expect(r.status, r.err).toBe(0);
     const c = r.calls;
     for (const app of ["api", "worker", "web"]) {
@@ -526,39 +541,39 @@ describe("deploy.sh on the host (stub git and docker)", () => {
     expect(c[up]).toMatch(/SETTLE_TAG=staging SETTLE_APP_TAG=staging /);
   });
 
-  it("a failed migration retags nothing, starts nothing, and says the previous containers are still running", () => {
-    const r = remoteRun("staging", { fail: /run --rm migrate/ });
+  it("a failed migration retags nothing, starts nothing, and says the previous containers are still running", async () => {
+    const r = await remoteRun("staging", { fail: /run --rm migrate/ });
     expect(r.status).toBe(1);
     expect(r.calls.some((x) => / :: tag /.test(x))).toBe(false);
     expect(r.calls.some((x) => / up -d/.test(x))).toBe(false);
     expect(r.err).toMatch(/previous containers are still running/);
   });
 
-  it("a failed `up -d` exits 4 and never claims the previous containers are still running", () => {
-    const r = remoteRun("staging", { fail: / up -d/ });
+  it("a failed `up -d` exits 4 and never claims the previous containers are still running", async () => {
+    const r = await remoteRun("staging", { fail: / up -d/ });
     expect(r.status).toBe(4);
     expect(r.err).not.toMatch(/still running/);
     expect(r.err).toMatch(/up -d had started/);
   });
 
-  it("creates the environment's network when it is missing, before compose touches the stack", () => {
-    const r = remoteRun("production");
+  it("creates the environment's network when it is missing, before compose touches the stack", async () => {
+    const r = await remoteRun("production");
     expect(r.status, r.err).toBe(0);
     const create = idx(r.calls, / :: network create settle-production$/);
     expect(create).toBeGreaterThanOrEqual(0);
     expect(create).toBeLessThan(idx(r.calls, /run --rm migrate/));
   });
 
-  it("passes MIGRATE_ARGS from deploy/.env through to the migrator; production refuses --with-fakes", () => {
-    expect(remoteRun("staging").calls.find((x) => /run --rm migrate/.test(x))).toMatch(/MIGRATE_ARGS=--with-fakes /);
-    const off = remoteRun("staging", { dotenv: "MIGRATE_ARGS=--no-fakes\n" });
+  it("passes MIGRATE_ARGS from deploy/.env through to the migrator; production refuses --with-fakes", async () => {
+    expect((await remoteRun("staging")).calls.find((x) => /run --rm migrate/.test(x))).toMatch(/MIGRATE_ARGS=--with-fakes /);
+    const off = await remoteRun("staging", { dotenv: "MIGRATE_ARGS=--no-fakes\n" });
     expect(off.status, off.err).toBe(0);
     expect(off.calls.find((x) => /run --rm migrate/.test(x))).toMatch(/MIGRATE_ARGS=--no-fakes /);
-    expect(remoteRun("production").calls.find((x) => /run --rm migrate/.test(x))).toMatch(/MIGRATE_ARGS= /);
-    const bad = remoteRun("staging", { dotenv: "MIGRATE_ARGS=--drop-everything\n" });
+    expect((await remoteRun("production")).calls.find((x) => /run --rm migrate/.test(x))).toMatch(/MIGRATE_ARGS= /);
+    const bad = await remoteRun("staging", { dotenv: "MIGRATE_ARGS=--drop-everything\n" });
     expect(bad.status).not.toBe(0);
     expect(bad.calls.some((x) => /run --rm migrate/.test(x))).toBe(false);
-    const prodFakes = remoteRun("production", { dotenv: "MIGRATE_ARGS=--with-fakes\n" });
+    const prodFakes = await remoteRun("production", { dotenv: "MIGRATE_ARGS=--with-fakes\n" });
     expect(prodFakes.status).not.toBe(0);
     expect(prodFakes.err).toMatch(/--with-fakes/);
   });
@@ -566,20 +581,19 @@ describe("deploy.sh on the host (stub git and docker)", () => {
 
 describe("deploy.sh reports the host's failure stage", () => {
   /** Runs deploy.sh for real with a stub ssh that exits `code`, and a stub curl. */
-  const withSsh = (code: number): { status: number | null; err: string } => {
+  const withSsh = async (code: number): Promise<{ status: number | null; err: string }> => {
     const dir = mkdtempSync(join(tmpdir(), "settle-ssh-test-"));
     try {
       mkdirSync(join(dir, "scripts"));
       cpSync(resolve(root, "scripts/deploy.sh"), join(dir, "scripts/deploy.sh"));
-      spawnSync("git", ["-C", dir, "init", "-q"]);
+      await run("git", ["-C", dir, "init", "-q"]);
       const bin = join(dir, "bin");
       mkdirSync(bin);
       writeFileSync(join(bin, "ssh"), `#!/usr/bin/env bash\ncat >/dev/null\nexit ${code}\n`);
       writeFileSync(join(bin, "curl"), "#!/usr/bin/env bash\nexit 0\n");
       chmodSync(join(bin, "ssh"), 0o755);
       chmodSync(join(bin, "curl"), 0o755);
-      const r = spawnSync("bash", [join(dir, "scripts/deploy.sh"), "staging", "main"], {
-        encoding: "utf8",
+      const r = await run("bash", [join(dir, "scripts/deploy.sh"), "staging", "main"], {
         env: { PATH: `${bin}:${process.env["PATH"] ?? ""}`, STAGING_HOST: "staging.example.test" },
       });
       return { status: r.status, err: r.stderr };
@@ -588,14 +602,14 @@ describe("deploy.sh reports the host's failure stage", () => {
     }
   };
 
-  it("a build or migrate failure says the previous containers are still running", () => {
-    const r = withSsh(1);
+  it("a build or migrate failure says the previous containers are still running", async () => {
+    const r = await withSsh(1);
     expect(r.status).toBe(1);
     expect(r.err).toMatch(/previous containers are still running/);
   });
 
-  it("a failure after `up -d` started says so, and does not claim the previous containers are running", () => {
-    const r = withSsh(4);
+  it("a failure after `up -d` started says so, and does not claim the previous containers are running", async () => {
+    const r = await withSsh(4);
     expect(r.status).toBe(4);
     expect(r.err).toMatch(/after `up -d` had started/);
     expect(r.err).not.toMatch(/still running/);
@@ -607,18 +621,18 @@ describe(".github/workflows/deploy.yml", () => {
   const jobs = Object.entries<any>(wf.jobs);
   const steps = (j: any): any[] => j.steps as any[];
 
-  it("triggers on pushes to staging and main only", () => {
+  it("triggers on pushes to staging and main only", async () => {
     expect(Object.keys(wf.on)).toEqual(["push"]);
     expect([...wf.on.push.branches].sort()).toEqual(["main", "staging"]);
   });
 
-  it("pins every action to a full 40-hex SHA", () => {
+  it("pins every action to a full 40-hex SHA", async () => {
     const uses = read(".github/workflows/deploy.yml").split("\n").filter((l) => /^\s*-?\s*uses:/.test(l));
     expect(uses.length).toBeGreaterThan(0);
     for (const l of uses) expect(l, l).toMatch(/uses:\s*[\w.-]+\/[\w./-]+@[0-9a-f]{40}(\s|$)/);
   });
 
-  it("staging deploys on the staging branch and then runs the smoke test; production runs on main behind the production environment", () => {
+  it("staging deploys on the staging branch and then runs the smoke test; production runs on main behind the production environment", async () => {
     const staging = jobs.find(([, j]) => j.environment === "staging")?.[1];
     const production = jobs.find(([, j]) => j.environment === "production")?.[1];
     expect(staging).toBeDefined();
@@ -634,7 +648,7 @@ describe(".github/workflows/deploy.yml", () => {
     expect(run(production).some((r) => r.includes("e2e:smoke"))).toBe(false);
   });
 
-  it("takes the SSH key and host fingerprint from secrets, never serialises two deploys of one environment, and has no token beyond read", () => {
+  it("takes the SSH key and host fingerprint from secrets, never serialises two deploys of one environment, and has no token beyond read", async () => {
     const text = read(".github/workflows/deploy.yml");
     expect(text).toMatch(/secrets\.DEPLOY_SSH_KEY/);
     expect(text).toMatch(/secrets\.DEPLOY_KNOWN_HOSTS/);
@@ -647,14 +661,14 @@ describe(".github/workflows/deploy.yml", () => {
 describe("deploy/bootstrap.sh", () => {
   const text = read("deploy/bootstrap.sh");
 
-  it("is strict bash, root-only, and idempotent in shape", () => {
+  it("is strict bash, root-only, and idempotent in shape", async () => {
     expect(text).toMatch(/^set -euo pipefail/m);
     expect(text).toMatch(/EUID/);
     expect(text).toMatch(/24\.04/);
-    expect(spawnSync("bash", ["-n", resolve(root, "deploy/bootstrap.sh")]).status).toBe(0);
+    expect((await run("bash", ["-n", resolve(root, "deploy/bootstrap.sh")])).status).toBe(0);
   });
 
-  it("locks SSH to keys: no passwords, no root login", () => {
+  it("locks SSH to keys: no passwords, no root login", async () => {
     expect(text).toMatch(/PasswordAuthentication no/);
     expect(text).toMatch(/PermitRootLogin no/);
     expect(text).toMatch(/sshd -t/); // validates before reloading
@@ -663,19 +677,19 @@ describe("deploy/bootstrap.sh", () => {
     expect(text).toMatch(/authorized_keys/);
   });
 
-  it("opens 22, 80 and 443 and nothing else", () => {
+  it("opens 22, 80 and 443 and nothing else", async () => {
     expect(text).toMatch(/ufw default deny incoming/);
     const allows = [...text.matchAll(/ufw allow (\S+)/g)].map((m) => m[1]);
     expect(allows.sort()).toEqual(["22/tcp", "443/tcp", "80/tcp"]);
   });
 
-  it("installs unattended-upgrades, fail2ban and Docker Engine with the compose plugin", () => {
+  it("installs unattended-upgrades, fail2ban and Docker Engine with the compose plugin", async () => {
     for (const pkg of ["unattended-upgrades", "fail2ban", "docker-ce", "docker-compose-plugin"]) expect(text).toContain(pkg);
     expect(text).toMatch(/download\.docker\.com/);
     expect(text).toMatch(/9DC858229FC7DD38854AE2D88D81803C0EBFCD88/); // Docker's published signing-key fingerprint
   });
 
-  it("creates the deploy user and /srv/settle/{staging,production} as mode 700 owned by deploy", () => {
+  it("creates the deploy user and /srv/settle/{staging,production} as mode 700 owned by deploy", async () => {
     expect(text).toMatch(/deploy/);
     expect(text).toMatch(/install -d -m 700 -o "?(deploy|\$DEPLOY_USER)"? -g "?(deploy|\$DEPLOY_USER)"?/);
     expect(text).toContain("staging");
@@ -683,7 +697,7 @@ describe("deploy/bootstrap.sh", () => {
     expect(text).toContain("/srv/settle");
   });
 
-  it("installs a nightly backup timer per environment that runs the compose backup service", () => {
+  it("installs a nightly backup timer per environment that runs the compose backup service", async () => {
     expect(text).toMatch(/settle-backup-/);
     expect(text).toMatch(/OnCalendar=/);
     expect(text).toMatch(/Persistent=true/);
@@ -691,14 +705,14 @@ describe("deploy/bootstrap.sh", () => {
     expect(text).toMatch(/systemctl enable --now/);
   });
 
-  it("contains no secret values", () => {
+  it("contains no secret values", async () => {
     expect(text).not.toMatch(/BEGIN [A-Z ]*PRIVATE KEY/);
     expect(text).not.toMatch(/ssh-(ed25519|rsa) AAAA/);
   });
 });
 
 describe("staging smoke test", () => {
-  it("is wired: pnpm e2e:smoke, a staging-smoke project selected by E2E_BASE_URL, and its own spec", () => {
+  it("is wired: pnpm e2e:smoke, a staging-smoke project selected by E2E_BASE_URL, and its own spec", async () => {
     expect(JSON.parse(read("package.json")).scripts["e2e:smoke"]).toMatch(/e2e:smoke/);
     expect(JSON.parse(read("apps/web/package.json")).scripts["e2e:smoke"]).toMatch(/--project=staging-smoke/);
     const cfg = read("apps/web/playwright.config.ts");
@@ -707,13 +721,13 @@ describe("staging smoke test", () => {
     expect(existsSync(resolve(root, "apps/web/e2e/smoke.staging.spec.ts"))).toBe(true);
   });
 
-  it("the suite on its own does not run the smoke spec, and the smoke project does not run the suite", () => {
+  it("the suite on its own does not run the smoke spec, and the smoke project does not run the suite", async () => {
     const cfg = read("apps/web/playwright.config.ts");
     expect(cfg).toMatch(/testIgnore:[^\n]*smoke/);
     expect(cfg).toMatch(/testMatch:[^\n]*smoke\\\.staging/);
   });
 
-  it("the spec follows the brief: test key header, last-code, a link, a fake-chain deposit, a receipt, and the IP bucket", () => {
+  it("the spec follows the brief: test key header, last-code, a link, a fake-chain deposit, a receipt, and the IP bucket", async () => {
     const spec = read("apps/web/e2e/smoke.staging.spec.ts");
     for (const needle of ["x-settle-test-key", "/api/v1/_test/last-code", "/api/v1/links", "/api/v1/_test/chain/emit", "/api/v1/_test/chain/confirm", "/api/v1/_debug/ip", "smoke_", "assertSmokeHost"]) {
       expect(spec, needle).toContain(needle);
@@ -721,7 +735,7 @@ describe("staging smoke test", () => {
     expect(spec).toMatch(/View receipt|\/r\/STL-/);
   });
 
-  it("signs up with the reserved smoke recipient domain and sends the test key to the staging origin only", () => {
+  it("signs up with the reserved smoke recipient domain and sends the test key to the staging origin only", async () => {
     const spec = read("apps/web/e2e/smoke.staging.spec.ts");
     expect(spec).toContain("@smoke.settle.test");
     expect(spec).not.toMatch(/setExtraHTTPHeaders/);
@@ -751,7 +765,7 @@ describe("staging smoke test", () => {
 });
 
 describe("docs", () => {
-  it("runbooks and ADR 0010 exist and say what the brief requires", () => {
+  it("runbooks and ADR 0010 exist and say what the brief requires", async () => {
     const server = read("docs/runbooks/server.md");
     for (const n of ["2 vCPU", "4 GB", "80 GB", "Ubuntu 24.04", "bootstrap.sh", "settle-backups", "/api/v1/hooks/onswitch", "/api/v1/hooks/alchemy", "WALG_LIBSODIUM_KEY", "log_statement", "digest"]) {
       expect(server, n).toContain(n);
@@ -774,7 +788,7 @@ describe("docs", () => {
     }
   });
 
-  it("the escrow runbook warns that keygen --out needs hard links", () => {
+  it("the escrow runbook warns that keygen --out needs hard links", async () => {
     expect(read("docs/runbooks/escrow-exit.md")).toMatch(/hard link/i);
   });
 });

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- parsed YAML is untyped */
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -9,6 +9,24 @@ import { parse } from "yaml";
 const root = resolve(import.meta.dirname, "..");
 const read = (p: string): string => readFileSync(resolve(root, p), "utf8");
 const yaml = (p: string): any => parse(read(p), { merge: true });
+
+/**
+ * spawn, awaited. Never spawnSync in these tests: a blocked worker thread misses vitest's RPC
+ * heartbeat ("Timeout calling onTaskUpdate") when a parallel turbo run starves the CPU.
+ */
+function run(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input?: string; cwd?: string } = {}): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((done, fail) => {
+    const p = spawn(cmd, args, { env: opts.env, cwd: opts.cwd });
+    let stdout = "";
+    let stderr = "";
+    p.stdout.on("data", (d: Buffer) => (stdout += d.toString()));
+    p.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+    p.on("error", fail);
+    p.on("close", (status) => done({ status, stdout, stderr }));
+    p.stdin.on("error", () => {}); // a child that exits without reading stdin
+    p.stdin.end(opts.input ?? "");
+  });
+}
 
 const WALG_NAMES = ["WALG_S3_PREFIX", "AWS_ENDPOINT", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "WALG_LIBSODIUM_KEY", "WALG_COMPRESSION_METHOD"];
 
@@ -146,7 +164,7 @@ describe("backup scripts", () => {
   });
 
   /** Runs restore-drill.sh with a stub docker that records its calls; the stub's "container" never comes up, so the drill stops after both runs. */
-  const drill = (env: string, extra: Record<string, string> = {}): { status: number | null; calls: string[] } => {
+  const drill = async (env: string, extra: Record<string, string> = {}): Promise<{ status: number | null; calls: string[] }> => {
     const dir = mkdtempSync(join(tmpdir(), "settle-drill-test-"));
     try {
       const bin = join(dir, "bin");
@@ -156,8 +174,7 @@ describe("backup scripts", () => {
       chmodSync(join(bin, "docker"), 0o755);
       const envFile = join(dir, "owner.env");
       writeFileSync(envFile, `POSTGRES_USER=o\nPOSTGRES_DB=d\nWALG_LIBSODIUM_KEY=${"ab".repeat(32)}\n`);
-      const r = spawnSync("bash", [resolve(root, "deploy/postgres/restore-drill.sh"), env], {
-        encoding: "utf8",
+      const r = await run("bash", [resolve(root, "deploy/postgres/restore-drill.sh"), env], {
         env: { PATH: `${bin}:${process.env["PATH"] ?? ""}`, SETTLE_ENV_FILE: envFile, DRILL_READY_TIMEOUT: "5", ...extra },
       });
       return { status: r.status, calls: existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [] };
@@ -166,16 +183,16 @@ describe("backup scripts", () => {
     }
   };
 
-  it("restore-drill.sh {env} restores with the image deploys build for that environment (settle-postgres:{env})", () => {
+  it("restore-drill.sh {env} restores with the image deploys build for that environment (settle-postgres:{env})", async () => {
     for (const env of ["staging", "production"]) {
-      const runs = drill(env).calls.filter((c) => c.startsWith("run "));
+      const runs = (await drill(env)).calls.filter((c) => c.startsWith("run "));
       expect(runs, env).toHaveLength(2); // the fetch, then the throwaway server
       for (const c of runs) expect(c, env).toContain(` settle-postgres:${env} `);
     }
     // A leftover SETTLE_TAG (e.g. from a shell that deployed the other environment) does not change it.
-    expect(drill("staging", { SETTLE_TAG: "production" }).calls.filter((c) => c.startsWith("run ")).every((c) => c.includes(" settle-postgres:staging "))).toBe(true);
+    expect((await drill("staging", { SETTLE_TAG: "production" })).calls.filter((c) => c.startsWith("run ")).every((c) => c.includes(" settle-postgres:staging "))).toBe(true);
     // The e2e still points it at its own image.
-    expect(drill("e2e", { SETTLE_POSTGRES_IMAGE: "settle-postgres:e2e-test" }).calls.filter((c) => c.startsWith("run ")).every((c) => c.includes(" settle-postgres:e2e-test "))).toBe(true);
+    expect((await drill("e2e", { SETTLE_POSTGRES_IMAGE: "settle-postgres:e2e-test" })).calls.filter((c) => c.startsWith("run ")).every((c) => c.includes(" settle-postgres:e2e-test "))).toBe(true);
   });
 
   it("the backup e2e workflow pins actions/checkout to the same full SHA as deploy.yml", () => {
