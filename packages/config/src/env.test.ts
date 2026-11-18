@@ -43,6 +43,8 @@ const prod: Src = {
   EMAIL_PROVIDER: "zeptomail",
   EMAIL_FALLBACK: "ses",
   SMS_PROVIDER: "brevo",
+  PII_KEYS: `k1:${Buffer.alloc(32, 7).toString("base64")}`,
+  PII_KEY_CURRENT: "k1",
   ZEPTOMAIL_TOKEN: "zt",
   ZEPTOMAIL_FROM_EMAIL: "no-reply@settleme.cash",
   SES_ACCESS_KEY_ID: "ak",
@@ -196,6 +198,24 @@ describe("escrow and PII keys", () => {
   });
 });
 
+describe("PII keys by environment", () => {
+  it("are required (and named) on staging and production, even on fakes", () => {
+    for (const src of [prod, staging, { ...staging, PROVIDERS: "fake" }]) {
+      let msg = "";
+      try {
+        loadEnv(without(src, "PII_KEYS", "PII_KEY_CURRENT"));
+      } catch (e) {
+        msg = (e as Error).message;
+      }
+      expect(msg).toContain("PII_KEYS");
+      expect(msg).toContain("PII_KEY_CURRENT");
+    }
+  });
+  it("stay optional on local and ci", () => {
+    expect(loadEnv(base).piiKeys).toEqual({ current: "", keys: {} });
+  });
+});
+
 describe("happy paths", () => {
   it.each(["local", "ci"])("accepts %s on fakes", (SETTLE_ENV) => {
     expect(loadEnv({ ...base, SETTLE_ENV }).settleEnv).toBe(SETTLE_ENV);
@@ -209,7 +229,7 @@ describe("happy paths", () => {
     expect(e.brevo).toMatchObject({ apiKey: "bk", smsSender: "Settle" });
     expect(e.alchemy).toEqual({ notifyToken: "n", webhookId: "w", signingKey: "s" });
   });
-  it("test routes are allowed in local, ci and staging (with a key), never in production", () => {
+  it("test routes are allowed in local and ci", () => {
     expect(loadEnv({ ...base, ENABLE_TEST_ROUTES: "true" }).enableTestRoutes).toBe(true);
     expect(loadEnv({ ...base, SETTLE_ENV: "ci", ENABLE_TEST_ROUTES: "true" }).enableTestRoutes).toBe(true);
   });

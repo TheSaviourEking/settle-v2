@@ -23,6 +23,9 @@ export function testEnv(ownerUrl: string, over: Record<string, string> = {}): En
     WEB_ORIGIN: ORIGIN,
     ONSWITCH_API_KEY: SERVICE_KEY,
     CHAIN_HOOK_SECRET: HOOK_SECRET,
+    // Required on staging and production; harmless elsewhere.
+    PII_KEYS: `test:${Buffer.alloc(32, 1).toString("base64")}`,
+    PII_KEY_CURRENT: "test",
     TRUST_PROXY: "true",
     ENABLE_TEST_ROUTES: "true",
     ...over,

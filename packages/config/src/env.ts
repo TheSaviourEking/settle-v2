@@ -11,6 +11,9 @@ const EMAIL_PRIMARY = ["ses", "zeptomail", "brevo", "fake", "none"] as const;
 const EMAIL_FALLBACKS = ["ses", "zeptomail", "brevo", "none"] as const;
 const SMS_PROVIDERS = ["brevo", "fake", "none"] as const;
 
+/** Escrow and PII keys parsed during validation, so loadEnv does not parse them a second time. */
+const PARSED = new WeakMap<object, { escrow?: Escrow; pii?: Pii }>();
+
 const schema = z
   .object({
     /** Build mode only. Gates key off SETTLE_ENV, never this. No default. */
@@ -81,6 +84,8 @@ const schema = z
   .superRefine((e, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
     const prod = e.SETTLE_ENV === "production";
+    const parsed: { escrow?: Escrow; pii?: Pii } = {};
+    PARSED.set(e, parsed);
     const requireAll = (why: string, keys: ReadonlyArray<keyof typeof e>) => {
       for (const k of keys) if (e[k] === undefined) issue(k, `required ${why}`);
     };
@@ -121,14 +126,18 @@ const schema = z
 
     if (e.ESCROW_PUBLIC_KEY_PEM !== undefined) {
       const r = parseEscrow(e.ESCROW_PUBLIC_KEY_PEM, e.ESCROW_KEY_ID);
-      if (r.error) issue(r.path, r.error);
+      if ("value" in r) parsed.escrow = r.value;
+      else issue(r.path, r.error);
     } else if (e.ESCROW_KEY_ID !== undefined) {
       issue("ESCROW_PUBLIC_KEY_PEM", "required when ESCROW_KEY_ID is set");
     }
 
+    const needsPii = e.SETTLE_ENV === "staging" || prod;
+    if (needsPii) requireAll("when SETTLE_ENV is staging or production", ["PII_KEYS", "PII_KEY_CURRENT"]);
     if (e.PII_KEYS !== undefined || e.PII_KEY_CURRENT !== undefined) {
       const r = parsePiiKeys(e.PII_KEYS, e.PII_KEY_CURRENT);
-      if (r.error) issue(r.path, r.error);
+      if ("value" in r) parsed.pii = r.value;
+      else issue(r.path, r.error);
     }
   });
 
@@ -212,8 +221,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     throw new Error(`Invalid environment:\n${lines.join("\n")}`);
   }
   const e = r.data;
-  const escrow = e.ESCROW_PUBLIC_KEY_PEM === undefined ? undefined : parseEscrow(e.ESCROW_PUBLIC_KEY_PEM, e.ESCROW_KEY_ID);
-  const pii = e.PII_KEYS === undefined ? undefined : parsePiiKeys(e.PII_KEYS, e.PII_KEY_CURRENT);
+  const parsed = PARSED.get(e) ?? {};
   return {
     nodeEnv: e.NODE_ENV,
     settleEnv: e.SETTLE_ENV,
@@ -235,8 +243,8 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     trustProxy: e.TRUST_PROXY,
     enableTestRoutes: e.ENABLE_TEST_ROUTES,
     testRoutesKey: e.TEST_ROUTES_KEY,
-    escrow: escrow && "value" in escrow ? escrow.value : undefined,
-    piiKeys: pii && "value" in pii ? pii.value : { current: "", keys: {} },
+    escrow: parsed.escrow,
+    piiKeys: parsed.pii ?? { current: "", keys: {} },
     ses:
       e.SES_ACCESS_KEY_ID && e.SES_SECRET_ACCESS_KEY && e.SES_FROM_EMAIL
         ? { region: e.SES_REGION, accessKeyId: e.SES_ACCESS_KEY_ID, secretAccessKey: e.SES_SECRET_ACCESS_KEY, fromEmail: e.SES_FROM_EMAIL, fromName: e.SES_FROM_NAME, configurationSet: e.SES_CONFIGURATION_SET }

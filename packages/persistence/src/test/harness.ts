@@ -39,7 +39,7 @@ export function useTestDb(): TestDb {
     }
     const url = urlFor(name);
     // Re-applies database-level hardening: CREATE DATABASE does not copy database ACLs.
-    await migrate(url, { appPassword: APP_PASSWORD });
+    await migrate(url, { appPassword: APP_PASSWORD, rotatePassword: false });
     const owner = postgres(url, { max: 1, onnotice: () => {} });
     const rows = await owner<{ t: string }[]>`
       select quote_ident(tablename) as t from pg_tables

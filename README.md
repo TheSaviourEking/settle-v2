@@ -61,7 +61,7 @@ Set in the process environment (copy `.env.example` as a starting point; `.env` 
 | `BREVO_API_KEY`, `BREVO_FROM_EMAIL`, `BREVO_FROM_NAME`, `BREVO_SMS_SENDER` | Brevo email and SMS. Name and sender default to `Settle`. | When Brevo is used |
 | `PUBLIC_API_ORIGIN` | Public origin of the api, used to build webhook callback URLs. | Yes when `PROVIDERS=real` |
 | `ENABLE_TEST_ROUTES` | Registers `/v1/_test/*` (emit and confirm fake transfers, read sign-in codes). Needs `PROVIDERS=fake`. Refused when `SETTLE_ENV=production`. The e2e suite needs it. | No. Must be `false` or unset |
-| `TEST_ROUTES_KEY` | At least 32 characters. On staging, test routes also need it, sent as `x-test-routes-key`. | On staging with test routes |
+| `TEST_ROUTES_KEY` | At least 32 characters. On staging, test routes also need it, sent as `x-settle-test-key`. | On staging with test routes |
 | `ESCROW_PUBLIC_KEY_PEM` | Base64 of an RSA public key PEM (at least 4096 bits), on one line. | Yes when `PROVIDERS=real` |
 | `ESCROW_KEY_ID` | `sha256:` + hex of the SHA-256 of the public key's SPKI DER. Startup checks it matches the PEM. | Yes when `PROVIDERS=real` |
 | `PII_KEYS`, `PII_KEY_CURRENT` | `id1:base64key,id2:base64key` (each key 32 bytes) and the id used for new writes. | When PII encryption is on |

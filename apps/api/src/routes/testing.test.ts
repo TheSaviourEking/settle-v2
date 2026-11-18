@@ -58,9 +58,9 @@ describe("staging test routes need TEST_ROUTES_KEY", () => {
   it("404 without or with a wrong key, served with the right one", async () => {
     const path = "/v1/_test/last-code?contact=nobody@example.com";
     expect((await api.call("GET", path)).status).toBe(404);
-    expect((await api.call("GET", path, { headers: { "x-test-routes-key": "wrong" } })).status).toBe(404);
+    expect((await api.call("GET", path, { headers: { "x-settle-test-key": "wrong" } })).status).toBe(404);
     // The route's own 404 ("No code sent") proves the gate let the request through.
-    const ok = await api.call("GET", path, { headers: { "x-test-routes-key": KEY } });
+    const ok = await api.call("GET", path, { headers: { "x-settle-test-key": KEY } });
     expect(JSON.stringify(await json(ok))).toContain("No code sent");
   });
 });

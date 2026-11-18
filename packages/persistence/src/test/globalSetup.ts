@@ -11,7 +11,7 @@ export async function setup(): Promise<void> {
     await admin`select pg_advisory_lock(${TEMPLATE_LOCK_ID})`;
     await admin.unsafe(`drop database if exists ${template} with (force)`);
     await admin.unsafe(`create database ${template}`);
-    await migrate(urlFor(template), { appPassword: APP_PASSWORD });
+    await migrate(urlFor(template), { appPassword: APP_PASSWORD, rotatePassword: false });
   } finally {
     await admin.end(); // releases the lock
   }

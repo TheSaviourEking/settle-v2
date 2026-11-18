@@ -27,12 +27,12 @@ export function testSurface(deps: AppDeps): Fakes | undefined {
 
 const sha = (s: string): Buffer => createHash("sha256").update(s).digest();
 
-/** On staging the test routes also need `x-test-routes-key: TEST_ROUTES_KEY`; a missing or wrong key is a 404. */
+/** On staging the test routes also need `x-settle-test-key: TEST_ROUTES_KEY`; a missing or wrong key is a 404. */
 function testRoutesKeyGate(deps: AppDeps): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const { settleEnv, testRoutesKey } = deps.env;
     if (settleEnv === "staging") {
-      const sent = c.req.header("x-test-routes-key");
+      const sent = c.req.header("x-settle-test-key");
       if (!testRoutesKey || !sent || !timingSafeEqual(sha(sent), sha(testRoutesKey))) return handleNotFound(c);
     }
     await next();

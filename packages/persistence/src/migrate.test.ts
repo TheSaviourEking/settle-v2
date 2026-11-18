@@ -1,6 +1,6 @@
 import postgres from "postgres";
 import { afterAll, describe, expect, it } from "vitest";
-import { migrate } from "./migrate.js";
+import { LoginPasswordError, migrate, scramVerifier, setLoginPassword } from "./migrate.js";
 import { useTestDb } from "./test/harness.js";
 
 const t = useTestDb();
@@ -33,5 +33,26 @@ describe("migrate", () => {
     await migrate(t.ownerUrl, { appPassword: "second-password", loginRole: ROLE });
     expect(await canLogin("second-password")).toBe(true);
     expect(await canLogin("first-password")).toBe(false);
+  });
+  it("a failing ALTER ROLE never leaks the password or the statement", async () => {
+    const secret = "very-secret-password-0123456789";
+    const failing = {
+      unsafe: (q: string) => Promise.reject(new Error(`syntax error at or near "${q}"`)),
+    };
+    const err = await setLoginPassword(failing, ROLE, secret).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LoginPasswordError);
+    const text = `${(err as Error).message}\n${(err as Error).stack ?? ""}\n${JSON.stringify(err)}`;
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain("alter role");
+    expect(text).not.toContain("SCRAM-SHA-256");
+    expect((err as Error).cause).toBeUndefined();
+  });
+  it("sends a SCRAM verifier, never the plaintext", async () => {
+    const seen: string[] = [];
+    await setLoginPassword({ unsafe: (q) => (seen.push(q), Promise.resolve()) }, ROLE, "plain-password-xyz");
+    expect(seen[0]).toContain("SCRAM-SHA-256$4096:");
+    expect(seen[0]).not.toContain("plain-password-xyz");
+    expect(scramVerifier("a", Buffer.alloc(16))).toMatch(/^SCRAM-SHA-256\$4096:[^$]+\$[^:]+:.+$/);
+    expect(() => scramVerifier("pässword")).toThrow(/ASCII/);
   });
 });
