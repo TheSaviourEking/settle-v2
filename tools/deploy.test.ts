@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- parsed YAML is untyped */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -238,5 +240,265 @@ describe("web Sentry", () => {
     expect(read("apps/web/sentry.client.config.ts")).toMatch(/replaysSessionSampleRate:\s*0/);
     expect(read("apps/web/sentry.client.config.ts")).toMatch(/replaysOnErrorSampleRate:\s*0/);
     expect(read("apps/web/instrumentation.ts")).toMatch(/sentry\.server\.config/);
+  });
+});
+
+/** Runs a copy of scripts/deploy.sh inside a throwaway git repo (the script finds its repo from its own path). */
+function deployDryRun(args: string[], extraEnv: Record<string, string> = {}): { status: number | null; out: string; err: string; sha: Record<string, string> } {
+  const dir = mkdtempSync(join(tmpdir(), "settle-deploy-test-"));
+  try {
+    mkdirSync(join(dir, "scripts"));
+    cpSync(resolve(root, "scripts/deploy.sh"), join(dir, "scripts/deploy.sh"));
+    const git = (...a: string[]): string =>
+      spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" }).stdout.trim();
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "on main");
+    const main = git("rev-parse", "HEAD");
+    git("update-ref", "refs/remotes/origin/main", main);
+    git("checkout", "-q", "-b", "side");
+    git("commit", "-q", "--allow-empty", "-m", "side only");
+    const side = git("rev-parse", "HEAD");
+    git("update-ref", "refs/remotes/origin/staging", side);
+    const r = spawnSync("bash", [join(dir, "scripts/deploy.sh"), ...args.map((a) => a.replace("$MAIN", main).replace("$SIDE", side))], {
+      encoding: "utf8",
+      env: { PATH: process.env["PATH"] ?? "", DEPLOY_DRY_RUN: "1", STAGING_HOST: "staging.example.test", PROD_HOST: "v2.example.test", ...extraEnv },
+    });
+    return { status: r.status, out: r.stdout, err: r.stderr, sha: { main, side } };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("scripts/deploy.sh", () => {
+  const script = read("scripts/deploy.sh");
+
+  it("is strict bash and has a dry-run mode that echoes instead of running", () => {
+    expect(script).toMatch(/^#!\/usr\/bin\/env bash/);
+    expect(script).toMatch(/^set -euo pipefail/m);
+    expect(script).toContain("DEPLOY_DRY_RUN");
+  });
+
+  it("builds, then migrates, then brings the stack up, then polls readyz for 120 s", () => {
+    const r = deployDryRun(["staging"]);
+    expect(r.status, r.err).toBe(0);
+    const at = (needle: RegExp): number => {
+      const i = r.out.search(needle);
+      expect(i, String(needle)).toBeGreaterThanOrEqual(0);
+      return i;
+    };
+    const order = [/git fetch/, /docker build .*apps\/api\/Dockerfile/, /docker build .*apps\/worker\/Dockerfile/, /docker build .*apps\/web\/Dockerfile/, /--profile tools run --rm migrate/, /up -d/, /https:\/\/staging\.example\.test\/api\/v1\/readyz/].map(at);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(r.out).toMatch(/120/);
+    // Connects as the deploy user, to the host's own checkout, with the environment's compose files.
+    expect(r.out).toContain("deploy@staging.example.test");
+    expect(r.out).toContain("/srv/settle/staging/repo");
+    expect(r.out).toContain("-f compose.yml -f compose.staging.yml");
+    // The default ref is the tip of origin/staging.
+    expect(r.out).toContain("origin/staging");
+  });
+
+  it("migrates with the environment's own override (--with-fakes comes from the staging override, never a flag here)", () => {
+    expect(script).not.toContain("--with-fakes");
+    expect(script).toMatch(/migrate/);
+  });
+
+  it("images are tagged per environment, so staging and production never share a tag on one box", () => {
+    expect(script).toMatch(/SETTLE_TAG="?\$\{?ENVIRONMENT/);
+  });
+
+  it("production deploys default to origin/main and use the production host", () => {
+    const r = deployDryRun(["production"]);
+    expect(r.status, r.err).toBe(0);
+    expect(r.out).toContain("origin/main");
+    expect(r.out).toContain("deploy@v2.example.test");
+    expect(r.out).toContain("/srv/settle/production/repo");
+    expect(r.out).toContain("https://v2.example.test/api/v1/readyz");
+  });
+
+  it("refuses production for a ref that is not on origin/main, before touching the host", () => {
+    const off = deployDryRun(["production", "$SIDE"]);
+    expect(off.status).not.toBe(0);
+    expect(off.err).toMatch(/not on origin\/main/);
+    expect(off.out).not.toMatch(/ssh /);
+    const on = deployDryRun(["production", "$MAIN"]);
+    expect(on.status, on.err).toBe(0);
+    // The host re-checks on its own clone: the same refusal sits in the remote script.
+    expect(script).toMatch(/merge-base --is-ancestor .*origin\/main/);
+    expect(on.out).toMatch(/merge-base --is-ancestor/);
+  });
+
+  it("staging accepts any ref; bad environments and odd refs are refused", () => {
+    expect(deployDryRun(["staging", "$SIDE"]).status).toBe(0);
+    expect(deployDryRun(["qa"]).status).not.toBe(0);
+    expect(deployDryRun([]).status).not.toBe(0);
+    expect(deployDryRun(["staging", "--upload-pack=evil"]).status).not.toBe(0);
+    expect(deployDryRun(["staging", "a b; rm -rf /"]).status).not.toBe(0);
+  });
+
+  it("needs the environment's host", () => {
+    const r = deployDryRun(["staging"], { STAGING_HOST: "" });
+    expect(r.status).not.toBe(0);
+    expect(r.err).toContain("STAGING_HOST");
+  });
+
+  it("a failed build or migrate leaves the running containers alone (nothing is recreated before them)", () => {
+    expect(script).toMatch(/set -euo pipefail/);
+    const remote = script.slice(script.indexOf("docker build"));
+    expect(remote.indexOf("run --rm migrate")).toBeLessThan(remote.indexOf("up -d"));
+    expect(script).not.toMatch(/docker compose[^\n]* (down|rm|stop)\b/);
+  });
+});
+
+describe(".github/workflows/deploy.yml", () => {
+  const wf = yaml(".github/workflows/deploy.yml");
+  const jobs = Object.entries<any>(wf.jobs);
+  const steps = (j: any): any[] => j.steps as any[];
+
+  it("triggers on pushes to staging and main only", () => {
+    expect(Object.keys(wf.on)).toEqual(["push"]);
+    expect([...wf.on.push.branches].sort()).toEqual(["main", "staging"]);
+  });
+
+  it("pins every action to a full 40-hex SHA", () => {
+    const uses = read(".github/workflows/deploy.yml").split("\n").filter((l) => /^\s*-?\s*uses:/.test(l));
+    expect(uses.length).toBeGreaterThan(0);
+    for (const l of uses) expect(l, l).toMatch(/uses:\s*[\w.-]+\/[\w./-]+@[0-9a-f]{40}(\s|$)/);
+  });
+
+  it("staging deploys on the staging branch and then runs the smoke test; production runs on main behind the production environment", () => {
+    const staging = jobs.find(([, j]) => j.environment === "staging")?.[1];
+    const production = jobs.find(([, j]) => j.environment === "production")?.[1];
+    expect(staging).toBeDefined();
+    expect(production).toBeDefined();
+    expect(staging.if).toContain("refs/heads/staging");
+    expect(production.if).toContain("refs/heads/main");
+    const run = (j: any): string[] => steps(j).map((s) => String(s.run ?? ""));
+    const sIdx = run(staging).findIndex((r) => r.includes("scripts/deploy.sh staging"));
+    const smokeIdx = run(staging).findIndex((r) => r.includes("pnpm e2e:smoke"));
+    expect(sIdx).toBeGreaterThanOrEqual(0);
+    expect(smokeIdx).toBeGreaterThan(sIdx);
+    expect(run(production).some((r) => r.includes("scripts/deploy.sh production"))).toBe(true);
+    expect(run(production).some((r) => r.includes("e2e:smoke"))).toBe(false);
+  });
+
+  it("takes the SSH key and host fingerprint from secrets, never serialises two deploys of one environment, and has no token beyond read", () => {
+    const text = read(".github/workflows/deploy.yml");
+    expect(text).toMatch(/secrets\.DEPLOY_SSH_KEY/);
+    expect(text).toMatch(/secrets\.DEPLOY_KNOWN_HOSTS/);
+    expect(text).not.toMatch(/StrictHostKeyChecking\s*=?\s*no/);
+    expect(wf.permissions).toEqual({ contents: "read" });
+    for (const [, j] of jobs) expect(j.concurrency?.["cancel-in-progress"]).toBe(false);
+  });
+});
+
+describe("deploy/bootstrap.sh", () => {
+  const text = read("deploy/bootstrap.sh");
+
+  it("is strict bash, root-only, and idempotent in shape", () => {
+    expect(text).toMatch(/^set -euo pipefail/m);
+    expect(text).toMatch(/EUID/);
+    expect(text).toMatch(/24\.04/);
+    expect(spawnSync("bash", ["-n", resolve(root, "deploy/bootstrap.sh")]).status).toBe(0);
+  });
+
+  it("locks SSH to keys: no passwords, no root login", () => {
+    expect(text).toMatch(/PasswordAuthentication no/);
+    expect(text).toMatch(/PermitRootLogin no/);
+    expect(text).toMatch(/sshd -t/); // validates before reloading
+    // It refuses to lock the door before a key is in place.
+    expect(text).toMatch(/authorized_keys/);
+  });
+
+  it("opens 22, 80 and 443 and nothing else", () => {
+    expect(text).toMatch(/ufw default deny incoming/);
+    const allows = [...text.matchAll(/ufw allow (\S+)/g)].map((m) => m[1]);
+    expect(allows.sort()).toEqual(["22/tcp", "443/tcp", "80/tcp"]);
+  });
+
+  it("installs unattended-upgrades, fail2ban and Docker Engine with the compose plugin", () => {
+    for (const pkg of ["unattended-upgrades", "fail2ban", "docker-ce", "docker-compose-plugin"]) expect(text).toContain(pkg);
+    expect(text).toMatch(/download\.docker\.com/);
+    expect(text).toMatch(/9DC858229FC7DD38854AE2D88D81803C0EBFCD88/); // Docker's published signing-key fingerprint
+  });
+
+  it("creates the deploy user and /srv/settle/{staging,production} as mode 700 owned by deploy", () => {
+    expect(text).toMatch(/deploy/);
+    expect(text).toMatch(/install -d -m 700 -o "?(deploy|\$DEPLOY_USER)"? -g "?(deploy|\$DEPLOY_USER)"?/);
+    expect(text).toContain("staging");
+    expect(text).toContain("production");
+    expect(text).toContain("/srv/settle");
+  });
+
+  it("installs a nightly backup timer per environment that runs the compose backup service", () => {
+    expect(text).toMatch(/settle-backup-/);
+    expect(text).toMatch(/OnCalendar=/);
+    expect(text).toMatch(/Persistent=true/);
+    expect(text).toMatch(/--profile tools run --rm backup/);
+    expect(text).toMatch(/systemctl enable --now/);
+  });
+
+  it("contains no secret values", () => {
+    expect(text).not.toMatch(/BEGIN [A-Z ]*PRIVATE KEY/);
+    expect(text).not.toMatch(/ssh-(ed25519|rsa) AAAA/);
+  });
+});
+
+describe("staging smoke test", () => {
+  it("is wired: pnpm e2e:smoke, a staging-smoke project selected by E2E_BASE_URL, and its own spec", () => {
+    expect(JSON.parse(read("package.json")).scripts["e2e:smoke"]).toMatch(/e2e:smoke/);
+    expect(JSON.parse(read("apps/web/package.json")).scripts["e2e:smoke"]).toMatch(/--project=staging-smoke/);
+    const cfg = read("apps/web/playwright.config.ts");
+    expect(cfg).toContain("staging-smoke");
+    expect(cfg).toMatch(/smoke\\\.staging\\\.spec\\\.ts/);
+    expect(existsSync(resolve(root, "apps/web/e2e/smoke.staging.spec.ts"))).toBe(true);
+  });
+
+  it("the suite on its own does not run the smoke spec, and the smoke project does not run the suite", () => {
+    const cfg = read("apps/web/playwright.config.ts");
+    expect(cfg).toMatch(/testIgnore:[^\n]*smoke/);
+    expect(cfg).toMatch(/testMatch:[^\n]*smoke\\\.staging/);
+  });
+
+  it("the spec follows the brief: test key header, last-code, a link, a fake-chain deposit, a receipt, and the IP bucket", () => {
+    const spec = read("apps/web/e2e/smoke.staging.spec.ts");
+    for (const needle of ["x-settle-test-key", "/api/v1/_test/last-code", "/api/v1/links", "/api/v1/_test/chain/emit", "/api/v1/_test/chain/confirm", "/api/v1/_debug/ip", "smoke_", "assertSmokeHost"]) {
+      expect(spec, needle).toContain(needle);
+    }
+    expect(spec).toMatch(/View receipt|\/r\/STL-/);
+  });
+
+  it("refuses any host without staging or localhost in it", async () => {
+    const { assertSmokeHost } = (await import("../apps/web/e2e/smokeGuard")) as { assertSmokeHost: (u: string | undefined) => void };
+    for (const ok of ["https://staging.settleme.cash", "https://localhost", "https://localhost:8443/", "https://app.localhost"]) {
+      expect(() => assertSmokeHost(ok), ok).not.toThrow();
+    }
+    for (const bad of ["https://settleme.cash", "https://v2.settleme.cash", "https://evil.example/staging", "https://example.com/?h=localhost", "https://localhost.evil.com", undefined, "", "not a url"]) {
+      expect(() => assertSmokeHost(bad), String(bad)).toThrow(/smoke/i);
+    }
+  });
+});
+
+describe("docs", () => {
+  it("runbooks and ADR 0010 exist and say what the brief requires", () => {
+    const server = read("docs/runbooks/server.md");
+    for (const n of ["2 vCPU", "4 GB", "80 GB", "Ubuntu 24.04", "bootstrap.sh", "settle-backups", "/api/v1/hooks/onswitch", "/api/v1/hooks/alchemy", "WALG_LIBSODIUM_KEY", "log_statement", "digest"]) {
+      expect(server, n).toContain(n);
+    }
+    const deploy = read("docs/runbooks/deploy.md");
+    for (const n of ["scripts/deploy.sh production", "forward-only", "additive", "escrow-exit.md", "Actions billing", "x-settle-test-key", "_debug/ip"]) {
+      expect(deploy, n).toContain(n);
+    }
+    const restore = read("docs/runbooks/restore.md");
+    for (const n of ["wal-g backup-fetch", "restore-drill.sh", "--disable-triggers", "balance", "DRILL_MAX_AGE_SECONDS", "0008"]) {
+      expect(restore, n).toContain(n);
+    }
+    const adr = read("docs/adr/0010-hosting-and-environments.md");
+    for (const n of ["SETTLE_ENV", "single point of failure", "Caddy", "WAL-G", "SSH", "ZeptoMail", "Brevo", "SES", "OnSwitch", "KMS"]) {
+      expect(adr, n).toContain(n);
+    }
+  });
+
+  it("the escrow runbook warns that keygen --out needs hard links", () => {
+    expect(read("docs/runbooks/escrow-exit.md")).toMatch(/hard link/i);
   });
 });

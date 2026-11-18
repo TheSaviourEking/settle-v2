@@ -51,7 +51,11 @@ export default defineConfig({
     // Respect the system motion setting the way a user would: tests run with motion reduced.
     reducedMotion: "reduce",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    { name: "chromium", testIgnore: /smoke\.staging\.spec\.ts/, use: { ...devices["Desktop Chrome"] } },
+    // `pnpm e2e:smoke`: only against a running stack (E2E_BASE_URL), and the spec refuses any host but staging or localhost.
+    ...(EXTERNAL ? [{ name: "staging-smoke", testMatch: /smoke\.staging\.spec\.ts/, use: { ...devices["Desktop Chrome"] } }] : []),
+  ],
   // Started in order: database, api, worker, web. Each waits for its own readiness signal.
   webServer: EXTERNAL ? [] : [
     {

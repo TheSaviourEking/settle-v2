@@ -34,6 +34,11 @@ dependencies already installed (`pnpm install` on an online machine, then copy t
    pnpm escrow:keygen --out ~/escrow-ceremony
    ```
 
+   `--out` must be on a filesystem that supports hard links (ext4, APFS, NTFS), not FAT32 or exFAT:
+   keygen writes temp files and hard-links them into place so a failed run leaves nothing half-written.
+   Write to the offline machine's own disk, then copy the files to the USB drives in step 6. Most
+   USB sticks come formatted FAT32 or exFAT, so do not point `--out` at one.
+
    If a link-local-only interface (for example a virtual interface the OS always creates) makes keygen
    refuse, confirm the machine really has no network, then add `--i-am-offline`.
 4. Enter the passphrase twice (at least 16 characters; it is not echoed). The holders agree it on the

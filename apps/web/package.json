@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.check.json",
     "lint": "eslint app lib components e2e middleware.ts playwright.config.ts next.config.ts instrumentation.ts sentry.server.config.ts sentry.client.config.ts",
     "test": "vitest run --passWithNoTests",
-    "e2e": "pnpm -w exec turbo build --filter=@settle/api --filter=@settle/worker --filter=@settle/ui --filter=@settle/persistence --filter=@settle/fakes && playwright test"
+    "e2e": "pnpm -w exec turbo build --filter=@settle/api --filter=@settle/worker --filter=@settle/ui --filter=@settle/persistence --filter=@settle/fakes && playwright test --project=chromium",
+    "e2e:smoke": "playwright test --project=staging-smoke"
   },
   "dependencies": {
     "@sentry/nextjs": "10.78.0",
