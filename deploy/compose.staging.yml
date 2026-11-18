@@ -11,6 +11,10 @@ networks:
 services:
   postgres:
     env_file: [env/staging.owner.env]
+  backup:
+    env_file: [env/staging.owner.env]
+    environment:
+      SETTLE_ENV: staging
   migrate:
     command: ["node", "packages/persistence/dist/migrate-cli.js", "--with-fakes"]
     env_file: [env/staging.owner.env]

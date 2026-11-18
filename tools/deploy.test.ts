@@ -41,9 +41,10 @@ describe("compose stacks", () => {
     );
   });
 
-  it("postgres is postgres:17 with a volume and no ports", () => {
+  it("postgres is the postgres:17 + WAL-G image with a volume and no ports", () => {
     const pg = yaml("deploy/compose.yml").services.postgres;
-    expect(pg.image).toBe("postgres:17");
+    expect(pg.image).toMatch(/^settle-postgres:/);
+    expect(read("deploy/postgres/Dockerfile")).toMatch(/^FROM postgres:17/m);
     expect(pg.ports).toBeUndefined();
     expect(pg.volumes.join()).toContain("pgdata");
   });
@@ -61,11 +62,16 @@ describe("compose stacks", () => {
         expect(files(name).join(), `${env} ${name}`).not.toMatch(/owner/);
       }
       expect(files("migrate").join()).toMatch(/owner/);
+      expect(files("backup").join()).toMatch(/owner/);
     }
     // The example files agree: DATABASE_URL lives only in the owner files.
     for (const f of readdirSync(resolve(root, "deploy/env")).filter((n) => n.endsWith(".example"))) {
       const has = /^DATABASE_URL=/m.test(read(`deploy/env/${f}`));
       expect(has, f).toBe(f.includes(".owner."));
+    }
+    // WAL-G and object-storage credentials are owner-file only (postgres, migrate, backup): never in api/worker.
+    for (const f of readdirSync(resolve(root, "deploy/env")).filter((n) => n.endsWith(".example") && !n.includes(".owner."))) {
+      expect(read(`deploy/env/${f}`), f).not.toMatch(/^(WALG_|AWS_)/m);
     }
     // api and worker receive the app login only.
     for (const env of ENVS) {
@@ -90,7 +96,7 @@ describe("compose stacks", () => {
     const limits: Record<string, string> = { postgres: "1g", api: "512m", worker: "512m", web: "768m" };
     const base = yaml("deploy/compose.yml").services;
     for (const [name, svc] of Object.entries<Service>(base)) {
-      if (name === "migrate") {
+      if (name === "migrate" || name === "backup") {
         expect(svc["restart"]).toBe("no");
         expect(svc["profiles"]).toContain("tools");
       } else {

@@ -11,6 +11,10 @@ networks:
 services:
   postgres:
     env_file: [env/production.owner.env]
+  backup:
+    env_file: [env/production.owner.env]
+    environment:
+      SETTLE_ENV: production
   migrate:
     command: ["node", "packages/persistence/dist/migrate-cli.js"]
     env_file: [env/production.owner.env]

@@ -8,9 +8,22 @@ x-app: &app
 services:
   postgres:
     <<: *app
-    image: postgres:17
-    # Task 14 swaps this for the WAL-G image and turns archive_mode on.
-    command: ["postgres", "-c", "max_connections=100"]
+    # postgres:17 plus WAL-G (deploy/postgres/Dockerfile). Every WAL segment is shipped to object storage
+    # within archive_timeout seconds; the nightly `backup` job adds a base backup. WAL-G's settings are in
+    # the owner env file, which only postgres, migrate and backup read.
+    build:
+      context: postgres
+    image: settle-postgres:${SETTLE_TAG:-latest}
+    command:
+      - postgres
+      - -c
+      - max_connections=100
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=wal-g wal-push %p
+      - -c
+      - archive_timeout=60
     mem_limit: 1g
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -20,6 +33,21 @@ services:
       timeout: 5s
       retries: 6
       start_period: 20s
+
+  # One-off, never started by `up`. Run nightly from the host's cron or a systemd timer:
+  #   docker compose --profile tools run --rm backup
+  # Base backup plus retention of the newest 14 FULL backups; fails loudly (non-zero) and checks in to
+  # Sentry as pg-backup-{environment} when SENTRY_DSN is set. It reads the data volume read-only.
+  backup:
+    image: settle-postgres:${SETTLE_TAG:-latest}
+    profiles: ["tools"]
+    restart: "no"
+    user: postgres
+    command: ["settle-backup"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data:ro
+    depends_on:
+      postgres: { condition: service_healthy }
 
   # One-off, never started by `up`: docker compose --profile tools run --rm migrate
   migrate:

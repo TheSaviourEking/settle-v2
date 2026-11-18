@@ -10,6 +10,10 @@ networks:
 services:
   postgres:
     env_file: [env/local.owner.env]
+  backup:
+    env_file: [env/local.owner.env]
+    environment:
+      SETTLE_ENV: local
   migrate:
     command: ["node", "packages/persistence/dist/migrate-cli.js", "--with-fakes"]
     env_file: [env/local.owner.env]
