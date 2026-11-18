@@ -141,7 +141,7 @@ export async function giveWallet(api: Api, userId: string): Promise<string> {
   const s = api.composed.services;
   const f = s.fakes;
   if (!f) throw new Error("fakes not wired");
-  await provisionWallet({ uow: s.uow, clock: s.clock, wallet: f.wallet, vault: f.vault }, userId);
+  await provisionWallet({ uow: s.uow, clock: s.clock, wallet: f.wallet, vault: f.vault, payable: s.payable }, userId);
   const [row] = await api.t.owner<{ address: string }[]>`select address from wallet_addresses where user_id = ${userId}`;
   if (!row) throw new Error("no wallet address");
   return row.address;

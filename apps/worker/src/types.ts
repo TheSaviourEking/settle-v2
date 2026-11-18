@@ -1,6 +1,6 @@
 import type { Asset, Chain } from "@settle/contracts";
 import type { Db } from "@settle/persistence";
-import type { ChainObserver, Clock, KeyVault, Logger, Notifier, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
+import type { AddressWatcher, ChainObserver, Clock, KeyVault, Logger, Notifier, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
 
 export type WorkerDeps = {
   /** Outbox claim/complete/fail/defer run on this connection, outside any unit of work. */
@@ -11,6 +11,7 @@ export type WorkerDeps = {
   observer: ChainObserver;
   wallet: WalletProvider;
   vault: KeyVault;
+  watcher: AddressWatcher;
   notifier: Notifier;
   payable: ReadonlyArray<{ chain: Chain; asset: Asset }>;
   /** Chains the poller scans. Phase 1: base only. */

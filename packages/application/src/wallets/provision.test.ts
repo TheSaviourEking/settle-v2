@@ -24,8 +24,11 @@ const deps = (over: Partial<ProvisionDeps> = {}): ProvisionDeps => ({
   clock: new FixedClock(new Date("2026-11-16T10:00:00Z")),
   wallet: createFakeWallet(),
   vault: createFakeVault(),
+  payable: [{ chain: "base", asset: "USDC" }],
   ...over,
 });
+const watchRows = async (): Promise<Array<{ key: string; payload: unknown }>> =>
+  t.owner<{ key: string; payload: unknown }[]>`select key, payload from outbox where topic = 'address.watch' order by key`;
 const rejectingVault: KeyVault = { escrow: async () => rejected("VAULT_DOWN", "no") };
 /** Accepts any key and records what provisionWallet asked it to check. */
 const recordingVault = (seen: Array<{ ref: string; evmAddress: string }> = []): KeyVault & { seen: typeof seen } => ({
@@ -338,5 +341,36 @@ describe("provisionWallet", () => {
     expect(await provisionWallet(deps({ wallet, vault }), USER)).toBe("needs_review");
     expect(vault.seen).toEqual([]);
     expect(await count("wallet_accounts")).toBe(0);
+  });
+
+  it("provision enqueues one address.watch per payable chain, in the ready transaction", async () => {
+    await addUser();
+    const wallet: WalletProvider = {
+      manifest: { provider: "fake", receive: [{ chain: "base", assets: ["USDC"] }], createAccountRetrySafe: true },
+      createAccount: async () =>
+        ok({
+          providerAccountId: "acct-w",
+          addresses: [
+            { chain: "base", address: "0xAbCdEf0123456789aBcDeF0123456789ABCDEF01" },
+            { chain: "solana", address: "SoLaNaAddr1111" },
+          ],
+          key: secretHandoff("k"),
+        }),
+      balances: async () => ok([]),
+    };
+    // base is payable twice (USDC, USDT): still one watch. solana is not payable: none.
+    const payable = [{ chain: "base", asset: "USDC" }, { chain: "base", asset: "USDT" }] as const;
+    expect(await provisionWallet(deps({ wallet, vault: recordingVault(), payable }), USER)).toBe("ready");
+    const address = "0xabcdef0123456789abcdef0123456789abcdef01";
+    expect(await watchRows()).toEqual([{ key: `watch:base:${address}`, payload: { chain: "base", address } }]);
+    // Re-running enqueues nothing new.
+    expect(await provisionWallet(deps({ wallet, vault: recordingVault(), payable }), USER)).toBe("ready");
+    expect(await watchRows()).toHaveLength(1);
+  });
+
+  it("a failed or needs_review provision enqueues no address.watch", async () => {
+    await addUser();
+    expect(await provisionWallet(deps({ vault: rejectingVault }), USER)).toBe("needs_review");
+    expect(await watchRows()).toEqual([]);
   });
 });

@@ -57,6 +57,15 @@ export interface ObservedTransfer {
   confirmations: number;
 }
 
+/**
+ * Registers addresses with the indexer so deposits to them are pushed as hints. The poller stays
+ * the source of truth: a watch that never lands only costs latency. Adding an address that is
+ * already watched is a no-op, so retries are safe.
+ */
+export interface AddressWatcher {
+  watch(chain: Chain, addresses: string[]): Promise<Outcome<void>>;
+}
+
 export interface ChainObserver {
   transfersInTx(chain: Chain, txHash: string): Promise<Outcome<ObservedTransfer[] | "not_found">>;
   /**

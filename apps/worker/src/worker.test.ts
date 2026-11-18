@@ -23,6 +23,8 @@ const until = async (cond: () => Promise<boolean>, ms = 5000): Promise<void> => 
 async function provisioned(): Promise<{ userId: string; address: string }> {
   const userId = await seedUser(h);
   expect(await runOutboxOnce(h.deps())).toBe(1);
+  // Provisioning also enqueues address.watch (covered in handlers/addressWatch.test.ts); keep these tests' counts about their own topic.
+  await h.t.owner`delete from outbox where topic = 'address.watch'`;
   return { userId, address: await walletAddress(h, userId) };
 }
 

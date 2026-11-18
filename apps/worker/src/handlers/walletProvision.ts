@@ -9,7 +9,7 @@ export async function walletProvision(deps: WorkerDeps, msg: OutboxMessage): Pro
   const userId = typeof p === "object" && p !== null ? (p as Record<string, unknown>)["userId"] : undefined;
   if (typeof userId !== "string" || userId === "") return failWith("malformed wallet.provision payload", 1);
   const result = await provisionWallet(
-    { uow: deps.uow, clock: deps.clock, wallet: deps.wallet, vault: deps.vault },
+    { uow: deps.uow, clock: deps.clock, wallet: deps.wallet, vault: deps.vault, payable: deps.payable },
     userId,
   );
   // "needs_review" is already stored on the user; retrying would not change it.

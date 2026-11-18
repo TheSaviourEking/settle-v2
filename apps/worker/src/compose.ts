@@ -1,7 +1,7 @@
 import { TOKENS } from "@settle/adapter-evm";
 import type { Env } from "@settle/config";
 import type { Chain } from "@settle/contracts";
-import { createFakeChain, createFakeNotifier, createFakeVault, createFakeWallet, migrateFakes } from "@settle/fakes";
+import { createFakeChain, createFakeNotifier, createFakeVault, createFakeWallet, createFakeWatcher, migrateFakes } from "@settle/fakes";
 import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { loggerFromEnv } from "@settle/observability";
 import type { Clock, Logger, RandomSource } from "@settle/ports";
@@ -52,6 +52,7 @@ export async function composeWorker(
     observer: createFakeChain({ db }),
     wallet,
     vault: createFakeVault({ db }),
+    watcher: createFakeWatcher(), // Task 10 wires the Alchemy watcher
     notifier: createFakeNotifier({ db }),
     payable,
     chains: POLLED_CHAINS,

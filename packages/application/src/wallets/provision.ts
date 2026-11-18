@@ -1,8 +1,15 @@
-import { normalizeAddress } from "@settle/contracts";
+import { normalizeAddress, type Asset, type Chain } from "@settle/contracts";
 import { holder } from "@settle/domain";
 import type { Clock, KeyVault, UnitOfWork, WalletProvider } from "@settle/ports";
 
-export type ProvisionDeps = { uow: UnitOfWork; clock: Clock; wallet: WalletProvider; vault: KeyVault };
+export type ProvisionDeps = {
+  uow: UnitOfWork;
+  clock: Clock;
+  wallet: WalletProvider;
+  vault: KeyVault;
+  /** Chains deposits are accepted on: each gets an `address.watch` once the wallet is ready. */
+  payable: ReadonlyArray<{ chain: Chain; asset: Asset }>;
+};
 
 /**
  * Creates the user's deposit wallet. The key goes to the vault before anything is stored: if it
@@ -62,6 +69,13 @@ export async function provisionWallet(deps: ProvisionDeps, userId: string): Prom
       await r.ledger.ensureAccount(holder(provider, providerAccountId, "USDC"), "holder");
       await r.ledger.ensureAccount(holder(provider, providerAccountId, "USDT"), "holder");
       await r.accounts.setWalletStatus(userId, "ready");
+      // Same transaction as "ready": the watch exists exactly when the wallet does.
+      for (const chain of new Set(deps.payable.map((p) => p.chain))) {
+        const address = addresses.find((a) => a.chain === chain)?.address;
+        if (address === undefined) continue;
+        const a = normalizeAddress(chain, address);
+        await r.outbox.enqueue({ topic: "address.watch", key: `watch:${chain}:${a}`, payload: { chain, address: a } });
+      }
     });
   } catch (e) {
     // A concurrent provision stored this user's wallet first, with its own key escrowed under its

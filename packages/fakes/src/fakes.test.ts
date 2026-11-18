@@ -11,11 +11,13 @@ import {
   createFakeNotifier,
   createFakeVault,
   createFakeWallet,
+  createFakeWatcher,
   memoryStore,
   migrateFakes,
   type FakeChain,
 } from "./index.js";
 import {
+  describeAddressWatcherConformance,
   describeBankDirectoryConformance,
   describeChainObserverConformance,
   describeWalletProviderConformance,
@@ -64,6 +66,13 @@ describe("SecretHandoff", () => {
     expect(inspect(secretHandoff("super-secret-key-material"))).toBe("[secret]");
   });
 });
+
+{
+  let watcher = createFakeWatcher();
+  describeAddressWatcherConformance("FakeWatcher", () => (watcher = createFakeWatcher()), {
+    watched: (chain) => watcher.watched(chain),
+  });
+}
 
 for (const mode of ["memory", "postgres"] as const) {
   describe(`fakes (${mode})`, () => {

@@ -1,4 +1,5 @@
 import { claimBatch, complete, defer, fail, type OutboxMessage } from "@settle/persistence";
+import { addressWatch, ADDRESS_WATCH_MAX_ATTEMPTS } from "../handlers/addressWatch.js";
 import { depositHint, DEPOSIT_HINT_MAX_ATTEMPTS } from "../handlers/depositHint.js";
 import { notifyPaymentReceived, NOTIFY_MAX_ATTEMPTS } from "../handlers/notifyPaymentReceived.js";
 import { walletProvision, WALLET_PROVISION_MAX_ATTEMPTS } from "../handlers/walletProvision.js";
@@ -11,6 +12,7 @@ type Route = { handle: (deps: WorkerDeps, msg: OutboxMessage) => Promise<Action>
 const ROUTES: Record<string, Route> = {
   "deposit.hint": { handle: depositHint, maxAttempts: DEPOSIT_HINT_MAX_ATTEMPTS },
   "wallet.provision": { handle: walletProvision, maxAttempts: WALLET_PROVISION_MAX_ATTEMPTS },
+  "address.watch": { handle: addressWatch, maxAttempts: ADDRESS_WATCH_MAX_ATTEMPTS },
   "notify.payment_received": { handle: notifyPaymentReceived, maxAttempts: NOTIFY_MAX_ATTEMPTS },
 };
 
