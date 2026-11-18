@@ -8,6 +8,7 @@ const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["POST", "/v1/_test/chain/emit"],
   ["POST", "/v1/_test/chain/confirm"],
   ["GET", "/v1/_test/last-code?contact=ada@example.com"],
+  ["GET", "/v1/_debug/ip"],
 ];
 
 describe("test-only routes with PROVIDERS=fake", () => {
@@ -28,6 +29,33 @@ describe("test-only routes with PROVIDERS=fake", () => {
     expect((await api.call("POST", "/v1/_test/chain/confirm", { json: { txHash, n: 12 } })).status).toBe(200);
     expect((await api.call("POST", "/v1/_test/chain/confirm", { json: { txHash: "0xnope", n: 12 } })).status).toBe(404);
     expect((await api.call("POST", "/v1/_test/chain/emit", { json: { to: "x", amount: "-1" } })).status).toBe(400);
+  });
+});
+
+describe("GET /v1/_debug/ip", () => {
+  const api = useApi();
+  it("returns the right-most x-forwarded-for entry as the rate-limit bucket", async () => {
+    const res = await api.call("GET", "/v1/_debug/ip", { ip: "6.6.6.6, 203.0.113.9" });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ bucket: "203.0.113.9" });
+  });
+  it("buckets IPv6 by /64 and maps IPv4-mapped addresses to IPv4", async () => {
+    expect(await json(await api.call("GET", "/v1/_debug/ip", { ip: "2001:db8:1:2:3:4:5:6" }))).toEqual({ bucket: "2001:db8:1:2::/64" });
+    expect(await json(await api.call("GET", "/v1/_debug/ip", { ip: "::ffff:203.0.113.5" }))).toEqual({ bucket: "203.0.113.5" });
+  });
+  it("is 400 without an address", async () => {
+    expect((await api.call("GET", "/v1/_debug/ip", { ip: null })).status).toBe(400);
+  });
+});
+
+describe("staging /v1/_debug/ip needs the test key", () => {
+  const KEY = "k".repeat(32);
+  const api = useApi({ SETTLE_ENV: "staging", TEST_ROUTES_KEY: KEY });
+  it("is refused (404, like every test route) without the key and served with it", async () => {
+    expect((await api.call("GET", "/v1/_debug/ip")).status).toBe(404);
+    expect((await api.call("GET", "/v1/_debug/ip", { headers: { "x-settle-test-key": "wrong" } })).status).toBe(404);
+    const ok = await api.call("GET", "/v1/_debug/ip", { ip: "203.0.113.9", headers: { "x-settle-test-key": KEY } });
+    expect(await json(ok)).toEqual({ bucket: "203.0.113.9" });
   });
 });
 

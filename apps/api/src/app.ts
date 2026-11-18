@@ -96,7 +96,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const fakes = testSurface(deps);
   if (fakes) {
     v1.use("/_test/*", testRoutesKeyGate(deps));
-    v1.route("/", testRoutes(fakes));
+    v1.use("/_debug/*", testRoutesKeyGate(deps));
+    v1.route("/", testRoutes(fakes, deps));
   }
 
   app.route("/v1", v1);

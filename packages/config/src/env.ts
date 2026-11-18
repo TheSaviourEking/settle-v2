@@ -101,6 +101,9 @@ const schema = z
     if (e.SETTLE_ENV === "staging" && e.ENABLE_TEST_ROUTES && (e.TEST_ROUTES_KEY?.length ?? 0) < 32) {
       issue("TEST_ROUTES_KEY", "required (at least 32 characters) for test routes on staging");
     }
+    if ((prod || e.SETTLE_ENV === "staging") && !e.TRUST_PROXY) {
+      issue("TRUST_PROXY", "must be true when SETTLE_ENV is staging or production: the api is always behind Caddy, and without it every client shares one rate-limit bucket");
+    }
     if (e.ONSWITCH_API_KEY?.startsWith("sandbox_")) issue("ONSWITCH_API_KEY", "a sandbox key is refused in every environment");
 
     if (e.PROVIDERS === "real") {

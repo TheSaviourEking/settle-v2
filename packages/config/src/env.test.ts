@@ -39,6 +39,7 @@ const prod: Src = {
   ...real,
   NODE_ENV: "production",
   SETTLE_ENV: "production",
+  TRUST_PROXY: "true",
   PROVIDERS: "real",
   EMAIL_PROVIDER: "zeptomail",
   EMAIL_FALLBACK: "ses",
@@ -110,6 +111,14 @@ describe("fail-closed gates", () => {
   });
   it("SETTLE_ENV=production refuses ENABLE_TEST_ROUTES", () => {
     expect(() => loadEnv({ ...prod, ENABLE_TEST_ROUTES: "true" })).toThrow(/ENABLE_TEST_ROUTES/);
+  });
+  it("staging and production require TRUST_PROXY=true (the api is always behind Caddy)", () => {
+    for (const src of [prod, staging]) {
+      expect(() => loadEnv({ ...src, TRUST_PROXY: "false" }), String(src["SETTLE_ENV"])).toThrow(/TRUST_PROXY/);
+      expect(() => loadEnv(without(src, "TRUST_PROXY")), String(src["SETTLE_ENV"])).toThrow(/TRUST_PROXY/);
+      expect(loadEnv(src).trustProxy).toBe(true);
+    }
+    expect(loadEnv({ ...base, TRUST_PROXY: "false" }).trustProxy).toBe(false);
   });
   it("staging test routes need a TEST_ROUTES_KEY of at least 32 characters", () => {
     expect(() => loadEnv({ ...staging, ENABLE_TEST_ROUTES: "true", TEST_ROUTES_KEY: "short" })).toThrow(/TEST_ROUTES_KEY/);
