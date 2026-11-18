@@ -21,7 +21,7 @@ describe("postgres archiving (compose)", () => {
 
   it("sets archive_mode, archive_command and archive_timeout", () => {
     expect(command).toContain("archive_mode=on");
-    expect(command).toContain("archive_command=wal-g wal-push %p");
+    expect(command).toContain("archive_command=archive-wal %p"); // the wrapper runs wal-g wal-push, fail closed
     expect(command).toContain("archive_timeout=60");
   });
 
@@ -85,8 +85,37 @@ describe("postgres image", () => {
   });
 });
 
+describe("encryption fails closed", () => {
+  it("the key guard demands exactly 64 hex characters", () => {
+    const t = read("deploy/postgres/require-key.sh");
+    expect(t).toMatch(/WALG_LIBSODIUM_KEY:\?/);
+    expect(t).toContain("{64}");
+  });
+  it("archive-wal checks the key before it ever calls wal-g wal-push", () => {
+    const t = read("deploy/postgres/archive-wal.sh");
+    expect(t).toMatch(/^set -euo pipefail$/m);
+    expect(t.indexOf("settle-require-key")).toBeGreaterThan(-1);
+    expect(t.indexOf("settle-require-key")).toBeLessThan(t.indexOf("wal-g wal-push"));
+  });
+  it("the entrypoint refuses archive_mode=on without a key, and the image installs every guard", () => {
+    expect(read("deploy/postgres/entrypoint.sh")).toMatch(/archive_mode=on[\s\S]*settle-require-key[\s\S]*exit 1/);
+    const df = read("deploy/postgres/Dockerfile");
+    for (const f of ["require-key.sh", "archive-wal.sh", "entrypoint.sh", "backup.sh"]) expect(df).toContain(`COPY ${f}`);
+    expect(df).toMatch(/^ENTRYPOINT \["settle-entrypoint"\]/m);
+  });
+  it("backup.sh requires the key before anything else, and the drill checks it and the restore's content and age", () => {
+    const b = read("deploy/postgres/backup.sh");
+    expect(b.indexOf("settle-require-key")).toBeLessThan(b.indexOf("wal-g backup-push \"$PGDATA\""));
+    const d = read("deploy/postgres/restore-drill.sh");
+    expect(d).toMatch(/WALG_LIBSODIUM_KEY.*\{64\}|\{64\}/);
+    expect(d).toMatch(/entries"? -gt 0/);
+    expect(d).toContain("DRILL_MAX_AGE_SECONDS:-172800");
+    expect(d).toMatch(/max\(created_at\)/);
+  });
+});
+
 describe("backup scripts", () => {
-  const scripts = ["deploy/postgres/backup.sh", "deploy/postgres/restore-drill.sh"];
+  const scripts = ["backup.sh", "restore-drill.sh", "archive-wal.sh", "require-key.sh", "entrypoint.sh"].map((s) => `deploy/postgres/${s}`);
 
   it.each(scripts)("%s is strict-mode bash", (f) => {
     expect(existsSync(resolve(root, f))).toBe(true);

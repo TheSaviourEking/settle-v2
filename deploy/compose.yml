@@ -21,7 +21,7 @@ services:
       - -c
       - archive_mode=on
       - -c
-      - archive_command=wal-g wal-push %p
+      - archive_command=archive-wal %p
       - -c
       - archive_timeout=60
     mem_limit: 1g

@@ -8,6 +8,7 @@ set -euo pipefail
 
 : "${SETTLE_ENV:?SETTLE_ENV is required}"
 : "${WALG_S3_PREFIX:?WALG_S3_PREFIX is required}"
+settle-require-key
 export PGHOST="${PGHOST:-postgres}"
 export PGUSER="${PGUSER:-${POSTGRES_USER:?POSTGRES_USER is required}}"
 export PGPASSWORD="${PGPASSWORD:-${POSTGRES_PASSWORD:-}}"

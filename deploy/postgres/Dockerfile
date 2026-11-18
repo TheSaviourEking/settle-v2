@@ -32,5 +32,12 @@ ENV WALG_LIBSODIUM_KEY_TRANSFORM=hex \
     AWS_S3_FORCE_PATH_STYLE=true \
     AWS_REGION=auto
 
+# Fail closed on encryption: WAL-G encrypts only when WALG_LIBSODIUM_KEY is set, so every entry point
+# that could upload refuses to run without a well-formed key (64 hex characters).
+COPY require-key.sh /usr/local/bin/settle-require-key
+COPY archive-wal.sh /usr/local/bin/archive-wal
+COPY entrypoint.sh /usr/local/bin/settle-entrypoint
 COPY backup.sh /usr/local/bin/settle-backup
-RUN chmod 0755 /usr/local/bin/settle-backup
+RUN chmod 0755 /usr/local/bin/settle-require-key /usr/local/bin/archive-wal /usr/local/bin/settle-entrypoint /usr/local/bin/settle-backup
+ENTRYPOINT ["settle-entrypoint"]
+CMD ["postgres"]

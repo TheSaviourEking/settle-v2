@@ -14,7 +14,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${SETTLE_ENV_FILE:-$HERE/../env/${ENVIRONMENT}.owner.env}"
 IMAGE="${SETTLE_POSTGRES_IMAGE:-settle-postgres:${SETTLE_TAG:-latest}}"
 READY_TIMEOUT="${DRILL_READY_TIMEOUT:-600}"
+# Newest journal entry must be no older than this (default 48h): a WAL gap that stops recovery early fails.
+MAX_AGE="${DRILL_MAX_AGE_SECONDS:-172800}"
 [ -r "$ENV_FILE" ] || { echo "drill: cannot read $ENV_FILE" >&2; exit 2; }
+# Fail closed: the backups are encrypted, so the key must be present and well formed.
+KEY_="$(grep -E '^WALG_LIBSODIUM_KEY=' "$ENV_FILE" | head -1 | cut -d= -f2-)"
+[[ "$KEY_" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "drill: WALG_LIBSODIUM_KEY in $ENV_FILE must be exactly 64 hex characters" >&2; exit 2; }
 
 NAME="settle-drill-${ENVIRONMENT}-$$"
 NET="$NAME"
@@ -71,6 +76,12 @@ select 'journal_entries', count(*) from journal_entries
 union all select 'postings', count(*) from postings
 union all select 'users', count(*) from users;
 SQL
+
+entries="$(psql_ -At -c 'select count(*) from journal_entries')"
+[ "$entries" -gt 0 ] || { echo "drill: FAILED, the restored ledger has no journal entries" >&2; exit 1; }
+read -r latest age <<<"$(psql_ -At -F ' ' -c "select to_char(max(created_at) at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), extract(epoch from now() - max(created_at))::bigint from journal_entries")"
+echo "drill: latest restored journal entry: $latest (${age}s ago)"
+[ "$age" -le "$MAX_AGE" ] || { echo "drill: FAILED, latest journal entry is older than ${MAX_AGE}s: recovery may have stopped early" >&2; exit 1; }
 
 echo "drill: balance-check.sql"
 rows="$(psql_ -At -F '|' < "$HERE/balance-check.sql")"

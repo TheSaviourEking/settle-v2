@@ -110,6 +110,18 @@ archive_barrier() { # force the current WAL segment out and wait until it is in 
   fail "WAL segment $seg was not archived"
 }
 
+echo "e2e: encryption fails closed"
+for bad in "" "not-hex" "$(rand 31)"; do
+  if docker run --rm --env-file "$WORK/pg.env" -e WALG_LIBSODIUM_KEY="$bad" "$IMAGE" archive-wal /dev/null >"$WORK/k.out" 2>&1; then fail "archive-wal accepted key '$bad'"; fi
+  grep -q 'WALG_LIBSODIUM_KEY' "$WORK/k.out" || fail "archive-wal failed for the wrong reason"
+  if docker run --rm --env-file "$WORK/pg.env" -e WALG_LIBSODIUM_KEY="$bad" -e SETTLE_ENV=e2e "$IMAGE" settle-backup >/dev/null 2>&1; then fail "backup.sh accepted key '$bad'"; fi
+  if docker run --rm --env-file "$WORK/pg.env" -e WALG_LIBSODIUM_KEY="$bad" "$IMAGE" postgres -c archive_mode=on >"$WORK/k.out" 2>&1; then fail "postgres started with archive_mode=on and key '$bad'"; fi
+  grep -q 'refusing to start' "$WORK/k.out" || fail "entrypoint refused for the wrong reason"
+  sed "s/^WALG_LIBSODIUM_KEY=.*/WALG_LIBSODIUM_KEY=$bad/" "$WORK/drill.env" > "$WORK/badkey.env"
+  if SETTLE_ENV_FILE="$WORK/badkey.env" SETTLE_POSTGRES_IMAGE="$IMAGE" bash "$HERE/../restore-drill.sh" e2e >/dev/null 2>&1; then fail "drill accepted key '$bad'"; fi
+done
+[ -z "$(docker run --rm --env-file "$WORK/pg.env" "$IMAGE" wal-g backup-list 2>&1 | grep -E 'base_|wal_' || true)" ] || fail "something was uploaded by the guard tests"
+
 echo "e2e: writing 5 entries, then a base backup"
 add_entries 1 5
 docker run --rm --network "$NET" --user postgres --env-file "$WORK/pg.env" -e SETTLE_ENV=e2e -e PGHOST=postgres \
@@ -121,16 +133,21 @@ add_entries 6 8
 archive_barrier
 
 echo "e2e: restore drill"
-out="$(SETTLE_ENV_FILE="$WORK/drill.env" SETTLE_POSTGRES_IMAGE="$IMAGE" bash "$HERE/../restore-drill.sh" e2e 2>&1)" || { echo "$out"; fail "drill exited non-zero"; }
+out="$(DRILL_MAX_AGE_SECONDS=600 SETTLE_ENV_FILE="$WORK/drill.env" SETTLE_POSTGRES_IMAGE="$IMAGE" bash "$HERE/../restore-drill.sh" e2e 2>&1)" || { echo "$out"; fail "drill exited non-zero"; }
 echo "$out"
 grep -q '^journal_entries 8$' <<<"$out" || fail "post-backup entries missing (want 8 journal_entries)"
 grep -q '^postings 16$' <<<"$out" || fail "want 16 postings"
 grep -q '^users 1$' <<<"$out" || fail "want 1 user"
+grep -q 'latest restored journal entry: 20' <<<"$out" || fail "latest entry timestamp not printed"
 grep -q 'balance-check returned zero rows' <<<"$out" || fail "balance check did not pass"
 
 echo "e2e: the live database was untouched and the drill cleaned up"
 [ "$(sql -c 'select count(*) from journal_entries')" = "8" ] || fail "live ledger changed"
 [ -z "$(docker ps -a --filter name=settle-drill- -q)$(docker volume ls -q --filter name=settle-drill-)$(docker network ls -q --filter name=settle-drill-)" ] || fail "drill left something behind"
+
+echo "e2e: a stale restore must fail the drill"
+if DRILL_MAX_AGE_SECONDS=0 SETTLE_ENV_FILE="$WORK/drill.env" SETTLE_POSTGRES_IMAGE="$IMAGE" bash "$HERE/../restore-drill.sh" e2e >"$WORK/stale.out" 2>&1; then fail "drill passed with a zero age threshold"; fi
+grep -q 'older than' "$WORK/stale.out" || fail "stale drill failed for the wrong reason"
 
 echo "e2e: breaking the books must fail the drill"
 sql >/dev/null <<'SQL'
