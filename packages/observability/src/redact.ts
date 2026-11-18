@@ -1,4 +1,5 @@
 const REDACTED = "[redacted]";
+const UNREDACTABLE = "[unredactable]";
 const SECRET_KEY = /(private_?key|secret|token|password|pepper|api_?key|authorization|cookie|pem|signature)/i;
 /** `code` also names harmless things (error codes, bank codes): redact it only when the value is a sign-in code. */
 const CODE_KEY = /code/i;
@@ -10,17 +11,29 @@ const MAX_DEPTH = 12;
 const HEX_64 = /(?<![0-9a-fA-F])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])/g;
 const EMAIL = /([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})/g;
 const NG_PHONE = /(?<![\d+])(?:\+234|0)[789][01]\d[\s-]?\d{3}[\s-]?(\d{4})(?!\d)/g;
+/** A bare 10-digit run (a NUBAN account number). Digits inside hex or other identifiers are left alone. */
+const NUBAN = /(?<![0-9A-Za-z])\d{6}(\d{4})(?![0-9A-Za-z])/g;
 
 function redactString(s: string): string {
   return s
     .replace(HEX_64, "[redacted-hex]")
     .replace(EMAIL, "$1***@$2")
-    .replace(NG_PHONE, "+234******$1");
+    .replace(NG_PHONE, "+234******$1")
+    .replace(NUBAN, "******$1");
 }
 
 const isSecretHandoff = (v: object): boolean => "reveal" in v && typeof (v as { reveal: unknown }).reveal === "function";
 
+/** Never throws: an Invalid Date, a throwing getter or a hostile Proxy yields "[unredactable]" for that value. */
 function redactValue(value: unknown, seen: Set<object>, depth: number): unknown {
+  try {
+    return redactUnsafe(value, seen, depth);
+  } catch {
+    return UNREDACTABLE;
+  }
+}
+
+function redactUnsafe(value: unknown, seen: Set<object>, depth: number): unknown {
   if (typeof value === "string") return redactString(value);
   if (typeof value === "bigint") return value.toString();
   if (typeof value === "function") return "[function]";
@@ -39,7 +52,16 @@ function redactValue(value: unknown, seen: Set<object>, depth: number): unknown 
       return out;
     }
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) out[k] = redactEntry(k, v, seen, depth + 1);
+    for (const k of Object.keys(value)) {
+      let v: unknown;
+      try {
+        v = (value as Record<string, unknown>)[k];
+      } catch {
+        out[k] = UNREDACTABLE;
+        continue;
+      }
+      out[k] = redactEntry(k, v, seen, depth + 1);
+    }
     return out;
   } finally {
     seen.delete(value);

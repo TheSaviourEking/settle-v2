@@ -31,6 +31,15 @@ describe("scrubEvent", () => {
     expect(out.request?.data).toEqual({ privateKey: "[redacted]" });
     expect(out.breadcrumbs).toEqual([{ message: "hi a***@okafor.studio", data: { apiKey: "[redacted]" } }]);
   });
+
+  it("drops settle credential headers and any ticket, token, secret or *-key header", () => {
+    const headers = {
+      "x-settle-ticket": "t", "X-Settle-Test-Key": "k", "x-signup-ticket": "t", "x-access-token": "t",
+      "x-client-secret": "s", "x-api-key": "k", "idempotency-key": "k", "x-ok": "1", "x-keyboard": "1",
+    };
+    const out = scrubEvent({ type: undefined, request: { headers } });
+    expect(out.request?.headers).toEqual({ "x-ok": "1", "x-keyboard": "1" });
+  });
 });
 
 describe("createSentryReporter", () => {

@@ -4,7 +4,10 @@ import { redact } from "./redact.js";
 
 export const noopReporter: ErrorReporter = { capture: () => {} };
 
-const DROPPED_HEADERS = new Set(["authorization", "cookie", "set-cookie"]);
+const DROPPED_HEADERS = new Set(["authorization", "cookie", "set-cookie", "x-settle-ticket", "x-settle-test-key"]);
+/** Any header that names a credential: tickets, tokens, secrets and `*-key` (API, test and idempotency keys). */
+const CREDENTIAL_HEADER = /ticket|token|secret|-key$/;
+const dropHeader = (name: string): boolean => DROPPED_HEADERS.has(name) || CREDENTIAL_HEADER.test(name);
 const NO_CODE_CONTEXT = new Set(["ContextLines", "LocalVariables", "LocalVariablesAsync"]);
 const asRecord = <T>(v: T): T => redact(v) as T;
 
@@ -20,7 +23,7 @@ export function scrubEvent<T extends Sentry.ErrorEvent>(event: T): T {
     delete req.cookies;
     if (req.headers) {
       const kept: Record<string, string> = {};
-      for (const [k, v] of Object.entries(req.headers)) if (!DROPPED_HEADERS.has(k.toLowerCase())) kept[k] = v;
+      for (const [k, v] of Object.entries(req.headers)) if (!dropHeader(k.toLowerCase())) kept[k] = v;
       req.headers = asRecord(kept);
     }
     if (req.data !== undefined) req.data = redact(req.data);

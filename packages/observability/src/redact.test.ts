@@ -64,6 +64,41 @@ describe("redact", () => {
     expect((redact(a) as Record<string, unknown>)["self"]).toBe("[circular]");
   });
 
+  it("masks bare 10-digit runs (NUBAN account numbers) in free text to the last four", () => {
+    expect(redact("acct 0123456789 failed")).toBe("acct ******6789 failed");
+    expect(redact("0123456789")).toBe("******6789");
+    expect(redact({ note: "lookup 058/0123456789 timed out" })).toEqual({ note: "lookup 058/******6789 timed out" });
+    expect(redact(new Error("bad acct 0123456789")) as { message: string }).toMatchObject({ message: "bad acct ******6789" });
+    // Longer or shorter runs, and digits inside hex or other identifiers, are left alone.
+    expect(redact("ref 01234567890 and 012345678")).toBe("ref 01234567890 and 012345678");
+    expect(redact("addr 0xab0123456789cd")).toBe("addr 0xab0123456789cd");
+    const hex = "0123456789".repeat(6) + "abcd";
+    expect(redact(`key ${hex} leaked`)).toBe("key [redacted-hex] leaked");
+    expect(redact({ txHash: `0x${hex}` })).toEqual({ txHash: `0x${hex}` });
+    expect(redact("call +2348031234417")).toBe("call +234******4417");
+  });
+
+  it("never throws: an unredactable value becomes [unredactable]", () => {
+    expect(redact(new Date(Number.NaN))).toBe("[unredactable]");
+    expect(redact({ at: new Date(Number.NaN), ok: 1 })).toEqual({ at: "[unredactable]", ok: 1 });
+    const getter = Object.defineProperty({ ok: "a" }, "bad", {
+      enumerable: true,
+      get() {
+        throw new Error("boom");
+      },
+    });
+    expect(redact(getter)).toEqual({ ok: "a", bad: "[unredactable]" });
+    const trap = () => {
+      throw new Error("trap");
+    };
+    const hostile = new Proxy({}, { ownKeys: trap, has: trap, get: trap, getPrototypeOf: trap, getOwnPropertyDescriptor: trap });
+    expect(redact(hostile)).toBe("[unredactable]");
+    expect(redact({ nested: [hostile, "x"] })).toEqual({ nested: ["[unredactable]", "x"] });
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    expect(redact(proxy)).toBe("[unredactable]");
+  });
+
   it("passes primitives through", () => {
     expect(redact(5)).toBe(5);
     expect(redact(null)).toBe(null);
