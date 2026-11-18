@@ -67,6 +67,21 @@ describe("createAlchemyWatcher", () => {
     expect(lines.join("\n")).not.toContain("vendor-body");
   });
 
+  it("429 and 408 are unknown (transient), not rejected", async () => {
+    for (const status of [429, 408]) {
+      expect((await watcher(() => new Response("slow down", { status })).watch("base", [ADDR])).kind, String(status)).toBe("unknown");
+    }
+  });
+
+  it("refuses every chain but base without a request: the one webhook id serves Base only", async () => {
+    for (const chain of ["ethereum", "bsc", "solana"] as const) {
+      const calls: Call[] = [];
+      const r = await watcher(() => new Response("{}", { status: 200 }), calls).watch(chain, [ADDR]);
+      expect(r, chain).toMatchObject({ kind: "rejected", code: "WATCH_UNSUPPORTED_CHAIN" });
+      expect(calls).toHaveLength(0);
+    }
+  });
+
   it("an empty address list is a no-op that makes no request", async () => {
     const calls: Call[] = [];
     expect((await watcher(() => new Response("{}"), calls).watch("base", [])).kind).toBe("ok");

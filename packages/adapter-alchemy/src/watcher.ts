@@ -21,6 +21,8 @@ export function createAlchemyWatcher(opts: AlchemyWatcherOpts): AddressWatcher {
   const doFetch = opts.fetch ?? globalThis.fetch;
   return {
     async watch(chain: Chain, addresses: string[]): Promise<Outcome<void>> {
+      // One webhook id watches one network (Base). A per-chain id map comes when more chains are enabled.
+      if (chain !== "base") return rejected("WATCH_UNSUPPORTED_CHAIN", `no address-activity webhook is configured for ${chain}`);
       if (addresses.length === 0) return ok(undefined);
       const log = opts.log;
       const ctl = new AbortController();
@@ -43,6 +45,8 @@ export function createAlchemyWatcher(opts: AlchemyWatcherOpts): AddressWatcher {
       }
       if (status >= 200 && status < 300) return ok(undefined);
       log.warn("alchemy.watch", { chain, status });
+      // Rate limiting and request timeouts are transient: retry, like the notifiers do.
+      if (status === 429 || status === 408) return unknown(`alchemy watch status ${status}`);
       if (status === 401 || status === 403) return rejected("PROVIDER_UNAVAILABLE", "indexer refused our credentials");
       if (status >= 400 && status < 500) return rejected("WATCH_REJECTED", "indexer refused the watch request");
       return unknown(`alchemy watch status ${status}`);

@@ -24,8 +24,29 @@ const addressMap = z.record(z.string());
 // definite WALLET_KEY_MISSING, not an `unknown` schema mismatch.
 const created = z.object({ id: z.string().min(1), address: addressMap, private_key: z.string().optional() });
 const listItem = z.object({ id: z.string().min(1), name: z.string(), address: addressMap.optional() });
-/** `GET /wallets`: a `data.data` page (as webhook history returns) or a bare array. */
-const listed = z.union([z.array(listItem), z.object({ data: z.array(listItem) })]);
+/** `GET /wallets`: a `data.data` page (`{ data, page, limit, total, pages }`) or a bare array. */
+const listed = z.union([
+  z.array(listItem),
+  z.object({
+    data: z.array(listItem),
+    page: z.number().optional(),
+    total: z.number().optional(),
+    pages: z.number().optional(),
+    next: z.unknown().optional(),
+    next_cursor: z.unknown().optional(),
+    next_page: z.unknown().optional(),
+    has_more: z.boolean().optional(),
+  }),
+]);
+
+/** True when the page says there are results it did not return (more pages, a cursor, a larger total). */
+function hasMore(page: z.infer<typeof listed>): boolean {
+  if (Array.isArray(page)) return false;
+  const present = (v: unknown) => v !== undefined && v !== null && v !== "" && v !== false;
+  if (page.total !== undefined && page.total > page.data.length) return true;
+  if (page.pages !== undefined && page.pages > (page.page ?? 1)) return true;
+  return page.has_more === true || present(page.next) || present(page.next_cursor) || present(page.next_page);
+}
 const fetched = z.object({ id: z.string().min(1), address: addressMap });
 const exported = z.object({ private_key: z.string().optional() });
 const balance = z.object({
@@ -67,8 +88,11 @@ export function createWallet(http: Http, log: Logger, callbackUrl: string): Wall
       const matches = (Array.isArray(found.value) ? found.value : found.value.data).filter((w) => w.name === label);
       if (matches.length > 1) {
         log.error("onswitch.wallet_duplicate_name", { count: matches.length, ids: matches.map((w) => w.id) });
-        return rejected("WALLET_DUPLICATE_NAME", `${matches.length} OnSwitch wallets share this label`);
+        return rejected("WALLET_DUPLICATE_NAME", `${matches.length} provider wallets share this label`);
       }
+      // Only the first page is read. If the provider says there is more and this page has no exact
+      // match, the wallet may be on a later page: creating now could duplicate it.
+      if (matches.length === 0 && hasMore(found.value)) return unknown("wallet lookup by name returned a partial page without a match");
 
       const match = matches[0];
       if (match) {
@@ -88,7 +112,8 @@ export function createWallet(http: Http, log: Logger, callbackUrl: string): Wall
         if (!e.value.private_key) return rejected("WALLET_KEY_MISSING", "export returned no private key");
         const key = secretHandoff(e.value.private_key);
         const addresses = toAddresses(addressSource);
-        log.info("onswitch.wallet_adopted", { providerAccountId: match.id, chains: addresses.map((a) => a.chain) });
+        // A wallet a timed-out or racing create left behind: ops can match it against provider-side orphans.
+        log.info("onswitch.wallet_adopted", { providerAccountId: match.id });
         return ok({ providerAccountId: match.id, addresses, key });
       }
 

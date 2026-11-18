@@ -236,7 +236,55 @@ describe("wallet", () => {
     const { wallet, calls } = make(adoptRoutes({ list: () => json({ ...listed, data: { data: [listedWallet, twin] } }) }));
     const r = await wallet.createAccount({ userId: "u1", label: LABEL });
     expect(r).toMatchObject({ kind: "rejected", code: "WALLET_DUPLICATE_NAME" });
+    expect(r.kind === "rejected" && r.message).not.toMatch(/onswitch/i);
     expect(methods(calls)).toEqual(["GET /wallets"]);
+  });
+
+  it("a list that has more results than it returned, with no exact match, is unknown and never creates", async () => {
+    const other = { ...listedWallet, id: "eeeeeeeeeeeeeeeeeeeeeeee", name: "settle-someone-else" };
+    const pages: unknown[] = [
+      { data: [other], page: 1, limit: 1, total: 2 },
+      { data: [], page: 1, limit: 20, total: 3 },
+      { data: [other], page: 1, limit: 1, pages: 2 },
+      { data: [other], next_cursor: "abc" },
+      { data: [other], next: "https://api.onswitch.xyz/wallets?page=2" },
+      { data: [other], has_more: true },
+    ];
+    for (const data of pages) {
+      const { wallet, calls } = make(adoptRoutes({ list: () => json({ ...listed, data }) }));
+      const r = await wallet.createAccount({ userId: "u1", label: LABEL });
+      expect(r.kind, JSON.stringify(data)).toBe("unknown");
+      expect(methods(calls)).toEqual(["GET /wallets"]);
+    }
+  });
+
+  it("a partial page that holds the exact match still adopts", async () => {
+    const { wallet, calls } = make(adoptRoutes({ list: () => json({ ...listed, data: { data: [listedWallet], page: 1, limit: 1, total: 5, pages: 5 } }) }));
+    const r = await wallet.createAccount({ userId: "u1", label: LABEL });
+    expect(r.kind === "ok" && r.value.providerAccountId).toBe(listedWallet.id);
+    expect(methods(calls)).not.toContain("POST /wallet/create");
+  });
+
+  it("a complete page with no match creates", async () => {
+    const { wallet, calls } = make(adoptRoutes({ list: () => json({ ...listed, data: { data: [], page: 1, limit: 20, total: 0, pages: 0 } }) }));
+    expect((await wallet.createAccount({ userId: "u1", label: LABEL })).kind).toBe("ok");
+    expect(methods(calls)).toContain("POST /wallet/create");
+  });
+
+  it("adopting logs one info line carrying only the provider account id", async () => {
+    const infos: Array<{ m: string; c: Record<string, unknown> | undefined }> = [];
+    const logger: Logger = { info: (m, c) => void infos.push({ m, c }), warn() {}, error() {} };
+    const r = await make(adoptRoutes(), { logger }).wallet.createAccount({ userId: "u1", label: LABEL });
+    expect(r.kind).toBe("ok");
+    const adopted = infos.filter((l) => l.m === "onswitch.wallet_adopted");
+    expect(adopted).toEqual([{ m: "onswitch.wallet_adopted", c: { providerAccountId: listedWallet.id } }]);
+  });
+
+  it("fixtures carry no real callback url", () => {
+    for (const n of ["wallet_create.json", "wallet_get.json", "wallets_list.json"]) {
+      expect(fx(n), n).not.toContain("settleme.cash");
+      expect(fx(n), n).toContain("https://hooks.example.test/v1/hooks/onswitch");
+    }
   });
 
   it("a failed lookup is unknown and never creates", async () => {
