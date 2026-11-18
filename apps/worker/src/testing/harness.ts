@@ -2,7 +2,7 @@ import { loadEnv, type Env } from "@settle/config";
 import { newId } from "@settle/contracts";
 import { useTestDb, type TestDb } from "@settle/persistence/testing";
 import type { FakeChain, FakeNotifier } from "@settle/fakes";
-import { createFakeChain, createFakeNotifier } from "@settle/fakes";
+import { createFakeChain, createFakeNotifier, migrateFakes } from "@settle/fakes";
 import type { Logger } from "@settle/ports";
 import { beforeAll } from "vitest";
 import { composeWorker } from "../compose.js";
@@ -44,6 +44,8 @@ export function useWorker(): Harness {
     child: () => log,
   };
   beforeAll(async () => {
+    // What `migrate --with-fakes` does in dev, e2e and fake-provider staging: composeWorker never does.
+    await migrateFakes(t.ownerUrl);
     base = (await composeWorker(testEnv(t.ownerUrl), { db: t.db, log })).deps;
   });
   return {

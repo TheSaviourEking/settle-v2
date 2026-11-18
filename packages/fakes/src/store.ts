@@ -1,6 +1,4 @@
 import type { Db } from "@settle/persistence";
-import postgres from "postgres";
-import { readFile } from "node:fs/promises";
 
 /** The only storage the fakes need. Values are JSON-safe (no bigint). Entries are never deleted. */
 export interface FakeStore {
@@ -107,15 +105,5 @@ export function postgresStore(db: Db): FakeStore {
 
 export const storeFor = (db?: Db): FakeStore => (db ? postgresStore(db) : memoryStore());
 
-/** Creates schema `fake` (idempotent) and grants settle_app access. Connects as the database owner. */
-export async function migrateFakes(ownerUrl: string): Promise<void> {
-  const text = await readFile(new URL("../sql/fake.sql", import.meta.url), "utf8");
-  const sql = postgres(ownerUrl, { max: 1, onnotice: () => {} });
-  try {
-    await sql`select pg_advisory_lock(7401032)`;
-    await sql.unsafe(text);
-    await sql`select pg_advisory_unlock(7401032)`;
-  } finally {
-    await sql.end();
-  }
-}
+/** Re-exported for tests and tools: the fake schema lives with the migrator (`migrate --with-fakes`). */
+export { migrateFakes } from "@settle/persistence";

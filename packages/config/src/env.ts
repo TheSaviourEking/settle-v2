@@ -25,7 +25,7 @@ const schema = z
     EMAIL_PROVIDER: z.enum(EMAIL_PRIMARY),
     EMAIL_FALLBACK: z.enum(EMAIL_FALLBACKS).default("none"),
     SMS_PROVIDER: z.enum(SMS_PROVIDERS),
-    /** Owner connection: migrations and the dev-only fake schema. Never used to serve requests. Optional at runtime with real providers. */
+    /** Owner connection: read only by the migrator (`migrate`, `--with-fakes`). The api and worker never need it. */
     DATABASE_URL: optUrl,
     /** App connection: a LOGIN role that is a member of settle_app. */
     DATABASE_APP_URL: z.string().url(),
@@ -114,8 +114,6 @@ const schema = z
       if (e.SETTLE_ENV === "staging" && e.ONSWITCH_STAGING_ACCOUNT !== "true") {
         issue("ONSWITCH_STAGING_ACCOUNT", "must be true on staging with PROVIDERS=real: attests the OnSwitch key belongs to a separate staging account");
       }
-    } else if (e.DATABASE_URL === undefined) {
-      issue("DATABASE_URL", "required when PROVIDERS=fake (the fake schema is created with the owner connection)");
     }
 
     if (e.EMAIL_FALLBACK !== "none" && e.EMAIL_FALLBACK === e.EMAIL_PROVIDER) {

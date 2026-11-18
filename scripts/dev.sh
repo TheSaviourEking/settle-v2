@@ -10,12 +10,14 @@ export EMAIL_PROVIDER=fake
 export SMS_PROVIDER=fake
 export ENABLE_TEST_ROUTES=true
 export PROVIDERS=fake
-# Pinned, never inherited: this script migrates whatever DATABASE_URL points at, so a stray export
-# must not be able to aim it at another database.
+# Pinned, never inherited: this script migrates whatever OWNER_URL points at, so a stray
+# DATABASE_URL export must not be able to aim it at another database.
 export DATABASE_APP_PASSWORD="${DATABASE_APP_PASSWORD:-settle_app}"
-export DATABASE_URL="postgres://settle:settle@localhost:54329/settle"
+# The owner URL goes to the migrator only; the api and worker get the app connection.
+OWNER_URL="postgres://settle:settle@localhost:54329/settle"
+unset DATABASE_URL
 export DATABASE_APP_URL="postgres://settle_app_login:${DATABASE_APP_PASSWORD}@localhost:54329/settle"
-for u in "$DATABASE_URL" "$DATABASE_APP_URL"; do
+for u in "$OWNER_URL" "$DATABASE_APP_URL"; do
   hostdb="${u#*@}"; host="${hostdb%%[:/]*}"; db="${hostdb##*/}"
   if { [ "$host" != localhost ] && [ "$host" != 127.0.0.1 ]; } || [ "$db" != settle ]; then
     echo "dev: refusing to run: database must be localhost/settle, got $host/$db" >&2
@@ -51,14 +53,8 @@ pnpm db:up
 echo "dev: building"
 pnpm turbo build --filter=@settle/api --filter=@settle/worker --filter=@settle/ui --filter=@settle/persistence --filter=@settle/fakes
 
-echo "dev: migrating the dev database (settle)"
-(cd apps/web && node --input-type=module -) <<'JS'
-import { migrateFakes } from "@settle/fakes";
-import { migrate } from "@settle/persistence";
-const applied = await migrate(process.env.DATABASE_URL, { appPassword: process.env.DATABASE_APP_PASSWORD });
-await migrateFakes(process.env.DATABASE_URL);
-console.log(applied.length ? `applied: ${applied.join(", ")}` : "up to date");
-JS
+echo "dev: migrating the dev database (settle), with the fake schema"
+DATABASE_URL="$OWNER_URL" node packages/persistence/dist/migrate-cli.js --with-fakes
 
 set -m
 (cd apps/api && exec node dist/main.js) & pids+=("$!")

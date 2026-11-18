@@ -8,7 +8,6 @@ import {
   createFakeNotifier,
   createFakeVault,
   createFakeWallet,
-  migrateFakes,
 } from "@settle/fakes";
 import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { loggerFromEnv } from "@settle/observability";
@@ -38,9 +37,6 @@ export async function compose(env: Env, opts: { db?: Db; clock?: Clock; log?: (m
   const db = opts.db ?? createDb(env.databaseAppUrl);
   const uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env) });
 
-  // The fake schema is dev/test only and is created with the owner connection.
-  if (!env.databaseUrl) throw new Error("DATABASE_URL (owner connection) is required to create the fake schema");
-  await migrateFakes(env.databaseUrl);
   const chain = createFakeChain({ db });
   const notifier = createFakeNotifier({ db });
   const wallet = createFakeWallet({ db });

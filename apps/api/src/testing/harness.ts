@@ -1,4 +1,4 @@
-import { FixedClock } from "@settle/fakes";
+import { FixedClock, migrateFakes } from "@settle/fakes";
 import { loadEnv, type Env } from "@settle/config";
 import { useTestDb, type TestDb } from "@settle/persistence/testing";
 import { provisionWallet } from "@settle/application";
@@ -61,6 +61,8 @@ export function useApi(
   const t = useTestDb();
   let composed: Composed | undefined;
   beforeAll(async () => {
+    // What `migrate --with-fakes` does in dev, e2e and fake-provider staging: compose never does.
+    await migrateFakes(t.ownerUrl);
     composed = await compose(testEnv(t.ownerUrl, over), { db: t.db, alchemySigningKey: ALCHEMY_KEY, ...(opts.clock ? { clock: opts.clock } : {}), ...(opts.log ? { log: opts.log } : {}),
       // Tests stay quiet unless they pass a logger to inspect.
       logger: opts.logger ?? createLogger({ service: "api", env: "ci", sink: () => {} }) });

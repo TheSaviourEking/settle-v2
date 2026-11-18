@@ -1,7 +1,7 @@
 import { TOKENS } from "@settle/adapter-evm";
 import type { Env } from "@settle/config";
 import type { Chain } from "@settle/contracts";
-import { createFakeChain, createFakeNotifier, createFakeVault, createFakeWallet, createFakeWatcher, migrateFakes } from "@settle/fakes";
+import { createFakeChain, createFakeNotifier, createFakeVault, createFakeWallet, createFakeWatcher } from "@settle/fakes";
 import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { loggerFromEnv } from "@settle/observability";
 import type { Clock, Logger, RandomSource } from "@settle/ports";
@@ -36,8 +36,6 @@ export async function composeWorker(
     throw new Error("PROVIDERS=real needs a KeyVault adapter, which does not exist yet; the worker runs with PROVIDERS=fake only");
   }
   const db = opts.db ?? createDb(env.databaseAppUrl);
-  if (!env.databaseUrl) throw new Error("DATABASE_URL (owner connection) is required to create the fake schema");
-  await migrateFakes(env.databaseUrl);
   const wallet = createFakeWallet({ db });
 
   const payable = TOKENS.filter(

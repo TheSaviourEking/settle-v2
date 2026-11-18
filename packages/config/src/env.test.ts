@@ -93,8 +93,9 @@ describe("loadEnv basics", () => {
   it("BASE_SCAN_MAX_BLOCKS parses to a bigint", () => {
     expect(loadEnv({ ...base, BASE_SCAN_MAX_BLOCKS: "500" }).baseScanMaxBlocks).toBe(500n);
   });
-  it("DATABASE_URL is optional unless fakes need the owner connection", () => {
-    expect(() => loadEnv(without(base, "DATABASE_URL"))).toThrow(/DATABASE_URL/);
+  it("DATABASE_URL (the owner connection) is never required by the api or worker, even on fakes", () => {
+    // Only the migrator uses it; `migrate --with-fakes` creates the fake schema.
+    expect(loadEnv(without(base, "DATABASE_URL")).databaseUrl).toBeUndefined();
     expect(loadEnv(without(prod, "DATABASE_URL")).databaseUrl).toBeUndefined();
   });
 });
