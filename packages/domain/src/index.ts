@@ -6,3 +6,4 @@ export * from "./serial.js";
 export * from "./confirmations.js";
 export * from "./ledger/payoutEntries.js";
 export * from "./money.js";
+export * from "./payouts/machine.js";
