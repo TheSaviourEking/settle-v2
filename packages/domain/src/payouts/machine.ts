@@ -60,6 +60,20 @@ function fromFundingUnknown(e: StatusEvent): PayoutTransition {
   return reapply();
 }
 
+/**
+ * Status seen before the payout is known to be funded (initiated, funding): a progress status means the deposit
+ * landed, so money left; a failure status counts only with chain evidence. Never releases here.
+ */
+function fromPreFunded(state: PayoutState, e: StatusEvent): PayoutTransition {
+  if (e.status === "processing" || e.status === "scheduled" || e.status === "completed") {
+    return applyProviderStatus("funded", e);
+  }
+  if (isFailure(e.status) && e.depositSeenOnChain === true) return applyProviderStatus("funded", e);
+  return stay(state);
+}
+
+const review = (): PayoutTransition => to("needs_review", "flag_review");
+
 export function transition(state: PayoutState, e: PayoutEvent): PayoutTransition {
   switch (state) {
     case "reserved":
@@ -70,7 +84,12 @@ export function transition(state: PayoutState, e: PayoutEvent): PayoutTransition
       return stay(state);
     case "initiated":
       if (e.t === "funding_started") return to("funding");
-      if (e.t === "status" && isFailure(e.status)) return to("failed", "post_release", "notify_returned");
+      if (e.t === "status") {
+        const pre = fromPreFunded(state, e);
+        if (pre.next !== state) return pre;
+        // A never-funded payout whose provider side failed without chain evidence releases the reserve.
+        if (isFailure(e.status)) return to("failed", "post_release", "notify_returned");
+      }
       return stay(state);
     case "funding":
       if (e.t === "transfer") {
@@ -79,6 +98,7 @@ export function transition(state: PayoutState, e: PayoutEvent): PayoutTransition
         return to("funding_unknown");
       }
       if (e.t === "funding_stale") return to("funding_unknown");
+      if (e.t === "status") return fromPreFunded(state, e); // never releases from funding
       return stay(state);
     case "funding_unknown":
       return e.t === "status" ? fromFundingUnknown(e) : stay(state);
@@ -86,12 +106,25 @@ export function transition(state: PayoutState, e: PayoutEvent): PayoutTransition
     case "processing":
       return e.t === "status" ? applyProviderStatus(state, e) : stay(state);
     case "returning":
-      if (e.t === "refund_observed") return e.full ? to("returned", "notify_returned") : to("needs_review", "flag_review");
+      if (e.t === "refund_observed") return e.full ? to("returned", "notify_returned") : review();
+      if (e.t === "status" && e.status === "completed") return review();
       return stay(state);
     case "completed":
-      if (e.t === "status" && e.status === "reversed") return to("needs_review", "flag_review");
+      if (e.t === "status" && (e.status === "reversed" || e.status === "failed" || e.status === "blocked")) return review();
       return stay(state);
-    default:
+    case "failed":
+      if (e.t === "status" && (e.status === "processing" || e.status === "scheduled" || e.status === "completed")) {
+        return review();
+      }
       return stay(state);
+    case "returned":
+      if (e.t === "status" && e.status === "completed") return review();
+      return stay(state);
+    case "needs_review":
+      return stay(state);
+    default: {
+      const unreachable: never = state;
+      return stay(unreachable);
+    }
   }
 }

@@ -48,7 +48,7 @@ describe("payout machine properties", () => {
   it("at most one of post_release, post_sent, post_complete is ever emitted, across any event sequence", () => {
     fc.assert(
       fc.property(fc.array(anyEvent, { maxLength: 40 }), (events) => {
-        const { effects } = fold(events);
+        const { state, effects } = fold(events);
         const posting = effects.filter((e) => e === "post_release" || e === "post_sent" || e === "post_complete");
         expect(posting.length).toBeLessThanOrEqual(1);
         expect(count(effects, "post_release") + count(effects, "post_sent") + count(effects, "post_complete")).toBeLessThanOrEqual(1);
@@ -56,71 +56,72 @@ describe("payout machine properties", () => {
           expect(count(effects, "post_sent")).toBe(0);
           expect(count(effects, "post_complete")).toBe(0);
         }
+        if (state === "completed") expect(count(effects, "post_complete")).toBe(1);
+        if (state === "failed") expect(count(effects, "post_release")).toBe(1);
+        if (state === "returning" || state === "returned") expect(count(effects, "post_sent")).toBe(1);
+        if (state === "needs_review") expect(posting.length).toBe(1);
       }),
       { numRuns: 200 },
     );
   });
 
-  // A "valid history" is a lifecycle prefix followed by consistent provider statuses: either a success
-  // history (processing/scheduled/completed) or a failure history (processing/scheduled plus failures).
-  const prefixes: { name: string; events: PayoutEvent[]; seen: boolean }[] = [
-    { name: "from_account", events: [{ t: "initiated", mode: "from_account", driftOk: true }], seen: false },
-    {
-      name: "deposit transfer ok",
-      events: [
-        { t: "initiated", mode: "deposit_address", driftOk: true },
-        { t: "funding_started" },
-        { t: "transfer", result: "ok" },
-      ],
-      seen: false,
-    },
-    {
-      name: "deposit transfer unknown",
-      events: [
-        { t: "initiated", mode: "deposit_address", driftOk: true },
-        { t: "funding_started" },
-        { t: "transfer", result: "unknown" },
-      ],
-      seen: true,
-    },
+  // Lifecycle events keep their relative order; provider-status events interleave freely anywhere after
+  // `initiated` (before, between and after funding_started/transfer), may mix success and failure statuses,
+  // and are duplicated at random. Failure statuses carry chain evidence (depositSeenOnChain: true).
+  const lifecycles: PayoutEvent[][] = [
+    [{ t: "initiated", mode: "from_account", driftOk: true }],
+    [{ t: "initiated", mode: "deposit_address", driftOk: true }, { t: "funding_started" }, { t: "transfer", result: "ok" }],
+    [{ t: "initiated", mode: "deposit_address", driftOk: true }, { t: "funding_started" }, { t: "transfer", result: "unknown" }],
+    [{ t: "initiated", mode: "deposit_address", driftOk: true }, { t: "funding_started" }, { t: "funding_stale" }],
   ];
+  const statusEvent = (status: (typeof PROVIDER_PAYOUT_STATUSES)[number]): PayoutEvent =>
+    status === "failed" || status === "reversed" || status === "blocked"
+      ? { t: "status", status, depositSeenOnChain: true }
+      : { t: "status", status };
+  const statusPool = PROVIDER_PAYOUT_STATUSES.filter((s) => s !== "awaiting_deposit");
+
+  /** Interleave `statuses` into `lifecycle` (keeping lifecycle order), after the first event, using `slots`. */
+  function interleave(lifecycle: PayoutEvent[], statuses: PayoutEvent[], slots: number[]): PayoutEvent[] {
+    const out = [...lifecycle];
+    statuses.forEach((e, i) => {
+      out.splice(1 + ((slots[i % slots.length] ?? 0) % out.length), 0, e); // anywhere after `initiated`
+    });
+    return out;
+  }
+
   const history = fc.record({
-    prefix: fc.constantFrom(...prefixes),
-    success: fc.boolean(),
-    noise: fc.array(fc.constantFrom("processing" as const, "scheduled" as const), { maxLength: 4 }),
-    terminals: fc.array(fc.constantFrom("failed" as const, "reversed" as const, "blocked" as const), { minLength: 1, maxLength: 3 }),
-    order: fc.array(fc.nat(), { minLength: 12, maxLength: 12 }),
-    dupes: fc.array(fc.nat({ max: 20 }), { maxLength: 8 }),
+    lifecycle: fc.constantFrom(...lifecycles),
+    statuses: fc.array(fc.constantFrom(...statusPool).map(statusEvent), { minLength: 1, maxLength: 5 }),
+    slotsA: fc.array(fc.nat(), { minLength: 8, maxLength: 8 }),
+    slotsB: fc.array(fc.nat(), { minLength: 8, maxLength: 8 }),
+    order: fc.array(fc.nat(), { minLength: 8, maxLength: 8 }),
+    dupes: fc.array(fc.nat({ max: 30 }), { maxLength: 6 }),
   });
 
   it("any order or duplication of the same provider history reaches the same terminal state and the same set of ledger effects", () => {
     fc.assert(
       fc.property(history, (h) => {
-        const mk = (status: (typeof PROVIDER_PAYOUT_STATUSES)[number]): PayoutEvent => ({
-          t: "status",
-          status,
-          ...(h.prefix.seen ? { depositSeenOnChain: true } : {}),
-        });
-        const statuses = (h.success ? ["completed" as const, ...h.noise] : [...h.terminals, ...h.noise]).map(mk);
-        const baseline = fold([...h.prefix.events, ...statuses]);
+        const baseline = fold(interleave(h.lifecycle, h.statuses, h.slotsA));
 
-        // Shuffle (sort by random keys), then duplicate random events in place.
-        const shuffled = statuses
+        const shuffled = h.statuses
           .map((e, i) => ({ e, k: (h.order[i % h.order.length] ?? 0) * 100 + i }))
           .sort((a, b) => a.k - b.k)
           .map((x) => x.e);
-        const withDupes = [...shuffled];
+        const other = interleave(h.lifecycle, shuffled, h.slotsB);
         for (const d of h.dupes) {
-          const copy = withDupes[d % withDupes.length];
-          if (copy) withDupes.splice(d % (withDupes.length + 1), 0, copy);
+          const copy = other[d % other.length];
+          if (copy && copy.t === "status") other.splice(1 + (d % other.length), 0, copy);
         }
-        const result = fold([...h.prefix.events, ...withDupes]);
+        const result = fold(other);
 
         expect(result.state).toBe(baseline.state);
-        expect(ledgerSet(result.effects)).toEqual(ledgerSet(baseline.effects));
-        expect(result.state).toBe(h.success ? "completed" : "returning");
-        expect(count(result.effects, "post_release")).toBe(0);
-        expect(count(result.effects, "post_complete") + count(result.effects, "post_sent")).toBe(1);
+        expect(ledgerSet(result.effects).length).toBeLessThanOrEqual(1);
+        const kinds = new Set(h.statuses.map((e) => (e.t === "status" ? e.status : "")));
+        const conflicting = kinds.has("completed") && ["failed", "reversed", "blocked"].some((k) => kinds.has(k as never));
+        // Which consuming effect is posted legitimately depends on which side arrived first in a conflicting
+        // history (post_complete if completed was seen first, post_sent otherwise); both end in needs_review.
+        if (!conflicting) expect(ledgerSet(result.effects)).toEqual(ledgerSet(baseline.effects));
+        else expect(result.state).toBe("needs_review");
       }),
       { numRuns: 200 },
     );

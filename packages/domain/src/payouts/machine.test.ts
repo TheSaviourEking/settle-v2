@@ -137,12 +137,74 @@ describe("payout transition table", () => {
     expect(transition("initiated", st("blocked"))).toEqual({ next: "failed", effects: ["post_release", "notify_returned"] });
   });
 
-  it("anything not listed is a no-op, including the paused marker and every terminal state", () => {
-    const states: PayoutState[] = ["failed", "returned", "needs_review"];
-    for (const s of states) {
-      expect(transition(s, st("completed"))).toEqual({ next: s, effects: [] });
-      expect(transition(s, { t: "refund_observed", full: true })).toEqual({ next: s, effects: [] });
+  it("returning + status completed -> needs_review (flag_review, no consuming effect)", () => {
+    expect(transition("returning", st("completed"))).toEqual({ next: "needs_review", effects: ["flag_review"] });
+  });
+  it("funding + processing, scheduled or completed -> funded, then re-applied", () => {
+    expect(transition("funding", st("processing"))).toEqual({ next: "processing", effects: [] });
+    expect(transition("funding", st("scheduled"))).toEqual({ next: "processing", effects: [] });
+    expect(transition("funding", st("completed"))).toEqual({ next: "completed", effects: ["post_complete", "notify_done"] });
+  });
+  it("funding + provider failure with the deposit seen on chain -> funded, re-applied -> returning (post_sent)", () => {
+    for (const status of ["failed", "reversed", "blocked"] as const) {
+      expect(transition("funding", st(status, { depositSeenOnChain: true }))).toEqual({
+        next: "returning",
+        effects: ["post_sent"],
+      });
     }
+  });
+  it("funding never releases: failure without chain evidence and awaiting_deposit change nothing", () => {
+    for (const status of ["failed", "reversed", "blocked"] as const) {
+      expect(transition("funding", st(status))).toEqual({ next: "funding", effects: [] });
+      expect(transition("funding", st(status, { depositSeenOnChain: false, windowClosed: true }))).toEqual({
+        next: "funding",
+        effects: [],
+      });
+    }
+    expect(transition("funding", st("awaiting_deposit", { depositSeenOnChain: true }))).toEqual({
+      next: "funding",
+      effects: [],
+    });
+  });
+  it("a transfer event after the payout moved on is a no-op", () => {
+    for (const s of ["funded", "processing", "returning", "completed", "returned", "failed"] as const) {
+      for (const result of ["ok", "rejected", "unknown"] as const) {
+        expect(transition(s, { t: "transfer", result })).toEqual({ next: s, effects: [] });
+      }
+    }
+  });
+  it("failed + processing, scheduled or completed -> needs_review (flag_review)", () => {
+    for (const status of ["processing", "scheduled", "completed"] as const) {
+      expect(transition("failed", st(status))).toEqual({ next: "needs_review", effects: ["flag_review"] });
+    }
+  });
+  it("failed + other events stay no-ops", () => {
+    expect(transition("failed", st("failed"))).toEqual({ next: "failed", effects: [] });
+    expect(transition("failed", st("awaiting_deposit"))).toEqual({ next: "failed", effects: [] });
+    expect(transition("failed", { t: "refund_observed", full: true })).toEqual({ next: "failed", effects: [] });
+  });
+  it("initiated + failure status with the deposit seen on chain -> funded, re-applied -> returning (post_sent)", () => {
+    for (const status of ["failed", "reversed", "blocked"] as const) {
+      expect(transition("initiated", st(status, { depositSeenOnChain: true }))).toEqual({
+        next: "returning",
+        effects: ["post_sent"],
+      });
+    }
+  });
+  it("initiated + processing, scheduled or completed -> funded, then re-applied", () => {
+    expect(transition("initiated", st("processing"))).toEqual({ next: "processing", effects: [] });
+    expect(transition("initiated", st("completed"))).toEqual({ next: "completed", effects: ["post_complete", "notify_done"] });
+  });
+  it("completed + failed or blocked -> needs_review (flag_review); returned + completed -> needs_review", () => {
+    expect(transition("completed", st("failed"))).toEqual({ next: "needs_review", effects: ["flag_review"] });
+    expect(transition("completed", st("blocked"))).toEqual({ next: "needs_review", effects: ["flag_review"] });
+    expect(transition("returned", st("completed"))).toEqual({ next: "needs_review", effects: ["flag_review"] });
+  });
+
+  it("anything not listed is a no-op, including the paused marker and absorbing states", () => {
+    expect(transition("returned", { t: "refund_observed", full: true })).toEqual({ next: "returned", effects: [] });
+    expect(transition("needs_review", st("completed"))).toEqual({ next: "needs_review", effects: [] });
+    expect(transition("needs_review", { t: "refund_observed", full: true })).toEqual({ next: "needs_review", effects: [] });
     expect(transition("funded", { t: "paused" })).toEqual({ next: "funded", effects: [] });
     expect(transition("completed", st("processing"))).toEqual({ next: "completed", effects: [] });
     expect(transition("reserved", st("completed"))).toEqual({ next: "reserved", effects: [] });
