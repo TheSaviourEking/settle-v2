@@ -35,6 +35,11 @@ export function payoutReleaseEntry(args: { payoutId: string; userId: string; amo
   });
 }
 
+/**
+ * Dr reserved / Cr holder for the full amount (the funds left on a refund path).
+ * Mutually exclusive with `payoutCompleteEntry` for a payout: each consumes the full reserve,
+ * and the payout state machine guarantees at most one of them is ever emitted.
+ */
 export function payoutSentEntry(args: { payoutId: string; userId: string; holderKey: string; amount: Usd }): JournalDraft {
   positive("Payout amount", args.amount);
   assertSegment("payoutId", args.payoutId);
@@ -49,7 +54,11 @@ export function payoutSentEntry(args: { payoutId: string; userId: string; holder
   });
 }
 
-/** D8: Dr reserved / Cr holder for the amount; Dr fee wallet / Cr fees for the fee (omitted when zero). */
+/**
+ * D8: Dr reserved / Cr holder for the amount; Dr fee wallet / Cr fees for the fee (omitted when zero).
+ * Mutually exclusive with `payoutSentEntry` for a payout: each consumes the full reserve,
+ * and the payout state machine guarantees at most one of them is ever emitted.
+ */
 export function payoutCompleteEntry(args: {
   payoutId: string;
   userId: string;

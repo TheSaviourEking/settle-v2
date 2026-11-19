@@ -15,6 +15,6 @@
     "@settle/contracts": "workspace:*"
   },
   "devDependencies": {
-    "fast-check": "^4.10.3"
+    "fast-check": "4.10.3"
   }
 }

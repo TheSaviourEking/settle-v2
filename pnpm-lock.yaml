@@ -338,7 +338,7 @@ importers:
         version: link:../contracts
     devDependencies:
       fast-check:
-        specifier: ^4.10.3
+        specifier: 4.10.3
         version: 4.10.3
 
   packages/fakes:
@@ -390,7 +390,7 @@ importers:
         version: 3.4.7
     devDependencies:
       fast-check:
-        specifier: ^4.10.3
+        specifier: 4.10.3
         version: 4.10.3
 
   packages/ports:

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import { usd } from "@settle/contracts";
-import { holder, payoutReserveEntry, userAvailable, userReserved } from "@settle/domain";
+import { holder, payoutCompleteEntry, payoutReserveEntry, userAvailable, userReserved } from "@settle/domain";
 import { useTestDb } from "../test/harness.js";
 
 const ctx = useTestDb();
@@ -36,9 +36,24 @@ describe("LedgerRepo payout entries", () => {
 
   it("accepts the settle_fee_wallet account kind as debit-normal", async () => {
     const { uow } = ctx;
+    const userId = `fee-user-${Date.now()}`;
+    const holderKey = holder("p", `acc-${userId}`, "USDC");
+    const fee = 250n;
     await uow.run(async (r) => {
       await r.ledger.ensureAccount("settle:fee_wallet", "settle_fee_wallet");
-      await r.ledger.ensureAccount(holder("p", "acc", "USDC"), "holder");
+      await r.ledger.ensureAccount("settle:fees", "settle_fees");
+      await r.ledger.ensureAccount(userReserved(userId), "user_reserved");
+      await r.ledger.ensureAccount(holderKey, "holder");
     });
+    // The DB persists across runs, so assert on the delta this entry causes.
+    const before = await uow.run((r) => r.ledger.balance("settle:fee_wallet"));
+    await uow.run((r) =>
+      r.ledger.post(
+        payoutCompleteEntry({ payoutId: `fee-${userId}`, userId, holderKey, amount: usd(1000n), feeUsd: usd(fee) }),
+      ),
+    );
+    const after = await uow.run((r) => r.ledger.balance("settle:fee_wallet"));
+    expect(after - before).toBe(fee); // debit-normal: a debit increases the balance
+    expect(after).toBeGreaterThan(0n);
   });
 });
