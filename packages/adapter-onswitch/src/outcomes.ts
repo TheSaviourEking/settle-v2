@@ -6,6 +6,7 @@ const MESSAGES: Record<string, string> = {
   PROVIDER_REJECTED: DEFAULT,
   PAYOUT_NOT_FOUND: "no payment with this reference",
   PAYOUT_DECLINED: "provider declined the payout",
+  TRANSFER_REFUSED: "provider refused the transfer",
 };
 
 /** Re-issues a provider failure with a fixed message; `ok` passes through untouched. */

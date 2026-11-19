@@ -17,10 +17,16 @@ const transferData = z.object({
   fee: z.object({ amount: z.string().regex(/^\d+(\.\d+)?$/) }).nullable().optional(),
 });
 
+/** The code of a definitive refusal: a 4xx carrying the provider's refusal envelope. */
+export const TRANSFER_REFUSED = "TRANSFER_REFUSED";
+
 /**
  * `POST /wallet/transfer` moves money and has no reference or idempotency key. It is sent exactly once:
  * `Http.request` never retries, and nothing here does either. Any transport failure, 5xx, 408 or 429
  * is `unknown` (the money may have moved) and is left to the caller to reconcile, never to repeat.
+ * A `rejected` releases the reserve, so it is returned only for our own input checks (`INVALID_*`, no
+ * call made) and for a 4xx refusal envelope. A 2xx with `success: false`, a 4xx without the envelope,
+ * and a 401/403 are `unknown`: the chain decides.
  */
 export function createTransfer(http: Http, log: Logger): WalletProvider["transfer"] {
   return async ({ providerAccountId, to, asset, amount }) => {
@@ -31,7 +37,9 @@ export function createTransfer(http: Http, log: Logger): WalletProvider["transfe
       path: "/wallet/transfer",
       body: { wallet_id: providerAccountId, asset, recipient: to, amount: usdToDecimal(amount) },
       schema: transferData,
+      rejectCode: TRANSFER_REFUSED,
       numbersAsStrings: true,
+      strictRefusal: true,
     });
     if (r.kind !== "ok") return ownText(r);
     if (!SUCCESS_STATUSES.has(r.value.status ?? "")) {

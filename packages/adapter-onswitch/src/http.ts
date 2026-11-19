@@ -40,6 +40,12 @@ export interface RequestOptions<T> {
   rejectCode?: string;
   /** Deliver JSON numbers as their source text, so amounts never pass through a float. */
   numbersAsStrings?: boolean;
+  /**
+   * For a call where a wrong "no" would release money that may have moved: only a 4xx carrying the
+   * refusal envelope (`success: false`) is `rejected`. A 2xx with `success: false`, a 4xx whose body is
+   * not that envelope, and a 401/403 (our credentials, no verdict on the request) are all `unknown`.
+   */
+  strictRefusal?: boolean;
 }
 
 export interface Http {
@@ -120,18 +126,23 @@ export function createHttp(cfg: HttpConfig): Http {
         log.error("onswitch.auth_failure", { ...meta, status });
       }
       if (status >= 500 || status === 429 || status === 408) return unknown(`${o.method} ${o.path}: HTTP ${status}`);
+      const strict = o.strictRefusal === true;
+      if (strict && (status === 401 || status === 403)) return unknown(`${o.method} ${o.path}: HTTP ${status}, credentials refused`);
 
       let parsed: unknown;
       try {
         parsed = parseJson(text, o.numbersAsStrings === true);
       } catch {
-        return status >= 400
+        return status >= 400 && !strict
           ? rejected(code, `HTTP ${status}`)
           : unknown(`${o.method} ${o.path}: response is not JSON`);
       }
       const env = envelope.safeParse(parsed);
       if (!env.success) {
-        return status >= 400 ? rejected(code, `HTTP ${status}`) : unknown(`${o.method} ${o.path}: malformed envelope`);
+        return status >= 400 && !strict ? rejected(code, `HTTP ${status}`) : unknown(`${o.method} ${o.path}: malformed envelope`);
+      }
+      if (strict && (status >= 400 ? env.data.success !== false : env.data.success === false)) {
+        return unknown(`${o.method} ${o.path}: HTTP ${status} without a definitive refusal`);
       }
       if (status >= 400 || env.data.success === false) {
         return rejected(code, scrubMessage(env.data.message ?? `HTTP ${status}`));

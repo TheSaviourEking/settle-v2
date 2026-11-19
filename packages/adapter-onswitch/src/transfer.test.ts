@@ -41,12 +41,28 @@ describe("wallet transfer", () => {
     }
   });
 
-  it("a 4xx is rejected after one call, without echoing the key", async () => {
+  it("a 4xx refusal envelope is rejected after one call, without echoing the key", async () => {
     const { wallet, calls } = makeOnSwitch(() => json({ success: false, message: `bad ${API_KEY}` }, 400));
     const r = await wallet.transfer(input);
-    expect(r).toMatchObject({ kind: "rejected", code: "PROVIDER_REJECTED" });
+    expect(r).toMatchObject({ kind: "rejected", code: "TRANSFER_REFUSED" });
     expect(JSON.stringify(r)).not.toContain(API_KEY);
     expect(calls).toHaveLength(1);
+  });
+
+  it("an ambiguous refusal is unknown, never rejected: the chain decides whether money moved", async () => {
+    const cases: Array<[string, Handler]> = [
+      ["2xx with success:false", () => json({ success: false, message: "x" }, 200)],
+      ["4xx with a non-JSON body", () => new Response("<html>bad gateway</html>", { status: 400 })],
+      ["4xx with a body that is not the envelope", () => json([1, 2, 3], 422)],
+      ["4xx whose envelope does not say success:false", () => json({ message: "x" }, 400)],
+      ["401: our credentials were refused", () => json({ success: false, message: "x" }, 401)],
+      ["403: our credentials were refused", () => json({ success: false, message: "x" }, 403)],
+    ];
+    for (const [name, h] of cases) {
+      const { wallet, calls } = makeOnSwitch(h);
+      expect({ name, kind: (await wallet.transfer(input)).kind }).toEqual({ name, kind: "unknown" });
+      expect(calls).toHaveLength(1);
+    }
   });
 
   it("a malformed recipient is rejected before any call", async () => {
@@ -81,7 +97,7 @@ describe("wallet transfer", () => {
     const rej = await makeOnSwitch(() => json({ success: false, message: "SENTINEL_TEXT" }, 400)).wallet.transfer(input);
     const unk = await makeOnSwitch(() => json({ success: false, message: "SENTINEL_TEXT" }, 503)).wallet.transfer(input);
     expect(JSON.stringify([rej, unk])).not.toContain("SENTINEL_TEXT");
-    expect(rej).toEqual({ kind: "rejected", code: "PROVIDER_REJECTED", message: "provider declined the request" });
+    expect(rej).toEqual({ kind: "rejected", code: "TRANSFER_REFUSED", message: "provider refused the transfer" });
     expect(unk).toEqual({ kind: "unknown", evidence: "provider unavailable" });
   });
 
