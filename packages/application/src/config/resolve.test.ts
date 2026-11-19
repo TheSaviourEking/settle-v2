@@ -37,4 +37,11 @@ describe("resolveConfig", () => {
     await seedAll("2027-01-01");
     await expect(resolveConfig(t.uow, new FixedClock(NOW))).rejects.toBeInstanceOf(ConfigMissingError);
   });
+
+  it("refuses a config where the minimum cash-out exceeds tier 1's per-transaction limit", async () => {
+    await seedAll();
+    await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
+      values ('risk_settings', 2, '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "250.00"}', '2026-11-01', 'ada', 'oops')`;
+    await expect(resolveConfig(t.uow, new FixedClock(NOW))).rejects.toThrow(/minCashoutUsd exceeds tier 1 perTxUsd/);
+  });
 });

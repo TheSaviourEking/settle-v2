@@ -1,4 +1,4 @@
-import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Usd, Versioned } from "@settle/contracts";
+import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, Usd, Versioned } from "@settle/contracts";
 
 export type LedgerEntryLine = {
   entryId: string;
@@ -95,10 +95,16 @@ export interface AccountRepo {
   }): Promise<void>;
   /** The user's bank accounts, oldest first, with plaintext numbers (persistence decrypts them). */
   listBankAccounts(userId: string): Promise<Array<{ bankCode: string; accountNumber: string; accountName: string; verified: boolean }>>;
+  /** The user's verified bank accounts, oldest first. Never carries the account number. */
+  listBankAccountsPublic(userId: string): Promise<Array<{ id: string; bankCode: string; accountName: string; last4: string }>>;
+  /** One of the user's own verified accounts with its number opened, for a payout. Null if it is unknown, unverified or another user's. */
+  bankAccountForPayout(userId: string, id: string): Promise<{ id: string; bankCode: string; accountName: string; last4: string; accountNumber: string } | null>;
   /** Cheap read-only check: the ticket exists, is unused and unexpired at `now`. Does not consume it. */
   ticketIsLive(tokenSha256: string, now: Date): Promise<boolean>;
   /** The signed-in user's own profile. Null if the user does not exist. */
   getProfile(userId: string): Promise<{ username: string; displayName: string; tier: number; walletStatus: WalletStatus } | null>;
+  /** What cash-out needs to know about the user. Null if the user does not exist. */
+  getCashoutProfile(userId: string): Promise<{ tier: number; walletStatus: WalletStatus; moneyOutLockedUntil: Date | null } | null>;
   /** What a public page may show about a username (already lowercased). No contact, bank or wallet detail. */
   getPublicProfile(username: string): Promise<{ username: string; displayName: string; createdAt: Date } | null>;
   /** Where to reach the user: their email if they have one, else their phone. Null if they have no contact. */
@@ -303,7 +309,35 @@ export interface ConfigRepo {
   ): Promise<{ version: number }>;
 }
 
+/** A cash-out quote as stored: the exact figures the person was shown, and the config versions they were decided under. */
+export type PayoutQuoteRecord = {
+  id: string;
+  userId: string;
+  bankAccountId: string;
+  amountUsd: Usd;
+  feeBps: number;
+  feeUsd: Usd;
+  providerRate: string;
+  effectiveRate: string;
+  ngnGrossKobo: Ngn;
+  feeNgnKobo: Ngn;
+  ngnNetKobo: Ngn;
+  expiresAt: Date;
+  providerExpiresAt: Date;
+  feeVersion: number;
+  riskVersion: number;
+  limitsVersion: number;
+  createdAt: Date;
+};
+
+export interface PayoutRepo {
+  /** Total of the user's payouts created at or after `since` that are not `failed` or `returned`. */
+  usedToday(userId: string, since: Date): Promise<Usd>;
+  insertQuote(q: PayoutQuoteRecord): Promise<void>;
+}
+
 export interface Repos {
+  payouts: PayoutRepo;
   config: ConfigRepo;
   ops: OpsRepo;
   accounts: AccountRepo;

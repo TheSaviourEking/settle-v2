@@ -34,6 +34,7 @@ const real: Src = {
   ALCHEMY_SIGNING_KEY: "s",
   PUBLIC_API_URL: "https://settleme.cash/api/",
   BASE_START_BLOCK: "23000000",
+  OFFRAMP_FEE_RECIPIENT: "0x00000000000000000000000000000000000fee12",
 };
 const prod: Src = {
   ...base,
@@ -159,8 +160,18 @@ describe("fail-closed gates", () => {
     }
     expect(() => loadEnv({ ...base, ONSWITCH_API_KEY: "sandbox_x" })).toThrow(/ONSWITCH_API_KEY/);
   });
+  it("OFFRAMP_FEE_RECIPIENT: required with PROVIDERS=real, 0x plus 40 hex, a fixed default on fakes", () => {
+    expect(loadEnv(without(base, "OFFRAMP_FEE_RECIPIENT")).offrampFeeRecipient).toBe("0x000000000000000000000000000000000000fee1");
+    expect(loadEnv(prod).offrampFeeRecipient).toBe("0x00000000000000000000000000000000000fee12");
+    expect(() => loadEnv(without(prod, "OFFRAMP_FEE_RECIPIENT"))).toThrow(/OFFRAMP_FEE_RECIPIENT: required when PROVIDERS=real/);
+    expect(() => loadEnv({ ...prod, OFFRAMP_FEE_RECIPIENT: "" })).toThrow(/OFFRAMP_FEE_RECIPIENT: required when PROVIDERS=real/);
+    for (const bad of ["0x123", "00000000000000000000000000000000000fee12", "0x0000000000000000000000000000000000fee12g", `0x${"a".repeat(41)}`]) {
+      expect(() => loadEnv({ ...prod, OFFRAMP_FEE_RECIPIENT: bad }), bad).toThrow(/OFFRAMP_FEE_RECIPIENT: must be 0x followed by 40 hex/);
+      expect(() => loadEnv({ ...base, OFFRAMP_FEE_RECIPIENT: bad }), bad).toThrow(/OFFRAMP_FEE_RECIPIENT/);
+    }
+  });
   it("PROVIDERS=real names every missing variable in one error", () => {
-    const names = ["ONSWITCH_API_KEY", "EVM_RPC_BASE", "ESCROW_PUBLIC_KEY_PEM", "ESCROW_KEY_ID", "ALCHEMY_NOTIFY_TOKEN", "ALCHEMY_WEBHOOK_ID", "ALCHEMY_SIGNING_KEY", "PUBLIC_API_URL", "BASE_START_BLOCK"];
+    const names = ["ONSWITCH_API_KEY", "EVM_RPC_BASE", "ESCROW_PUBLIC_KEY_PEM", "ESCROW_KEY_ID", "ALCHEMY_NOTIFY_TOKEN", "ALCHEMY_WEBHOOK_ID", "ALCHEMY_SIGNING_KEY", "PUBLIC_API_URL", "BASE_START_BLOCK", "OFFRAMP_FEE_RECIPIENT"];
     let msg = "";
     try {
       loadEnv(without(prod, ...names));

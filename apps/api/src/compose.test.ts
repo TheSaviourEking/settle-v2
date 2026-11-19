@@ -32,6 +32,7 @@ const REAL: Record<string, string> = {
   BASE_START_BLOCK: "1000",
   ESCROW_PUBLIC_KEY_PEM: Buffer.from(escrowKey.export({ type: "spki", format: "pem" }).toString()).toString("base64"),
   ESCROW_KEY_ID: `sha256:${createHash("sha256").update(escrowKey.export({ type: "spki", format: "der" })).digest("hex")}`,
+  OFFRAMP_FEE_RECIPIENT: "0x00000000000000000000000000000000000fee12",
   ALCHEMY_NOTIFY_TOKEN: "synthetic-notify-token",
   ALCHEMY_WEBHOOK_ID: "wh_synthetic",
   ALCHEMY_SIGNING_KEY: "synthetic-signing-key",
@@ -112,6 +113,13 @@ describe("compose with PROVIDERS=real", () => {
     const env = realEnv();
     for (const broken of [{ escrow: undefined }, { onswitchApiKey: undefined }, { alchemy: undefined }, { evmRpcBase: undefined }]) {
       await expect(compose({ ...env, ...broken }, { db: t.db, logger: quiet }), JSON.stringify(Object.keys(broken))).rejects.toThrow(/PROVIDERS=real/);
+    }
+  });
+
+  it("refuses a missing, malformed or fake OFFRAMP_FEE_RECIPIENT with PROVIDERS=real, even if loadEnv was bypassed", async () => {
+    const env = realEnv();
+    for (const offrampFeeRecipient of ["", "0x123", "0x000000000000000000000000000000000000fee1"]) {
+      await expect(compose({ ...env, offrampFeeRecipient }, { db: t.db, logger: quiet }), offrampFeeRecipient).rejects.toThrow(/OFFRAMP_FEE_RECIPIENT/);
     }
   });
 

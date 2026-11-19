@@ -5,6 +5,7 @@ import { ApiError } from "./errors.js";
 
 export type RateRule = { name: string; limit: number; windowMs: number };
 export const RATE = {
+  cashout: { name: "cashout", limit: 20, windowMs: 10 * 60_000 },
   bankResolve: { name: "banks_resolve", limit: 10, windowMs: 60_000 },
   intents: { name: "intents", limit: 20, windowMs: 60 * 60_000 },
   publicRead: { name: "public_read", limit: 60, windowMs: 60_000 },
@@ -26,6 +27,18 @@ export const limitByIp =
     const ip = ipOf(c, deps);
     const allowed = await deps.uow.run((r) =>
       r.identity.consumeRate([{ bucket: `route:${rule.name}:ip:${ip}`, limit: rule.limit, windowMs: rule.windowMs }], deps.clock.now()),
+    );
+    if (!allowed) throw new ApiError("RATE_LIMITED", "Too many requests. Try again later.");
+    await next();
+  };
+
+/** Per-user limit for a signed-in route (put it after `requireSession`). Rejecting records nothing. */
+export const limitByUser =
+  (deps: Pick<AppDeps, "uow" | "clock">, rule: RateRule): MiddlewareHandler =>
+  async (c, next) => {
+    const userId = c.get("userId") as string;
+    const allowed = await deps.uow.run((r) =>
+      r.identity.consumeRate([{ bucket: `route:${rule.name}:user:${userId}`, limit: rule.limit, windowMs: rule.windowMs }], deps.clock.now()),
     );
     if (!allowed) throw new ApiError("RATE_LIMITED", "Too many requests. Try again later.");
     await next();

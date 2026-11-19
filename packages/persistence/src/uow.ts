@@ -8,6 +8,7 @@ import { createAccountRepo } from "./repos/accountRepo.js";
 import { createDepositRepo } from "./repos/depositRepo.js";
 import { createIdentityRepo } from "./repos/identityRepo.js";
 import { createLinkRepo } from "./repos/linkRepo.js";
+import { createPayoutRepo } from "./repos/payoutRepo.js";
 import { createLedgerRepo } from "./repos/ledgerRepo.js";
 import { createWebhookRepo } from "./repos/webhookRepo.js";
 
@@ -30,5 +31,6 @@ function reposFor(tx: Tx, cipher: FieldCipher): Repos {
     links: createLinkRepo(tx),
     deposits: createDepositRepo(tx),
     webhooks: createWebhookRepo(tx),
+    payouts: createPayoutRepo(tx),
   };
 }

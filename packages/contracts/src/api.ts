@@ -24,6 +24,8 @@ export const SignupBody = z.object({
 export const ResolveBankBody = z.object({ bankCode: z.string().min(1).max(16), accountNumber: z.string().min(1).max(32) });
 /** Strict: the code goes to the account's own contact, so a `contact` (or any other) field is a 400. */
 export const StepUpCodeBody = z.object({ purpose: z.literal("cash_out"), subjectId: z.string().min(1).max(128) }).strict();
+/** `amountUsd` is whole micro-USD, like every other amount on the wire. The user comes from the session, never the body. */
+export const CashoutQuoteBody = z.object({ amountUsd: Money, bankAccountId: z.string().min(1).max(64) });
 export const CreateLinkBody = z.object({
   amount: Money.optional(),
   note: z.string().max(500).optional(),

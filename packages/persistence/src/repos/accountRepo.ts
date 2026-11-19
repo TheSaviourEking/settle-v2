@@ -68,6 +68,30 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
       return rows.map(({ sealed, ...r }) => ({ ...r, accountNumber: cipher.open(sealed, ACCOUNT_NUMBER) }));
     },
 
+    async listBankAccountsPublic(userId) {
+      return tx
+        .select({ id: bankAccounts.id, bankCode: bankAccounts.bankCode, accountName: bankAccounts.accountName, last4: bankAccounts.accountNumberLast4 })
+        .from(bankAccounts)
+        .where(and(eq(bankAccounts.userId, userId), eq(bankAccounts.verified, true)))
+        .orderBy(bankAccounts.createdAt, bankAccounts.id);
+    },
+
+    async bankAccountForPayout(userId, id) {
+      const [row] = await tx
+        .select({
+          id: bankAccounts.id,
+          bankCode: bankAccounts.bankCode,
+          accountName: bankAccounts.accountName,
+          last4: bankAccounts.accountNumberLast4,
+          sealed: bankAccounts.accountNumberSealed,
+        })
+        .from(bankAccounts)
+        .where(and(eq(bankAccounts.id, id), eq(bankAccounts.userId, userId), eq(bankAccounts.verified, true)));
+      if (!row) return null;
+      const { sealed, ...rest } = row;
+      return { ...rest, accountNumber: cipher.open(sealed, ACCOUNT_NUMBER) };
+    },
+
     async ticketIsLive(tokenSha256, now) {
       const [row] = await tx
         .select({ t: signupTickets.tokenSha256 })
@@ -81,6 +105,14 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
     async getProfile(userId) {
       const [row] = await tx
         .select({ username: users.username, displayName: users.displayName, tier: users.tier, walletStatus: users.walletStatus })
+        .from(users)
+        .where(eq(users.id, userId));
+      return row ?? null;
+    },
+
+    async getCashoutProfile(userId) {
+      const [row] = await tx
+        .select({ tier: users.tier, walletStatus: users.walletStatus, moneyOutLockedUntil: users.moneyOutLockedUntil })
         .from(users)
         .where(eq(users.id, userId));
       return row ?? null;

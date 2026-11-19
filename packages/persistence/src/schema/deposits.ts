@@ -2,6 +2,7 @@ import type { Asset, Chain } from "@settle/contracts";
 import { bigint, customType, index, integer, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { users } from "./identity.js";
 import { paymentLinks, payerIntents } from "./links.js";
+import { payouts } from "./payouts.js";
 
 /** numeric(38,0) <-> bigint, exact: the driver returns numeric as a string, never a JS Number. */
 const amount = customType<{ data: bigint; driverData: string }>({
@@ -34,6 +35,8 @@ export const deposits = pgTable(
     amount: amount("amount"),
     status: text("status").$type<"credited" | "unsupported">().notNull(),
     entryKey: text("entry_key"),
+    /** The payout this deposit funds or refunds (migration 0017); null for an ordinary deposit. */
+    payoutId: uuid("payout_id").references(() => payouts.id),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

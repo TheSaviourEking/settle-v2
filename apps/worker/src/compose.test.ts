@@ -50,6 +50,7 @@ const REAL: Record<string, string> = {
   BASE_SCAN_MAX_BLOCKS: "500",
   PUBLIC_API_URL: "https://api.settle.test",
   BASE_START_BLOCK: "1000",
+  OFFRAMP_FEE_RECIPIENT: "0x00000000000000000000000000000000000fee12",
   ESCROW_PUBLIC_KEY_PEM: Buffer.from(escrowKey.export({ type: "spki", format: "pem" }).toString()).toString("base64"),
   ESCROW_KEY_ID: KEY_ID,
   ALCHEMY_NOTIFY_TOKEN: "synthetic-notify-token",
