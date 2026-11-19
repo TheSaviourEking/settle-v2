@@ -266,6 +266,38 @@ describe("payout.fund", () => {
     expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned:release`]);
   });
 
+  it("a deposit that has expired, or expires within 5 minutes, is never funded and stays initiated", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const p = await seedPayout(h, clock, { amount: "50.00" });
+    await initiated(deps, p.payoutId);
+    const { depositExpiresAt } = await payout(h, p.payoutId);
+    if (!depositExpiresAt) throw new Error("no deposit expiry");
+
+    clock.advance(depositExpiresAt.getTime() - 5 * 60_000 - clock.now().getTime()); // exactly 5 minutes left
+    expect(await payoutFund(deps, msgFor("payout.fund", p.payoutId))).toEqual({ do: "complete" });
+    expect(await payout(h, p.payoutId)).toMatchObject({ state: "initiated", stateVersion: 1, fundingFromBlock: null });
+    clock.advance(10 * 60_000); // expired
+    expect(await payoutFund(deps, msgFor("payout.fund", p.payoutId))).toEqual({ do: "complete" });
+    expect((await payout(h, p.payoutId)).state).toBe("initiated");
+    expect(fakes.transfers).toEqual([]);
+    expect(await balances(h, p.userId)).toEqual({ available: 50_000_000n, reserved: 50_000_000n });
+  });
+
+  it("a deposit that expires while the job reads the chain head is not funded", async () => {
+    const fakes = payoutFakes(clock);
+    const p = await seedPayout(h, clock, { amount: "50.00" });
+    await initiated(payoutDeps(h, clock, fakes), p.payoutId);
+    const { depositExpiresAt } = await payout(h, p.payoutId);
+    if (!depositExpiresAt) throw new Error("no deposit expiry");
+    clock.advance(depositExpiresAt.getTime() - 6 * 60_000 - clock.now().getTime()); // still fundable when the job starts
+    const slowHead = { ...fakes.chain, head: async (c: "base") => (clock.advance(2 * 60_000), fakes.chain.head(c)) };
+    const deps = payoutDeps(h, clock, fakes, { observer: slowHead });
+    expect(await payoutFund(deps, msgFor("payout.fund", p.payoutId))).toEqual({ do: "complete" });
+    expect((await payout(h, p.payoutId)).state).toBe("initiated");
+    expect(fakes.transfers).toEqual([]);
+  });
+
   it("the transfer's network fee is posted once, from the transfer response", async () => {
     const fakes = payoutFakes(clock);
     const deps = payoutDeps(h, clock, fakes);
