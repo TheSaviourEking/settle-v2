@@ -12,6 +12,7 @@ const MICROS = 1_000_000n;
 
 export const usd = (micros: bigint): Usd => micros as Usd;
 export const USD_ZERO: Usd = usd(0n);
+export const ngn = (kobo: bigint): Ngn => kobo as Ngn;
 export const addUsd = (a: Usd, b: Usd): Usd => usd(a + b);
 export const subUsd = (a: Usd, b: Usd): Usd => usd(a - b);
 

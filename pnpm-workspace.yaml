@@ -2,5 +2,6 @@ packages:
   - "packages/*"
   - "apps/*"
   - "tools/escrow"
+  - "tools/config"
 onlyBuiltDependencies:
   - esbuild

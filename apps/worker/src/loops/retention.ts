@@ -10,6 +10,7 @@ const DAY = 24 * HOUR;
 export const RETENTION: ReadonlyArray<{ kind: RetentionKind; ageMs: number }> = [
   { kind: "rate_events", ageMs: 48 * HOUR },
   { kind: "sign_in_codes", ageMs: 7 * DAY },
+  { kind: "step_up_codes", ageMs: 7 * DAY },
   { kind: "sessions", ageMs: 30 * DAY },
 ];
 

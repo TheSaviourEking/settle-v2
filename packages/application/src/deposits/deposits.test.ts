@@ -2,7 +2,7 @@ import { ok, parseUsd, usd, unknown as unknownOutcome, type Chain, type Usd } fr
 import { userAvailable } from "@settle/domain";
 import { createFakeChain, FixedClock, type FakeChain } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
-import type { ChainObserver, ObservedTransfer, RandomSource, UnitOfWork } from "@settle/ports";
+import type { ChainObserver, Logger, ObservedTransfer, RandomSource, UnitOfWork } from "@settle/ports";
 import { randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createIntent } from "../links/intents.js";
@@ -51,12 +51,15 @@ beforeEach(async () => {
   await setup();
 });
 
+const quietLog: Logger = { info: () => {}, warn: () => {}, error: () => {}, child: () => quietLog };
 const deps = (over: Partial<DepositDeps> = {}): DepositDeps => ({
   uow: t.uow,
   clock,
   observer: chain,
   random: cryptoRandom,
   payable: [{ chain: "base", asset: "USDC" }],
+  log: quietLog,
+  reporter: { capture: () => {} },
   ...over,
 });
 const pollDeps = (over: Partial<PollDeps> = {}): PollDeps => ({ uow: t.uow, clock, observer: chain, ...over });
@@ -64,6 +67,7 @@ const hint = (txHash: string, firstSeenAt = NOW, c: Chain = "base") => ({ chain:
 
 /** The fake chain with some methods replaced (spreading the class instance would drop its methods). */
 const observerWith = (over: Partial<ChainObserver>): ChainObserver => ({
+  head: (c) => chain.head(c),
   transfersInTx: (c, h) => chain.transfersInTx(c, h),
   transfersTo: (c, a, f) => chain.transfersTo(c, a, f),
   ...over,
@@ -150,6 +154,7 @@ describe("handleDepositHint", () => {
     const bscDeps = deps({ payable: [{ chain: "bsc", asset: "USDC" }] });
     // The fake knows no bsc tokens, so stub the asset in: only the confirmation gate is under test.
     const withAsset: ChainObserver = {
+      head: chain.head.bind(chain),
       transfersTo: chain.transfersTo.bind(chain),
       transfersInTx: async (c, h) => {
         const r = await chain.transfersInTx(c, h);
@@ -297,6 +302,7 @@ describe("handleDepositHint", () => {
     const e = await confirmed(ADA_ADDR, parseUsd("10"));
     // An observer that reports the checksum-cased address, as some indexers and providers do.
     const checksummed: ChainObserver = {
+      head: chain.head.bind(chain),
       transfersTo: chain.transfersTo.bind(chain),
       transfersInTx: async (c, h) => {
         const r = await chain.transfersInTx(c, h);
@@ -458,6 +464,7 @@ describe("pollDeposits", () => {
   const spy = (inner: ChainObserver = chain) => {
     const calls: Call[] = [];
     const observer: ChainObserver = {
+      head: inner.head.bind(inner),
       transfersInTx: inner.transfersInTx.bind(inner),
       transfersTo: async (c, addresses, fromBlock) => {
         calls.push({ addresses: [...addresses].sort(), fromBlock });

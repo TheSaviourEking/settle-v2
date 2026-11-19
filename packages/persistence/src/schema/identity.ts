@@ -11,6 +11,8 @@ export const users = pgTable("users", {
   tier: integer("tier").notNull().default(1),
   walletStatus: text("wallet_status").$type<WalletStatus>().notNull().default("pending"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  /** While in the future, no cash-out may start (migration 0016). */
+  moneyOutLockedUntil: timestamp("money_out_locked_until", { withTimezone: true }),
 });
 
 export const contacts = pgTable(
@@ -36,6 +38,23 @@ export const signInCodes = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("sign_in_codes_contact_idx").on(t.contactKind, t.contactValue, t.createdAt, t.id)],
+);
+
+/** Mirrors migrations/0016_step_up.sql. */
+export const stepUpCodes = pgTable(
+  "step_up_codes",
+  {
+    id: uuid("id").primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    purpose: text("purpose").$type<"cash_out">().notNull(),
+    subjectId: text("subject_id").notNull(),
+    codeHmac: text("code_hmac").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("step_up_codes_subject_idx").on(t.userId, t.purpose, t.subjectId, t.createdAt, t.id)],
 );
 
 export const sessions = pgTable("sessions", {

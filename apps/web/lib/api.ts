@@ -1,11 +1,33 @@
-/** Copy the web words itself, whatever the API's message says. */
-const LOCAL_COPY: Record<string, string> = { CODE_INVALID: "That code isn't right. Try again." };
+import { unlockTime, usdText } from "./cashout";
+
+type Detail = Record<string, string>;
+
+/** A fact the API sent with the error, when it is a whole number of micro-units. */
+const micros = (d: Detail | undefined, key: string): string | undefined => (d?.[key] !== undefined && /^\d{1,30}$/.test(d[key]) ? d[key] : undefined);
+
+/** Copy the web words itself, whatever the API's message says. A function builds it from the error's `detail`. */
+export const LOCAL_COPY: Record<string, string | ((detail?: Detail) => string | undefined)> = {
+  CODE_INVALID: "That code isn't right. Try again.",
+  PAYOUTS_PAUSED: "Cash outs are paused right now. Your dollars are safe.",
+  INSUFFICIENT_BALANCE: "That's more than your balance.",
+  MONEY_OUT_LOCKED: (d) => (d?.["unlockAt"] ? `Cash-outs and sends unlock at ${unlockTime(d["unlockAt"])}.` : undefined),
+  LIMIT_EXCEEDED: (d) => {
+    const left = micros(d, "remainingUsd");
+    return left === undefined ? undefined : `That's more than you can cash out today. You have ${usdText(left)} left.`;
+  },
+  AMOUNT_TOO_SMALL: (d) => {
+    const min = micros(d, "minUsd");
+    return min === undefined ? undefined : `The smallest cash out is ${usdText(min)}.`;
+  },
+};
 
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
-  constructor(code: string, message: string, status: number) {
+  readonly detail: Detail | undefined;
+  constructor(code: string, message: string, status: number, detail?: Detail) {
     super(message);
+    this.detail = detail;
     this.name = "ApiError";
     this.code = code;
     this.status = status;
@@ -33,10 +55,13 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     data = undefined;
   }
   if (!res.ok) {
-    const e = (data as { error?: { code?: unknown; message?: unknown } } | undefined)?.error;
+    const e = (data as { error?: { code?: unknown; message?: unknown; detail?: unknown } } | undefined)?.error;
     const code = typeof e?.code === "string" ? e.code : "UNKNOWN";
-    const message = LOCAL_COPY[code] ?? (typeof e?.message === "string" ? e.message : "Something went wrong. Try again.");
-    throw new ApiError(code, message, res.status);
+    const detail = e?.detail && typeof e.detail === "object" ? (e.detail as Detail) : undefined;
+    const local = LOCAL_COPY[code];
+    const message =
+      (typeof local === "function" ? local(detail) : local) ?? (typeof e?.message === "string" ? e.message : "Something went wrong. Try again.");
+    throw new ApiError(code, message, res.status, detail);
   }
   return data as T;
 }

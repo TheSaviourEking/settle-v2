@@ -12,3 +12,7 @@ export function hexEqual(a: string, b: string): boolean {
   const y = Buffer.from(b, "hex");
   return x.length === y.length && timingSafeEqual(x, y);
 }
+
+/** Bound to user, purpose and subject, so a code issued for one cash-out cannot confirm another. */
+export const stepUpHmac = (pepper: string, k: { userId: string; purpose: string; subjectId: string }, code: string): string =>
+  createHmac("sha256", pepper).update(`stepup:${k.userId}:${k.purpose}:${k.subjectId}:${code}`).digest("hex");

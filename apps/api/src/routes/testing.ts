@@ -1,4 +1,4 @@
-import { normalizeAddress, TestConfirmBody, TestEmitBody, usd } from "@settle/contracts";
+import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, usd } from "@settle/contracts";
 import { Hono } from "hono";
 import { ApiError, parseJson } from "../middleware/errors.js";
 import { ipOf } from "../middleware/rateLimit.js";
@@ -22,6 +22,16 @@ export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env">): Hono<AppEn
       throw new ApiError("NOT_FOUND", "Unknown transaction");
     }
     return c.json({ confirmed: true as const });
+  });
+
+  /** Overrides feature flags on the fake surface only: an overlay in the fake store, never a `config_versions` row. */
+  app.post("/_test/config/flags", async (c) => {
+    const body = await parseJson(c, TestFlagsBody);
+    const patch = {
+      ...(body.payoutsPaused !== undefined ? { payoutsPaused: body.payoutsPaused } : {}),
+      ...(body.offrampFromAccount !== undefined ? { offrampFromAccount: body.offrampFromAccount } : {}),
+    };
+    return c.json({ overlay: await fakes.flags.set(patch) });
   });
 
   app.get("/_test/last-code", async (c) => {

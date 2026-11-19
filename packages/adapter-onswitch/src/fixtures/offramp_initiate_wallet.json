@@ -1,0 +1,32 @@
+{
+  "_source": "Follows the documented shape in docs/v2/onswitch-capabilities.md \u00a72.2 (initiate with the `wallet` field: funded from the Switch wallet, so no deposit object). Unverified live; the wallet field is unverified per \u00a714.",
+  "success": true,
+  "message": "Offramp initiated successfully",
+  "data": {
+    "status": "PROCESSING",
+    "type": "offramp",
+    "reference": "0192f0a0-0000-7000-8000-0000000000aa",
+    "beneficiary": "b1f0c2d3e4a5968778695a4b",
+    "rate": 1416.74,
+    "source": {
+      "amount": 50,
+      "currency": "USDC",
+      "network": "base"
+    },
+    "destination": {
+      "amount": 70253.7,
+      "currency": "NGN",
+      "amount_usd": 49.6
+    },
+    "meta": {},
+    "created_at": "2026-11-19T10:00:00.000Z",
+    "updated_at": "2026-11-19T10:00:05.000Z",
+    "developer_fee": {
+      "amount": 0.4,
+      "amount_usd": 0.4,
+      "currency": "USDC",
+      "network": "base",
+      "recipient": "0xfefefefefefefefefefefefefefefefefefefefe"
+    }
+  }
+}

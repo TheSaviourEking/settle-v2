@@ -4,14 +4,16 @@ import { complete, failWith, type Action, type WorkerDeps } from "../types.js";
 
 export const NOTIFY_MAX_ATTEMPTS = 5;
 
-type Payload = { userId: string; amount: string; payerName: string | null };
+type Payload = { userId: string; depositId: string | null; amount: string; payerName: string | null };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function parse(payload: unknown): Payload | null {
   if (typeof payload !== "object" || payload === null) return null;
   const p = payload as Record<string, unknown>;
   if (typeof p["userId"] !== "string" || typeof p["amount"] !== "string" || !/^\d+$/.test(p["amount"])) return null;
   const payerName = typeof p["payerName"] === "string" ? p["payerName"] : null;
-  return { userId: p["userId"], amount: p["amount"], payerName };
+  const depositId = typeof p["depositId"] === "string" && UUID.test(p["depositId"]) ? p["depositId"] : null;
+  return { userId: p["userId"], depositId, amount: p["amount"], payerName };
 }
 
 /**
@@ -22,7 +24,15 @@ function parse(payload: unknown): Payload | null {
 export async function notifyPaymentReceived(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
   const n = parse(msg.payload);
   if (!n) return failWith("malformed notify.payment_received payload", 1);
-  const contact = await deps.uow.run((r) => r.accounts.contactOf(n.userId));
+  const { contact, refund } = await deps.uow.run(async (r) => ({
+    contact: await r.accounts.contactOf(n.userId),
+    // Read at send time: a deposit since taken as a cash-out's refund is "back in your balance", not "you got paid".
+    refund: n.depositId !== null && (await r.deposits.payoutOf(n.depositId)) !== null,
+  }));
+  if (refund) {
+    deps.log.info("outbox.notify_skipped", { topic: msg.topic, key: msg.key, reason: "refund" });
+    return complete;
+  }
   if (!contact) {
     // Permanent, but not silent: dead-letter it so it stays visible.
     return failWith("user has no contact", 1);

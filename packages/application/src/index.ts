@@ -6,3 +6,5 @@ export * from "./receipts/index.js";
 export * from "./profile/index.js";
 export * from "./notify/routedNotifier.js";
 export * from "./notify/smokeSink.js";
+export * from "./config/index.js";
+export * from "./payouts/index.js";

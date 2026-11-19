@@ -2,11 +2,13 @@ import type { Repos, UnitOfWork } from "@settle/ports";
 import type { FieldCipher } from "./crypto/fieldCipher.js";
 import type { Db, Tx } from "./db.js";
 import { createOpsRepo } from "./repos/opsRepo.js";
+import { createConfigRepo } from "./repos/configRepo.js";
 import { createOutboxRepo } from "./outbox.js";
 import { createAccountRepo } from "./repos/accountRepo.js";
 import { createDepositRepo } from "./repos/depositRepo.js";
 import { createIdentityRepo } from "./repos/identityRepo.js";
 import { createLinkRepo } from "./repos/linkRepo.js";
+import { createPayoutRepo } from "./repos/payoutRepo.js";
 import { createLedgerRepo } from "./repos/ledgerRepo.js";
 import { createWebhookRepo } from "./repos/webhookRepo.js";
 
@@ -21,6 +23,7 @@ export function createUnitOfWork(db: Db, opts: { cipher: FieldCipher }): UnitOfW
 function reposFor(tx: Tx, cipher: FieldCipher): Repos {
   return {
     ops: createOpsRepo(tx),
+    config: createConfigRepo(tx),
     ledger: createLedgerRepo(tx),
     outbox: createOutboxRepo(tx),
     identity: createIdentityRepo(tx),
@@ -28,5 +31,6 @@ function reposFor(tx: Tx, cipher: FieldCipher): Repos {
     links: createLinkRepo(tx),
     deposits: createDepositRepo(tx),
     webhooks: createWebhookRepo(tx),
+    payouts: createPayoutRepo(tx),
   };
 }

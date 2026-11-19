@@ -11,5 +11,17 @@ export type ErrorCode =
   | "NOT_FOUND"
   | "CONFLICT"
   | "PROVIDER_UNAVAILABLE"
+  /** The provider refused our credentials (auth): says nothing about the request itself. */
   | "PROVIDER_REJECTED"
-  | "NOTIFY_REJECTED";
+  /** The provider definitively declined a payout and holds no payment for it. */
+  | "PAYOUT_DECLINED"
+  | "NOTIFY_REJECTED"
+  | "AMOUNT_TOO_SMALL"
+  | "AMOUNT_TOO_LARGE"
+  | "LIMIT_EXCEEDED"
+  | "INSUFFICIENT_BALANCE"
+  | "PAYOUTS_PAUSED"
+  | "MONEY_OUT_LOCKED"
+  | "QUOTE_EXPIRED"
+  | "BANK_ACCOUNT_NOT_FOUND"
+  | "WALLET_NOT_READY";

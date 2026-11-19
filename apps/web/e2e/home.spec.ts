@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import postgres from "postgres";
-import { createUser, expect, ipHeaders, newContact, newUsername, test, BASE_URL, E2E_DB_URL } from "./helpers";
+import { createUser, expect, ipHeaders, newContact, newUsername, pay, test, BASE_URL, E2E_DB_URL } from "./helpers";
 
 const FOUR_HUNDRED = "400000000"; // $400.00 in micro-units
 
@@ -10,29 +10,6 @@ async function signedIn(page: Page): Promise<string> {
   const username = newUsername();
   await createUser(page.request, newContact(), username);
   return username;
-}
-
-/** Pays the user as a payer would: an intent for the address, then the chain event and its confirmations. */
-async function pay(page: Page, username: string, payerName: string, amount: string, sent = amount): Promise<void> {
-  await expect
-    .poll(async () => ((await (await page.request.get("/api/v1/me")).json()) as { walletStatus: string }).walletStatus)
-    .toBe("ready");
-  const made = await page.request.post(`/api/v1/public/${username}/intents`, { data: { payerName, amount } });
-  expect(made.ok()).toBe(true);
-  const { addresses } = (await made.json()) as { addresses: { chain: string; address: string }[] };
-  const to = addresses.find((a) => a.chain === "base")?.address;
-  expect(to).toBeTruthy();
-  const emitted = await page.request.post("/api/v1/_test/chain/emit", { data: { to, amount: sent } });
-  expect(emitted.ok()).toBe(true);
-  const { txHash } = (await emitted.json()) as { txHash: string };
-  const confirmed = await page.request.post("/api/v1/_test/chain/confirm", { data: { txHash, n: 12 } });
-  expect(confirmed.ok()).toBe(true);
-  // The indexer's hook (the worker's own chain poll runs only every 15 s): a hint, then the worker credits it.
-  const hook = await page.request.post("/api/v1/hooks/chain", {
-    data: { chain: "base", txHash },
-    headers: { "x-settle-hook": "e2e-chain-hook-secret-0123456789" },
-  });
-  expect(hook.ok()).toBe(true);
 }
 
 test("balance shows $0.00 for a new user", async ({ page }) => {

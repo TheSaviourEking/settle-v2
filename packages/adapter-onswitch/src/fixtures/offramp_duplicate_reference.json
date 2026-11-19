@@ -1,0 +1,5 @@
+{
+  "_source": "UNVERIFIED. The 400 body for a repeated `reference` is not documented (docs/v2/onswitch-capabilities.md \u00a76/\u00a79); this message shape is plausible only. OnSwitch has been asked to confirm the exact message or code.",
+  "success": false,
+  "message": "Payment with this reference already exists"
+}

@@ -4,13 +4,13 @@ import { createOnSwitch, onSwitchWebhookToHints, verifyOnSwitchWebhook } from "@
 import { createSesEmail } from "@settle/adapter-ses";
 import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
 import { TOKENS } from "@settle/adapter-evm";
-import { createRoutedNotifier, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withSmokeSink } from "@settle/application";
-import type { Env } from "@settle/config";
+import { createRoutedNotifier, withFlagOverlay, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withSmokeSink } from "@settle/application";
+import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
 import { renderNotification } from "@settle/contracts";
-import { createFakeBanks, createFakeChain, createFakeNotifier, createFakeVault, createFakeWallet } from "@settle/fakes";
+import { createFakeBanks, createFakeChain, createFakeFlagOverlay, createFakeNotifier, createFakeOfframp, createFakeVault, createFakeWallet } from "@settle/fakes";
 import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { loggerFromEnv } from "@settle/observability";
-import type { BankDirectory, Clock, EmailSender, Logger, Notifier, SmsSender, WalletProvider } from "@settle/ports";
+import type { BankDirectory, Clock, EmailSender, Logger, Notifier, OfframpProvider, SmsSender, WalletProvider } from "@settle/ports";
 import type { Hono } from "hono";
 import { createApp } from "./app.js";
 import { systemClock, systemRandom } from "./system.js";
@@ -50,6 +50,9 @@ function assertComposable(env: Env): void {
     if (env.sms === "fake") throw new Error("SMS_PROVIDER=fake needs PROVIDERS=fake");
     // The wallet provider calls this URL back: a loopback (loadEnv's default) must never reach wallet creation.
     if (!publicUrl(env.publicApiUrl)) throw new Error("PROVIDERS=real needs a public PUBLIC_API_URL (not empty, not loopback)");
+    if (!/^0x[0-9a-fA-F]{40}$/.test(env.offrampFeeRecipient) || env.offrampFeeRecipient.toLowerCase() === FAKE_OFFRAMP_FEE_RECIPIENT) {
+      throw new Error("PROVIDERS=real needs OFFRAMP_FEE_RECIPIENT (a real 0x address, not the fake one)");
+    }
     const missing = Object.entries({
       ONSWITCH_API_KEY: env.onswitchApiKey,
       EVM_RPC_BASE: env.evmRpcBase,
@@ -140,25 +143,33 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
   const logger = opts.logger ?? loggerFromEnv("api", env);
   const http: HttpOpt = opts.fetch ? { fetch: opts.fetch } : {};
   const db = opts.db ?? createDb(env.databaseAppUrl);
-  const uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env) });
+  let uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env) });
 
   let wallet: WalletProvider;
   let banks: BankDirectory;
+  let offramp: OfframpProvider;
   let fakes: Fakes | undefined;
   if (env.providers === "fake") {
     wallet = createFakeWallet({ db });
     banks = createFakeBanks();
-    fakes = { chain: createFakeChain({ db }), notifier: createFakeNotifier({ db }), wallet, vault: createFakeVault({ db }) };
+    const fakeOfframp = createFakeOfframp({ db, ...(opts.clock ? { clock: opts.clock } : {}) });
+    offramp = fakeOfframp;
+    const flags = createFakeFlagOverlay({ db });
+    // Fake surface only: feature flags resolve through the test overlay. The real composition never wires it.
+    uow = withFlagOverlay(uow, flags);
+    fakes = { chain: createFakeChain({ db }), notifier: createFakeNotifier({ db }), wallet, vault: createFakeVault({ db }), offramp: fakeOfframp, flags };
   } else {
     const onswitch = createOnSwitch({
       baseUrl: env.onswitchBaseUrl,
       apiKey: need(env.onswitchApiKey, "ONSWITCH_API_KEY"),
       callbackUrl: `${env.publicApiUrl}/v1/hooks/onswitch`,
+      feeRecipient: env.offrampFeeRecipient,
       logger: logger.child({ adapter: "onswitch" }),
       ...http,
     });
     wallet = onswitch.wallet;
     banks = onswitch.banks;
+    offramp = onswitch.offramp;
   }
   const notifier = buildNotifier(env, () => fakes?.notifier ?? createFakeNotifier({ db }), logger, http);
 
@@ -177,6 +188,7 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
     notifier,
     pepper: env.codePepper,
     banks,
+    offramp,
     payable,
     hooks: {
       verifyOnSwitch: (raw, signature) => verifyOnSwitchWebhook(raw, signature, serviceKey),

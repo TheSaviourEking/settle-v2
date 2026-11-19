@@ -54,6 +54,14 @@ test("sign up, create a link, pay it from the fake chain, see the receipt", asyn
     .poll(async () => ((await (await request.get("/api/v1/me")).json()) as { walletStatus: string }).walletStatus, { timeout: 30_000 })
     .toBe("ready");
 
+  // 1b. Cash-out is wired: the options (bank accounts, limits, fee) answer for the signed-in smoke user,
+  // and never carry the full account number.
+  const options = await request.get("/api/v1/cashout/options");
+  expect(options.status(), "GET /v1/cashout/options").toBe(200);
+  const optionsText = JSON.stringify(await options.json());
+  expect(optionsText).toContain("bankAccounts");
+  expect(optionsText).not.toContain("0123456789");
+
   // 2. Create a link.
   const created = await request.post("/api/v1/links", { data: { amount: AMOUNT, note: "Smoke test" }, headers: { origin: BASE ?? "" } });
   expect(created.ok()).toBe(true);

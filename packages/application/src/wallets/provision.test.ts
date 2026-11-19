@@ -68,7 +68,7 @@ describe("provisionWallet", () => {
   it("stores EVM addresses lowercased", async () => {
     await addUser();
     const wallet: WalletProvider = {
-      manifest: { provider: "fake", receive: [{ chain: "base", assets: ["USDC"] }], createAccountRetrySafe: true },
+      manifest: { provider: "fake", receive: [{ chain: "base", assets: ["USDC"] }], createAccountRetrySafe: true, transferRetrySafe: false },
       createAccount: async () =>
         ok({
           providerAccountId: "acct-1",
@@ -79,6 +79,7 @@ describe("provisionWallet", () => {
           key: secretHandoff("k"),
         }),
       balances: async () => ok([]),
+      transfer: async () => unknown("not used"),
     };
     const vault = recordingVault();
     expect(await provisionWallet(deps({ wallet, vault }), USER)).toBe("ready");
@@ -209,7 +210,7 @@ describe("provisionWallet", () => {
     await addUser();
     const vault = recordingVault();
     const wallet: WalletProvider = {
-      manifest: { provider: "fake", receive: [{ chain: "base", assets: ["USDC"] }], createAccountRetrySafe: true },
+      manifest: { provider: "fake", receive: [{ chain: "base", assets: ["USDC"] }], createAccountRetrySafe: true, transferRetrySafe: false },
       createAccount: async () =>
         ok({
           providerAccountId: "acct-m",
@@ -222,6 +223,7 @@ describe("provisionWallet", () => {
           key: secretHandoff("k"),
         }),
       balances: async () => ok([]),
+      transfer: async () => unknown("not used"),
     };
     expect(await provisionWallet(deps({ wallet, vault }), USER)).toBe("needs_review");
     expect(vault.seen).toEqual([]);
@@ -292,7 +294,7 @@ describe("provisionWallet", () => {
     await t.owner`insert into wallet_addresses (chain, address, user_id, provider_account_id)
       values ('base', '0xabc0000000000000000000000000000000000001', ${USER}, 'acct-a')`;
     const wallet: WalletProvider = {
-      manifest: { provider: "fake", receive: [{ chain: "base", assets: ["USDC"] }], createAccountRetrySafe: true },
+      manifest: { provider: "fake", receive: [{ chain: "base", assets: ["USDC"] }], createAccountRetrySafe: true, transferRetrySafe: false },
       createAccount: async () =>
         ok({
           providerAccountId: "acct-b",
@@ -300,6 +302,7 @@ describe("provisionWallet", () => {
           key: secretHandoff("k"),
         }),
       balances: async () => ok([]),
+      transfer: async () => unknown("not used"),
     };
     await expect(provisionWallet({ ...deps({ wallet, vault: recordingVault() }) }, B)).rejects.toThrow(/address/i);
     const rows = await t.owner`select 1 from wallet_accounts where user_id = ${B}`;
@@ -355,10 +358,11 @@ describe("provisionWallet", () => {
     await addUser();
     const vault = recordingVault();
     const wallet: WalletProvider = {
-      manifest: { provider: "fake", receive: [{ chain: "solana", assets: ["USDC"] }], createAccountRetrySafe: true },
+      manifest: { provider: "fake", receive: [{ chain: "solana", assets: ["USDC"] }], createAccountRetrySafe: true, transferRetrySafe: false },
       createAccount: async () =>
         ok({ providerAccountId: "acct-s", addresses: [{ chain: "solana", address: "SoLaNaAddr1111" }], key: secretHandoff("k") }),
       balances: async () => ok([]),
+      transfer: async () => unknown("not used"),
     };
     expect(await provisionWallet(deps({ wallet, vault }), USER)).toBe("needs_review");
     expect(vault.seen).toEqual([]);
@@ -368,7 +372,7 @@ describe("provisionWallet", () => {
   it("provision enqueues one address.watch per payable chain, in the ready transaction", async () => {
     await addUser();
     const wallet: WalletProvider = {
-      manifest: { provider: "fake", receive: [{ chain: "base", assets: ["USDC"] }], createAccountRetrySafe: true },
+      manifest: { provider: "fake", receive: [{ chain: "base", assets: ["USDC"] }], createAccountRetrySafe: true, transferRetrySafe: false },
       createAccount: async () =>
         ok({
           providerAccountId: "acct-w",
@@ -379,6 +383,7 @@ describe("provisionWallet", () => {
           key: secretHandoff("k"),
         }),
       balances: async () => ok([]),
+      transfer: async () => unknown("not used"),
     };
     // base is payable twice (USDC, USDT): still one watch. solana is not payable: none.
     const payable = [{ chain: "base", asset: "USDC" }, { chain: "base", asset: "USDT" }] as const;

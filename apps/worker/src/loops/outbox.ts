@@ -1,7 +1,11 @@
 import { claimBatch, complete, defer, fail, type OutboxMessage } from "@settle/persistence";
 import { addressWatch, ADDRESS_WATCH_MAX_ATTEMPTS } from "../handlers/addressWatch.js";
 import { depositHint, DEPOSIT_HINT_MAX_ATTEMPTS } from "../handlers/depositHint.js";
+import { notifyCashout } from "../handlers/notifyCashout.js";
 import { notifyPaymentReceived, NOTIFY_MAX_ATTEMPTS } from "../handlers/notifyPaymentReceived.js";
+import { payoutFund, payoutFundDead, PAYOUT_FUND_MAX_ATTEMPTS } from "../handlers/payoutFund.js";
+import { payoutInitiate, payoutInitiateDead, PAYOUT_INITIATE_MAX_ATTEMPTS } from "../handlers/payoutInitiate.js";
+import { payoutTrack, PAYOUT_TRACK_MAX_ATTEMPTS } from "../handlers/payoutTrack.js";
 import { walletProvision, walletProvisionDead, WALLET_PROVISION_MAX_ATTEMPTS } from "../handlers/walletProvision.js";
 import { errorName } from "../log.js";
 import { withTimeout } from "../timeout.js";
@@ -19,6 +23,12 @@ const ROUTES: Record<string, Route> = {
   "wallet.provision": { handle: walletProvision, maxAttempts: WALLET_PROVISION_MAX_ATTEMPTS, onDead: walletProvisionDead },
   "address.watch": { handle: addressWatch, maxAttempts: ADDRESS_WATCH_MAX_ATTEMPTS },
   "notify.payment_received": { handle: notifyPaymentReceived, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+  "payout.initiate": { handle: payoutInitiate, maxAttempts: PAYOUT_INITIATE_MAX_ATTEMPTS, onDead: payoutInitiateDead },
+  // A dead fund job never touches money: `funding` is left to the stale sweep; a payout still
+  // `initiated` (nothing was committed or sent) alerts a person once.
+  "payout.fund": { handle: payoutFund, maxAttempts: PAYOUT_FUND_MAX_ATTEMPTS, onDead: payoutFundDead },
+  "payout.track": { handle: payoutTrack, maxAttempts: PAYOUT_TRACK_MAX_ATTEMPTS },
+  "notify.cashout": { handle: notifyCashout, maxAttempts: NOTIFY_MAX_ATTEMPTS },
 };
 
 /** Errors may echo user or provider data: only the class name is stored, for every topic. */

@@ -130,6 +130,17 @@ export function describeChainObserverConformance(
       expect(t?.amount).toBeNull();
     });
 
+    it("head is at or beyond the block of every transfer it has shown", async () => {
+      const to = randomAddress();
+      const { txHash } = await controls.emitTransfer({ to, amount: usd(1n) });
+      const obs = await makeObserver();
+      const [t] = await transfersOf(obs, txHash);
+      const head = await obs.head("base");
+      if (head.kind !== "ok" || !t) throw new Error(`expected a head, got ${JSON.stringify(head)}`);
+      expect(typeof head.value).toBe("bigint");
+      expect(head.value >= t.blockNumber).toBe(true);
+    });
+
     it("transfersInTx returns unknown when the lookup fails", async () => {
       const { txHash } = await controls.emitTransfer({ to: randomAddress(), amount: usd(1n) });
       await need(controls, "failNextLookup")();

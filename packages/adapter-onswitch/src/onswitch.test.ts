@@ -386,6 +386,7 @@ describe("wallet", () => {
       provider: "onswitch",
       receive: [{ chain: "base", assets: ["USDC"] }],
       createAccountRetrySafe: true,
+      transferRetrySafe: false,
     });
   });
 

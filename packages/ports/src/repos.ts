@@ -1,4 +1,4 @@
-import type { AccountKind, Asset, Chain, ChainAddress, JournalDraft, Usd } from "@settle/contracts";
+import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, Usd, Versioned } from "@settle/contracts";
 
 export type LedgerEntryLine = {
   entryId: string;
@@ -41,6 +41,9 @@ export type CodeAttempt =
   | { status: "dead" }
   | { status: "attempt"; codeId: string; codeHmac: string };
 
+export type StepUpPurpose = "cash_out";
+export type StepUpKey = { userId: string; purpose: StepUpPurpose; subjectId: string };
+
 export interface IdentityRepo {
   /**
    * All-or-nothing rate limit, in the caller's transaction: if every bucket has fewer than `limit`
@@ -58,6 +61,18 @@ export interface IdentityRepo {
   takeAttempt(contact: ContactRef, now: Date): Promise<CodeAttempt>;
   /** Marks every unused code of the contact used. Returns false if `codeId` was already used. */
   consumeCodes(contact: ContactRef, codeId: string, now: Date): Promise<boolean>;
+  /** Returns the new step-up code's id. */
+  insertStepUp(c: { userId: string; purpose: StepUpPurpose; subjectId: string; codeHmac: string; expiresAt: Date; now: Date }): Promise<string>;
+  /** Atomically counts one attempt against the latest unused step-up code for this user, purpose and subject, if it is live. */
+  takeStepUpAttempt(k: StepUpKey, now: Date): Promise<CodeAttempt>;
+  /**
+   * Gives back the attempt `takeStepUpAttempt` just took, in the same transaction, when the code
+   * matched: only wrong guesses count. The row lock taken by the attempt is still held, so concurrent
+   * guesses stay serialised and counted.
+   */
+  returnStepUpAttempt(codeId: string): Promise<void>;
+  /** Marks the step-up code used if it is still unused and unexpired at `now`. False otherwise. */
+  consumeStepUpCode(codeId: string, now: Date): Promise<boolean>;
   findUserIdByContact(contact: ContactRef): Promise<string | null>;
   createSession(s: { userId: string; tokenSha256: string; userAgent: string; now: Date; expiresAt: Date }): Promise<{ sessionId: string }>;
   /** Null when unknown, revoked or expired at `now`. */
@@ -67,6 +82,9 @@ export interface IdentityRepo {
 }
 
 export type WalletStatus = "pending" | "ready" | "needs_review";
+
+/** What cash-out needs to know about the user. */
+export type CashoutProfile = { tier: number; walletStatus: WalletStatus; moneyOutLockedUntil: Date | null };
 
 /** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
 export interface AccountRepo {
@@ -86,10 +104,23 @@ export interface AccountRepo {
   }): Promise<void>;
   /** The user's bank accounts, oldest first, with plaintext numbers (persistence decrypts them). */
   listBankAccounts(userId: string): Promise<Array<{ bankCode: string; accountNumber: string; accountName: string; verified: boolean }>>;
+  /** The user's verified bank accounts, oldest first. Never carries the account number. */
+  listBankAccountsPublic(userId: string): Promise<Array<{ id: string; bankCode: string; accountName: string; last4: string }>>;
+  /** One of the user's own verified accounts for a quote: the same lookup as `bankAccountForPayout`, but the number is never opened. */
+  bankAccountForQuote(userId: string, id: string): Promise<{ id: string; bankCode: string; accountName: string; last4: string } | null>;
+  /** One of the user's own verified accounts with its number opened, for a payout. Null if it is unknown, unverified or another user's. */
+  bankAccountForPayout(userId: string, id: string): Promise<{ id: string; bankCode: string; accountName: string; last4: string; accountNumber: string } | null>;
   /** Cheap read-only check: the ticket exists, is unused and unexpired at `now`. Does not consume it. */
   ticketIsLive(tokenSha256: string, now: Date): Promise<boolean>;
   /** The signed-in user's own profile. Null if the user does not exist. */
   getProfile(userId: string): Promise<{ username: string; displayName: string; tier: number; walletStatus: WalletStatus } | null>;
+  /**
+   * The same as `getCashoutProfile`, but takes the user's row lock (`SELECT ... FOR UPDATE`) for the
+   * rest of the transaction: the per-user mutex that serialises confirming cash-outs. Take it first.
+   */
+  lockCashoutProfile(userId: string): Promise<CashoutProfile | null>;
+  /** What cash-out needs to know about the user. Null if the user does not exist. */
+  getCashoutProfile(userId: string): Promise<CashoutProfile | null>;
   /** What a public page may show about a username (already lowercased). No contact, bank or wallet detail. */
   getPublicProfile(username: string): Promise<{ username: string; displayName: string; createdAt: Date } | null>;
   /** Where to reach the user: their email if they have one, else their phone. Null if they have no contact. */
@@ -165,7 +196,7 @@ export interface WebhookRepo {
    * Stores one inbound webhook exactly as received. `ON CONFLICT (body_sha256) DO NOTHING`: false
    * when an identical body is already stored. The app role can never update or delete these rows.
    */
-  storeInbound(w: { source: string; raw: Uint8Array; signature: string | null; bodySha256: string; receivedAt: Date }): Promise<boolean>;
+  storeInbound(w: { source: string; raw: Uint8Array; signature: string | null; bodySha256: string; receivedAt: Date }): Promise<string | null>;
 }
 
 /** Who a deposit address belongs to, and the wallet that holds the funds. */
@@ -242,6 +273,19 @@ export interface DepositRepo {
   insertDeposit(d: DepositRecord): Promise<{ created: boolean; status: DepositStatus }>;
   /** The user's open intents for exactly `amount`, excluding those on a link that is not open (any window: the caller applies matchIntent). */
   openIntents(userId: string, amount: Usd): Promise<MatchCandidate[]>;
+  /**
+   * Points the deposit at the payout it refunds, if it points nowhere yet. False if it is already linked
+   * (a concurrent linker is waited for). Set once: a trigger refuses re-pointing or clearing it.
+   */
+  linkPayout(depositId: string, payoutId: string): Promise<boolean>;
+  /**
+   * The user's oldest credited base USDC deposit created after `after`, of at least `minAmount`, linked to
+   * no payout and not claimed by a payer's intent: a refund that landed before its payout was known to be
+   * coming back.
+   */
+  findUnlinkedRefund(userId: string, after: Date, minAmount: Usd): Promise<{ id: string; amount: Usd } | null>;
+  /** The payout a deposit is linked to, or null (also for an unknown deposit). */
+  payoutOf(depositId: string): Promise<string | null>;
   /** `status = 'matched' WHERE status = 'open'`. False if another transaction matched (or expired) it first. */
   claimIntent(intentId: string): Promise<boolean>;
   /** Marks the link paid if it is open and has a fixed amount; otherwise leaves it. */
@@ -261,7 +305,7 @@ export interface DepositRepo {
 }
 
 /** Tables the retention loop may purge. */
-export type RetentionKind = "rate_events" | "sign_in_codes" | "sessions";
+export type RetentionKind = "rate_events" | "sign_in_codes" | "step_up_codes" | "sessions";
 
 /** Operational state: liveness probes, worker heartbeats and data retention. */
 export interface OpsRepo {
@@ -274,13 +318,180 @@ export interface OpsRepo {
   /** Last tick of every loop that has ticked. */
   heartbeats(): Promise<Record<string, Date>>;
   /**
-   * Deletes up to `limit` rows of `kind` older than `cutoff` (rate_events: `at`; sign_in_codes: `expires_at`;
+   * Deletes up to `limit` rows of `kind` older than `cutoff` (rate_events: `at`; sign_in_codes and step_up_codes: `expires_at`;
    * sessions: `revoked_at` or `expires_at`). Returns how many were deleted.
    */
   purgeBatch(kind: RetentionKind, cutoff: Date, limit: number): Promise<number>;
 }
 
+export interface ConfigRepo {
+  /** The highest version of `kind` whose `effectiveFrom` is at or before `at`. Throws `ConfigMissingError` if none. */
+  effective<K extends ConfigKind>(kind: K, at: Date): Promise<Versioned<ConfigValue<K>>>;
+  /** Exactly `version` of `kind`, whether or not it is in effect. Throws `ConfigMissingError` if it does not exist. */
+  atVersion<K extends ConfigKind>(kind: K, version: number): Promise<Versioned<ConfigValue<K>>>;
+  /**
+   * Appends the next version of `kind` (validated against its shape). The app role cannot do this:
+   * only the owner CLI (`pnpm config:set`) holds the privilege.
+   */
+  insert<K extends ConfigKind>(
+    kind: K,
+    value: ConfigValue<K>,
+    meta: { effectiveFrom: Date; actor: string; reason: string; now: Date },
+  ): Promise<{ version: number }>;
+}
+
+/** A cash-out quote as stored: the exact figures the person was shown, and the config versions they were decided under. */
+export type PayoutQuoteRecord = {
+  id: string;
+  userId: string;
+  bankAccountId: string;
+  amountUsd: Usd;
+  feeBps: number;
+  feeUsd: Usd;
+  providerRate: string;
+  effectiveRate: string;
+  ngnGrossKobo: Ngn;
+  feeNgnKobo: Ngn;
+  ngnNetKobo: Ngn;
+  expiresAt: Date;
+  providerExpiresAt: Date;
+  feeVersion: number;
+  riskVersion: number;
+  limitsVersion: number;
+  createdAt: Date;
+};
+
+export type FundingMode = "deposit_address" | "from_account";
+
+/** What confirming a quote writes: who, how much and under which config. Never changes afterwards. */
+export type NewPayout = {
+  id: string;
+  userId: string;
+  serial: string;
+  quoteId: string;
+  bankAccountId: string;
+  /** What the person sees of the account ("GTBank ···6789"): never the number. */
+  bankLabel: string;
+  amountUsd: Usd;
+  feeUsd: Usd;
+  feeBps: number;
+  ngnNetKobo: Ngn;
+  effectiveRate: string;
+  fundingMode: FundingMode;
+  feeVersion: number;
+  riskVersion: number;
+  limitsVersion: number;
+  createdAt: Date;
+};
+
+/** What moves as a payout progresses (the columns the app role may update). */
+export type PayoutPatch = Partial<{
+  state: PayoutState;
+  providerStatus: ProviderPayoutStatus | null;
+  ngnOutKobo: Ngn | null;
+  depositAddress: string | null;
+  depositAmountUsd: Usd | null;
+  depositExpiresAt: Date | null;
+  fundingFromBlock: bigint | null;
+  transferRef: string | null;
+  transferTxHash: string | null;
+  failureReason: string | null;
+  initiatedAt: Date | null;
+  fundedAt: Date | null;
+  completedAt: Date | null;
+  slowNotifiedAt: Date | null;
+}>;
+
+export type PayoutRecord = NewPayout & {
+  state: PayoutState;
+  stateVersion: number;
+  providerStatus: ProviderPayoutStatus | null;
+  ngnOutKobo: Ngn | null;
+  depositAddress: string | null;
+  depositAmountUsd: Usd | null;
+  depositExpiresAt: Date | null;
+  fundingFromBlock: bigint | null;
+  transferRef: string | null;
+  transferTxHash: string | null;
+  failureReason: string | null;
+  initiatedAt: Date | null;
+  fundedAt: Date | null;
+  completedAt: Date | null;
+  slowNotifiedAt: Date | null;
+  /** Where the late funding watch's next chain scan starts; null until its first scan. */
+  lateScanFromBlock: bigint | null;
+  updatedAt: Date;
+};
+
+/** A position in a `listActive` sweep: the last payout seen. */
+export type PayoutCursor = { updatedAt: Date; id: string };
+/** A set of `failure_reason` values: exact values, and literal prefixes such as `transfer_rejected:`. */
+export type FailureReasons = { exact: readonly string[]; prefixes: readonly string[] };
+
+export type PayoutActivityItem = { serial: string; amount: Usd; bankLabel: string; state: PayoutState; createdAt: Date };
+
+/** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
+export interface PayoutRepo {
+  /** Total of the user's payouts created at or after `since` that are not `failed` or `returned`. */
+  usedToday(userId: string, since: Date): Promise<Usd>;
+  insertQuote(q: PayoutQuoteRecord): Promise<void>;
+  /** The user's own quote, with when it was used (null while unused). Null if unknown or another user's. */
+  getQuote(userId: string, quoteId: string): Promise<(PayoutQuoteRecord & { usedAt: Date | null }) | null>;
+  /** Sets `used_at` if the quote is unused. False if it was already used. */
+  markQuoteUsed(quoteId: string, now: Date): Promise<boolean>;
+  /**
+   * Inserts the payout in state `reserved` at version 0 (`updated_at = createdAt`) and its first
+   * `payout_events` row. False if the serial is taken (the caller draws another).
+   */
+  insert(p: NewPayout): Promise<boolean>;
+  get(id: string): Promise<PayoutRecord | null>;
+  getForUser(userId: string, id: string): Promise<PayoutRecord | null>;
+  /** `serial` must already be normalised (upper case). */
+  getBySerial(userId: string, serial: string): Promise<PayoutRecord | null>;
+  /** The user's payout made from this quote, if any. */
+  findByQuote(userId: string, quoteId: string): Promise<PayoutRecord | null>;
+  /**
+   * Optimistic update: applies `patch` only if the payout is still at `fromVersion`, bumps the version,
+   * sets `updated_at = event.at` and appends a `payout_events` row (from the old state to the new one,
+   * or to the same state when the patch does not move it). False on a version conflict: nothing changes.
+   */
+  advance(id: string, fromVersion: number, patch: PayoutPatch, event: { at: Date; data: Record<string, unknown> }): Promise<boolean>;
+  /** Payouts in any of `states`, least recently updated first; with `after`, only those after that position. */
+  listActive(states: readonly PayoutState[], limit: number, after?: PayoutCursor): Promise<PayoutRecord[]>;
+  /**
+   * Payouts nobody has been told are slow: still on their way (not terminal, not `returning`), no
+   * `slow_notified_at`, created at or before `createdBefore`. Oldest first.
+   */
+  listSlow(createdBefore: Date, limit: number): Promise<PayoutRecord[]>;
+  /** Sets `slow_notified_at` if it is still empty (no version bump, no event). False if it was already set. */
+  markSlowNotified(id: string, at: Date): Promise<boolean>;
+  /**
+   * Payouts in `state` that entered it before `enteredBefore` and have not been flagged for review
+   * in it yet (`markReviewFlagged`). Oldest first.
+   */
+  listStuck(state: PayoutState, enteredBefore: Date, limit: number): Promise<PayoutRecord[]>;
+  /**
+   * Records, once, that a person was asked to look at the payout while it sits in `state`: a
+   * `payout_events` row `{t: "review_flagged"}` from and to `state`. The payout row is not changed.
+   * False if the payout is no longer in `state` or was already flagged in it.
+   */
+  markReviewFlagged(id: string, state: PayoutState, at: Date): Promise<boolean>;
+  /**
+   * `failed` payouts whose `failure_reason` is one of `reasons.exact` or starts with one of
+   * `reasons.prefixes` (literally: no wildcards), that failed at or after `since` (by `updated_at`). Oldest first.
+   */
+  listFailedSince(reasons: FailureReasons, since: Date, limit: number, after?: PayoutCursor): Promise<PayoutRecord[]>;
+  /** Moves the late watch's scan start forward to `block` (never backwards). No version bump, no event. */
+  setLateScanFrom(id: string, block: bigint): Promise<void>;
+  /** The user's oldest payout in `returning`, or null. */
+  oldestReturning(userId: string): Promise<PayoutRecord | null>;
+  /** Same ordering and cursor rules as `DepositRepo.listReceipts`. */
+  listForActivity(userId: string, opts: { after?: ActivityCursor; limit: number }): Promise<PayoutActivityItem[]>;
+}
+
 export interface Repos {
+  payouts: PayoutRepo;
+  config: ConfigRepo;
   ops: OpsRepo;
   accounts: AccountRepo;
   deposits: DepositRepo;

@@ -3,13 +3,14 @@ import { provisionWallet } from "@settle/application";
 import { loadEnv, type Env } from "@settle/config";
 import { newId } from "@settle/contracts";
 import { createLogger } from "@settle/observability";
+import { migrateFakes } from "@settle/persistence/fake-schema";
 import { useTestDb } from "@settle/persistence/testing";
 import { secretHandoff } from "@settle/ports";
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "yaml";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { composeWorker } from "./compose.js";
 import { HOSTS, providerFetch } from "./testing/providerFetch.js";
 
@@ -50,6 +51,7 @@ const REAL: Record<string, string> = {
   BASE_SCAN_MAX_BLOCKS: "500",
   PUBLIC_API_URL: "https://api.settle.test",
   BASE_START_BLOCK: "1000",
+  OFFRAMP_FEE_RECIPIENT: "0x00000000000000000000000000000000000fee12",
   ESCROW_PUBLIC_KEY_PEM: Buffer.from(escrowKey.export({ type: "spki", format: "pem" }).toString()).toString("base64"),
   ESCROW_KEY_ID: KEY_ID,
   ALCHEMY_NOTIFY_TOKEN: "synthetic-notify-token",
@@ -191,6 +193,38 @@ describe("composeWorker with PROVIDERS=real", () => {
   });
 });
 
+describe("composeWorker offramp and transfer wiring", () => {
+  beforeAll(async () => {
+    await migrateFakes(t.ownerUrl);
+  });
+
+  it("wires the OnSwitch offramp and wallet.transfer with PROVIDERS=real, the fakes otherwise", async () => {
+    const real = await composeWorker(env(REAL), { db: t.db, log, fetch: providerFetch().fetch });
+    try {
+      expect(real.deps.offramp.manifest.provider).toBe("onswitch");
+      expect(real.deps.wallet.manifest.provider).toBe("onswitch");
+      expect(typeof real.deps.wallet.transfer).toBe("function");
+      expect(real.deps.feeRecipient).toBe(REAL["OFFRAMP_FEE_RECIPIENT"]);
+    } finally {
+      await real.close();
+    }
+    const fake = await composeWorker(env(BASE), { db: t.db, log, fetch: providerFetch().fetch });
+    try {
+      expect(fake.deps.offramp.manifest.provider).toBe("fake");
+      expect(fake.deps.wallet.manifest.provider).toBe("fake");
+      expect(fake.deps.feeRecipient).toBe("0x000000000000000000000000000000000000fee1");
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it("SETTLE_ENV=production refuses the fake offramp, even if loadEnv was bypassed", async () => {
+    const prod = env({ ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" });
+    await expect(composeWorker({ ...prod, providers: "fake" }, { db: t.db, log })).rejects.toThrow(/PROVIDERS=fake/);
+    await expect(composeWorker({ ...prod, offrampFeeRecipient: "0x000000000000000000000000000000000000fee1" }, { db: t.db, log })).rejects.toThrow(/OFFRAMP_FEE_RECIPIENT/);
+  });
+});
+
 describe("composeWorker connections", () => {
   it("never connects as the owner", async () => {
     for (const src of [BASE, REAL]) {
@@ -199,5 +233,31 @@ describe("composeWorker connections", () => {
       await close();
       expect(opened.urls).toEqual([APP_URL]);
     }
+  });
+});
+
+describe("composeWorker feature-flag overlay", () => {
+  beforeAll(async () => {
+    await migrateFakes(t.ownerUrl);
+  });
+  const SEED = [
+    ["fee_schedule", '{"cashoutFeeBps": 80}'],
+    ["limit_tiers", '{"tiers": {"1": {"dailyUsd": "200.00", "perTxUsd": "200.00"}, "2": {"dailyUsd": "2000.00", "perTxUsd": "2000.00"}, "3": {"dailyUsd": "10000.00", "perTxUsd": "10000.00"}}}'],
+    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00"}'],
+    ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false}'],
+  ] as const;
+  const paused = async (u: { run: (fn: (r: import("@settle/ports").Repos) => Promise<unknown>) => Promise<unknown> }) =>
+    ((await u.run((r) => r.config.effective("feature_flags", new Date()))) as { value: { payoutsPaused: boolean } }).value.payoutsPaused;
+
+  it("only the fake composition reads the overlay; the real one reads config_versions alone", async () => {
+    for (const [kind, value] of SEED) {
+      await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values (${kind}, 1, ${value}::jsonb, '1970-01-01', 'seed', 'seed')`;
+    }
+    await t.owner`insert into fake.kv (ns, key, value) values ('config-overlay', 'feature_flags', '{"payoutsPaused": true}'::jsonb)`;
+    const fake = await composeWorker(env(BASE), { log, db: t.db, fetch: providerFetch().fetch });
+    expect(await paused(fake.deps.uow)).toBe(true);
+    const real = await composeWorker(env(REAL), { log, db: t.db, fetch: providerFetch().fetch });
+    expect(await paused(real.deps.uow)).toBe(false);
+    expect(await t.owner`select 1 from config_versions where kind = 'feature_flags'`).toHaveLength(1);
   });
 });

@@ -35,19 +35,35 @@ describe("health endpoints", () => {
     for (const h of ["server", "x-powered-by"]) expect(res.headers.get(h)).toBeNull();
   });
 
-  it("readyz is 503 naming the stale loop when the poll heartbeat is old", async () => {
+  it("readyz does not require the payouts heartbeat (worker health only)", async () => {
+    await beat("outbox", 1_000);
+    await beat("payouts", 3_600_000);
+    const res = await api.call("GET", "/v1/readyz");
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ ok: true });
+  });
+
+  it("readyz ignores a stale poll heartbeat (a chain RPC outage must not pull the API out of rotation)", async () => {
     await beat("outbox", 1_000);
     await beat("poll", 121_000);
     const res = await api.call("GET", "/v1/readyz");
-    expect(res.status).toBe(503);
-    expect(await json(res)).toEqual({ ok: false, stale: ["poll"] });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ ok: true });
   });
 
-  it("a missing heartbeat counts as stale", async () => {
-    await beat("outbox", 1_000);
+  it("readyz is 503 naming the outbox when its heartbeat is old", async () => {
+    await beat("outbox", 121_000);
+    await beat("poll", 1_000);
     const res = await api.call("GET", "/v1/readyz");
     expect(res.status).toBe(503);
-    expect(await json(res)).toEqual({ ok: false, stale: ["poll"] });
+    expect(await json(res)).toEqual({ ok: false, stale: ["outbox"] });
+  });
+
+  it("a missing outbox heartbeat counts as stale", async () => {
+    await beat("poll", 1_000);
+    const res = await api.call("GET", "/v1/readyz");
+    expect(res.status).toBe(503);
+    expect(await json(res)).toEqual({ ok: false, stale: ["outbox"] });
   });
 
   it("readyz is 503 when the db hangs (bounded by the readiness timeout)", async () => {

@@ -1,6 +1,6 @@
 import * as Sentry from "@sentry/node";
 import { afterEach, describe, expect, it } from "vitest";
-import { createSentryReporter, scrubEvent } from "./sentry.js";
+import { createSentryReporter, scrubBreadcrumb, scrubEvent } from "./sentry.js";
 
 // A syntactically valid placeholder; the injected transport means nothing is ever sent.
 const FAKE_DSN = "https://public@o0.ingest.invalid/0";
@@ -50,6 +50,34 @@ describe("scrubEvent", () => {
     };
     const out = scrubEvent({ type: undefined, request: { headers } });
     expect(out.request?.headers).toEqual({ "x-ok": "1", "x-keyboard": "1" });
+  });
+});
+
+describe("scrubBreadcrumb and transactions", () => {
+  it("scrubs query strings from breadcrumbs and transactions", () => {
+    const b = scrubBreadcrumb({
+      message: "GET https://x.test/pay/ada?amount=5&note=rent#frag failed",
+      data: { url: "https://x.test/pay/ada?amount=5", to: "/receipt/1?n=x#y", from: "/a?b=1", status: 200 },
+    });
+    expect(b.message).toBe("GET https://x.test/pay/ada failed");
+    expect(b.data).toEqual({ url: "https://x.test/pay/ada", to: "/receipt/1", from: "/a", status: 200 });
+
+    const reporter = createSentryReporter(FAKE_DSN, { service: "api", env: "ci", transport: () => ({ send: async () => ({}), flush: async () => true }) });
+    expect(reporter).toBeDefined();
+    const opts = Sentry.getClient()?.getOptions();
+    expect(opts?.beforeBreadcrumb).toBeTypeOf("function");
+    expect(opts?.beforeSendTransaction).toBeTypeOf("function");
+    const tx = opts?.beforeSendTransaction?.(
+      {
+        type: "transaction",
+        request: { url: "https://x.test/pay/ada?amount=5#x", query_string: "amount=5" },
+        extra: { token: "t" },
+      },
+      {},
+    ) as { request?: { url?: string; query_string?: string }; extra?: unknown };
+    expect(tx.request?.url).toBe("https://x.test/pay/ada");
+    expect(tx.request?.query_string).toBeUndefined();
+    expect(tx.extra).toEqual({ token: "[redacted]" });
   });
 });
 

@@ -22,6 +22,12 @@ export const SignupBody = z.object({
   accountNumber: z.string().min(1).max(32),
 });
 export const ResolveBankBody = z.object({ bankCode: z.string().min(1).max(16), accountNumber: z.string().min(1).max(32) });
+/** Strict: the code goes to the account's own contact, so a `contact` (or any other) field is a 400. */
+export const StepUpCodeBody = z.object({ purpose: z.literal("cash_out"), subjectId: z.string().min(1).max(128) }).strict();
+/** `amountUsd` is whole micro-USD, like every other amount on the wire. The user comes from the session, never the body. */
+export const CashoutQuoteBody = z.object({ amountUsd: Money, bankAccountId: z.string().min(1).max(64) });
+/** Confirms a quote with the step-up code sent for it. The user comes from the session, never the body. */
+export const CashoutConfirmBody = z.object({ quoteId: z.string().min(1).max(64), code: z.string().min(1).max(16) });
 export const CreateLinkBody = z.object({
   amount: Money.optional(),
   note: z.string().max(500).optional(),
@@ -52,6 +58,11 @@ export const ChainHookBody = z.object({
   txHash: z.string().min(1).max(128),
 });
 export const TestEmitBody = z.object({ to: z.string().min(1).max(128), amount: Money });
+/** Fake surface only: which feature flags to override. At least one. */
+export const TestFlagsBody = z
+  .object({ payoutsPaused: z.boolean().optional(), offrampFromAccount: z.boolean().optional() })
+  .strict()
+  .refine((b) => b.payoutsPaused !== undefined || b.offrampFromAccount !== undefined, "set at least one flag");
 export const TestConfirmBody = z.object({ txHash: z.string().min(1).max(128), n: z.number().int().min(1).max(1_000_000) });
 
 // ---- responses ------------------------------------------------------------------------------
@@ -75,7 +86,19 @@ export const MeResponse = z
   })
   .strict();
 export const ActivityItemJson = z
-  .object({ serial: z.string(), amount: Money, display: z.string(), payerName: z.string().nullable(), createdAt: Iso })
+  .object({
+    kind: z.enum(["received", "cash_out"]),
+    serial: z.string(),
+    amount: Money,
+    /** "$10.00" for money received, "−$50.00" for a cash-out (no minus once it is back in the balance). */
+    display: z.string(),
+    payerName: z.string().nullable(),
+    /** "Cash out to GTBank ···6789"; null for money received. */
+    label: z.string().nullable(),
+    /** A cash-out's outcome for display; null for money received. `back_in_balance` was never a deduction. */
+    status: z.enum(["on_its_way", "delayed", "arrived", "coming_back", "back_in_balance", "checking"]).nullable(),
+    createdAt: Iso,
+  })
   .strict();
 export const ActivityResponse = z.object({ items: z.array(ActivityItemJson) }).strict();
 export const LinkJson = z

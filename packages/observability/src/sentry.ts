@@ -11,6 +11,23 @@ const dropHeader = (name: string): boolean => DROPPED_HEADERS.has(name) || CREDE
 const NO_CODE_CONTEXT = new Set(["ContextLines", "LocalVariables", "LocalVariablesAsync"]);
 const asRecord = <T>(v: T): T => redact(v) as T;
 
+const stripQuery = (url: string): string => url.replace(/[?#].*$/s, "");
+/** Free text can embed URLs: cut each one's query and fragment. */
+const stripUrlsIn = (text: string): string => text.replace(/\bhttps?:\/\/[^\s"'<>]+/g, stripQuery);
+
+/** Sentry's `beforeBreadcrumb`: navigation, fetch and console breadcrumbs carry URLs whose queries hold amounts, notes and contacts. */
+export function scrubBreadcrumb<T extends Sentry.Breadcrumb>(crumb: T): T {
+  if (crumb.message) crumb.message = redact(stripUrlsIn(crumb.message)) as string;
+  if (crumb.data) {
+    for (const k of ["url", "to", "from"]) {
+      const v = crumb.data[k];
+      if (typeof v === "string") crumb.data[k] = stripQuery(v);
+    }
+    crumb.data = asRecord(crumb.data);
+  }
+  return crumb;
+}
+
 /** Sentry's `beforeSend`: redacts everything a report can carry and drops credentials outright. */
 export function scrubEvent<T extends Sentry.ErrorEvent>(event: T): T {
   if (event.extra) event.extra = asRecord(event.extra);
@@ -34,6 +51,13 @@ export function scrubEvent<T extends Sentry.ErrorEvent>(event: T): T {
   return event;
 }
 
+/** Sentry's `beforeSendTransaction`: a transaction carries the same request and extras as an error event. */
+export function scrubTransaction<T extends Sentry.Event>(event: T): T {
+  scrubEvent(event as unknown as Sentry.ErrorEvent);
+  if (event.transaction) event.transaction = stripQuery(event.transaction);
+  return event;
+}
+
 export type SentryReporterOptions = {
   service: "api" | "worker";
   env: string;
@@ -51,6 +75,8 @@ export function createSentryReporter(dsn: string, opts: SentryReporterOptions): 
     // Source lines and local variables in a stack trace can embed secrets: send neither.
     integrations: (defaults) => defaults.filter((i) => !NO_CODE_CONTEXT.has(i.name)),
     beforeSend: scrubEvent,
+    beforeBreadcrumb: scrubBreadcrumb,
+    beforeSendTransaction: scrubTransaction,
     ...(opts.transport ? { transport: opts.transport } : {}),
     initialScope: { tags: { service: opts.service } },
   });

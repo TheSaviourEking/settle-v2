@@ -53,6 +53,8 @@ const schema = z
     ONSWITCH_API_KEY: optStr,
     /** Attestation that the OnSwitch key belongs to a separate staging account. */
     ONSWITCH_STAGING_ACCOUNT: optStr,
+    /** Where the offramp provider sends Settle's cash-out fee. Required with PROVIDERS=real; fakes default to a fixed address. */
+    OFFRAMP_FEE_RECIPIENT: optStr,
     CHAIN_HOOK_SECRET: z.string().min(16, "must be at least 16 characters"),
     /**
      * First block the worker scans on a fresh database: the deploy block, so never 0. Required with
@@ -131,7 +133,7 @@ const schema = z
     if (e.PROVIDERS === "real") {
       requireAll("when PROVIDERS=real", [
         "ONSWITCH_API_KEY", "EVM_RPC_BASE", "ESCROW_PUBLIC_KEY_PEM", "ESCROW_KEY_ID",
-        "ALCHEMY_NOTIFY_TOKEN", "ALCHEMY_WEBHOOK_ID", "ALCHEMY_SIGNING_KEY", "PUBLIC_API_URL", "BASE_START_BLOCK",
+        "ALCHEMY_NOTIFY_TOKEN", "ALCHEMY_WEBHOOK_ID", "ALCHEMY_SIGNING_KEY", "PUBLIC_API_URL", "BASE_START_BLOCK", "OFFRAMP_FEE_RECIPIENT",
       ]);
       // The fake notifier keeps its state in the fake schema, which only `migrate --with-fakes` creates.
       if (e.EMAIL_PROVIDER === "fake") issue("EMAIL_PROVIDER", "EMAIL_PROVIDER=fake needs PROVIDERS=fake (the fake schema)");
@@ -139,6 +141,10 @@ const schema = z
       if (e.SETTLE_ENV === "staging" && e.ONSWITCH_STAGING_ACCOUNT !== "true") {
         issue("ONSWITCH_STAGING_ACCOUNT", "must be true on staging with PROVIDERS=real: attests the OnSwitch key belongs to a separate staging account");
       }
+    }
+
+    if (e.OFFRAMP_FEE_RECIPIENT !== undefined && !/^0x[0-9a-fA-F]{40}$/.test(e.OFFRAMP_FEE_RECIPIENT)) {
+      issue("OFFRAMP_FEE_RECIPIENT", "must be 0x followed by 40 hex characters");
     }
 
     if (e.EMAIL_FALLBACK !== "none" && e.EMAIL_FALLBACK === e.EMAIL_PROVIDER) {
@@ -166,6 +172,9 @@ const schema = z
       else issue(r.path, r.error);
     }
   });
+
+/** What fakes use; never valid with PROVIDERS=real. */
+export const FAKE_OFFRAMP_FEE_RECIPIENT = "0x000000000000000000000000000000000000fee1";
 
 type Escrow = { publicKeyPem: string; keyId: string };
 
@@ -229,6 +238,8 @@ export type Env = {
   evmRpcBase: string | undefined;
   onswitchBaseUrl: string;
   onswitchApiKey: string | undefined;
+  /** 0x + 40 hex. The fixed fake address on fakes. */
+  offrampFeeRecipient: string;
   chainHookSecret: string;
   baseStartBlock: bigint;
   baseScanMaxBlocks: bigint;
@@ -269,6 +280,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     evmRpcBase: e.EVM_RPC_BASE,
     onswitchBaseUrl: e.ONSWITCH_BASE_URL,
     onswitchApiKey: e.ONSWITCH_API_KEY,
+    offrampFeeRecipient: e.OFFRAMP_FEE_RECIPIENT ?? FAKE_OFFRAMP_FEE_RECIPIENT,
     chainHookSecret: e.CHAIN_HOOK_SECRET,
     baseStartBlock: e.BASE_START_BLOCK ?? 1n,
     baseScanMaxBlocks: e.BASE_SCAN_MAX_BLOCKS,

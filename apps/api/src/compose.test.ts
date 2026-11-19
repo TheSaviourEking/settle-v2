@@ -32,6 +32,7 @@ const REAL: Record<string, string> = {
   BASE_START_BLOCK: "1000",
   ESCROW_PUBLIC_KEY_PEM: Buffer.from(escrowKey.export({ type: "spki", format: "pem" }).toString()).toString("base64"),
   ESCROW_KEY_ID: `sha256:${createHash("sha256").update(escrowKey.export({ type: "spki", format: "der" })).digest("hex")}`,
+  OFFRAMP_FEE_RECIPIENT: "0x00000000000000000000000000000000000fee12",
   ALCHEMY_NOTIFY_TOKEN: "synthetic-notify-token",
   ALCHEMY_WEBHOOK_ID: "wh_synthetic",
   ALCHEMY_SIGNING_KEY: "synthetic-signing-key",
@@ -115,6 +116,13 @@ describe("compose with PROVIDERS=real", () => {
     }
   });
 
+  it("refuses a missing, malformed or fake OFFRAMP_FEE_RECIPIENT with PROVIDERS=real, even if loadEnv was bypassed", async () => {
+    const env = realEnv();
+    for (const offrampFeeRecipient of ["", "0x123", "0x000000000000000000000000000000000000fee1"]) {
+      await expect(compose({ ...env, offrampFeeRecipient }, { db: t.db, logger: quiet }), offrampFeeRecipient).rejects.toThrow(/OFFRAMP_FEE_RECIPIENT/);
+    }
+  });
+
   it("refuses a missing or loopback PUBLIC_API_URL: no localhost callback url reaches wallet creation", async () => {
     const env = realEnv();
     for (const publicApiUrl of ["", "http://localhost:4000", "http://127.0.0.1:4000", "http://[::1]:4000", "http://localhost/api"]) {
@@ -131,6 +139,22 @@ describe("compose with PROVIDERS=real", () => {
   it("EMAIL_FALLBACK equal to EMAIL_PROVIDER never reaches the router, even if loadEnv was bypassed", async () => {
     const env = realEnv();
     await expect(compose({ ...env, email: { primary: "zeptomail", fallback: "zeptomail" } }, { db: t.db, logger: quiet })).rejects.toThrow(/EMAIL_FALLBACK/);
+  });
+});
+
+describe("offramp wiring", () => {
+  it("uses the OnSwitch offramp with PROVIDERS=real and the fake offramp otherwise", async () => {
+    await withComposed(realEnv(), async (c) => {
+      expect(c.services.offramp.manifest.provider).toBe("onswitch");
+    });
+    await withComposed(testEnv(t.ownerUrl), async (c) => {
+      expect(c.services.offramp.manifest.provider).toBe("fake");
+    });
+  });
+
+  it("SETTLE_ENV=production refuses the fake offramp, even if loadEnv was bypassed", async () => {
+    const env = testEnv(t.ownerUrl, PROD);
+    await expect(compose({ ...env, providers: "fake" }, { db: t.db, logger: quiet })).rejects.toThrow(/PROVIDERS=fake/);
   });
 });
 
@@ -159,6 +183,9 @@ describe("production gates", () => {
           expect((await req(c, "GET", path, { headers: { "x-settle-test-key": KEY } })).status, path).toBe(404);
         }
         expect((await req(c, "POST", "/v1/_test/chain/emit", { json: {} })).status).toBe(404);
+        const flags = { json: { payoutsPaused: true } };
+        expect((await req(c, "POST", "/v1/_test/config/flags", flags)).status).toBe(404);
+        expect((await req(c, "POST", "/v1/_test/config/flags", { ...flags, headers: { "x-settle-test-key": KEY } })).status).toBe(404);
       });
     }
   });
@@ -168,6 +195,7 @@ describe("production gates", () => {
     await withComposed(env, async (c) => {
       expect((await req(c, "GET", "/v1/_debug/ip")).status).toBe(404);
       expect((await req(c, "GET", "/v1/_test/last-code?contact=ada@example.com")).status).toBe(404);
+      expect((await req(c, "POST", "/v1/_test/config/flags", { json: { payoutsPaused: true } })).status).toBe(404);
       expect((await req(c, "GET", "/v1/_debug/ip", { headers: { "x-settle-test-key": "wrong" } })).status).toBe(404);
       const ok = await req(c, "GET", "/v1/_debug/ip", { headers: { "x-settle-test-key": KEY } });
       expect(ok.status).toBe(200);
@@ -219,5 +247,27 @@ describe("wiring", () => {
       await c.close();
       expect(opened.urls).toEqual([APP_URL]);
     }
+  });
+});
+
+describe("feature-flag overlay wiring", () => {
+  const SEED = [
+    ["fee_schedule", '{"cashoutFeeBps": 80}'],
+    ["limit_tiers", '{"tiers": {"1": {"dailyUsd": "200.00", "perTxUsd": "200.00"}, "2": {"dailyUsd": "2000.00", "perTxUsd": "2000.00"}, "3": {"dailyUsd": "10000.00", "perTxUsd": "10000.00"}}}'],
+    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00"}'],
+    ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false}'],
+  ] as const;
+  const paused = async (c: Composed): Promise<boolean> => (await c.services.uow.run((r) => r.config.effective("feature_flags", new Date()))).value.payoutsPaused;
+
+  it("only the fake composition reads the overlay; the real one never wires it", async () => {
+    for (const [kind, value] of SEED) {
+      await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values (${kind}, 1, ${value}::jsonb, '1970-01-01', 'seed', 'seed')`;
+    }
+    await t.owner`insert into fake.kv (ns, key, value) values ('config-overlay', 'feature_flags', '{"payoutsPaused": true}'::jsonb)`;
+    await withComposed(testEnv(t.ownerUrl), async (c) => expect(await paused(c)).toBe(true));
+    await withComposed(realEnv(), async (c) => {
+      expect(c.services.fakes).toBeUndefined();
+      expect(await paused(c)).toBe(false);
+    });
   });
 });

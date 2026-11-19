@@ -13,12 +13,16 @@ import type {
   ChainObserver,
   Clock,
   DepositStatus,
+  ErrorReporter,
+  Logger,
   ObservedTransfer,
   OutboxRepo,
   RandomSource,
   UnitOfWork,
 } from "@settle/ports";
 import type { Payable } from "../links/intents.js";
+import { payoutTx } from "../payouts/applyTransition.js";
+import { linkRefund } from "../payouts/returns.js";
 
 export const DEPOSIT_HINT_TOPIC = "deposit.hint";
 export const PAYMENT_RECEIVED_TOPIC = "notify.payment_received";
@@ -46,6 +50,9 @@ export type DepositDeps = {
   random: RandomSource;
   /** Chain/asset pairs that are credited; anything else is recorded as unsupported. */
   payable: Payable;
+  /** For a refund that settles a payout for review (payout id only). */
+  log: Logger;
+  reporter: ErrorReporter;
 };
 
 const RETRY: HintResult = Object.freeze({ retryAfterMs: DEPOSIT_RETRY_MS });
@@ -167,7 +174,7 @@ async function recordTransfer(
     : null;
   const depositId = newId();
 
-  return deps.uow.run(async (r): Promise<DepositStatus> => {
+  return payoutTx(deps, async (r, alerts): Promise<DepositStatus> => {
     // 1. The exactly-once gate: one row per (chain, tx_hash, log_index), whoever gets here first.
     const inserted = await r.deposits.insertDeposit({
       id: depositId,
@@ -203,6 +210,13 @@ async function recordTransfer(
     const intentId = matchIntent(candidates, { amount, at: at.matchAt });
     let intent = candidates.find((c) => c.id === intentId) ?? null;
     if (intent && !(await r.deposits.claimIntent(intent.id))) intent = null; // lost a race: no match
+
+    // 3b. D7: no payer was expecting it, and the user has a cash-out coming back: this is its refund
+    // (refunds go to the user's own Base address in USDC). Same transaction as the credit, so the money
+    // and the link land together. "Back in your balance" replaces "you got paid", and there is no receipt.
+    if (!intent && chain === "base" && asset === "USDC") {
+      if (await linkRefund(r, alerts, { depositId, userId: owner.userId, amount, now: at.now })) return "credited";
+    }
 
     // 4. Receipt (serials are random; a collision just draws again), and the fixed-amount link.
     const serial = await insertReceipt(deps.random, async (s) =>

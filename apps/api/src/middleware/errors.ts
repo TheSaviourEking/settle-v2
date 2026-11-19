@@ -1,3 +1,4 @@
+import { detailOf } from "@settle/application";
 import type { Outcome } from "@settle/contracts";
 import type { Context, ErrorHandler, NotFoundHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -18,6 +19,17 @@ const STATUS: Record<string, ContentfulStatusCode> = {
   RATE_LIMITED: 429,
   PROVIDER_UNAVAILABLE: 503,
   PROVIDER_REJECTED: 502,
+  PAYOUT_DECLINED: 502,
+  NOTIFY_REJECTED: 502,
+  AMOUNT_TOO_SMALL: 422,
+  AMOUNT_TOO_LARGE: 422,
+  LIMIT_EXCEEDED: 422,
+  INSUFFICIENT_BALANCE: 422,
+  PAYOUTS_PAUSED: 503,
+  MONEY_OUT_LOCKED: 423,
+  QUOTE_EXPIRED: 409,
+  BANK_ACCOUNT_NOT_FOUND: 404,
+  WALLET_NOT_READY: 409,
 };
 
 /** A failure the client may see: a stable code and a message written for people. */
@@ -27,13 +39,15 @@ export class ApiError extends Error {
     message: string,
     /** The original text of a provider/use-case rejection. Logged, never sent to the client. */
     readonly detail?: string,
+    /** Structured facts the client may show (a remaining limit, an unlock time). Sent as `error.detail`. */
+    readonly data?: Record<string, string>,
   ) {
     super(message);
     this.name = "ApiError";
   }
 }
 
-const body = (code: string, message: string) => ({ error: { code, message } });
+const body = (code: string, message: string, detail?: Record<string, string>) => ({ error: { code, message, ...(detail ? { detail } : {}) } });
 const INTERNAL = body("INTERNAL", "Something went wrong");
 
 export type ErrorLog = (message: string, err: unknown) => void;
@@ -44,7 +58,7 @@ export function handleError(log: ErrorLog): ErrorHandler {
     if (err instanceof ApiError) {
       if (err.detail !== undefined) log(`rejected ${err.code}`, err.detail);
       const status = STATUS[err.code];
-      if (status) return c.json(body(err.code, err.message), status);
+      if (status) return c.json(body(err.code, err.message, err.data), status);
       log(`unmapped error code ${err.code}`, err);
       return c.json(INTERNAL, 500);
     }
@@ -68,6 +82,8 @@ const SCRUBBED: Record<string, string> = {
   BANK_ACCOUNT_UNRESOLVED: "Bank account could not be verified",
   PROVIDER_UNAVAILABLE: "Temporarily unavailable. Try again.",
   PROVIDER_REJECTED: "The provider could not complete that request",
+  PAYOUT_DECLINED: "The provider could not complete that request",
+  NOTIFY_REJECTED: "The notification could not be sent",
 };
 
 /** The value of an `ok` outcome; anything else becomes the matching client-visible error. */
@@ -75,7 +91,8 @@ export function unwrap<T>(o: Outcome<T>): T {
   if (o.kind === "ok") return o.value;
   if (o.kind === "rejected") {
     const fixed = SCRUBBED[o.code];
-    throw fixed === undefined ? new ApiError(o.code, o.message) : new ApiError(o.code, fixed, o.message);
+    if (fixed !== undefined) throw new ApiError(o.code, fixed, o.message);
+    throw new ApiError(o.code, o.message, undefined, detailOf(o));
   }
   // `unknown` is evidence for logs, not for clients.
   throw new ApiError("PROVIDER_UNAVAILABLE", "Temporarily unavailable. Try again.", o.evidence);

@@ -27,14 +27,23 @@ export function createOpsRepo(tx: Tx): OpsRepo {
 
     async purgeBatch(kind, cutoff, limit) {
       const c = cutoff.toISOString();
-      // Literal table and column names only: `kind` selects among three fixed statements.
+      // Literal table and column names only: `kind` selects among four fixed statements.
       const where =
         kind === "rate_events"
           ? sql`rate_events where at < ${c}::timestamptz`
           : kind === "sign_in_codes"
             ? sql`sign_in_codes where expires_at < ${c}::timestamptz`
-            : sql`sessions where expires_at < ${c}::timestamptz or revoked_at < ${c}::timestamptz`;
-      const table = kind === "rate_events" ? sql`rate_events` : kind === "sign_in_codes" ? sql`sign_in_codes` : sql`sessions`;
+            : kind === "step_up_codes"
+              ? sql`step_up_codes where expires_at < ${c}::timestamptz`
+              : sql`sessions where expires_at < ${c}::timestamptz or revoked_at < ${c}::timestamptz`;
+      const table =
+        kind === "rate_events"
+          ? sql`rate_events`
+          : kind === "sign_in_codes"
+            ? sql`sign_in_codes`
+            : kind === "step_up_codes"
+              ? sql`step_up_codes`
+              : sql`sessions`;
       const rows = await tx.execute(sql`
         delete from ${table} where ctid in (select ctid from ${where} limit ${limit}) returning 1`);
       return rows.length;

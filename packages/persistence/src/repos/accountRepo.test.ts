@@ -105,3 +105,52 @@ describe("wallet rows", () => {
     expect(await addresses()).toEqual([{ chain: "base", address: base }]);
   });
 });
+
+describe("bank accounts for cash-out", () => {
+  it("the public list has id, bank code, name and last four, and never the number", async () => {
+    await t.uow.run((r) => r.accounts.insertBankAccount(bank(ADA)));
+    await t.uow.run((r) => r.accounts.insertBankAccount({ ...bank(ADA, "0222233334"), accountName: "ADA TWO" }));
+    await t.uow.run((r) => r.accounts.insertBankAccount(bank(BOB)));
+    const list = await t.uow.run((r) => r.accounts.listBankAccountsPublic(ADA));
+    expect(list.map((a) => [a.bankCode, a.accountName, a.last4])).toEqual([["058", "ADA OKONKWO", "6789"], ["058", "ADA TWO", "3334"]]);
+    expect(list.every((a) => /^[0-9a-f-]{36}$/.test(a.id))).toBe(true);
+    const text = JSON.stringify(list);
+    // Ids are random UUIDs whose digits can run to ten by chance: mask them before looking for a number.
+    expect(text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<id>")).not.toMatch(/\d{10}/);
+    expect(text).not.toContain("0123456789");
+    expect(text).not.toContain("0222233334");
+    expect(Object.keys(list[0] ?? {}).sort()).toEqual(["accountName", "bankCode", "id", "last4"]);
+  });
+
+  it("opens the number only for the owner's own verified account", async () => {
+    await t.uow.run((r) => r.accounts.insertBankAccount(bank(ADA)));
+    await t.uow.run((r) => r.accounts.insertBankAccount({ ...bank(ADA, "0222233334"), verified: false }));
+    const [mine] = await t.owner<{ id: string }[]>`select id from bank_accounts where account_number_last4 = '6789'`;
+    const [unverified] = await t.owner<{ id: string }[]>`select id from bank_accounts where account_number_last4 = '3334'`;
+    expect(await t.uow.run((r) => r.accounts.bankAccountForPayout(ADA, mine?.id ?? ""))).toEqual({
+      id: mine?.id,
+      bankCode: "058",
+      accountName: "ADA OKONKWO",
+      last4: "6789",
+      accountNumber: "0123456789",
+    });
+    expect(await t.uow.run((r) => r.accounts.bankAccountForPayout(BOB, mine?.id ?? ""))).toBeNull();
+    expect(await t.uow.run((r) => r.accounts.bankAccountForPayout(ADA, unverified?.id ?? ""))).toBeNull();
+    expect(await t.uow.run((r) => r.accounts.bankAccountForPayout(ADA, "0192f0a0-0000-7000-8000-0000000000ff"))).toBeNull();
+    // The unverified account is not offered either.
+    expect(await t.uow.run((r) => r.accounts.listBankAccountsPublic(ADA))).toHaveLength(1);
+  });
+});
+
+describe("cash-out profile", () => {
+  it("reads tier, wallet status and the money-out lock; null for an unknown user", async () => {
+    expect(await t.uow.run((r) => r.accounts.getCashoutProfile(ADA))).toEqual({ tier: 1, walletStatus: "pending", moneyOutLockedUntil: null });
+    await t.owner`update users set tier = 2, wallet_status = 'ready', money_out_locked_until = ${new Date("2026-11-20T00:00:00Z")} where id = ${ADA}`;
+    expect(await t.uow.run((r) => r.accounts.getCashoutProfile(ADA))).toEqual({
+      tier: 2,
+      walletStatus: "ready",
+      moneyOutLockedUntil: new Date("2026-11-20T00:00:00Z"),
+    });
+    expect(await t.uow.run((r) => r.accounts.getCashoutProfile("0192f0a0-0000-7000-8000-0000000000ff"))).toBeNull();
+  });
+});

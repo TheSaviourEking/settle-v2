@@ -1,6 +1,18 @@
 import type { Asset, Chain } from "@settle/contracts";
 import type { Db } from "@settle/persistence";
-import type { AddressWatcher, ChainObserver, Clock, KeyVault, Logger, Notifier, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
+import type {
+  AddressWatcher,
+  ChainObserver,
+  Clock,
+  ErrorReporter,
+  KeyVault,
+  Logger,
+  Notifier,
+  OfframpProvider,
+  RandomSource,
+  UnitOfWork,
+  WalletProvider,
+} from "@settle/ports";
 
 export type WorkerDeps = {
   /** Outbox claim/complete/fail/defer run on this connection, outside any unit of work. */
@@ -10,6 +22,9 @@ export type WorkerDeps = {
   random: RandomSource;
   observer: ChainObserver;
   wallet: WalletProvider;
+  offramp: OfframpProvider;
+  /** D3: where Settle's cash-out fee is paid on-chain (env OFFRAMP_FEE_RECIPIENT, never database config). */
+  feeRecipient: string;
   vault: KeyVault;
   watcher: AddressWatcher;
   notifier: Notifier;
@@ -18,6 +33,10 @@ export type WorkerDeps = {
   chains: ReadonlyArray<Chain>;
   baseStartBlock: bigint;
   log: Logger;
+  /** Alerts for payouts that need a person (payout id only). */
+  reporter: ErrorReporter;
+  /** The web app's origin, for links in emails (env WEB_ORIGIN). */
+  webOrigin: string;
   workerId: string;
   /** Tunables; the defaults are the production values. Tests inject shorter ones. */
   leaseMs?: number;
@@ -25,6 +44,8 @@ export type WorkerDeps = {
   batchLimit?: number;
   outboxIntervalMs?: number;
   pollIntervalMs?: number;
+  /** How often the payout poll runs (tracking, funding resolution, slow notices, review flags, late watch). */
+  payoutPollIntervalMs?: number;
   retentionIntervalMs?: number;
   /** Least time between two heartbeat-row writes of one loop (readyz allows 2 min). */
   heartbeatWriteMs?: number;
@@ -36,6 +57,9 @@ export const DEFAULTS = {
   batchLimit: 10,
   outboxIntervalMs: 1_000,
   pollIntervalMs: 15_000,
+  payoutPollIntervalMs: 5_000,
+  /** The most payouts one poll pass handles per sweep. */
+  payoutBatch: 10,
   retentionIntervalMs: 3_600_000,
   heartbeatWriteMs: 15_000,
 } as const;

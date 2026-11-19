@@ -1,7 +1,8 @@
 import { createServer, type Server } from "node:http";
 import type { Clock } from "@settle/ports";
 
-export type HealthLoop = "outbox" | "poll";
+/** `payouts`: the payout poll (D16: worker health only; the api's readyz does not require it). */
+export type HealthLoop = "outbox" | "poll" | "payouts";
 export type HealthStatus = { ok: boolean; stale: HealthLoop[] };
 
 export type HealthTracker = {
@@ -13,7 +14,7 @@ export type HealthTracker = {
 /** A loop is stale when it has not ticked within `limitsMs[loop]` (3x its interval). Starting counts as a tick. */
 export function createHealthTracker(clock: Clock, limitsMs: Record<HealthLoop, number>): HealthTracker {
   const start = clock.now().getTime();
-  const last: Record<HealthLoop, number> = { outbox: start, poll: start };
+  const last: Record<HealthLoop, number> = { outbox: start, poll: start, payouts: start };
   return {
     tick(loop) {
       last[loop] = clock.now().getTime();

@@ -40,5 +40,8 @@
     "@settle/ports": "workspace:*",
     "drizzle-orm": "0.45.4",
     "postgres": "3.4.7"
+  },
+  "devDependencies": {
+    "fast-check": "4.10.3"
   }
 }

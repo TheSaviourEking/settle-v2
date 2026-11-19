@@ -78,6 +78,41 @@ export function createDepositRepo(tx: Tx): DepositRepo {
       return rows.map((r) => ({ ...r, amount: usd(r.amount) }));
     },
 
+    async linkPayout(depositId, payoutId) {
+      const rows = await tx
+        .update(deposits)
+        .set({ payoutId })
+        .where(and(eq(deposits.id, depositId), isNull(deposits.payoutId)))
+        .returning({ id: deposits.id });
+      return rows.length === 1;
+    },
+
+    async findUnlinkedRefund(userId, after, minAmount) {
+      const [row] = await tx
+        .select({ id: deposits.id, amount: deposits.amount })
+        .from(deposits)
+        .where(
+          and(
+            eq(deposits.userId, userId),
+            isNull(deposits.payoutId),
+            eq(deposits.chain, "base"),
+            eq(deposits.asset, "USDC"),
+            eq(deposits.status, "credited"),
+            sql`${deposits.createdAt} > ${after.toISOString()}::timestamptz`,
+            sql`${deposits.amount} >= ${minAmount.toString()}::numeric`,
+            sql`not exists (select 1 from ${receipts} rc where rc.deposit_id = ${deposits.id} and rc.intent_id is not null)`,
+          ),
+        )
+        .orderBy(asc(deposits.createdAt), asc(deposits.id))
+        .limit(1);
+      return row && row.amount !== null ? { id: row.id, amount: usd(row.amount) } : null;
+    },
+
+    async payoutOf(depositId) {
+      const [row] = await tx.select({ payoutId: deposits.payoutId }).from(deposits).where(eq(deposits.id, depositId)).limit(1);
+      return row?.payoutId ?? null;
+    },
+
     async claimIntent(intentId) {
       // READ COMMITTED: a concurrent claimer's row lock is waited for, then the status re-checked.
       const rows = await tx

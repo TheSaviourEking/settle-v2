@@ -37,7 +37,7 @@ const keyOf = (s: { chain: Chain; txHash: string; logIndex: number }) => `${s.ch
 class FakeChainImpl implements FakeChain {
   constructor(private readonly store: FakeStore) {}
 
-  private async head(chain: Chain): Promise<bigint> {
+  private async tip(chain: Chain): Promise<bigint> {
     return BigInt((await this.store.get<number>("head", chain)) ?? 0);
   }
 
@@ -65,7 +65,7 @@ class FakeChainImpl implements FakeChain {
     return this.store.lock(`emit:${chain}`, async () => {
     // Publish the transfer first and advance the head after: a scan that reads head H must
     // see every transfer in blocks <= H.
-    const block = (await this.head(chain)) + 1n;
+    const block = (await this.tip(chain)) + 1n;
     const txHash = (t.txHash ?? `0x${randomBytes(32).toString("hex")}`).toLowerCase();
     const stored: Stored = {
       chain,
@@ -82,7 +82,7 @@ class FakeChainImpl implements FakeChain {
     };
     await this.store.put("transfer", keyOf(stored), stored);
     await this.store.raise("head", chain, Number(BigInt(stored.blockNumber) > block ? BigInt(stored.blockNumber) : block));
-    return this.view(stored, await this.head(chain));
+    return this.view(stored, await this.tip(chain));
     });
   }
 
@@ -118,11 +118,15 @@ class FakeChainImpl implements FakeChain {
     return true;
   }
 
+  async head(chain: Chain) {
+    return ok(await this.tip(chain));
+  }
+
   async transfersInTx(chain: Chain, txHash: string) {
     if (await this.consumeFailure()) return unknown<ObservedTransfer[] | "not_found">("fake chain lookup failed");
     const live = (await this.byTx(txHash, chain)).filter((s) => !s.vanished);
     if (live.length === 0) return ok("not_found" as const);
-    const head = await this.head(chain);
+    const head = await this.tip(chain);
     return ok(live.map((s) => this.view(s, head)));
   }
 
@@ -131,7 +135,7 @@ class FakeChainImpl implements FakeChain {
       return unknown<{ transfers: ObservedTransfer[]; scannedTo: bigint }>("fake chain lookup failed");
     }
     const wanted = new Set(addresses.map((a) => normalizeAddress(chain, a)));
-    const head = await this.head(chain);
+    const head = await this.tip(chain);
     const transfers = (await this.store.list<Stored>("transfer"))
       .filter((s) => s.chain === chain && !s.vanished && wanted.has(s.to) && BigInt(s.blockNumber) >= fromBlock)
       .map((s) => this.view(s, head));

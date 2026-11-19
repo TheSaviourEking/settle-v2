@@ -14,10 +14,14 @@ export function activityRoutes(deps: AppDeps): Hono<AppEnv> {
     const items = await listActivity(deps, c.get("userId"), after, q.limit);
     return c.json({
       items: items.map((i) => ({
+        kind: i.kind,
         serial: i.serial,
         amount: i.amount.toString(),
-        display: formatUsd(i.amount),
+        // A cash-out in flight or done leaves the balance: shown with a minus sign (U+2212). One that failed or came back never did.
+        display: i.kind === "cash_out" && i.status !== "back_in_balance" ? `\u2212${formatUsd(i.amount)}` : formatUsd(i.amount),
         payerName: i.payerName,
+        label: i.label,
+        status: i.status,
         createdAt: i.createdAt.toISOString(),
       })),
     });

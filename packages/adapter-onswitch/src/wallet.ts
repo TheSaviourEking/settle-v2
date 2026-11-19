@@ -12,6 +12,7 @@ import {
 } from "@settle/contracts";
 import { secretHandoff, type WalletProvider } from "@settle/ports";
 import { z } from "zod";
+import { createTransfer } from "./transfer.js";
 import type { Http } from "./http.js";
 import type { Logger } from "./http.js";
 
@@ -74,6 +75,7 @@ export function createWallet(http: Http, log: Logger, callbackUrl: string): Wall
     // name: a wallet already labelled for this user is found with `GET /wallets?name=` and its key
     // re-fetched with `/wallet/export`, so a create that timed out is adopted, never duplicated.
     createAccountRetrySafe: true,
+    transferRetrySafe: false,
   };
   // Every modelled address is returned; the manifest only says which chains payers are shown.
   return {
@@ -168,5 +170,7 @@ export function createWallet(http: Http, log: Logger, callbackUrl: string): Wall
       }
       return ok(out);
     },
+
+    transfer: createTransfer(http, log),
   };
 }

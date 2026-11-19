@@ -8,6 +8,8 @@ import { CopyButton } from "../../../components/CopyButton";
 import { TopBar } from "../../../components/TopBar";
 import { linkUrl } from "../../../lib/config";
 import { payerInSentence, walletNotice } from "../../../lib/copy";
+import { api } from "../../../lib/api";
+import { cashoutLine, unlockTime, type CashoutOptions } from "../../../lib/cashout";
 import { toUsd } from "../../../lib/money";
 import type { ActivityItem } from "../../../lib/useActivity";
 
@@ -17,7 +19,30 @@ function when(iso: string): string {
   return d.toDateString() === new Date().toDateString() ? `Today ${t}` : `${d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${t}`;
 }
 
+function CashOutRow({ item }: { item: ActivityItem }) {
+  const line = cashoutLine(item.label ?? null, item.status ?? null);
+  const voided = line.sign === "";
+  return (
+    <li className={`app-row${voided ? " is-void" : ""}`}>
+      <span className="app-pmk" aria-hidden="true">
+        ₦
+      </span>
+      <span className="app-row-who">{line.who}</span>
+      <span className="app-row-amt">
+        {line.sign ? <span aria-hidden="true">{line.sign}</span> : null}
+        <Amount value={toUsd(item.amount)} size="row" />
+      </span>
+      <span className="app-row-sub">
+        {voided && item.status === "back_in_balance" ? "Didn't go through, " : ""}
+        {when(item.createdAt)}, <Link href={`/activity/${item.serial}`}>{item.serial}</Link>
+      </span>
+      <span className="app-chip">{line.chip}</span>
+    </li>
+  );
+}
+
 function Row({ item }: { item: ActivityItem }) {
+  if (item.kind === "cash_out") return <CashOutRow item={item} />;
   return (
     <li className="app-row">
       <Mark seed={item.serial} size={34} />
@@ -34,8 +59,32 @@ function Row({ item }: { item: ActivityItem }) {
   );
 }
 
+const OPTIONS_MS = 30_000;
+
+/** Whether cash-outs are paused or the account's money-out lock is in force. A failed read shows nothing. */
+function useCashoutState(): Pick<CashoutOptions, "paused" | "moneyOutLockedUntil"> | undefined {
+  const [state, setState] = useState<Pick<CashoutOptions, "paused" | "moneyOutLockedUntil">>();
+  useEffect(() => {
+    let stopped = false;
+    const load = () =>
+      api<CashoutOptions>("/cashout/options")
+        .then((o) => {
+          if (!stopped) setState({ paused: o.paused, moneyOutLockedUntil: o.moneyOutLockedUntil });
+        })
+        .catch(() => {});
+    void load();
+    const t = setInterval(() => void load(), OPTIONS_MS);
+    return () => {
+      stopped = true;
+      clearInterval(t);
+    };
+  }, []);
+  return state;
+}
+
 export default function Home() {
   const { me, items, error, retry } = useAppActivity();
+  const cashout = useCashoutState();
   const [canShare, setCanShare] = useState(false);
   useEffect(() => setCanShare(typeof navigator.share === "function"), []);
 
@@ -69,6 +118,20 @@ export default function Home() {
         </p>
       ) : (
         <div className="app-viewin">
+          {cashout?.paused ? (
+            <div className="banner" role="status" data-testid="paused-banner">
+              <span className="bd wait" />
+              <b>Cash outs are delayed. Your dollars are safe.</b>
+              <p>Getting paid works as normal.</p>
+            </div>
+          ) : null}
+          {cashout?.moneyOutLockedUntil ? (
+            <div className="banner" role="status" data-testid="locked-banner">
+              <span className="bd" />
+              <b>Your money is safe.</b>
+              <p>Cash-outs and sends unlock at {unlockTime(cashout.moneyOutLockedUntil)}, a day after your sign-in details changed.</p>
+            </div>
+          ) : null}
           <div className="home-greet">
             <h1>{me.displayName}</h1>
             <span>@{me.username}</span>
@@ -77,6 +140,11 @@ export default function Home() {
             <Amount value={toUsd(me.balance)} size="hero" />
           </div>
           <p className="home-sub">Your dollars</p>
+          <div className="btns co-acts">
+            <Link href="/cash-out" className="stl-btn stl-btn-line">
+              Cash out
+            </Link>
+          </div>
           {walletNotice(me.walletStatus) ? (
             <p className="small" data-testid="wallet-notice" aria-live="polite">
               {walletNotice(me.walletStatus)}
