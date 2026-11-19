@@ -1,7 +1,8 @@
+import { newId, ngn, usd } from "@settle/contracts";
 import { FixedClock } from "@settle/fakes";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { ALCHEMY_KEY, HOOK_SECRET, json, sign, useApi } from "../testing/harness.js";
+import { ALCHEMY_KEY, HOOK_SECRET, json, sign, signUpUser, useApi } from "../testing/harness.js";
 
 const NOW = new Date("2026-11-16T10:00:00.000Z");
 const clock = new FixedClock(NOW);
@@ -60,6 +61,30 @@ describe("POST /v1/hooks/onswitch", () => {
     expect((await post("/v1/hooks/onswitch", "{}", { "x-switch-signature": sign("{}") })).status).toBe(200);
     expect(await hookRows()).toHaveLength(2);
     expect(await hints()).toEqual([]);
+  });
+
+  it("a payment webhook for one of our payouts enqueues payout.track keyed by payout and webhook, once per body", async () => {
+    const ada = await signUpUser(api, "ada");
+    const [bank] = await api.t.owner<{ id: string }[]>`select id from bank_accounts where user_id = ${ada.userId}`;
+    const payoutId = newId();
+    const quoteId = newId();
+    const v = { feeVersion: 1, riskVersion: 1, limitsVersion: 1 };
+    await api.composed.services.uow.run(async (r) => {
+      await r.payouts.insertQuote({
+        id: quoteId, userId: ada.userId, bankAccountId: bank?.id ?? "", amountUsd: usd(4_000_000n), feeBps: 80, feeUsd: usd(32_000n), providerRate: "1416.74",
+        effectiveRate: "1416.74", ngnGrossKobo: ngn(1n), feeNgnKobo: ngn(0n), ngnNetKobo: ngn(1n), expiresAt: NOW, providerExpiresAt: NOW, createdAt: NOW, ...v,
+      });
+      await r.payouts.insert({
+        id: payoutId, userId: ada.userId, serial: "STL-HOOK-0001", quoteId, bankAccountId: bank?.id ?? "", bankLabel: "GTBank ···6789", amountUsd: usd(4_000_000n),
+        feeUsd: usd(32_000n), feeBps: 80, ngnNetKobo: ngn(1n), effectiveRate: "1416.74", fundingMode: "deposit_address", createdAt: NOW, ...v,
+      });
+    });
+    const body = JSON.stringify({ status: "COMPLETED", type: "OFFRAMP", reference: payoutId });
+    expect((await post("/v1/hooks/onswitch", body, { "x-switch-signature": sign(body) })).status).toBe(200);
+    expect((await post("/v1/hooks/onswitch", body, { "x-switch-signature": sign(body) })).status).toBe(200); // replayed
+    const [row] = await api.t.owner<{ id: string }[]>`select id from inbound_webhooks where source = 'onswitch'`;
+    // The status itself is never taken from the webhook: the worker reads it from the provider.
+    expect((await hints()).filter((m) => m.topic !== "wallet.provision")).toEqual([{ topic: "payout.track", key: `${payoutId}:${row?.id}`, payload: { payoutId } }]);
   });
 
   it("rejects a body over 256 KB", async () => {

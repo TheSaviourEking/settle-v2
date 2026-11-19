@@ -1,9 +1,12 @@
 import { handleDepositHint, parseDepositHint } from "@settle/application";
 import { IntentStatusResponse, ReceiptResponse } from "@settle/contracts";
+import type { Logger } from "@settle/ports";
 import { describe, expect, it } from "vitest";
 import { freshIp, giveWallet, HOOK_SECRET, json, signUpUser, useApi } from "../testing/harness.js";
 
 const api = useApi();
+
+const quietLog: Logger = { info: () => {}, warn: () => {}, error: () => {}, child: () => quietLog };
 
 describe("a payment, end to end through HTTP", () => {
   it("intent -> emit -> confirm -> hook -> worker -> balance, activity, receipt", async () => {
@@ -30,7 +33,7 @@ describe("a payment, end to end through HTTP", () => {
     const hint = parseDepositHint(msg?.payload);
     expect(hint).not.toBeNull();
     if (!hint || !s.fakes) return;
-    const result = await handleDepositHint({ uow: s.uow, clock: s.clock, observer: s.fakes.chain, random: s.random, payable: s.payable }, hint);
+    const result = await handleDepositHint({ uow: s.uow, clock: s.clock, observer: s.fakes.chain, random: s.random, payable: s.payable, log: quietLog, reporter: { capture: () => {} } }, hint);
     expect(result).toBe("credited");
 
     const me = await json(await api.call("GET", "/v1/me", { cookie: ada.token }));

@@ -1,10 +1,15 @@
-import { newId, ngn, usd } from "@settle/contracts";
+import { newId, ngn, TERMINAL_PAYOUT_STATES, usd, type PayoutState } from "@settle/contracts";
 import type { PayoutActivityItem, PayoutPatch, PayoutRecord, PayoutRepo } from "@settle/ports";
-import { and, asc, desc, eq, gte, inArray, isNull, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, notInArray, sql, type SQL } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { payoutEvents, payoutQuotes, payouts } from "../schema/index.js";
 
 type Row = typeof payouts.$inferSelect;
+
+/** The `payout_events` marker `markReviewFlagged` writes. */
+const REVIEW_FLAGGED = "review_flagged";
+/** Not on their way any more (or already known to be coming back): never told they are slow. */
+const NOT_SLOW: readonly PayoutState[] = [...TERMINAL_PAYOUT_STATES, "returning"];
 
 const toRecord = (r: Row): PayoutRecord => ({
   id: r.id,
@@ -38,6 +43,7 @@ const toRecord = (r: Row): PayoutRecord => ({
   fundedAt: r.fundedAt,
   completedAt: r.completedAt,
   slowNotifiedAt: r.slowNotifiedAt,
+  lateScanFromBlock: r.lateScanFromBlock,
   updatedAt: r.updatedAt,
 });
 
@@ -183,15 +189,85 @@ export function createPayoutRepo(tx: Tx): PayoutRepo {
       return true;
     },
 
-    async listActive(states, limit) {
+    async listActive(states, limit, after) {
       if (states.length === 0) return [];
       const rows = await tx
         .select()
         .from(payouts)
-        .where(inArray(payouts.state, [...states]))
+        .where(
+          and(
+            inArray(payouts.state, [...states]),
+            after ? sql`(${payouts.updatedAt}, ${payouts.id}) > (${after.updatedAt.toISOString()}::timestamptz, ${after.id}::uuid)` : undefined,
+          ),
+        )
         .orderBy(asc(payouts.updatedAt), asc(payouts.id))
         .limit(limit);
       return rows.map(toRecord);
+    },
+
+    async listSlow(createdBefore, limit) {
+      const rows = await tx
+        .select()
+        .from(payouts)
+        .where(and(isNull(payouts.slowNotifiedAt), notInArray(payouts.state, [...NOT_SLOW]), lte(payouts.createdAt, createdBefore)))
+        .orderBy(asc(payouts.createdAt), asc(payouts.id))
+        .limit(limit);
+      return rows.map(toRecord);
+    },
+
+    async markSlowNotified(id, at) {
+      const rows = await tx
+        .update(payouts)
+        .set({ slowNotifiedAt: at })
+        .where(and(eq(payouts.id, id), isNull(payouts.slowNotifiedAt)))
+        .returning({ id: payouts.id });
+      return rows.length === 1;
+    },
+
+    async listStuck(state, enteredBefore, limit) {
+      // When it entered `state`: its latest event into it from another state.
+      const entered = sql`(select max(e.at) from ${payoutEvents} e
+        where e.payout_id = ${payouts.id} and e.to_state = ${state} and e.from_state is distinct from ${state})`;
+      const flagged = sql`exists (select 1 from ${payoutEvents} m
+        where m.payout_id = ${payouts.id} and m.to_state = ${state} and m.event->>'t' = ${REVIEW_FLAGGED})`;
+      const rows = await tx
+        .select()
+        .from(payouts)
+        .where(and(eq(payouts.state, state), sql`${entered} < ${enteredBefore.toISOString()}::timestamptz`, sql`not ${flagged}`))
+        .orderBy(asc(payouts.updatedAt), asc(payouts.id))
+        .limit(limit);
+      return rows.map(toRecord);
+    },
+
+    async markReviewFlagged(id, state, at) {
+      // The row lock serialises two flaggers: the second sees the first one's marker.
+      const [cur] = await tx.select({ id: payouts.id }).from(payouts).where(and(eq(payouts.id, id), eq(payouts.state, state))).for("update");
+      if (!cur) return false;
+      const [marked] = await tx
+        .select({ id: payoutEvents.id })
+        .from(payoutEvents)
+        .where(and(eq(payoutEvents.payoutId, id), eq(payoutEvents.toState, state), sql`${payoutEvents.event}->>'t' = ${REVIEW_FLAGGED}`))
+        .limit(1);
+      if (marked) return false;
+      await tx.insert(payoutEvents).values({ id: newId(), payoutId: id, at, fromState: state, toState: state, event: { t: REVIEW_FLAGGED } });
+      return true;
+    },
+
+    async listFailedSince(reason, since, limit) {
+      const rows = await tx
+        .select()
+        .from(payouts)
+        .where(and(eq(payouts.state, "failed"), eq(payouts.failureReason, reason), gte(payouts.updatedAt, since)))
+        .orderBy(asc(payouts.updatedAt), asc(payouts.id))
+        .limit(limit);
+      return rows.map(toRecord);
+    },
+
+    async setLateScanFrom(id, block) {
+      await tx
+        .update(payouts)
+        .set({ lateScanFromBlock: sql`greatest(coalesce(${payouts.lateScanFromBlock}, 0), ${block.toString()}::numeric)` as unknown as bigint })
+        .where(eq(payouts.id, id));
     },
 
     async oldestReturning(userId) {

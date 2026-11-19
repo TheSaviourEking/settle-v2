@@ -24,4 +24,36 @@ describe("renderNotification", () => {
     expect(r.html).not.toContain("<b>x</b>");
     expect(r.html).toContain("&lt;b&gt;x&lt;/b&gt; paid you $1.00");
   });
+
+  it("cashout_done: the comms subject, pre-text and figure rows", () => {
+    const r = renderNotification("cashout_done", {
+      ngnOut: "561,125.18", bank: "Kuda", last4: "4821", seconds: "7", amount: "400.00", rate: "1,416.74", feePercent: "0.8", fee: "4,533.57", got: "561,125.18",
+    });
+    expect(r.subject).toBe("₦561,125.18 is in your Kuda account");
+    expect(r.text).toContain("Arrived in 7 seconds at Kuda ···4821. You sent $400.00.");
+    expect(r.text).toContain("You sent: $400.00\nRate: $1 = ₦1,416.74\nFee, 0.8% set by Settle: ₦4,533.57\nYou got: ₦561,125.18");
+    expect(r.html).toContain("Fee, 0.8% set by Settle");
+    expect(r.html).toContain("Arrived in 7 seconds at Kuda ···4821. You sent $400.00.");
+  });
+  it("cashout_slow: the comms subject and pre-text", () => {
+    const r = renderNotification("cashout_slow", { ngnNet: "561,125.18", bank: "Kuda", last4: "4821" });
+    expect(r.subject).toBe("Your cash-out is taking a little longer");
+    expect(r.text).toContain("₦561,125.18 to Kuda ···4821 is on its way. Your money is safe either way.");
+  });
+  it("cashout_returned: the comms subject, pre-text, lede and a Try again link", () => {
+    const r = renderNotification("cashout_returned", { amount: "400.00", bank: "Kuda", last4: "4821", retryUrl: "https://app.example/cash-out" });
+    expect(r.subject).toBe("$400.00 is back in your balance");
+    expect(r.text).toContain("Your cash-out to Kuda ···4821 didn't go through. Nothing is lost.");
+    expect(r.text).toContain("Nothing left your account and nothing is lost.");
+    expect(r.text).toContain("Try again: https://app.example/cash-out");
+    expect(r.html).toContain('<a href="https://app.example/cash-out"');
+    expect(r.html).toContain(">Try again</a>");
+  });
+  it("cash-out copy never says sorry, free or always, and escapes what it is given", () => {
+    for (const t of ["cashout_done", "cashout_slow", "cashout_returned"] as const) {
+      const r = renderNotification(t, { bank: "<b>", last4: "1", amount: "1.00", ngnOut: "1", ngnNet: "1", got: "1", fee: "1", rate: "1", feePercent: "1", seconds: "1", retryUrl: "https://x" });
+      expect(`${r.subject} ${r.text}`).not.toMatch(/sorry|free|always/i);
+      expect(r.html).not.toContain("<b>");
+    }
+  });
 });

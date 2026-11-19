@@ -1,7 +1,15 @@
 import type { Outcome, ProviderPayoutStatus } from "@settle/contracts";
-import { REQUIRED_CONFIRMATIONS, type PayoutEvent } from "@settle/domain";
+import { REQUIRED_CONFIRMATIONS, transition, type PayoutEvent } from "@settle/domain";
 import type { ChainObserver, ObservedTransfer, OfframpProvider, OfframpView, PayoutPatch, PayoutRecord } from "@settle/ports";
-import { applyTransition, type PayoutJobDeps } from "./applyTransition.js";
+import { applyTransition, payoutTx, type PayoutJobDeps } from "./applyTransition.js";
+
+/**
+ * The `failure_reason` of a payout released because its funding was never seen on chain by the time the
+ * deposit window closed. Only these are watched for a late transfer: on every other release path
+ * (drift or deposit mismatch at initiate, a declined initiate, a rejected transfer, a never-funded
+ * provider failure) nothing was ever sent.
+ */
+export const FUNDING_UNSEEN = "funding_unseen";
 
 export type ResolveDeps = PayoutJobDeps & { offramp: OfframpProvider; observer: ChainObserver };
 
@@ -12,7 +20,7 @@ export type Resolution = "applied" | "unchanged" | "conflict" | "skipped";
 const MAX_SCANS = 20;
 const FAILURES: ReadonlySet<ProviderPayoutStatus> = new Set(["failed", "reversed", "blocked"]);
 
-async function safely<T>(call: () => Promise<Outcome<T>>, what: string): Promise<Outcome<T>> {
+export async function safely<T>(call: () => Promise<Outcome<T>>, what: string): Promise<Outcome<T>> {
   try {
     return await call();
   } catch {
@@ -29,6 +37,10 @@ async function safely<T>(call: () => Promise<Outcome<T>>, what: string): Promise
  * - undefined: no conclusion (a read failed, the range is not fully read, a transfer is still confirming,
  *   or only smaller transfers arrived: dust is neither proof of funding nor of its absence)
  */
+/** One confirmed USDC transfer of at least the deposit amount: the only proof that the funding landed. */
+export const fundsDeposit = (t: ObservedTransfer, amount: bigint): boolean =>
+  t.asset === "USDC" && Number.isSafeInteger(t.confirmations) && t.confirmations >= REQUIRED_CONFIRMATIONS.base && t.amount !== null && t.amount >= amount;
+
 export async function depositSeenOnChain(observer: ChainObserver, p: PayoutRecord): Promise<boolean | undefined> {
   const amount = p.depositAmountUsd;
   if (!p.depositAddress || p.fundingFromBlock === null || amount === null) return undefined;
@@ -42,21 +54,23 @@ export async function depositSeenOnChain(observer: ChainObserver, p: PayoutRecor
     found.push(...scan.value.transfers.filter((t) => t.asset === "USDC"));
     from = scan.value.scannedTo + 1n;
   }
-  if (found.some((t) => t.confirmations >= REQUIRED_CONFIRMATIONS.base && t.amount !== null && t.amount >= amount)) return true;
+  if (found.some((t) => fundsDeposit(t, amount))) return true;
   if (found.length > 0 || from <= head.value) return undefined;
   return false;
 }
 
 async function apply(deps: ResolveDeps, payoutId: string, expect: PayoutRecord["state"], event: PayoutEvent, extra: { patch?: PayoutPatch; view?: OfframpView } = {}): Promise<Resolution> {
   const now = deps.clock.now();
-  return deps.uow.run(async (r): Promise<Resolution> => {
+  return payoutTx(deps, async (r, alerts): Promise<Resolution> => {
     const p = await r.payouts.get(payoutId);
     if (!p || p.state !== expect) return "skipped";
     const patch: PayoutPatch = { ...extra.patch };
+    // A release because nothing was seen: the late funding watch keeps looking for 7 days.
+    if (p.state === "funding_unknown" && transition(p.state, event).next === "failed") patch.failureReason = FUNDING_UNSEEN;
     const view = extra.view;
     if (view && view.status !== p.providerStatus) patch.providerStatus = view.status;
     if (view?.status === "completed") patch.ngnOutKobo = view.ngnOut;
-    const a = await applyTransition(r, p, event, { now, log: deps.log, reporter: deps.reporter, patch, feeUsd: view?.feeUsd ?? null });
+    const a = await applyTransition(r, p, event, { now, alerts, patch, feeUsd: view?.feeUsd ?? null });
     return a.result;
   });
 }

@@ -3,6 +3,7 @@ import {
   holder,
   networkCostEntry,
   payoutCompleteEntry,
+  payoutLateSentEntry,
   payoutReleaseEntry,
   payoutSentEntry,
   settleFeeWallet,
@@ -23,10 +24,13 @@ export const NOTIFY_CASHOUT = "notify.cashout";
 /** What every payout job needs. */
 export type PayoutJobDeps = { uow: UnitOfWork; clock: Clock; log: Logger; reporter: ErrorReporter };
 
+/** Payout ids to flag for review once the transaction commits (see `payoutTx`). */
+export type Alerts = string[];
+
 export type TransitionContext = {
   now: Date;
-  log: Logger;
-  reporter: ErrorReporter;
+  /** `flag_review` adds the payout here; the caller raises the alerts after its commit. */
+  alerts: Alerts;
   /** Columns to store with the transition. */
   patch?: PayoutPatch;
   /** The provider's reported fee for `post_complete`; the payout's quoted fee if absent. */
@@ -71,11 +75,29 @@ export function flagReview(ctx: { log: Logger; reporter: ErrorReporter }, payout
   ctx.reporter.capture(new Error("payout needs review"), { payoutId });
 }
 
+/**
+ * One transaction for payout work: `fn` collects review alerts, which are raised only once the
+ * transaction has committed, so a rolled-back transition never alerts anyone.
+ */
+export async function payoutTx<T>(deps: Pick<PayoutJobDeps, "uow" | "log" | "reporter">, fn: (r: Repos, alerts: Alerts) => Promise<T>): Promise<T> {
+  let alerts: Alerts = [];
+  const out = await deps.uow.run((r) => {
+    alerts = []; // only the attempt that commits counts
+    return fn(r, alerts);
+  });
+  for (const payoutId of alerts) flagReview(deps, payoutId);
+  return out;
+}
+
 async function runEffect(r: Repos, p: PayoutRecord, effect: PayoutEffect, ctx: TransitionContext): Promise<void> {
   switch (effect) {
     case "post_release":
       await r.ledger.ensureAccount(userAvailable(p.userId), "user_available");
       await r.ledger.post(payoutReleaseEntry({ payoutId: p.id, userId: p.userId, amount: p.amountUsd }));
+      return;
+    case "post_late_sent":
+      await r.ledger.ensureAccount(userAvailable(p.userId), "user_available");
+      await r.ledger.post(payoutLateSentEntry({ payoutId: p.id, userId: p.userId, holderKey: await payoutHolder(r, p.userId), amount: p.amountUsd }));
       return;
     case "post_sent":
       await r.ledger.post(payoutSentEntry({ payoutId: p.id, userId: p.userId, holderKey: await payoutHolder(r, p.userId), amount: p.amountUsd }));
@@ -97,7 +119,7 @@ async function runEffect(r: Repos, p: PayoutRecord, effect: PayoutEffect, ctx: T
       return;
     }
     case "flag_review":
-      flagReview(ctx, p.id);
+      ctx.alerts.push(p.id);
       return;
     default: {
       const unreachable: never = effect;

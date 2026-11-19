@@ -209,6 +209,7 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     wallet,
     offramp,
     feeRecipient: env.offrampFeeRecipient,
+    webOrigin: env.webOrigin,
     vault,
     watcher,
     notifier: buildNotifier(env, () => createFakeNotifier({ db }), log, http),

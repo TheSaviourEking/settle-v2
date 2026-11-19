@@ -35,6 +35,8 @@ export type WorkerDeps = {
   log: Logger;
   /** Alerts for payouts that need a person (payout id only). */
   reporter: ErrorReporter;
+  /** The web app's origin, for links in emails (env WEB_ORIGIN). */
+  webOrigin: string;
   workerId: string;
   /** Tunables; the defaults are the production values. Tests inject shorter ones. */
   leaseMs?: number;
@@ -42,6 +44,8 @@ export type WorkerDeps = {
   batchLimit?: number;
   outboxIntervalMs?: number;
   pollIntervalMs?: number;
+  /** How often the payout poll runs (tracking, funding resolution, slow notices, review flags, late watch). */
+  payoutPollIntervalMs?: number;
   retentionIntervalMs?: number;
   /** Least time between two heartbeat-row writes of one loop (readyz allows 2 min). */
   heartbeatWriteMs?: number;
@@ -53,6 +57,9 @@ export const DEFAULTS = {
   batchLimit: 10,
   outboxIntervalMs: 1_000,
   pollIntervalMs: 15_000,
+  payoutPollIntervalMs: 5_000,
+  /** The most payouts one poll pass handles per sweep. */
+  payoutBatch: 10,
   retentionIntervalMs: 3_600_000,
   heartbeatWriteMs: 15_000,
 } as const;

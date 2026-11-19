@@ -70,7 +70,7 @@ export function payoutDeps(h: Harness, clock: FixedClock, fakes: PayoutFakes, ov
   return h.deps({ clock, wallet: fakes.wallet, offramp: fakes.offramp, observer: fakes.chain, ...over });
 }
 
-export type SeededPayout = { payoutId: string; userId: string; address: string; providerAccountId: string; serial: string; amount: Usd };
+export type SeededPayout = { payoutId: string; userId: string; address: string; providerAccountId: string; serial: string; amount: Usd; email: string };
 
 /**
  * A user with a ready wallet, a verified bank account and `credit` dollars, and a payout of `amount` in
@@ -92,9 +92,11 @@ export async function seedPayout(
   const payoutId = newId();
   const quoteId = newId();
   const serial = `STL-${randomBytes(4).toString("hex").toUpperCase()}`;
+  const email = `ada.${randomBytes(4).toString("hex")}@example.com`;
   const deps = h.deps({ clock });
   await deps.uow.run(async (r) => {
     await r.accounts.insertUser({ id: userId, username: `u${randomBytes(4).toString("hex")}`, displayName: "Ada Okonkwo", now });
+    await r.accounts.insertContact({ userId, contact: { kind: "email", value: email } });
     await r.accounts.insertWallet({ userId, provider: "fake", providerAccountId, addresses: [{ chain: "base", address }], now });
     await r.ledger.ensureAccount(holder("fake", providerAccountId, "USDC"), "holder");
     await r.accounts.setWalletStatus(userId, "ready");
@@ -122,7 +124,7 @@ export async function seedPayout(
     await r.ledger.post(payoutReserveEntry({ payoutId, userId, amount }));
     await r.outbox.enqueue({ topic: "payout.initiate", key: payoutId, payload: { payoutId }, availableAt: now });
   });
-  return { payoutId, userId, address: address.toLowerCase(), providerAccountId, serial, amount };
+  return { payoutId, userId, address: address.toLowerCase(), providerAccountId, serial, amount, email };
 }
 
 export const msgFor = (topic: string, payoutId: string): OutboxMessage => ({ id: newId(), topic, key: payoutId, payload: { payoutId }, attempts: 0 });

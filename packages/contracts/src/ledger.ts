@@ -20,6 +20,7 @@ export type JournalKind =
   | "payout_reserve"
   | "payout_release"
   | "payout_sent"
+  | "payout_late_sent"
   | "payout_complete"
   | "network_cost";
 

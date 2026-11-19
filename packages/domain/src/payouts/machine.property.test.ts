@@ -44,6 +44,7 @@ const anyEvent: fc.Arbitrary<PayoutEvent> = fc.oneof(
   fc.constant({ t: "paused" } as PayoutEvent),
   fc.constant({ t: "initiate_rejected" } as PayoutEvent),
   fc.constant({ t: "initiate_review" } as PayoutEvent),
+  fc.constant({ t: "late_transfer_seen" } as PayoutEvent),
 );
 
 describe("payout machine properties", () => {
@@ -60,12 +61,49 @@ describe("payout machine properties", () => {
         }
         if (state === "completed") expect(count(effects, "post_complete")).toBe(1);
         if (state === "failed") expect(count(effects, "post_release")).toBe(1);
-        if (state === "returning" || state === "returned") expect(count(effects, "post_sent")).toBe(1);
+        // Back through `returning`: either the reserve was sent, or it was released and the money left late.
+        if (state === "returning" || state === "returned") {
+          const late = count(effects, "post_release") === 1 && count(effects, "post_late_sent") === 1;
+          expect(count(effects, "post_sent") === 1 || late).toBe(true);
+        }
         // needs_review holds whatever was posted: nothing (the reserve is still held) or exactly one consuming entry.
         if (state === "needs_review") expect(posting.length).toBeLessThanOrEqual(1);
       }),
       { numRuns: 200 },
     );
+  });
+
+  it("post_late_sent only ever follows post_release, at most once, and never with post_sent or post_complete", () => {
+    fc.assert(
+      fc.property(fc.array(anyEvent, { maxLength: 40 }), (events) => {
+        const { effects } = fold(events);
+        expect(count(effects, "post_late_sent")).toBeLessThanOrEqual(1);
+        const late = effects.indexOf("post_late_sent");
+        if (late >= 0) {
+          const release = effects.indexOf("post_release");
+          expect(release).toBeGreaterThanOrEqual(0);
+          expect(release).toBeLessThan(late);
+          expect(count(effects, "post_sent")).toBe(0);
+          expect(count(effects, "post_complete")).toBe(0);
+          expect(effects[late + 1]).toBe("flag_review");
+        }
+      }),
+      { numRuns: 500 },
+    );
+  });
+
+  it("a release followed by a late transfer is reachable (the generator covers it)", () => {
+    const { state, effects } = fold([
+      { t: "initiated", mode: "deposit_address", driftOk: true },
+      { t: "funding_started" },
+      { t: "transfer", result: "unknown" },
+      { t: "status", status: "awaiting_deposit", depositSeenOnChain: false, windowClosed: true },
+      { t: "late_transfer_seen" },
+      { t: "late_transfer_seen" },
+      { t: "refund_observed", full: true },
+    ]);
+    expect(state).toBe("returned");
+    expect(effects).toEqual(["enqueue_fund", "post_release", "notify_returned", "post_late_sent", "flag_review", "notify_returned"]);
   });
 
   // Lifecycle events keep their relative order; provider-status events interleave freely anywhere after

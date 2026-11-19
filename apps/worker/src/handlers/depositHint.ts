@@ -9,7 +9,7 @@ export async function depositHint(deps: WorkerDeps, msg: OutboxMessage): Promise
   const hint = parseDepositHint(msg.payload);
   if (!hint) return failWith("malformed deposit.hint payload", 1);
   const result = await handleDepositHint(
-    { uow: deps.uow, clock: deps.clock, observer: deps.observer, random: deps.random, payable: deps.payable },
+    { uow: deps.uow, clock: deps.clock, observer: deps.observer, random: deps.random, payable: deps.payable, log: deps.log, reporter: deps.reporter },
     hint,
   );
   if (result === "credited" || result === "ignored") return complete;

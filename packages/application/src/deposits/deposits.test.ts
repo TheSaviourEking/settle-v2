@@ -2,7 +2,7 @@ import { ok, parseUsd, usd, unknown as unknownOutcome, type Chain, type Usd } fr
 import { userAvailable } from "@settle/domain";
 import { createFakeChain, FixedClock, type FakeChain } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
-import type { ChainObserver, ObservedTransfer, RandomSource, UnitOfWork } from "@settle/ports";
+import type { ChainObserver, Logger, ObservedTransfer, RandomSource, UnitOfWork } from "@settle/ports";
 import { randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createIntent } from "../links/intents.js";
@@ -51,12 +51,15 @@ beforeEach(async () => {
   await setup();
 });
 
+const quietLog: Logger = { info: () => {}, warn: () => {}, error: () => {}, child: () => quietLog };
 const deps = (over: Partial<DepositDeps> = {}): DepositDeps => ({
   uow: t.uow,
   clock,
   observer: chain,
   random: cryptoRandom,
   payable: [{ chain: "base", asset: "USDC" }],
+  log: quietLog,
+  reporter: { capture: () => {} },
   ...over,
 });
 const pollDeps = (over: Partial<PollDeps> = {}): PollDeps => ({ uow: t.uow, clock, observer: chain, ...over });

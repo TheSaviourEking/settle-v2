@@ -8,7 +8,9 @@ export {
   flagReview,
   NOTIFY_CASHOUT,
   PAYOUT_FUND,
+  payoutTx,
   payoutWallet,
+  type Alerts,
   type Applied,
   type PayoutJobDeps,
   type TransitionContext,
@@ -16,3 +18,9 @@ export {
 export { CONFLICT_DEFER_MS, driftOk, initiatePayout, initiatePayoutDead, PAUSED_DEFER_MS, type InitiateDeps, type JobStep } from "./initiate.js";
 export { fundPayout, HEAD_DEFER_MS, type FundDeps } from "./fund.js";
 export { depositSeenOnChain, resolveFunding, type Resolution, type ResolveDeps } from "./resolveFunding.js";
+export { FUNDING_UNSEEN, fundsDeposit } from "./resolveFunding.js";
+export { enqueuePaymentStatusHint, PAYOUT_TRACK, trackPayout, type TrackDeps } from "./track.js";
+export { LATE_WATCH_MS, watchLateFunding, type LateWatch } from "./lateWatch.js";
+export { flagStuckPayouts, sendSlowNotices, STUCK_REVIEW_MS } from "./sweeps.js";
+export { linkRefund } from "./returns.js";
+export { CASHOUT_KINDS, cashoutNotice, type CashoutKind, type CashoutNotice } from "./notify.js";

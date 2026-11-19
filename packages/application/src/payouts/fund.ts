@@ -1,7 +1,7 @@
 import type { Outcome, Usd } from "@settle/contracts";
 import { REQUIRED_CONFIRMATIONS } from "@settle/domain";
 import type { ChainObserver, WalletProvider } from "@settle/ports";
-import { applyTransition, payoutWallet, postNetworkCost, type PayoutJobDeps } from "./applyTransition.js";
+import { applyTransition, payoutTx, payoutWallet, postNetworkCost, type PayoutJobDeps } from "./applyTransition.js";
 import { CONFLICT_DEFER_MS, type JobStep } from "./initiate.js";
 
 export type FundDeps = PayoutJobDeps & { wallet: WalletProvider; observer: ChainObserver };
@@ -20,13 +20,13 @@ type Started = { go: true; providerAccountId: string; to: string; amount: Usd } 
  */
 async function startFunding(deps: FundDeps, payoutId: string, fromBlock: bigint): Promise<Started> {
   const now = deps.clock.now();
-  return deps.uow.run(async (r): Promise<Started> => {
+  return payoutTx(deps, async (r, alerts): Promise<Started> => {
     const p = await r.payouts.get(payoutId);
     if (!p || p.state !== "initiated" || p.fundingMode !== "deposit_address") return { go: false, conflict: false };
     if (!p.depositAddress || p.depositAmountUsd === null) throw new Error(`initiated payout ${payoutId} has no deposit to fund`);
     const wallet = await payoutWallet(r, p.userId);
     if (!wallet) throw new Error(`payout ${payoutId} has no wallet to fund from`);
-    const a = await applyTransition(r, p, { t: "funding_started" }, { now, log: deps.log, reporter: deps.reporter, patch: { fundingFromBlock: fromBlock } });
+    const a = await applyTransition(r, p, { t: "funding_started" }, { now, alerts, patch: { fundingFromBlock: fromBlock } });
     if (a.result === "applied" && a.next === "funding") {
       return { go: true, providerAccountId: wallet.providerAccountId, to: p.depositAddress, amount: p.depositAmountUsd };
     }
@@ -42,7 +42,7 @@ async function startFunding(deps: FundDeps, payoutId: string, fromBlock: bigint)
 async function recordTransfer(deps: FundDeps, payoutId: string, out: Transfer): Promise<void> {
   for (let tries = 0; tries < RACE_TRIES; tries++) {
     const now = deps.clock.now();
-    const result = await deps.uow.run(async (r) => {
+    const result = await payoutTx(deps, async (r, alerts) => {
       const p = await r.payouts.get(payoutId);
       if (!p) throw new Error(`payout ${payoutId} vanished after funding`);
       const patch =
@@ -51,7 +51,7 @@ async function recordTransfer(deps: FundDeps, payoutId: string, out: Transfer): 
           : out.kind === "rejected" && p.state === "funding"
             ? { failureReason: `transfer_rejected:${out.code}` }
             : {};
-      const a = await applyTransition(r, p, { t: "transfer", result: out.kind }, { now, log: deps.log, reporter: deps.reporter, patch });
+      const a = await applyTransition(r, p, { t: "transfer", result: out.kind }, { now, alerts, patch });
       if (a.result !== "conflict" && out.kind === "ok" && out.value.feeUsd !== null) await postNetworkCost(r, p, out.value.feeUsd);
       return a.result;
     });

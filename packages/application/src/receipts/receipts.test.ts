@@ -1,7 +1,7 @@
 import { newId, ngn, parseUsd, usd, type Usd } from "@settle/contracts";
 import { createFakeChain, FixedClock, type FakeChain } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
-import type { RandomSource } from "@settle/ports";
+import type { Logger, RandomSource } from "@settle/ports";
 import { randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleDepositHint, type DepositDeps } from "../deposits/recordDeposit.js";
@@ -39,7 +39,8 @@ beforeEach(async () => {
     ('holder:fake:acct-ada:USDC', 'holder', 'debit'), ('holder:fake:acct-bob:USDC', 'holder', 'debit')`;
 });
 
-const deps = (): DepositDeps => ({ uow: t.uow, clock, observer: chain, random, payable: [{ chain: "base", asset: "USDC" }] });
+const quietLog: Logger = { info: () => {}, warn: () => {}, error: () => {}, child: () => quietLog };
+const deps = (): DepositDeps => ({ uow: t.uow, clock, observer: chain, random, payable: [{ chain: "base", asset: "USDC" }], log: quietLog, reporter: { capture: () => {} } });
 
 /** Credits a confirmed transfer and returns its receipt serial. */
 async function credit(to: string, amount: Usd): Promise<string> {

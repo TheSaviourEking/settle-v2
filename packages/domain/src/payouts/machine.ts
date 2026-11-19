@@ -14,14 +14,22 @@ export type PayoutEvent =
    * Initiation can neither safely continue nor be undone automatically (it never got a definitive answer,
    * or money may already be moving on terms we did not quote): a person decides; the reserve stays held.
    */
-  | { t: "initiate_review" };
+  | { t: "initiate_review" }
+  /**
+   * A confirmed transfer of the full deposit reached the deposit address after the payout failed and its
+   * reserve was released (funding looked unseen when the window closed): the money left after all.
+   */
+  | { t: "late_transfer_seen" };
 
 /**
  * Data-only instructions for the worker. The machine never performs I/O.
  * post_release, post_sent and post_complete each consume the reserve: at most one is ever emitted per payout.
+ * post_late_sent takes back from available what a release returned, once the money is seen to have left
+ * anyway: it only ever follows post_release.
  */
 export type PayoutEffect =
   | "post_release"
+  | "post_late_sent"
   | "post_sent"
   | "post_complete"
   | "enqueue_fund"
@@ -126,6 +134,8 @@ export function transition(state: PayoutState, e: PayoutEvent): PayoutTransition
     case "failed":
       // Defense in depth: money left after the reserve was released. No consuming effect: a person decides.
       if (e.t === "transfer" && e.result === "ok") return review();
+      // Every path into failed released the reserve; the late money comes back as a refund like any other.
+      if (e.t === "late_transfer_seen") return to("returning", "post_late_sent", "flag_review");
       if (e.t === "status" && (e.status === "processing" || e.status === "scheduled" || e.status === "completed")) {
         return review();
       }

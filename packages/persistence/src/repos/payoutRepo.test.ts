@@ -1,5 +1,5 @@
 import { PAYOUT_STATES, ngn, newId, usd } from "@settle/contracts";
-import type { NewPayout, PayoutQuoteRecord } from "@settle/ports";
+import type { NewPayout, PayoutPatch, PayoutQuoteRecord } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useTestDb } from "../test/index.js";
 
@@ -290,5 +290,68 @@ describe("deposits.payout_id is set once", () => {
     await expect(t.db.$client`update deposits set payout_id = null where id = ${dep}`).rejects.toThrow(/set once/);
     await expect(t.owner`update deposits set payout_id = ${p2.id} where id = ${dep}`).rejects.toThrow(/set once/);
     expect(await t.owner`select payout_id from deposits`).toEqual([{ payout_id: p1.id }]);
+  });
+});
+
+describe("payouts: Task 11 sweeps", () => {
+  const at = (s: number) => new Date(NOW.getTime() + s * 1000);
+  const move = (id: string, from: number, patch: PayoutPatch, when: Date) =>
+    t.uow.run((r) => r.payouts.advance(id, from, patch, { at: when, data: { t: "test" } }));
+
+  it("listActive pages after a cursor, so a full batch of unchanged payouts cannot starve the rest", async () => {
+    const a = await inserted();
+    const b = await inserted();
+    const c = await inserted();
+    const first = await t.uow.run((r) => r.payouts.listActive(["reserved"], 2));
+    expect(first).toHaveLength(2);
+    const last = first[1];
+    if (!last) throw new Error("no page");
+    const rest = await t.uow.run((r) => r.payouts.listActive(["reserved"], 2, { updatedAt: last.updatedAt, id: last.id }));
+    expect([...first, ...rest].map((p) => p.id).sort()).toEqual([a.id, b.id, c.id].sort());
+  });
+
+  it("listSlow: open, never told, old enough; markSlowNotified works once without moving the payout", async () => {
+    const old = await inserted({ createdAt: NOW });
+    const young = await inserted({ createdAt: at(200) });
+    const done = await inserted({ createdAt: NOW });
+    const back = await inserted({ createdAt: NOW });
+    await move(done.id, 0, { state: "completed" }, NOW);
+    await move(back.id, 0, { state: "returning" }, NOW);
+    expect((await t.uow.run((r) => r.payouts.listSlow(at(120), 10))).map((p) => p.id)).toEqual([old.id]);
+    expect(await t.uow.run((r) => r.payouts.markSlowNotified(old.id, at(121)))).toBe(true);
+    expect(await t.uow.run((r) => r.payouts.markSlowNotified(old.id, at(122)))).toBe(false);
+    expect(await t.uow.run((r) => r.payouts.get(old.id))).toMatchObject({ slowNotifiedAt: at(121), stateVersion: 0, updatedAt: NOW });
+    expect(await t.uow.run((r) => r.payouts.listSlow(at(1000), 10))).toEqual([expect.objectContaining({ id: young.id })]);
+  });
+
+  it("listStuck: in the state since before the cut-off and not yet flagged in it; markReviewFlagged once per state", async () => {
+    const p = await inserted();
+    await move(p.id, 0, { state: "funding_unknown" }, NOW);
+    // A same-state write later (a provider status change) does not reset when it entered the state.
+    await move(p.id, 1, { providerStatus: "awaiting_deposit" }, at(100_000));
+    expect(await t.uow.run((r) => r.payouts.listStuck("funding_unknown", at(-1), 10))).toEqual([]);
+    expect((await t.uow.run((r) => r.payouts.listStuck("funding_unknown", at(48 * 3600), 10))).map((x) => x.id)).toEqual([p.id]);
+    expect(await t.uow.run((r) => r.payouts.markReviewFlagged(p.id, "returning", at(1)))).toBe(false); // not in that state
+    expect(await t.uow.run((r) => r.payouts.markReviewFlagged(p.id, "funding_unknown", at(1)))).toBe(true);
+    expect(await t.uow.run((r) => r.payouts.markReviewFlagged(p.id, "funding_unknown", at(2)))).toBe(false);
+    expect(await t.uow.run((r) => r.payouts.listStuck("funding_unknown", at(48 * 3600), 10))).toEqual([]);
+    expect(await t.uow.run((r) => r.payouts.get(p.id))).toMatchObject({ stateVersion: 2, state: "funding_unknown" });
+    // A later state is flagged on its own.
+    await move(p.id, 2, { state: "returning" }, at(10));
+    expect((await t.uow.run((r) => r.payouts.listStuck("returning", at(48 * 3600), 10))).map((x) => x.id)).toEqual([p.id]);
+  });
+
+  it("listFailedSince and setLateScanFrom (never backwards)", async () => {
+    const watched = await inserted();
+    const other = await inserted();
+    const stale = await inserted();
+    await move(watched.id, 0, { state: "failed", failureReason: "funding_unseen" }, at(10));
+    await move(other.id, 0, { state: "failed", failureReason: "drift" }, at(10));
+    await move(stale.id, 0, { state: "failed", failureReason: "funding_unseen" }, NOW);
+    expect((await t.uow.run((r) => r.payouts.listFailedSince("funding_unseen", at(5), 10))).map((p) => p.id)).toEqual([watched.id]);
+    expect((await t.uow.run((r) => r.payouts.get(watched.id)))?.lateScanFromBlock).toBeNull();
+    await t.uow.run((r) => r.payouts.setLateScanFrom(watched.id, 500n));
+    await t.uow.run((r) => r.payouts.setLateScanFrom(watched.id, 400n));
+    expect(await t.uow.run((r) => r.payouts.get(watched.id))).toMatchObject({ lateScanFromBlock: 500n, stateVersion: 1 });
   });
 });

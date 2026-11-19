@@ -196,7 +196,7 @@ export interface WebhookRepo {
    * Stores one inbound webhook exactly as received. `ON CONFLICT (body_sha256) DO NOTHING`: false
    * when an identical body is already stored. The app role can never update or delete these rows.
    */
-  storeInbound(w: { source: string; raw: Uint8Array; signature: string | null; bodySha256: string; receivedAt: Date }): Promise<boolean>;
+  storeInbound(w: { source: string; raw: Uint8Array; signature: string | null; bodySha256: string; receivedAt: Date }): Promise<string | null>;
 }
 
 /** Who a deposit address belongs to, and the wallet that holds the funds. */
@@ -273,6 +273,8 @@ export interface DepositRepo {
   insertDeposit(d: DepositRecord): Promise<{ created: boolean; status: DepositStatus }>;
   /** The user's open intents for exactly `amount`, excluding those on a link that is not open (any window: the caller applies matchIntent). */
   openIntents(userId: string, amount: Usd): Promise<MatchCandidate[]>;
+  /** Points the deposit at the payout it refunds. Set once (a trigger refuses re-pointing or clearing it). */
+  linkPayout(depositId: string, payoutId: string): Promise<void>;
   /** `status = 'matched' WHERE status = 'open'`. False if another transaction matched (or expired) it first. */
   claimIntent(intentId: string): Promise<boolean>;
   /** Marks the link paid if it is open and has a fixed amount; otherwise leaves it. */
@@ -405,8 +407,13 @@ export type PayoutRecord = NewPayout & {
   fundedAt: Date | null;
   completedAt: Date | null;
   slowNotifiedAt: Date | null;
+  /** Where the late funding watch's next chain scan starts; null until its first scan. */
+  lateScanFromBlock: bigint | null;
   updatedAt: Date;
 };
+
+/** A position in a `listActive` sweep: the last payout seen. */
+export type PayoutCursor = { updatedAt: Date; id: string };
 
 export type PayoutActivityItem = { serial: string; amount: Usd; bankLabel: string; createdAt: Date };
 
@@ -436,8 +443,30 @@ export interface PayoutRepo {
    * or to the same state when the patch does not move it). False on a version conflict: nothing changes.
    */
   advance(id: string, fromVersion: number, patch: PayoutPatch, event: { at: Date; data: Record<string, unknown> }): Promise<boolean>;
-  /** Payouts in any of `states`, least recently updated first. */
-  listActive(states: readonly PayoutState[], limit: number): Promise<PayoutRecord[]>;
+  /** Payouts in any of `states`, least recently updated first; with `after`, only those after that position. */
+  listActive(states: readonly PayoutState[], limit: number, after?: PayoutCursor): Promise<PayoutRecord[]>;
+  /**
+   * Payouts nobody has been told are slow: still on their way (not terminal, not `returning`), no
+   * `slow_notified_at`, created at or before `createdBefore`. Oldest first.
+   */
+  listSlow(createdBefore: Date, limit: number): Promise<PayoutRecord[]>;
+  /** Sets `slow_notified_at` if it is still empty (no version bump, no event). False if it was already set. */
+  markSlowNotified(id: string, at: Date): Promise<boolean>;
+  /**
+   * Payouts in `state` that entered it before `enteredBefore` and have not been flagged for review
+   * in it yet (`markReviewFlagged`). Oldest first.
+   */
+  listStuck(state: PayoutState, enteredBefore: Date, limit: number): Promise<PayoutRecord[]>;
+  /**
+   * Records, once, that a person was asked to look at the payout while it sits in `state`: a
+   * `payout_events` row `{t: "review_flagged"}` from and to `state`. The payout row is not changed.
+   * False if the payout is no longer in `state` or was already flagged in it.
+   */
+  markReviewFlagged(id: string, state: PayoutState, at: Date): Promise<boolean>;
+  /** `failed` payouts with this `failure_reason` that failed at or after `since` (by `updated_at`). Oldest first. */
+  listFailedSince(reason: string, since: Date, limit: number): Promise<PayoutRecord[]>;
+  /** Moves the late watch's scan start forward to `block` (never backwards). No version bump, no event. */
+  setLateScanFrom(id: string, block: bigint): Promise<void>;
   /** The user's oldest payout in `returning`, or null. */
   oldestReturning(userId: string): Promise<PayoutRecord | null>;
   /** Same ordering and cursor rules as `DepositRepo.listReceipts`. */

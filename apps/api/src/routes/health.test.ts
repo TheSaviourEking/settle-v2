@@ -35,6 +35,14 @@ describe("health endpoints", () => {
     for (const h of ["server", "x-powered-by"]) expect(res.headers.get(h)).toBeNull();
   });
 
+  it("readyz does not require the payouts heartbeat (worker health only)", async () => {
+    await beat("outbox", 1_000);
+    await beat("payouts", 3_600_000);
+    const res = await api.call("GET", "/v1/readyz");
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ ok: true });
+  });
+
   it("readyz ignores a stale poll heartbeat (a chain RPC outage must not pull the API out of rotation)", async () => {
     await beat("outbox", 1_000);
     await beat("poll", 121_000);

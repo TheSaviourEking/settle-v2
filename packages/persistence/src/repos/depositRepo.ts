@@ -78,6 +78,11 @@ export function createDepositRepo(tx: Tx): DepositRepo {
       return rows.map((r) => ({ ...r, amount: usd(r.amount) }));
     },
 
+    async linkPayout(depositId, payoutId) {
+      const rows = await tx.update(deposits).set({ payoutId }).where(eq(deposits.id, depositId)).returning({ id: deposits.id });
+      if (rows.length !== 1) throw new Error(`deposit ${depositId} does not exist`);
+    },
+
     async claimIntent(intentId) {
       // READ COMMITTED: a concurrent claimer's row lock is waited for, then the status re-checked.
       const rows = await tx

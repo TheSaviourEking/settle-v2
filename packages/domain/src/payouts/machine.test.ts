@@ -223,6 +223,14 @@ describe("payout transition table", () => {
     expect(transition("returned", st("completed"))).toEqual({ next: "needs_review", effects: ["flag_review"] });
   });
 
+  it("failed + late_transfer_seen -> returning (post_late_sent, flag_review): the money left after the release", () => {
+    expect(transition("failed", { t: "late_transfer_seen" })).toEqual({ next: "returning", effects: ["post_late_sent", "flag_review"] });
+  });
+  it("late_transfer_seen is a no-op in every state but failed", () => {
+    const others: PayoutState[] = ["reserved", "initiated", "funding", "funding_unknown", "funded", "processing", "completed", "returning", "returned", "needs_review"];
+    for (const s of others) expect(transition(s, { t: "late_transfer_seen" })).toEqual({ next: s, effects: [] });
+  });
+
   it("anything not listed is a no-op, including the paused marker and absorbing states", () => {
     expect(transition("returned", { t: "refund_observed", full: true })).toEqual({ next: "returned", effects: [] });
     expect(transition("needs_review", st("completed"))).toEqual({ next: "needs_review", effects: [] });

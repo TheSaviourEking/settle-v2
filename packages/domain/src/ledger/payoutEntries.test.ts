@@ -5,6 +5,7 @@ import { holder, settleFeeWallet, settleNetworkCosts, settleFees, userAvailable,
 import {
   networkCostEntry,
   payoutCompleteEntry,
+  payoutLateSentEntry,
   payoutReleaseEntry,
   payoutReserveEntry,
   payoutSentEntry,
@@ -87,6 +88,16 @@ describe("payout entry shapes", () => {
       { accountKey: "user:u1:reserved", amount: 5n },
       { accountKey: "user:u1:available", amount: -5n },
     ]);
+  });
+
+  it("late sent debits available and credits the holder (the money left after its reserve was released)", () => {
+    const e = payoutLateSentEntry({ payoutId: "p1", userId: "u1", holderKey: HOLDER, amount: usd(7n) });
+    expect(e).toMatchObject({ kind: "payout_late_sent", idempotencyKey: "payout:p1:late_sent", cause: { payoutId: "p1" } });
+    expect(e.postings).toEqual([
+      { accountKey: "user:u1:available", amount: 7n },
+      { accountKey: HOLDER, amount: -7n },
+    ]);
+    expect(() => payoutLateSentEntry({ payoutId: "p1", userId: "u1", holderKey: HOLDER, amount: usd(0n) })).toThrow(RangeError);
   });
 
   it("sent debits reserved and credits the holder", () => {

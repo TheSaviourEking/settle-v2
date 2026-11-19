@@ -71,6 +71,8 @@ export const payouts = pgTable(
     fundedAt: timestamp("funded_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     slowNotifiedAt: timestamp("slow_notified_at", { withTimezone: true }),
+    // 0019: where the late funding watch's next scan starts.
+    lateScanFromBlock: amount("late_scan_from_block"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("payouts_user_idx").on(t.userId, t.createdAt)],

@@ -1,7 +1,7 @@
 import { normalizeAddress, type Outcome } from "@settle/contracts";
 import type { PayoutEvent } from "@settle/domain";
 import type { OfframpProvider, OfframpView, PayoutPatch, PayoutRecord } from "@settle/ports";
-import { applyTransition, payoutWallet, type PayoutJobDeps } from "./applyTransition.js";
+import { applyTransition, payoutTx, payoutWallet, type PayoutJobDeps } from "./applyTransition.js";
 
 export type InitiateDeps = PayoutJobDeps & { offramp: OfframpProvider; feeRecipient: string };
 
@@ -27,10 +27,10 @@ export const driftOk = (ngnOut: bigint, ngnNet: bigint, toleranceBps: number): b
 
 async function settle(deps: InitiateDeps, payoutId: string, event: PayoutEvent, patch: PayoutPatch): Promise<JobStep> {
   const now = deps.clock.now();
-  const applied = await deps.uow.run(async (r) => {
+  const applied = await payoutTx(deps, async (r, alerts) => {
     const p = await r.payouts.get(payoutId);
     if (!p || p.state !== "reserved") return null;
-    return applyTransition(r, p, event, { now, log: deps.log, reporter: deps.reporter, patch });
+    return applyTransition(r, p, event, { now, alerts, patch });
   });
   return applied?.result === "conflict" ? { do: "defer", ms: CONFLICT_DEFER_MS } : DONE;
 }
@@ -131,10 +131,10 @@ export async function initiatePayout(deps: InitiateDeps, payoutId: string): Prom
 export async function initiatePayoutDead(deps: PayoutJobDeps, payoutId: string): Promise<void> {
   for (let tries = 0; tries < 3; tries++) {
     const now = deps.clock.now();
-    const applied = await deps.uow.run(async (r) => {
+    const applied = await payoutTx(deps, async (r, alerts) => {
       const p = await r.payouts.get(payoutId);
       if (!p || p.state !== "reserved") return null;
-      return applyTransition(r, p, { t: "initiate_review" }, { now, log: deps.log, reporter: deps.reporter, patch: { failureReason: "initiate_dead" } });
+      return applyTransition(r, p, { t: "initiate_review" }, { now, alerts, patch: { failureReason: "initiate_dead" } });
     });
     if (applied?.result !== "conflict") return;
   }

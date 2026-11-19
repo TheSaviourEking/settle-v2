@@ -1,0 +1,193 @@
+import { newId } from "@settle/contracts";
+import { FixedClock, memoryStore } from "@settle/fakes";
+import type { OutboxMessage } from "@settle/persistence";
+import { beforeEach, describe, expect, it } from "vitest";
+import { depositHint } from "../handlers/depositHint.js";
+import { notifyCashout } from "../handlers/notifyCashout.js";
+import { payoutFund } from "../handlers/payoutFund.js";
+import { payoutInitiate } from "../handlers/payoutInitiate.js";
+import { outboxRows, useWorker } from "../testing/harness.js";
+import { balances, entryKinds, msgFor, payout, payoutDeps, payoutFakes, seedConfig, seedPayout, type PayoutFakes } from "../testing/payouts.js";
+import type { WorkerDeps } from "../types.js";
+import { createWorker } from "../worker.js";
+import { createPayoutPoll } from "./payoutPoll.js";
+
+const h = useWorker();
+let clock: FixedClock;
+const HOURS_48 = 48 * 3_600_000;
+
+beforeEach(async () => {
+  clock = new FixedClock(new Date());
+  await seedConfig(h);
+});
+
+const hintMsg = (txHash: string, at: Date): OutboxMessage => ({
+  id: newId(),
+  topic: "deposit.hint",
+  key: `hook:base:${txHash}`,
+  payload: { chain: "base", txHash, firstSeenAt: at.toISOString() },
+  attempts: 0,
+});
+
+const reviewAlerts = (payoutId: string) => h.logs.filter((l) => l.event === "payout.needs_review" && l["payoutId"] === payoutId);
+const flags = async (payoutId: string) =>
+  (await h.t.owner<{ to_state: string }[]>`select to_state from payout_events where payout_id = ${payoutId} and event->>'t' = 'review_flagged'`).map((r) => r.to_state);
+
+async function toFundingUnknown(deps: WorkerDeps, amount = "50.78") {
+  const p = await seedPayout(h, clock, { amount }); // .78: the transfer answers unknown and moves nothing
+  await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId));
+  await payoutFund(deps, msgFor("payout.fund", p.payoutId));
+  expect((await payout(h, p.payoutId)).state).toBe("funding_unknown");
+  return p;
+}
+
+async function confirmed(fakes: PayoutFakes, to: string, amount: bigint) {
+  const t = await fakes.chain.emit({ to, amount: amount as never });
+  await fakes.chain.confirm(t.txHash, 12);
+  return t;
+}
+
+describe("payout poll", () => {
+  it("slow notice is sent once after 120 seconds", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const poll = createPayoutPoll(deps);
+    const p = await seedPayout(h, clock, { amount: "50.00" }); // stays reserved: nothing else moves it
+    const done = await seedPayout(h, clock, { amount: "20.00" });
+    await h.t.owner`update payouts set state = 'completed' where id = ${done.payoutId}`;
+
+    clock.advance(120_000);
+    await poll();
+    expect(await outboxRows(h, "notify.cashout")).toEqual([]);
+    clock.advance(1_000);
+    await poll();
+    await poll();
+    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:slow`]);
+    expect((await payout(h, p.payoutId)).slowNotifiedAt).toEqual(clock.now());
+
+    expect(await notifyCashout(deps, { id: newId(), topic: "notify.cashout", key: `${p.payoutId}:slow`, payload: { payoutId: p.payoutId, kind: "slow" }, attempts: 0 })).toEqual({ do: "complete" });
+    const sent = (await h.notifier.sent()).filter((m) => m.to === p.email);
+    expect(sent).toEqual([{ channel: "email", to: p.email, template: "cashout_slow", data: { ngnNet: "70,270.30", bank: "GTBank", last4: "6789" } }]);
+  });
+
+  it("beats the payouts heartbeat (worker health), which the api's readyz does not require", async () => {
+    const worker = createWorker(h.deps({ clock, outboxIntervalMs: 10, pollIntervalMs: 10, payoutPollIntervalMs: 10, retentionIntervalMs: 3_600_000 }));
+    try {
+      for (let i = 0; i < 200; i++) {
+        const rows = await h.t.owner<{ name: string }[]>`select name from worker_heartbeats where name = 'payouts'`;
+        if (rows.length > 0) break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    } finally {
+      await worker.stop();
+    }
+    expect(await h.t.owner`select name from worker_heartbeats where name = 'payouts'`).toHaveLength(1);
+    expect(worker.health.status()).toEqual({ ok: true, stale: [] });
+    clock.advance(10 * 60_000);
+    expect(worker.health.status().stale).toContain("payouts");
+  });
+
+  it("funding_unknown for more than 48 h is flagged for review once, with no state or money change", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const p = await toFundingUnknown(deps);
+    // From here the provider answers PAYOUT_NOT_FOUND, which never resolves anything.
+    const forgetful = payoutFakes(clock, { offrampStore: memoryStore() });
+    const poll = createPayoutPoll({ ...deps, offramp: forgetful.offramp });
+    clock.advance(HOURS_48);
+    await poll();
+    expect(reviewAlerts(p.payoutId)).toEqual([]);
+    clock.advance(1_000);
+    await poll();
+    await poll();
+    expect(reviewAlerts(p.payoutId)).toEqual([{ event: "payout.needs_review", payoutId: p.payoutId }]);
+    expect(await flags(p.payoutId)).toEqual(["funding_unknown"]);
+    expect((await payout(h, p.payoutId)).state).toBe("funding_unknown");
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve"]);
+  });
+
+  it("returning with nothing back for more than 48 h is flagged for review once", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const poll = createPayoutPoll(deps);
+    const p = await seedPayout(h, clock, { amount: "50.00" });
+    await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId));
+    await payoutFund(deps, msgFor("payout.fund", p.payoutId));
+    await fakes.offramp.setStatus(p.payoutId, "failed");
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("returning");
+    clock.advance(HOURS_48 + 1_000);
+    await poll();
+    await poll();
+    expect(reviewAlerts(p.payoutId)).toEqual([{ event: "payout.needs_review", payoutId: p.payoutId }]);
+    expect(await flags(p.payoutId)).toEqual(["returning"]);
+    expect((await payout(h, p.payoutId)).state).toBe("returning");
+  });
+
+  it("late funding watch: released as unseen, then a late confirmed transfer and the refund credit available exactly once", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const poll = createPayoutPoll(deps);
+    const p = await toFundingUnknown(deps);
+    const { depositAddress } = await payout(h, p.payoutId);
+    if (!depositAddress) throw new Error("no deposit address");
+
+    clock.advance(3_601_000); // deposit window and grace closed, nothing on chain
+    await poll();
+    expect(await payout(h, p.payoutId)).toMatchObject({ state: "failed", failureReason: "funding_unseen" });
+    expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
+    await poll(); // scans, finds nothing
+    expect((await payout(h, p.payoutId)).state).toBe("failed");
+
+    // The "unknown" transfer is broadcast late after all and lands at the deposit address.
+    const late = await fakes.chain.emit({ to: depositAddress, from: p.address, amount: p.amount });
+    await fakes.chain.confirm(late.txHash, 11);
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("failed"); // not confirmed yet
+    await fakes.chain.confirm(late.txHash, 12);
+    h.logs.length = 0;
+    await poll();
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("returning");
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_late_sent", "payout_release", "payout_reserve"]);
+    expect(reviewAlerts(p.payoutId)).toEqual([{ event: "payout.needs_review", payoutId: p.payoutId }]);
+    expect(await balances(h, p.userId)).toEqual({ available: 49_220_000n, reserved: 0n });
+
+    // The provider refunds the late deposit to the user's own address.
+    const refund = await confirmed(fakes, p.address, p.amount);
+    await depositHint(deps, hintMsg(refund.txHash, clock.now()));
+    expect((await payout(h, p.payoutId)).state).toBe("returned");
+    // Credited exactly once overall: the user has what they started with.
+    expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
+    expect(await outboxRows(h, "notify.payment_received")).toEqual([]);
+    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned`]);
+    for (let i = 0; i < 3; i++) await poll();
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_late_sent", "payout_release", "payout_reserve"]);
+  });
+
+  it("the late watch ignores payouts released before anything was sent, and stops after 7 days", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const poll = createPayoutPoll(deps);
+    // Drift cancels at initiate: nothing was ever sent.
+    const drifted = await seedPayout(h, clock, { amount: "50.88" });
+    await payoutInitiate(deps, msgFor("payout.initiate", drifted.payoutId));
+    const d = await payout(h, drifted.payoutId);
+    expect(d).toMatchObject({ state: "failed", failureReason: "drift" });
+    await confirmed(fakes, d.depositAddress ?? "", drifted.amount);
+    await poll();
+    expect((await payout(h, drifted.payoutId)).state).toBe("failed");
+
+    // Unseen funding, but the transfer turns up only after the 7-day watch.
+    const p = await toFundingUnknown(deps);
+    const { depositAddress } = await payout(h, p.payoutId);
+    clock.advance(3_601_000);
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("failed");
+    clock.advance(7 * 24 * 3_600_000 + 1_000);
+    await confirmed(fakes, depositAddress ?? "", p.amount);
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("failed");
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_release", "payout_reserve"]);
+  });
+});

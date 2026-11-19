@@ -1,4 +1,4 @@
-import { enqueueDepositHint } from "@settle/application";
+import { enqueueDepositHint, enqueuePaymentStatusHint } from "@settle/application";
 import { ChainHookBody } from "@settle/contracts";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
@@ -37,9 +37,11 @@ export function hookRoutes(deps: AppDeps): Hono<AppEnv> {
     const hints = deps.hooks.onSwitchHints(raw);
     const now = deps.clock.now();
     await deps.uow.run(async (r) => {
-      await r.webhooks.storeInbound({ source: "onswitch", raw, signature: signature ?? null, bodySha256: sha256(raw).toString("hex"), receivedAt: now });
+      const webhookId = await r.webhooks.storeInbound({ source: "onswitch", raw, signature: signature ?? null, bodySha256: sha256(raw).toString("hex"), receivedAt: now });
       for (const h of hints) {
         if (h.kind === "deposit") await enqueueDepositHint(r.outbox, { source: "hook", chain: h.chain, txHash: h.txHash, firstSeenAt: now });
+        // A payment status change: the worker reads the status itself. A replayed body (already stored) was already routed.
+        else if (webhookId !== null) await enqueuePaymentStatusHint(r, { reference: h.reference, webhookId, now });
       }
     });
     return c.json({ received: true as const });

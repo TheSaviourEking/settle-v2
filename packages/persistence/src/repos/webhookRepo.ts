@@ -11,7 +11,7 @@ export function createWebhookRepo(tx: Tx): WebhookRepo {
         .values({ id: newId(), source, raw, signature, bodySha256, receivedAt })
         .onConflictDoNothing({ target: inboundWebhooks.bodySha256 })
         .returning({ id: inboundWebhooks.id });
-      return rows.length > 0;
+      return rows[0]?.id ?? null;
     },
   };
 }

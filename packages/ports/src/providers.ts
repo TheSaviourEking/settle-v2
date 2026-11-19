@@ -1,4 +1,4 @@
-import type { Asset, Chain, ChainAddress, Ngn, Outcome, ProviderPayoutStatus, Usd } from "@settle/contracts";
+import type { Asset, Chain, ChainAddress, Ngn, NotifyTemplate, Outcome, ProviderPayoutStatus, Usd } from "@settle/contracts";
 
 /** Key material that must never leak into logs, JSON or string interpolation. */
 export interface SecretHandoff {
@@ -151,7 +151,7 @@ export interface Notifier {
   send(m: {
     channel: "sms" | "email";
     to: string;
-    template: "sign_in_code" | "step_up_code" | "payment_received";
+    template: NotifyTemplate;
     data: Record<string, string>;
   }): Promise<Outcome<void>>;
 }

@@ -4,7 +4,7 @@ import { FixedClock } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
 import type { ErrorReporter, Logger, PayoutRecord } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
-import { applyTransition, type TransitionContext } from "./applyTransition.js";
+import { applyTransition, payoutTx, type TransitionContext } from "./applyTransition.js";
 
 const t = useTestDb();
 const ADA = "0192f0a0-0000-7000-8000-0000000000a1";
@@ -21,7 +21,8 @@ const log: Logger = {
   child: () => log,
 };
 const reporter: ErrorReporter = { capture: (_e, ctx) => void captured.push(ctx) };
-const ctx = (over: Partial<TransitionContext> = {}): TransitionContext => ({ now: new FixedClock(NOW).now(), log, reporter, ...over });
+const ctx = (over: Partial<TransitionContext> = {}): TransitionContext => ({ now: new FixedClock(NOW).now(), alerts: [], ...over });
+const deps = () => ({ uow: t.uow, log, reporter });
 
 beforeEach(async () => {
   logs.length = 0;
@@ -108,12 +109,45 @@ describe("applyTransition", () => {
     expect((await read()).stateVersion).toBe(0);
   });
 
-  it("flag_review logs and reports the payout id only", async () => {
+  it("flag_review alerts after the commit, with the payout id only", async () => {
     const p = await read();
-    await t.uow.run((r) => applyTransition(r, p, { t: "initiate_review" }, ctx()));
+    const seenInside: number[] = [];
+    await payoutTx(deps(), async (r, alerts) => {
+      await applyTransition(r, p, { t: "initiate_review" }, ctx({ alerts }));
+      seenInside.push(logs.length + captured.length);
+    });
+    expect(seenInside).toEqual([0]); // nothing raised while the transaction was open
     expect((await read()).state).toBe("needs_review");
     expect(logs).toEqual([{ event: "payout.needs_review", payoutId }]);
     expect(captured).toEqual([{ payoutId }]);
     expect(await kinds()).toEqual(["payout_reserve"]);
+  });
+
+  it("a flag_review whose transaction rolls back raises no alert", async () => {
+    const p = await read();
+    await expect(
+      payoutTx(deps(), async (r, alerts) => {
+        await applyTransition(r, p, { t: "initiate_review" }, ctx({ alerts }));
+        throw new Error("rolled back after the transition");
+      }),
+    ).rejects.toThrow("rolled back");
+    expect((await read()).state).toBe("reserved");
+    expect(logs).toEqual([]);
+    expect(captured).toEqual([]);
+  });
+
+  it("post_late_sent takes the released amount back from available into the holder, once", async () => {
+    const p = await read();
+    await t.uow.run((r) => applyTransition(r, p, { t: "initiate_rejected" }, ctx()));
+    const failed = await read();
+    const alerts: string[] = [];
+    const a = await t.uow.run((r) => applyTransition(r, failed, { t: "late_transfer_seen" }, ctx({ alerts })));
+    expect(a).toEqual({ result: "applied", next: "returning", effects: ["post_late_sent", "flag_review"] });
+    expect(alerts).toEqual([payoutId]);
+    expect(await kinds()).toEqual(["payout_late_sent", "payout_release", "payout_reserve"]);
+    const balance = await t.uow.run((r) => r.ledger.balance(userAvailable(ADA)));
+    expect(balance).toBe(parseUsd("50")); // 100 - 50 reserved + 50 released - 50 left late
+    // A repeat on the moved payout is a no-op.
+    expect((await t.uow.run(async (r) => applyTransition(r, await read(), { t: "late_transfer_seen" }, ctx()))).result).toBe("unchanged");
   });
 });
