@@ -175,12 +175,29 @@ describe("refund link (D7)", () => {
     expect((await topics()).filter((x) => !x.startsWith("notify.cashout"))).toEqual([]);
   });
 
-  it("recordDeposit: a short refund is credited and sends the payout to review", async () => {
+  it("recordDeposit: a payment smaller than the payout, while it is returning, stays an ordinary payment", async () => {
     await returning();
-    await deposit(parseUsd("49"));
-    expect((await read()).state).toBe("needs_review");
+    const tx = await deposit(parseUsd("49"));
+    // Credited with its receipt and "you got paid"; the payout keeps waiting (the 48 h flag covers a missing refund).
+    expect((await read()).state).toBe("returning");
     expect(await available()).toBe(parseUsd("99"));
-    expect(logs.filter((l) => l.event === "payout.needs_review")).toEqual([{ event: "payout.needs_review", payoutId }]);
+    expect(await t.owner`select payout_id from deposits where tx_hash = ${tx}`).toEqual([{ payout_id: null }]);
+    expect(await t.owner`select 1 from receipts`).toHaveLength(1);
+    expect((await topics()).filter((x) => x.startsWith("notify.payment_received"))).toHaveLength(1);
+    expect(logs.filter((l) => l.event === "payout.needs_review")).toEqual([]);
+  });
+
+  it("linkRefund rolls the deposit's transaction back if the link does not take", async () => {
+    await returning();
+    const [row] = await t.owner<{ id: string }[]>`insert into deposits (id, chain, tx_hash, log_index, user_id, to_address, token_contract, raw_amount, status)
+      values (${newId()}, 'base', ${`0x${"e".repeat(64)}`}, 0, ${ADA}, ${ADDRESS}, '0xtoken', 1, 'unsupported') returning id`;
+    const linking = payoutTx({ uow: t.uow, log, reporter }, (r, alerts) => {
+      const unlinkable: Repos = { ...r, deposits: { ...r.deposits, linkPayout: async () => false } };
+      return linkRefund(unlinkable, alerts, { depositId: row?.id ?? "", userId: ADA, amount: AMOUNT, now: clock.now() });
+    });
+    await expect(linking).rejects.toThrow();
+    expect((await read()).state).toBe("returning");
+    expect(await t.owner`select payout_id from deposits where id = ${row?.id ?? ""}`).toEqual([{ payout_id: null }]);
   });
 
   it("linkRefund retries a lost race inside the deposit's transaction", async () => {

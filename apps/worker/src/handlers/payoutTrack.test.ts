@@ -177,7 +177,7 @@ describe("payout tracking", () => {
     expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve", "payout_sent"]);
   });
 
-  it("a short refund flags review", async () => {
+  it("a payment smaller than the payout while it is returning stays an ordinary payment", async () => {
     const fakes = payoutFakes(clock);
     const deps = payoutDeps(h, clock, fakes);
     const poll = createPayoutPoll(deps);
@@ -191,12 +191,12 @@ describe("payout tracking", () => {
     h.logs.length = 0;
     expect(await depositHint(deps, hintMsg(short.txHash, clock.now()))).toEqual({ do: "complete" });
 
-    expect((await payout(h, p.payoutId)).state).toBe("needs_review");
-    // What came back is still credited; a person settles the rest.
+    // Not taken as a short refund: credited as a payment, and the payout keeps waiting for its refund.
+    expect((await payout(h, p.payoutId)).state).toBe("returning");
     expect(await balances(h, p.userId)).toEqual({ available: 99_000_000n, reserved: 0n });
-    expect(h.logs.filter((l) => l.event === "payout.needs_review")).toEqual([{ event: "payout.needs_review", payoutId: p.payoutId }]);
+    expect(h.logs.filter((l) => l.event === "payout.needs_review")).toEqual([]);
     expect(await outboxRows(h, "notify.cashout")).toEqual([]);
-    expect(await outboxRows(h, "notify.payment_received")).toEqual([]);
+    expect(await outboxRows(h, "notify.payment_received")).toHaveLength(1);
   });
 
   it("a deposit while no payout is returning is credited exactly as today", async () => {
