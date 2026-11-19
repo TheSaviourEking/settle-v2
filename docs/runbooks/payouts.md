@@ -15,13 +15,14 @@ and NGN kobo. Never paste an account number, code or key into a ticket or chat.
 | `funded` | The deposit reached the provider. | left Settle (`sent` posted on failure, `complete` on success) |
 | `processing` | The provider is paying the bank (`processing` or `scheduled`). | at provider |
 | `completed` | Paid. Fee and completion posted; the user is told. | done |
-| `failed` | Nothing was sent. The reserve was released. See `failure_reason`. | back in balance |
+| `failed` | Nothing was seen to leave. The reserve was released. See `failure_reason`. | back in balance |
 | `returning` | The provider failed after taking the money; the refund is on its way to the user's wallet. | at provider, then back |
 | `returned` | The refund landed and credited the balance. | back in balance |
 | `needs_review` | The records contradict each other or something unexpected happened. A person decides. The reserve stays as it was. | see section 5 |
 
-Automatic flags: a payout in `funding_unknown` or `returning` for more than 48 hours raises a review alert once (no
-state change).
+Automatic flags (a review alert, no state change, no money effect): a payout in `initiated`, `funded`, `processing`,
+`funding_unknown` or `returning` for more than 48 hours, once per state; and a `payout.fund` job that died while its
+payout was still `initiated` (nothing was sent), once.
 
 ## 2. Find stuck payouts
 
@@ -43,11 +44,14 @@ select id, serial, state, failure_reason, amount_usd, updated_at from payouts
 where state = 'needs_review' order by updated_at;
 ```
 
-Normal waits: `reserved` and `initiated` are seconds; `funding` is up to `fundingStaleSeconds` (default 120 s);
+Normal waits: `reserved` is seconds; `initiated` is seconds when the fund job runs, and a deposit-address payout
+whose deposit expired unfunded (the job never funds within 5 minutes of expiry) is released by the poll once the
+window plus `depositGraceSeconds` has passed and the provider reports a failure; `funding` is up to `fundingStaleSeconds` (default 120 s);
 `processing` is usually minutes (the user gets a "taking longer" email after `slowNoticeSeconds`).
 `funding_unknown` resolves on its own once the chain scan reaches head and the deposit window plus
 `depositGraceSeconds` has passed (up to about 30 minutes plus the grace). Anything beyond that, or `returning` for
-hours, deserves a look. Failed `funding_unseen` payouts stay under a 7-day late watch (section 6).
+hours, deserves a look. Failed `funding_unseen` and `transfer_rejected:*` payouts stay under a 7-day late watch
+(section 6).
 
 ## 3. Read one payout's history
 
@@ -123,16 +127,19 @@ How a payout reaches `needs_review`, from the machine and the workers:
 | Provider says completed, then failed, reversed or blocked | none | Paid then reversed. Compare the bank outcome. |
 | Transfer rejected after the provider already holds money, or transfer ok after the payout failed | none | The records disagree about whether the money left. Check the chain first. |
 | Provider progress or completion on a `failed` payout | none | Money left after the reserve was released. Check the chain and the user's balance for a double credit. |
-| Refund smaller than the payout (`returning`) | none | The provider sent back less. Compare amounts on chain. |
 | `completed` on a `returning` or `returned` payout | none | Provider contradicts its own failure. |
-| Late watch saw funding after release (`failed -> returning`, alert, not a review state) | `funding_unseen` | Expected rare path, section 6. |
+| Late watch saw funding after release (`failed -> returning`, alert, not a review state) | `funding_unseen`, `transfer_rejected:<code>` | Expected rare path, section 6. |
 
 `failure_reason` values on `failed` payouts (released, nothing sent): `drift` and `deposit_mismatch` (provider terms
 differ from the quote), `initiate_rejected:<code>` and the two `_unavailable` reasons (deposit-address mode),
-`transfer_rejected:<code>` (the wallet refused the transfer), `funding_unseen` (the transfer's outcome was unknown and
-the chain never showed it).
+`transfer_rejected:<code>` (the wallet definitively refused the transfer; still watched, section 6), `funding_unseen`
+(the transfer's outcome was unknown and the chain never showed it).
 
-## 6. Late funding (`failed` with `funding_unseen`)
+A deposit smaller than a `returning` payout's amount is not taken as its refund: it stays an ordinary payment (receipt
+and payment email) and the payout keeps waiting. If no refund of the full amount comes, the 48 hour flag fires;
+compare amounts on chain.
+
+## 6. Late funding (`failed` with `funding_unseen` or `transfer_rejected:<code>`)
 
 For 7 days after such a release the worker scans the deposit address. If the user's own wallet funded it late, the
 payout becomes `returning` with an alert and the released amount is taken back (`late_sent`); the provider's refund

@@ -21,6 +21,14 @@ reserve stays held", never in a guess.
   advanced the payout under the optimistic version check. A job that lost the race, or finds the payout in any other
   state, does nothing. A crash after the commit leaves the payout in `funding`; it is never funded a second time.
 - A payout in `funding` for longer than `fundingStaleSeconds` becomes `funding_unknown`.
+- **Never fund an expiring deposit.** The job does not fund a deposit address at or within 5 minutes of
+  `deposit.expiresAt` (checked before the chain head read and again, with a fresh clock, before the advance). The
+  payout stays `initiated`. Once `deposit.expiresAt + depositGraceSeconds` has passed, the poll tracks a
+  deposit-address `initiated` payout, and a provider failure status releases it (`initiated` + failure without chain
+  evidence). This is race-safe with the fund-once gate: a job that won the advance to `funding` first leaves nothing
+  for tracking to apply.
+- A `payout.fund` that dies while the payout is still `initiated` (nothing committed, nothing sent) alerts a person
+  once, after the commit of its `review_flagged` marker, with no state or money change.
 - `funding_from_block` is the chain head captured just before the transfer, so a scan covers any transfer the call
   may have made.
 
@@ -52,6 +60,11 @@ transfer, nothing was sent: the payout is `failed` with `failure_reason = fundin
 - `PAYOUT_NOT_FOUND` **never releases alone**. Payments are per API key (we initiate and read with the same key), so
   a not-found can also be a lookup problem; it changes nothing.
 - Any other non-auth 4xx or unparseable body is `unknown`.
+- **Transfers.** A `rejected` transfer releases the reserve, so `WalletProvider.transfer` returns `rejected` only when
+  nothing can have moved: the adapter's own input checks (`INVALID_AMOUNT`, `INVALID_ADDRESS`, no call made) and a
+  4xx carrying the refusal envelope (`success: false`), code `TRANSFER_REFUSED`. A 2xx with `success: false`, a 4xx
+  whose body is not that envelope, and a 401/403 are `unknown`: the payout goes to `funding_unknown` and the chain
+  decides. A refusal can still be wrong, so transfer-rejected releases are under the late funding watch.
 
 ### A failure after funding goes through `returning` (D7)
 
@@ -64,9 +77,14 @@ transfer, nothing was sent: the payout is `failed` with `failure_reason = fundin
   least `amount_usd`, and applies `refund_observed` in the same transaction. The notifier re-reads at send time and
   skips deposits now linked to a payout. This closes the race where the refund lands before the payout is tracked.
   A genuine payment in that window can be mislabelled as a refund: the label changes, the money does not.
-- A refund smaller than the payout, or a `completed` status on a `returning` payout, goes to `needs_review`.
-- `returning` with nothing back after 48 hours, and `funding_unknown` unresolved after 48 hours, are flagged once for
-  review (no state change, no money effect).
+- A deposit smaller than the payout's `amount_usd` is not taken as a refund: it stays an ordinary payment (receipt
+  and "you got paid") and the payout stays `returning`. This supersedes the plan's "short refund goes to review": a
+  payer's small payment in the window would otherwise be mislabelled and the payout sent to review. The 48 hour flag
+  below covers a refund that never comes. If the link to the deposit does not take, the deposit's transaction rolls
+  back.
+- A `completed` status on a `returning` payout goes to `needs_review`.
+- A payout in `initiated`, `funded`, `processing`, `funding_unknown` or `returning` for more than 48 hours is flagged
+  once per state for review (no state change, no money effect).
 
 ### Completion posting (D8)
 
@@ -107,12 +125,12 @@ reserve, so at most one of them ever posts for a payout.
 | funded, processing | status failed, reversed or blocked | returning | post_sent |
 | funded, processing | transfer rejected (contradiction) | needs_review | flag_review |
 | returning | refund_observed, full | returned | notify_returned |
-| returning | refund_observed, short | needs_review | flag_review |
+| returning | refund_observed, short (not emitted: a smaller deposit is never linked; kept as a guard) | needs_review | flag_review |
 | returning | status completed (contradiction) | needs_review | flag_review |
 | completed | status failed, reversed or blocked | needs_review | flag_review |
 | failed | transfer ok (money left after release) | needs_review | flag_review |
 | failed | late_transfer_seen | returning | post_late_sent, flag_review |
-| failed | status processing, scheduled or completed | needs_review | flag_review |
+| failed | status processing, scheduled or completed (a webhook; the poll does not track `failed`) | needs_review | flag_review |
 | returned | status completed | needs_review | flag_review |
 | needs_review | anything | needs_review | none |
 
@@ -121,8 +139,10 @@ a property test shows conflicting histories converge to `needs_review` with at m
 
 ## Late funding watch
 
-A payout released as `funding_unseen` may still be funded by a late broadcast of the unknown transfer, which would
-leave the user with both the released reserve and, later, the provider's refund. So for 7 days after release the worker
+A payout released after a funding transfer was attempted may still be funded: a late broadcast of a transfer that
+answered `unknown` (released as `funding_unseen`), or a transfer the provider refused wrongly (released as
+`transfer_rejected:<code>`). Either would leave the user with both the released reserve and, later, the provider's
+refund. So for 7 days after release the worker
 keeps watching the deposit address: one batched chain scan per pass covers every watched address (up to 200 payouts,
 5 scans), with a per-payout cursor kept `confirmations` behind the end of what was read.
 
@@ -131,8 +151,10 @@ A transfer counts only if it is from the user's own Base wallet, to the deposit 
 payout moves `failed -> returning`, the released amount is taken back with the ledger entry `payout_late_sent`
 (key `payout:{id}:late_sent`: Dr `user:available` / Cr holder), and a person is alerted. The provider's refund then
 credits `available` and returns the payout, once. The user may receive two "back in your balance" emails on this rare
-path (one at release, one when the refund lands); both are true when sent. Only `funding_unseen` releases are watched:
-every other release path means nothing was ever sent.
+path (one at release, one when the refund lands); both are true when sent. Only `funding_unseen` and
+`transfer_rejected:*` releases are watched. On every other release path (drift or deposit mismatch at initiate, a
+declined initiate, a never-funded provider failure, an expiring deposit that was never funded) no transfer was ever
+attempted. A payout whose own work fails during a pass is logged and skipped; the rest of the page still runs.
 
 ## Consequences
 
