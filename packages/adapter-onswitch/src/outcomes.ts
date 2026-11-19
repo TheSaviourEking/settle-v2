@@ -5,6 +5,7 @@ const DEFAULT = "provider declined the request";
 const MESSAGES: Record<string, string> = {
   PROVIDER_REJECTED: DEFAULT,
   PAYOUT_NOT_FOUND: "no payment with this reference",
+  PAYOUT_DECLINED: "provider declined the payout",
 };
 
 /** Re-issues a provider failure with a fixed message; `ok` passes through untouched. */

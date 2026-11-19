@@ -138,10 +138,10 @@ describe("offramp initiate", () => {
     }
   });
 
-  it("a 400 where status says not found stays rejected with an adapter-owned message", async () => {
+  it("a 400 where status says not found is a decline (PAYOUT_DECLINED, not the auth code) with an adapter-owned message", async () => {
     const h = recovering({ success: false, message: "Invalid bank code SENTINEL" }, () => json({ success: false, message: "Payment not found" }, 404));
     const r = await makeOnSwitch(h).offramp.initiate(initiateInput());
-    expect(r).toEqual({ kind: "rejected", code: "PROVIDER_REJECTED", message: "provider declined the payout" });
+    expect(r).toEqual({ kind: "rejected", code: "PAYOUT_DECLINED", message: "provider declined the payout" });
   });
 
   it("a 400 where the status read times out or fails is unknown", async () => {

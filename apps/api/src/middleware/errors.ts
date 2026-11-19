@@ -19,6 +19,7 @@ const STATUS: Record<string, ContentfulStatusCode> = {
   RATE_LIMITED: 429,
   PROVIDER_UNAVAILABLE: 503,
   PROVIDER_REJECTED: 502,
+  PAYOUT_DECLINED: 502,
   NOTIFY_REJECTED: 502,
   AMOUNT_TOO_SMALL: 422,
   AMOUNT_TOO_LARGE: 422,
@@ -81,6 +82,7 @@ const SCRUBBED: Record<string, string> = {
   BANK_ACCOUNT_UNRESOLVED: "Bank account could not be verified",
   PROVIDER_UNAVAILABLE: "Temporarily unavailable. Try again.",
   PROVIDER_REJECTED: "The provider could not complete that request",
+  PAYOUT_DECLINED: "The provider could not complete that request",
   NOTIFY_REJECTED: "The notification could not be sent",
 };
 

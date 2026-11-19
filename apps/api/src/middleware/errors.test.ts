@@ -11,7 +11,7 @@ function app(log = vi.fn()) {
   const throwing = (code: string) => () => {
     throw new ApiError(code, "msg");
   };
-  for (const code of ["VALIDATION", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "USERNAME_TAKEN", "RATE_LIMITED", "CODE_INVALID", "CODE_EXPIRED", "BANK_ACCOUNT_UNRESOLVED", "PROVIDER_UNAVAILABLE", "PROVIDER_REJECTED", "NOTIFY_REJECTED"]) {
+  for (const code of ["VALIDATION", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "USERNAME_TAKEN", "RATE_LIMITED", "CODE_INVALID", "CODE_EXPIRED", "BANK_ACCOUNT_UNRESOLVED", "PROVIDER_UNAVAILABLE", "PROVIDER_REJECTED", "PAYOUT_DECLINED", "NOTIFY_REJECTED"]) {
     a.get(`/e/${code}`, throwing(code));
   }
   return { a, log };
@@ -31,6 +31,7 @@ describe("error mapping", () => {
     ["BANK_ACCOUNT_UNRESOLVED", 422],
     ["PROVIDER_UNAVAILABLE", 503],
     ["PROVIDER_REJECTED", 502],
+    ["PAYOUT_DECLINED", 502],
     ["NOTIFY_REJECTED", 502],
   ])("%s -> %i with { error: { code, message } }", async (code, status) => {
     const res = await app().a.request(`/e/${code}`);

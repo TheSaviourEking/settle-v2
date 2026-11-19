@@ -11,7 +11,10 @@ export type JobStep = { do: "done" } | { do: "defer"; ms: number } | { do: "retr
 const DONE: JobStep = { do: "done" };
 /** D15: while cash-outs are paused, a queued initiate waits this long before looking again. */
 export const PAUSED_DEFER_MS = 60_000;
-/** The port's code for a refusal of our own credentials (any provider): never a definitive answer. */
+/**
+ * The port's code for a refusal of our own credentials (any provider): never a definitive answer.
+ * A definitive decline is PAYOUT_DECLINED, which gives up like any other rejection.
+ */
 const AUTH_REFUSED = "PROVIDER_REJECTED";
 /** A lost optimistic race: look again shortly. */
 export const CONFLICT_DEFER_MS = 1_000;

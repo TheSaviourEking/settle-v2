@@ -1,4 +1,5 @@
 import { unknown } from "@settle/contracts";
+import { createOnSwitch } from "@settle/adapter-onswitch";
 import { FixedClock } from "@settle/fakes";
 import type { OfframpProvider } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -118,13 +119,37 @@ describe("payout.initiate", () => {
   it("a definitive rejection fails the payout and releases the reserve", async () => {
     await seedConfig(h);
     const fakes = payoutFakes(clock);
-    const offramp: OfframpProvider = { ...fakes.offramp, initiate: async () => ({ kind: "rejected", code: "BENEFICIARY_REFUSED", message: "declined" }) };
+    const offramp: OfframpProvider = { ...fakes.offramp, initiate: async () => ({ kind: "rejected", code: "PAYOUT_DECLINED", message: "declined" }) };
     const deps = payoutDeps(h, clock, fakes, { offramp });
     const p = await seedPayout(h, clock, { amount: "50.00" });
     expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "complete" });
     const after = await payout(h, p.payoutId);
     expect(after.state).toBe("failed");
-    expect(after.failureReason).toBe("initiate_rejected:BENEFICIARY_REFUSED");
+    expect(after.failureReason).toBe("initiate_rejected:PAYOUT_DECLINED");
+    expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
+    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned`]);
+  });
+
+  it("a genuine decline through the real adapter (initiate refused, status not found) fails and releases", async () => {
+    await seedConfig(h);
+    const fakes = payoutFakes(clock);
+    const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    const calls: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input) => {
+      const path = new URL(String(input)).pathname;
+      calls.push(path);
+      if (path === "/offramp/initiate") return json({ success: false, message: "Invalid bank code" }, 400);
+      if (path === "/payment/status") return json({ success: false, message: "Payment not found" }, 404);
+      throw new Error(`unexpected ${path}`);
+    };
+    const { offramp } = createOnSwitch({ baseUrl: "https://offramp.test", apiKey: "sk_live_TEST", callbackUrl: "https://api.settle.test/v1/hooks/x", feeRecipient: `0x${"fe".repeat(20)}`, fetch });
+    const deps = payoutDeps(h, clock, fakes, { offramp, feeRecipient: `0x${"fe".repeat(20)}` });
+    const p = await seedPayout(h, clock, { amount: "50.00" });
+    expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "complete" });
+    expect(calls).toEqual(["/offramp/initiate", "/payment/status"]);
+    const after = await payout(h, p.payoutId);
+    expect(after.state).toBe("failed");
+    expect(after.failureReason).toBe("initiate_rejected:PAYOUT_DECLINED");
     expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
     expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned`]);
   });
@@ -149,7 +174,7 @@ describe("payout.initiate", () => {
     // Attempt 1 creates the payment and the answer is lost; attempt 2 is refused.
     const offramp: OfframpProvider = {
       ...fakes.offramp,
-      initiate: async (i) => (++calls === 1 ? (await fakes.offramp.initiate(i), unknown("timed out")) : { kind: "rejected", code: "BENEFICIARY_REFUSED", message: "no" }),
+      initiate: async (i) => (++calls === 1 ? (await fakes.offramp.initiate(i), unknown("timed out")) : { kind: "rejected", code: "PAYOUT_DECLINED", message: "no" }),
     };
     const deps = payoutDeps(h, clock, fakes, { offramp });
     const p = await seedPayout(h, clock, { amount: "50.00", fundingMode: "from_account" });
@@ -163,7 +188,7 @@ describe("payout.initiate", () => {
   it("from_account: a first-attempt rejection also goes to review (attempt counts do not survive a crash mid-call)", async () => {
     await seedConfig(h, { offrampFromAccount: true });
     const fakes = payoutFakes(clock);
-    const offramp: OfframpProvider = { ...fakes.offramp, initiate: async () => ({ kind: "rejected", code: "BENEFICIARY_REFUSED", message: "no" }) };
+    const offramp: OfframpProvider = { ...fakes.offramp, initiate: async () => ({ kind: "rejected", code: "PAYOUT_DECLINED", message: "no" }) };
     const deps = payoutDeps(h, clock, fakes, { offramp });
     const p = await seedPayout(h, clock, { amount: "50.00", fundingMode: "from_account" });
     await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId));

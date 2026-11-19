@@ -174,7 +174,8 @@ export function createOfframp(http: Http, log: Logger, callbackUrl: string, quot
       const existing = await status(i.payoutId);
       if (existing.kind === "ok") return existing;
       if (existing.kind === "rejected" && existing.code === "PAYOUT_NOT_FOUND") {
-        return rejected("PROVIDER_REJECTED", "provider declined the payout");
+        // A decline, not an auth failure: PROVIDER_REJECTED stays reserved for refused credentials.
+        return rejected("PAYOUT_DECLINED", "provider declined the payout");
       }
       return unknown("provider refused the initiate and the payment could not be read");
     },
