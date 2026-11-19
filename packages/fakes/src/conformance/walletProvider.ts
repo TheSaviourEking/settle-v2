@@ -50,7 +50,7 @@ export function describeWalletProviderConformance(
       expect((await w.balances(c.value.providerAccountId)).kind).toBe("ok");
     });
 
-    it("transfer returns a provider ref or unknown, never throws", async () => {
+    it("transfer is ok with a provider ref or tx hash, rejected, or unknown", async () => {
       const w = await makeWallet();
       const c = await w.createAccount({ userId: `u-${Math.random()}`, label: "main" });
       if (c.kind !== "ok") throw new Error("expected ok");
@@ -62,6 +62,19 @@ export function describeWalletProviderConformance(
       });
       expect(["ok", "unknown", "rejected"]).toContain(r.kind);
       if (r.kind === "ok") expect(r.value.providerRef ?? r.value.txHash).toMatch(/\S/);
+    });
+
+    it("transfer to a malformed recipient is rejected and never throws", async () => {
+      const w = await makeWallet();
+      const c = await w.createAccount({ userId: `u-${Math.random()}`, label: "main" });
+      if (c.kind !== "ok") throw new Error("expected ok");
+      const r = await w.transfer({
+        providerAccountId: c.value.providerAccountId,
+        to: "not-an-address",
+        asset: "base:usdc",
+        amount: usd(1_000_000n),
+      });
+      expect(r.kind).toBe("rejected");
     });
 
     it("the manifest never claims transfers are retry-safe", async () => {

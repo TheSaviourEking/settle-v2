@@ -1,0 +1,27 @@
+{
+  "_source": "Follows the documented shape in docs/v2/onswitch-capabilities.md \u00a72.8 (POST /offramp/quote) and \u00a72.9 (fee.developer). Unverified live.",
+  "success": true,
+  "message": "Quote fetched successfully",
+  "data": {
+    "rate": 1416.74,
+    "expiry": "2026-11-19T10:05:00.000Z",
+    "settlement": "30-120 seconds",
+    "channel": "BANK",
+    "fee": {
+      "total": 0.9,
+      "platform": 0.5,
+      "developer": 0.4,
+      "currency": "USDC"
+    },
+    "fee_inclusive": true,
+    "source": {
+      "amount": 50,
+      "currency": "USDC",
+      "network": "base"
+    },
+    "destination": {
+      "amount": 70253.7,
+      "currency": "NGN"
+    }
+  }
+}

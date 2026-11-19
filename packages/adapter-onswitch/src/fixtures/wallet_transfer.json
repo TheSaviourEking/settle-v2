@@ -1,0 +1,31 @@
+{
+  "_source": "Follows the documented shape in docs/v2/onswitch-capabilities.md \u00a72.5 (POST /wallet/transfer response: reference, transaction_hash, explorer_url, type, status, sender/receiver, fee{amount,assets[]}, input, output). Unverified live.",
+  "success": true,
+  "message": "Transfer initiated successfully",
+  "data": {
+    "reference": "sw_tr_01JD8N4Q2K",
+    "transaction_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "explorer_url": "https://basescan.org/tx/0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "type": "transfer",
+    "status": "processing",
+    "sender": "0x180c43d4f6BDc66a4e3a0Bf5f73b8330eB2aB0cA",
+    "receiver": "0x9a8b7c6d5e4f30211234567890abcdef12345678",
+    "fee": {
+      "amount": 0.05,
+      "assets": [
+        {
+          "asset": "base:usdc",
+          "amount": 0.05
+        }
+      ]
+    },
+    "input": {
+      "amount": 50,
+      "asset": "base:usdc"
+    },
+    "output": {
+      "amount": 50,
+      "asset": "base:usdc"
+    }
+  }
+}

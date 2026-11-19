@@ -49,6 +49,8 @@ export interface FakeOfframp extends OfframpProvider {
   setStatus(payoutId: string, status: ProviderPayoutStatus): Promise<void>;
   /** Test hook: plants a provider status the port does not recognise; `status` then returns `unknown`. */
   setRawStatus(payoutId: string, raw: string): Promise<void>;
+  /** How many payouts exist in any status, including raw ones the port does not recognise. */
+  count(): Promise<number>;
   /** Every payout with a recognised status, in initiation order. */
   views(): Promise<Array<{ payoutId: string; view: OfframpView }>>;
 }
@@ -148,12 +150,14 @@ export function createFakeOfframp(
           if (funded) {
             s.depositTxHash = funded.txHash;
             const refund = centsOf(usd(BigInt(s.amount))) === 66;
-            s.status = refund ? "failed" : "processing";
-            await store.put(NS, payoutId, s);
-            // Once only: the status has left awaiting_deposit, so a repeat call never reaches here.
+            // Refund first: if emit throws, nothing is persisted and the status is still awaiting_deposit,
+            // so `failed` never exists without its refund. Once only: after `failed` is stored (same
+            // lock) a repeat call never reaches here.
             if (refund) {
               await opts.chain?.emit({ from: s.depositAddress, to: s.refundAddress, amount: usd(BigInt(s.amount)) });
             }
+            s.status = refund ? "failed" : "processing";
+            await store.put(NS, payoutId, s);
           }
         } else if (s.status === "processing") {
           s.status = "completed";
@@ -165,6 +169,10 @@ export function createFakeOfframp(
 
     setStatus: setRawStatus,
     setRawStatus,
+
+    async count() {
+      return (await store.list<Stored>(NS)).length;
+    },
 
     async views() {
       const all = await store.list<Stored>(NS);

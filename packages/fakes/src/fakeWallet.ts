@@ -1,4 +1,4 @@
-import { normalizeAddress, ok, unknown, type ChainAddress, type Usd } from "@settle/contracts";
+import { normalizeAddress, ok, rejected, unknown, type ChainAddress, type Usd } from "@settle/contracts";
 import type { Db } from "@settle/persistence";
 import { secretHandoff, type WalletManifest, type WalletProvider } from "@settle/ports";
 import { createHash } from "node:crypto";
@@ -58,6 +58,7 @@ export function createFakeWallet(opts: { db?: Db; store?: FakeStore; chain?: Fak
       return ok([]);
     },
     async transfer({ providerAccountId, to, amount }) {
+      if (!/^0x[0-9a-fA-F]{40}$/.test(to)) return rejected("INVALID_ADDRESS", "recipient is not a valid base address");
       const cents = centsOf(amount);
       if (cents === 78) return unknown("fake transfer outcome unknown (money not moved)");
       const n = await store.incr("wallet", "transfer-counter");

@@ -94,7 +94,7 @@ for (const mode of ["memory", "postgres"] as const) {
     {
       let offramp: ReturnType<typeof createFakeOfframp>;
       describeOfframpConformance(`FakeOfframp ${mode}`, () => (offramp = createFakeOfframp(opts())), {
-        paymentCount: async () => (await offramp.views()).length,
+        paymentCount: () => offramp.count(),
         setUnrecognisedStatus: (id) => offramp.setRawStatus(id, "mystery_state"),
       });
     }
@@ -227,6 +227,55 @@ for (const mode of ["memory", "postgres"] as const) {
         const i = await offramp.initiate(input("p8", amount));
         if (q.kind !== "ok" || i.kind !== "ok") throw new Error("expected ok");
         expect(i.value.ngnOut).toBe((q.value.ngnOut * 99n) / 100n);
+      });
+
+      it("from_account funding starts processing with no deposit, then completes", async () => {
+        const w = wiring();
+        const init = await w.offramp.initiate({
+          ...input("p10", usd(25_000_000n)),
+          funding: { mode: "from_account" as const, providerAccountId: "acct-1" },
+        });
+        expect(init).toMatchObject({ kind: "ok", value: { status: "processing", deposit: null } });
+        expect((await statusOf(w, "p10")).status).toBe("completed");
+      });
+
+      it("quote and initiate outside the corridor limits are rejected", async () => {
+        const { offramp } = wiring();
+        for (const amount of [usd(999_999n), usd(10_000_000_001n)]) {
+          const q = await offramp.quote({ amount, country: "NG", asset: "base:usdc", feeBps: 100 });
+          expect(q).toMatchObject({ kind: "rejected", code: "AMOUNT_OUT_OF_RANGE" });
+          const i = await offramp.initiate(input(`range-${amount}`, amount));
+          expect(i).toMatchObject({ kind: "rejected", code: "AMOUNT_OUT_OF_RANGE" });
+        }
+        expect(await offramp.count()).toBe(0);
+      });
+
+      it("count includes payouts with a raw, unrecognised status", async () => {
+        const w = wiring();
+        await start(w, "p11", usd(25_000_000n));
+        await w.offramp.setRawStatus("p11", "mystery_state");
+        expect(await w.offramp.count()).toBe(1);
+        expect(await w.offramp.views()).toEqual([]);
+      });
+
+      it(".66 persists no failed status when the refund emit throws, and a retry still refunds once", async () => {
+        const store = memoryStore();
+        const c = createFakeChain({ store });
+        const wallet = createFakeWallet({ store });
+        let boom = true;
+        const real = c.emit.bind(c);
+        const flaky = { ...c, emit: async (...a: Parameters<typeof c.emit>) => { if (boom) throw new Error("emit down"); return real(...a); } } as typeof c;
+        const offramp = createFakeOfframp({ store, chain: flaky });
+        const amount = usd(10_660_000n);
+        const init = await offramp.initiate(input("p12", amount));
+        if (init.kind !== "ok" || !init.value.deposit) throw new Error("expected deposit");
+        await wallet.transfer({ providerAccountId: "a", to: init.value.deposit.address, asset: "base:usdc", amount });
+        await expect(offramp.status("p12")).rejects.toThrow("emit down");
+        boom = false;
+        expect(await offramp.status("p12")).toMatchObject({ kind: "ok", value: { status: "failed" } });
+        expect(await offramp.status("p12")).toMatchObject({ kind: "ok", value: { status: "failed" } });
+        const scan = await c.transfersTo("base", [addr(0xbeef)], 0n);
+        expect(scan.kind === "ok" && scan.value.transfers).toHaveLength(1);
       });
 
       it("setStatus forces a status and views lists payouts", async () => {

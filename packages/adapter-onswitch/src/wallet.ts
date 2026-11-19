@@ -12,6 +12,7 @@ import {
 } from "@settle/contracts";
 import { secretHandoff, type WalletProvider } from "@settle/ports";
 import { z } from "zod";
+import { createTransfer } from "./transfer.js";
 import type { Http } from "./http.js";
 import type { Logger } from "./http.js";
 
@@ -170,9 +171,6 @@ export function createWallet(http: Http, log: Logger, callbackUrl: string): Wall
       return ok(out);
     },
 
-    // Task 6 implements this. Until then a definite rejection: nothing was sent.
-    async transfer() {
-      return rejected("TRANSFER_NOT_IMPLEMENTED", "onswitch wallet transfer is not implemented yet");
-    },
+    transfer: createTransfer(http, log),
   };
 }
