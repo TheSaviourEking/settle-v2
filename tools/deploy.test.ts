@@ -626,10 +626,10 @@ describe(".github/workflows/deploy.yml", () => {
     expect([...wf.on.push.branches].sort()).toEqual(["main", "staging"]);
   });
 
-  it("pins every action to a full 40-hex SHA", async () => {
-    const uses = read(".github/workflows/deploy.yml").split("\n").filter((l) => /^\s*-?\s*uses:/.test(l));
+  it.each(["ci.yml", "deploy.yml", "backup-e2e.yml"])("%s pins every action to a full 40-hex SHA with a version comment", async (file) => {
+    const uses = read(`.github/workflows/${file}`).split("\n").filter((l) => /^\s*-?\s*uses:/.test(l));
     expect(uses.length).toBeGreaterThan(0);
-    for (const l of uses) expect(l, l).toMatch(/uses:\s*[\w.-]+\/[\w./-]+@[0-9a-f]{40}(\s|$)/);
+    for (const l of uses) expect(l, l).toMatch(/uses:\s*[\w.-]+\/[\w./-]+@[0-9a-f]{40}\s+#\s*v\d/);
   });
 
   it("staging deploys on the staging branch and then runs the smoke test; production runs on main behind the production environment", async () => {

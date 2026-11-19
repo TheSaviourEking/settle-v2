@@ -96,7 +96,7 @@ quarter and after any change to the escrow code.
 **On the box, as `deploy`** (never the offline machine). Postgres publishes no port, so the export runs inside the
 environment's postgres container with `docker compose exec -T`, and `\copy ... to stdout` writes to files on the
 box. Inside the container the local socket needs no password, so the drill login gets none: it cannot log in over
-the network at all, and it expires tomorrow even if the drop below is missed.
+the network at all. `VALID UNTIL` does not apply under the container's trust authentication. The `DROP ROLE` below is mandatory; check `\du` afterwards.
 
 1. Set up a scratch folder outside the checkout and two helpers (production shown; use `staging` the same way):
 

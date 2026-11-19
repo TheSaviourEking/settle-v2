@@ -324,7 +324,9 @@ describe("shutdown", () => {
     const inHandler = new Promise<void>((r) => (entered = r));
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => { release = r; });
+    let sends = 0;
     const slow: Notifier["send"] = async () => {
+      sends += 1;
       entered();
       await gate;
       return ok(undefined);
@@ -342,9 +344,14 @@ describe("shutdown", () => {
     await stopping;
     expect((await outboxRows(h))[0]).toMatchObject({ status: "done" });
 
-    // Stopped: every loop has returned, so a message enqueued now is never claimed.
-    await enqueue(h, "mystery.topic", "late", {});
-    expect((await outboxRows(h, "mystery.topic"))[0]).toMatchObject({ status: "pending", attempts: 0 });
+    // stop() resolved only after every loop returned, so a message enqueued now is not claimed by the worker...
+    expect(sends).toBe(1);
+    await enqueue(h, "notify.payment_received", "deposit:late", { userId, depositId: "late", serial: "L", amount: "1000000", payerName: null });
+    expect(sends).toBe(1);
+    expect((await outboxRows(h)).find((r) => r.key === "deposit:late")).toMatchObject({ status: "pending", attempts: 0 });
+    // ...though it is claimable: one explicit claim attempt picks it up, which proves the assertions above can fail.
+    expect(await runOutboxOnce(h.deps({ notifier: { send: slow } }))).toBe(1);
+    expect(sends).toBe(2);
   });
 
   it("releases the unprocessed rest of a claimed batch without counting an attempt", async () => {

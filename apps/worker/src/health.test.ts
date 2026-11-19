@@ -4,6 +4,25 @@ import { describe, expect, it } from "vitest";
 import { createHealthTracker, startHealthServer } from "./health.js";
 
 describe("worker health", () => {
+  it("worker healthz reports poll stale once its heartbeat is older than 120 s", async () => {
+    const clock = new FixedClock(new Date("2026-01-01T00:00:00Z"));
+    const tracker = createHealthTracker(clock, { outbox: 120_000, poll: 120_000 });
+    const server = await startHealthServer(tracker, 0, "127.0.0.1");
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      clock.advance(120_000);
+      tracker.tick("outbox");
+      expect((await fetch(`${url}/healthz`)).status).toBe(200);
+      clock.advance(1_000);
+      tracker.tick("outbox");
+      const res = await fetch(`${url}/healthz`);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ ok: false, stale: ["poll"] });
+    } finally {
+      server.close();
+    }
+  });
+
   it("turns 503 when the poll loop stalls past 3x its interval, and recovers on a tick", async () => {
     const clock = new FixedClock(new Date("2026-01-01T00:00:00Z"));
     const tracker = createHealthTracker(clock, { outbox: 3_000, poll: 45_000 });

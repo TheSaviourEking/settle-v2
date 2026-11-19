@@ -42,7 +42,7 @@ git clone <repo url> /root/settle-bootstrap && cd /root/settle-bootstrap
 DEPLOY_SSH_PUBKEY="<your public key line>" bash deploy/bootstrap.sh
 ```
 
-It is safe to run again. It:
+It is safe to run again. A box bootstrapped before Phase 2's final fix must re-run `deploy/bootstrap.sh` so the `settle-production` network exists. It:
 
 1. creates the `deploy` user with SSH keys only (and refuses to go on if there is no key);
 2. sets `PasswordAuthentication no` and `PermitRootLogin no` (in `/etc/ssh/sshd_config.d/10-settle-hardening.conf`);

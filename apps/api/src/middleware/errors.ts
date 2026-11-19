@@ -18,6 +18,7 @@ const STATUS: Record<string, ContentfulStatusCode> = {
   RATE_LIMITED: 429,
   PROVIDER_UNAVAILABLE: 503,
   PROVIDER_REJECTED: 502,
+  NOTIFY_REJECTED: 502,
 };
 
 /** A failure the client may see: a stable code and a message written for people. */
@@ -68,6 +69,7 @@ const SCRUBBED: Record<string, string> = {
   BANK_ACCOUNT_UNRESOLVED: "Bank account could not be verified",
   PROVIDER_UNAVAILABLE: "Temporarily unavailable. Try again.",
   PROVIDER_REJECTED: "The provider could not complete that request",
+  NOTIFY_REJECTED: "The notification could not be sent",
 };
 
 /** The value of an `ok` outcome; anything else becomes the matching client-visible error. */

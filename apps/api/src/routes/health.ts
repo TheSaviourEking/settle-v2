@@ -5,7 +5,11 @@ import type { AppDeps, AppEnv } from "../types.js";
 export const HEARTBEAT_MAX_AGE_MS = 120_000;
 export const READY_TIMEOUT_MS = 2_000;
 const BACKSTOP_MS = 500;
-const REQUIRED = ["outbox", "poll"] as const;
+/**
+ * Only the outbox gates readiness. `poll` beats only when every chain scan succeeds, so a chain RPC
+ * outage would otherwise pull a healthy API out of rotation; the worker's own /healthz reports it.
+ */
+const REQUIRED = ["outbox"] as const;
 
 /** Rejects after `ms`. The timer is cleared either way, so it never holds the process open. */
 function within<T>(p: Promise<T>, ms: number): Promise<T> {
