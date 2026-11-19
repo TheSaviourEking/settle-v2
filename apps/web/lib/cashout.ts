@@ -116,14 +116,14 @@ export interface ActivityLine {
   chip: string;
 }
 
-/** What an activity row says. A cash-out that failed or came back is not a deduction. */
+/** What an activity row says. Only a cash-out that failed or is back in the balance is not a deduction; one coming back still is. */
 export function cashoutLine(label: string | null, status: PayoutStatus | null): ActivityLine {
   const who = label ?? "Cash out";
   switch (status) {
     case "back_in_balance":
       return { who, sign: "", chip: "Back in your balance" };
     case "coming_back":
-      return { who, sign: "", chip: "Coming back" };
+      return { who, sign: "\u2212", chip: "Coming back" };
     case "arrived":
       return { who, sign: "−", chip: "Arrived" };
     case "delayed":

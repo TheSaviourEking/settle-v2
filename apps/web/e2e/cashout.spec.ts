@@ -21,18 +21,25 @@ async function funded(page: Page): Promise<{ contact: string; used: string }> {
   return { contact, used };
 }
 
+/** The seeded account number is nowhere on the page, only bank name and last 4. */
+const noAccountNumber = async (page: Page): Promise<void> => expect(await page.content()).not.toContain(BANK.account);
+
 /** Amount, Review, then Confirm cash out up to the code screen. */
 async function toReview(page: Page, amount: string): Promise<void> {
   await page.goto("/cash-out");
+  await expect(page.getByTestId("limit-line")).toBeVisible();
+  await noAccountNumber(page); // the amount step
   await page.getByLabel("Amount").fill(amount);
   await page.getByRole("button", { name: "Review" }).click();
   await expect(page.getByText("This rate is held for you")).toBeVisible();
+  await noAccountNumber(page); // the review
 }
 
 /** Confirm cash out, read the step-up code the fake notifier sent, and submit it. */
 async function confirmWithCode(page: Page, contact: string, used: string): Promise<void> {
   await page.getByRole("button", { name: "Confirm cash out" }).click();
   await expect(page.getByRole("heading", { name: "Confirm it's you" })).toBeVisible();
+  await noAccountNumber(page); // the code step
   const code = await lastCode(page.request, contact, used);
   await page.getByLabel("6-digit code").fill(code);
   await page.getByRole("button", { name: "Confirm cash out" }).click();
@@ -50,13 +57,14 @@ test("cash out $50 arrives", async ({ page }) => {
   await confirmWithCode(page, contact, used);
   await expect(page.getByText(`On its way to ${BANK_LABEL}`).or(page.getByText(`Arrived in ${BANK_LABEL}`))).toBeVisible();
   await expect(page.getByText(new RegExp(`Arrived in ${BANK_LABEL}, in \\d+ seconds?`))).toBeVisible({ timeout: 60_000 });
+  await noAccountNumber(page); // the status page
   // The row on Home is a deduction, and the account number is nowhere on the page.
   await page.goto("/home");
   const row = page.getByRole("listitem").filter({ hasText: `Cash out to ${BANK_LABEL}` });
   await expect(row).toContainText("−");
   await expect(row).toContainText("Arrived");
   await expect(page.getByTestId("balance").getByRole("img", { name: "$50.00" })).toBeVisible();
-  expect(await page.content()).not.toContain(BANK.account);
+  await noAccountNumber(page);
 });
 
 test("a failed cash-out comes back", async ({ page }) => {

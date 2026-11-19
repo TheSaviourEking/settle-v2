@@ -56,6 +56,18 @@ describe("staging /v1/_debug/ip needs the test key", () => {
   });
 });
 
+describe("staging /v1/_test/config/flags needs the test key", () => {
+  const KEY = "k".repeat(32);
+  const api = useApi({ SETTLE_ENV: "staging", TEST_ROUTES_KEY: KEY });
+  it("404 without or with a wrong key and nothing changes; served with the key", async () => {
+    const json1 = { json: { payoutsPaused: true } };
+    expect((await api.call("POST", "/v1/_test/config/flags", json1)).status).toBe(404);
+    expect((await api.call("POST", "/v1/_test/config/flags", { ...json1, headers: { "x-settle-test-key": "wrong" } })).status).toBe(404);
+    expect(await api.composed.services.fakes?.flags.flags()).toEqual({});
+    expect((await api.call("POST", "/v1/_test/config/flags", { json: { payoutsPaused: false }, headers: { "x-settle-test-key": KEY } })).status).toBe(200);
+  });
+});
+
 describe("staging test routes need TEST_ROUTES_KEY", () => {
   const KEY = "k".repeat(32);
   const api = useApi({ SETTLE_ENV: "staging", TEST_ROUTES_KEY: KEY });

@@ -49,8 +49,10 @@ describe("cashoutLine", () => {
   it("a cash-out in flight or done is a deduction", () => {
     for (const s of ["on_its_way", "delayed", "arrived", "checking", null] as const) expect(cashoutLine("Cash out to GTBank ···6789", s).sign).toBe("−");
   });
-  it("a failed or returning cash-out is not, and says so", () => {
+  it("a cash-out that is back in the balance is not, and says so", () => {
     expect(cashoutLine("Cash out to GTBank ···6789", "back_in_balance")).toEqual({ who: "Cash out to GTBank ···6789", sign: "", chip: "Back in your balance" });
-    expect(cashoutLine("Cash out to GTBank ···6789", "coming_back").sign).toBe("");
+  });
+  it("one that is coming back still holds the money, so it keeps the minus", () => {
+    expect(cashoutLine("Cash out to GTBank ···6789", "coming_back")).toEqual({ who: "Cash out to GTBank ···6789", sign: "\u2212", chip: "Coming back" });
   });
 });

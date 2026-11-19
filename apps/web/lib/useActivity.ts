@@ -32,6 +32,33 @@ export const isCashOut = (i: ActivityItem): boolean => i.kind === "cash_out";
 export const isOpenCashOut = (i: ActivityItem): boolean =>
   isCashOut(i) && (i.status === "on_its_way" || i.status === "delayed" || i.status === "coming_back" || i.status === "checking");
 
+/** An open cash-out is watched for this long, then left alone: the status page and a reload still show the truth. */
+export const OPEN_WATCH_MS = 10 * 60_000;
+
+export type OpenWatch = Map<string, { status: ActivityItem["status"]; since: number }>;
+
+/**
+ * Compares the newest page with the cash-outs being watched. A watched one that changed status is
+ * returned (and re-tracked while still open); one that settled, fell out of the fetched window or has
+ * been watched past OPEN_WATCH_MS is dropped, so the polling always ends.
+ */
+export function reconcileOpen(open: OpenWatch, page: ActivityItem[], now: number): ActivityItem[] {
+  const byId = new Map(page.map((i) => [i.serial, i]));
+  const changed: ActivityItem[] = [];
+  for (const [serial, w] of [...open]) {
+    const i = byId.get(serial);
+    if (!i || now - w.since >= OPEN_WATCH_MS) {
+      open.delete(serial);
+      continue;
+    }
+    if (i.status === w.status) continue;
+    changed.push(i);
+    if (isOpenCashOut(i)) open.set(serial, { status: i.status, since: w.since });
+    else open.delete(serial);
+  }
+  return changed;
+}
+
 /**
  * Balance right after each received item in `fresh` (oldest first), working back from `now`. A cash-out
  * in the span is undone going back unless it never left the balance; only received items get an entry.
@@ -41,7 +68,7 @@ export function balancesAfter(fresh: ActivityItem[], now: bigint): Map<string, b
   let running = now;
   for (const i of [...fresh].reverse()) {
     if (isCashOut(i)) {
-      if (i.status !== "back_in_balance" && i.status !== "coming_back") running += BigInt(i.amount);
+      if (i.status !== "back_in_balance") running += BigInt(i.amount);
     } else {
       out.set(i.serial, running);
       running -= BigInt(i.amount);
@@ -98,9 +125,9 @@ export function useActivity() {
     let meStale = false; // /me failed during an arrival; fetch it again until it succeeds
     let settingUp = false; // the wallet is not ready yet; fetch /me on every tick until it is
     const known = seen.current;
-    const open = new Map<string, ActivityItem["status"]>(); // cash-outs that had not settled when last seen, with the status then
+    const open: OpenWatch = new Map(); // cash-outs that had not settled when last seen
     const track = (list: ActivityItem[]): void => {
-      for (const i of list) if (isOpenCashOut(i)) open.set(i.serial, i.status);
+      for (const i of list) if (isOpenCashOut(i) && !open.has(i.serial)) open.set(i.serial, { status: i.status, since: Date.now() });
     };
 
     const failure = (e: unknown): void => {
@@ -160,12 +187,9 @@ export function useActivity() {
         if (open.size > 0) {
           const page = await api<{ items: ActivityItem[] }>("/activity?limit=50");
           if (stopped) return;
-          const changed = new Map(page.items.filter((i) => open.has(i.serial) && open.get(i.serial) !== i.status).map((i) => [i.serial, i]));
-          if (changed.size > 0) {
-            for (const i of changed.values()) {
-              if (isOpenCashOut(i)) open.set(i.serial, i.status);
-              else open.delete(i.serial);
-            }
+          const changedList = reconcileOpen(open, page.items, Date.now());
+          if (changedList.length > 0) {
+            const changed = new Map(changedList.map((i) => [i.serial, i]));
             setItems((prev) => prev?.map((i) => changed.get(i.serial) ?? i));
             meStale = true; // a cash-out that came back changes the balance: fetched on the next tick
           }

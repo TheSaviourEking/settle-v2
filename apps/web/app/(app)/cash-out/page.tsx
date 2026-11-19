@@ -30,6 +30,7 @@ export default function CashOut() {
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const requoting = useRef(false);
+  const confirming = useRef(false); // a confirm POST is in flight: no re-quote meanwhile, and no second submit
 
   const loadOptions = useCallback(() => {
     setLoadError(undefined);
@@ -100,7 +101,7 @@ export default function CashOut() {
 
   /** At zero (or when the server says it expired) the rate is asked for again: an expired quote is never submitted. */
   const requote = useCallback(async () => {
-    if (requoting.current || !quote || !bankId) return;
+    if (requoting.current || confirming.current || !quote || !bankId) return;
     requoting.current = true;
     setBusy(true);
     setError(undefined);
@@ -154,22 +155,24 @@ export default function CashOut() {
 
   async function confirm(e: FormEvent) {
     e.preventDefault();
-    if (busy || !quote) return;
+    if (confirming.current || requoting.current || busy || !quote) return;
     if (holdExpired(quote.expiresAt, Date.now())) return void requote();
     if (code.length !== 6) return setError("Enter the 6 digits we sent you.");
+    confirming.current = true;
     setBusy(true);
     setError(undefined);
+    let expired = false;
     try {
       const p = await postJson<{ serial: string }>("/cashouts", { quoteId: quote.id, code });
       router.replace(`/activity/${p.serial}`);
+      return; // stays "in flight" while the page changes: a second tap does nothing
     } catch (err) {
-      if (err instanceof ApiError && err.code === "QUOTE_EXPIRED") {
-        setBusy(false);
-        return void requote();
-      }
-      fail(err); // the code stays in the field
-      setBusy(false);
+      if (err instanceof ApiError && err.code === "QUOTE_EXPIRED") expired = true;
+      else fail(err); // the code stays in the field
     }
+    confirming.current = false;
+    setBusy(false);
+    if (expired) void requote();
   }
 
   const locked = options?.moneyOutLockedUntil ? unlockTime(options.moneyOutLockedUntil) : undefined;

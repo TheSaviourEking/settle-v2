@@ -229,3 +229,25 @@ describe("wiring", () => {
     }
   });
 });
+
+describe("feature-flag overlay wiring", () => {
+  const SEED = [
+    ["fee_schedule", '{"cashoutFeeBps": 80}'],
+    ["limit_tiers", '{"tiers": {"1": {"dailyUsd": "200.00", "perTxUsd": "200.00"}, "2": {"dailyUsd": "2000.00", "perTxUsd": "2000.00"}, "3": {"dailyUsd": "10000.00", "perTxUsd": "10000.00"}}}'],
+    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00"}'],
+    ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false}'],
+  ] as const;
+  const paused = async (c: Composed): Promise<boolean> => (await c.services.uow.run((r) => r.config.effective("feature_flags", new Date()))).value.payoutsPaused;
+
+  it("only the fake composition reads the overlay; the real one never wires it", async () => {
+    for (const [kind, value] of SEED) {
+      await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values (${kind}, 1, ${value}::jsonb, '1970-01-01', 'seed', 'seed')`;
+    }
+    await t.owner`insert into fake.kv (ns, key, value) values ('config-overlay', 'feature_flags', '{"payoutsPaused": true}'::jsonb)`;
+    await withComposed(testEnv(t.ownerUrl), async (c) => expect(await paused(c)).toBe(true));
+    await withComposed(realEnv(), async (c) => {
+      expect(c.services.fakes).toBeUndefined();
+      expect(await paused(c)).toBe(false);
+    });
+  });
+});

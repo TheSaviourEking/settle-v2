@@ -179,6 +179,14 @@ describe("cash-out routes", () => {
       ]);
     });
 
+    it("a cash-out coming back still shows its minus: the money is not back yet", async () => {
+      const { quoteId, code } = await quoteAndCode();
+      const p = await json(await api.call("POST", "/v1/cashouts", { cookie: ada.token, json: { quoteId, code } }));
+      await api.t.owner`update payouts set state = 'returning' where serial = ${String(p["serial"])}`;
+      const activity = (await json(await api.call("GET", "/v1/activity", { cookie: ada.token }))) as { items: Array<Record<string, unknown>> };
+      expect(activity.items).toEqual([expect.objectContaining({ display: "−$50.00", status: "coming_back" })]);
+    });
+
     it("a cash-out that failed is shown without a minus and as back in the balance", async () => {
       const { quoteId, code } = await quoteAndCode();
       const p = await json(await api.call("POST", "/v1/cashouts", { cookie: ada.token, json: { quoteId, code } }));
