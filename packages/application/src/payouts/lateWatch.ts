@@ -36,8 +36,9 @@ const isLateFunding = (t: ObservedTransfer, w: Watched): boolean =>
 /**
  * The late funding watch, for a page of released payouts whose funding transfer was attempted
  * (`LATE_WATCHED`): it answered `unknown` and nothing reached the deposit address before the window
- * closed, or the provider refused it. A late broadcast, or a refusal that was wrong, may still fund them. One chain scan covers every deposit address in the page (the observer batches the
- * addresses), from the lowest cursor, so every watched payout is read on every pass of its page.
+ * closed, or the provider refused it. A late broadcast, or a refusal that was wrong, may still fund them.
+ * One chain scan covers every deposit address in the page (the observer batches the addresses), from the
+ * lowest cursor, so every watched payout is read on every pass of its page.
  *
  * A transfer from the user's own Base wallet that would have counted as funding (one confirmed USDC
  * transfer of at least the deposit amount) moves the payout to `returning`: the released amount is taken

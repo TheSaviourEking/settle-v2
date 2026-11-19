@@ -76,8 +76,8 @@ async function recordTransfer(deps: FundDeps, payoutId: string, out: Transfer): 
 
 /**
  * `payout.fund` (maxAttempts 1, D5): moves the payout to `funding` and commits, then sends the deposit,
- * then records the answer. A deposit too close to its expiry is left `initiated`, never funded. A crash after the commit leaves it in `funding` for `resolveFunding`; nothing
- * here ever sends twice.
+ * then records the answer. A deposit too close to its expiry is left `initiated`, never funded. A crash
+ * after the commit leaves it in `funding` for `resolveFunding`; nothing here ever sends twice.
  */
 export async function fundPayout(deps: FundDeps, payoutId: string): Promise<JobStep> {
   const current = await deps.uow.run((r) => r.payouts.get(payoutId));
