@@ -181,6 +181,41 @@ describe("confirmCashout", () => {
     expect(await count("outbox")).toBe(1);
   });
 
+  it("with the user lock bypassed, the in-transaction balance re-check still stops an overspend", async () => {
+    await credit(ADA, parseUsd("60"));
+    const q1 = await quoteOf("50");
+    const c1 = await codeFor(q1);
+    const q2 = await quoteOf("50");
+    const c2 = await codeFor(q2);
+    // No mutex: both confirms take a plain read of the profile, and each waits for the other before reading
+    // the balance, so both pass the limits check on $60. Only the re-check after the reserve can stop one.
+    const meet = rendezvous(2, 1_000);
+    const unlocked: UnitOfWork = {
+      run: (fn) =>
+        t.uow.run((r) =>
+          fn({
+            ...r,
+            accounts: { ...r.accounts, lockCashoutProfile: (id) => r.accounts.getCashoutProfile(id) },
+            ledger: {
+              ...r.ledger,
+              balance: async (k) => {
+                if (k === userAvailable(ADA)) await meet();
+                return r.ledger.balance(k);
+              },
+            },
+          }),
+        ),
+    };
+    const results = await Promise.allSettled([
+      confirmCashout(deps({ uow: unlocked }), ADA, { quoteId: q1, code: c1 }),
+      confirmCashout(deps({ uow: unlocked }), ADA, { quoteId: q2, code: c2 }),
+    ]);
+    expect(results.map((x) => (x.status === "fulfilled" ? codeOf(x.value) : "threw")).sort()).toEqual(["ok", "threw"]);
+    expect(await balances()).toEqual({ available: parseUsd("10"), reserved: parseUsd("50") });
+    expect(await count("payouts")).toBe(1);
+    expect(await count("outbox")).toBe(1);
+  });
+
   it("confirming the same quote twice returns one payout", async () => {
     await credit(ADA, parseUsd("100"));
     const quoteId = await quoteOf("50");

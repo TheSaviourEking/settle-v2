@@ -159,6 +159,9 @@ export async function confirmCashout(deps: ConfirmDeps, userId: string, i: { quo
 
       await r.ledger.ensureAccount(userReserved(userId), "user_reserved");
       await r.ledger.post(payoutReserveEntry({ payoutId, userId, amount: quote.amountUsd }));
+      // Defense in depth behind the user lock: the reserve must never take available below zero. Not a
+      // database CHECK, because `late_sent` may legitimately do so. Throwing rolls the whole confirm back.
+      if ((await r.ledger.balance(userAvailable(userId))) < 0n) throw new Error(`payout ${payoutId} would overspend available`);
       if (!(await r.payouts.markQuoteUsed(quote.id, at))) throw new Error(`quote ${quote.id} was used under the user lock`);
       await r.outbox.enqueue({ topic: PAYOUT_INITIATE, key: payoutId, payload: { payoutId }, availableAt: at });
       return ok({ payoutId, serial, state: "reserved" });
