@@ -11,15 +11,16 @@ export type TrackDeps = ResolveDeps;
 
 /**
  * Payouts whose provider status is applied as reported: the provider holds, or is about to take, the money,
- * or is sending it back (`returning`: a later `completed` there goes to review). The poll does not track
- * `returning`; a webhook does.
+ * or is sending it back (`returning`: a later `completed` there goes to review), or the reserve was released
+ * (`failed`: a progress status there means money left after all, and goes to review with no money effect).
+ * The poll tracks none of `returning` and `failed`; a webhook does.
  */
-const TRACKED: ReadonlySet<PayoutState> = new Set(["initiated", "funded", "processing", "returning"]);
+const TRACKED: ReadonlySet<PayoutState> = new Set(["initiated", "funded", "processing", "returning", "failed"]);
 const RACE_TRIES = 5;
 
 /**
  * Reads the provider's status of one payout and applies it.
- * - `initiated`, `funded`, `processing`, `returning`: the status as reported. On `completed` the naira paid out is
+ * - `initiated`, `funded`, `processing`, `returning`, `failed`: the status as reported. On `completed` the naira paid out is
  *   stored, `completed_at` is set and the complete entry carries the provider's fee (else the quoted fee).
  * - `funding`, `funding_unknown`: `resolveFunding`, so the chain still decides whether money left.
  * - anything else: skipped.

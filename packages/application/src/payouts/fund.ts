@@ -3,6 +3,7 @@ import { REQUIRED_CONFIRMATIONS } from "@settle/domain";
 import type { ChainObserver, WalletProvider } from "@settle/ports";
 import { applyTransition, payoutTx, payoutWallet, postNetworkCost, type PayoutJobDeps } from "./applyTransition.js";
 import { CONFLICT_DEFER_MS, type JobStep } from "./initiate.js";
+import { TRANSFER_REJECTED } from "./resolveFunding.js";
 
 export type FundDeps = PayoutJobDeps & { wallet: WalletProvider; observer: ChainObserver };
 
@@ -49,7 +50,7 @@ async function recordTransfer(deps: FundDeps, payoutId: string, out: Transfer): 
         out.kind === "ok"
           ? { transferRef: out.value.providerRef, transferTxHash: out.value.txHash }
           : out.kind === "rejected" && p.state === "funding"
-            ? { failureReason: `transfer_rejected:${out.code}` }
+            ? { failureReason: `${TRANSFER_REJECTED}${out.code}` }
             : {};
       const a = await applyTransition(r, p, { t: "transfer", result: out.kind }, { now, alerts, patch });
       if (a.result !== "conflict" && out.kind === "ok" && out.value.feeUsd !== null) await postNetworkCost(r, p, out.value.feeUsd);

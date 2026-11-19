@@ -5,11 +5,16 @@ import { applyTransition, payoutTx, type PayoutJobDeps } from "./applyTransition
 
 /**
  * The `failure_reason` of a payout released because its funding was never seen on chain by the time the
- * deposit window closed. Only these are watched for a late transfer: on every other release path
- * (drift or deposit mismatch at initiate, a declined initiate, a rejected transfer, a never-funded
- * provider failure) nothing was ever sent.
+ * deposit window closed. Watched for a late transfer (`watchLateFunding`).
  */
 export const FUNDING_UNSEEN = "funding_unseen";
+/**
+ * The `failure_reason` prefix of a payout released because its transfer was rejected
+ * (`transfer_rejected:<code>`). A transfer was attempted, and a provider's refusal can be wrong, so these
+ * are watched for a late transfer too. On the other release paths (drift or deposit mismatch at initiate,
+ * a declined initiate, a never-funded provider failure) no transfer was ever attempted.
+ */
+export const TRANSFER_REJECTED = "transfer_rejected:";
 
 export type ResolveDeps = PayoutJobDeps & { offramp: OfframpProvider; observer: ChainObserver };
 

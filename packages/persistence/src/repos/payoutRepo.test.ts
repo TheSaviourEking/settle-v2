@@ -245,6 +245,9 @@ describe("payouts.advance", () => {
   });
 });
 
+const UNSEEN = { exact: ["funding_unseen"], prefixes: [] };
+const WATCHED = { exact: ["funding_unseen"], prefixes: ["transfer_rejected:"] };
+
 describe("payouts.listActive, oldestReturning, listForActivity", () => {
   it("listActive returns payouts in the given states, least recently updated first, up to the limit", async () => {
     const a = await inserted({ createdAt: new Date(NOW.getTime() + 2_000) });
@@ -349,7 +352,12 @@ describe("payouts: Task 11 sweeps", () => {
     await move(watched.id, 0, { state: "failed", failureReason: "funding_unseen" }, at(10));
     await move(other.id, 0, { state: "failed", failureReason: "drift" }, at(10));
     await move(stale.id, 0, { state: "failed", failureReason: "funding_unseen" }, NOW);
-    expect((await t.uow.run((r) => r.payouts.listFailedSince("funding_unseen", at(5), 10))).map((p) => p.id)).toEqual([watched.id]);
+    const rejected = await inserted();
+    const lookalike = await inserted();
+    await move(rejected.id, 0, { state: "failed", failureReason: "transfer_rejected:TRANSFER_REFUSED" }, at(11));
+    await move(lookalike.id, 0, { state: "failed", failureReason: "transfer-rejected:X" }, at(11)); // `_` is no wildcard
+    expect((await t.uow.run((r) => r.payouts.listFailedSince(UNSEEN, at(5), 10))).map((p) => p.id)).toEqual([watched.id]);
+    expect((await t.uow.run((r) => r.payouts.listFailedSince(WATCHED, at(5), 10))).map((p) => p.id)).toEqual([watched.id, rejected.id]);
     expect((await t.uow.run((r) => r.payouts.get(watched.id)))?.lateScanFromBlock).toBeNull();
     await t.uow.run((r) => r.payouts.setLateScanFrom(watched.id, 500n));
     await t.uow.run((r) => r.payouts.setLateScanFrom(watched.id, 400n));
@@ -397,9 +405,9 @@ describe("deposits: refunds that landed first", () => {
     const a = await inserted();
     const b = await inserted();
     for (const p of [a, b]) await t.uow.run((r) => r.payouts.advance(p.id, 0, { state: "failed", failureReason: "funding_unseen" }, { at: NOW, data: {} }));
-    const [first] = await t.uow.run((r) => r.payouts.listFailedSince("funding_unseen", NOW, 1));
+    const [first] = await t.uow.run((r) => r.payouts.listFailedSince(UNSEEN, NOW, 1));
     if (!first) throw new Error("none");
-    const rest = await t.uow.run((r) => r.payouts.listFailedSince("funding_unseen", NOW, 1, { updatedAt: first.updatedAt, id: first.id }));
+    const rest = await t.uow.run((r) => r.payouts.listFailedSince(UNSEEN, NOW, 1, { updatedAt: first.updatedAt, id: first.id }));
     expect([first.id, ...rest.map((p) => p.id)].sort()).toEqual([a.id, b.id].sort());
   });
 });

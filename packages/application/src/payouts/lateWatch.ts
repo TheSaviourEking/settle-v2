@@ -1,10 +1,20 @@
 import { normalizeAddress } from "@settle/contracts";
 import { REQUIRED_CONFIRMATIONS } from "@settle/domain";
-import type { ObservedTransfer, PayoutRecord } from "@settle/ports";
+import type { FailureReasons, ObservedTransfer, PayoutRecord } from "@settle/ports";
 import { applyTransition, payoutTx, payoutWallet } from "./applyTransition.js";
-import { FUNDING_UNSEEN, fundsDeposit, safely, type ResolveDeps } from "./resolveFunding.js";
+import { FUNDING_UNSEEN, fundsDeposit, safely, TRANSFER_REJECTED, type ResolveDeps } from "./resolveFunding.js";
 
-/** How long a payout released as "funding unseen" keeps its deposit address watched. */
+/**
+ * The releases the late watch keeps looking at: a transfer was attempted, and either nothing was seen by
+ * the time the window closed (`funding_unseen`) or the provider refused it (`transfer_rejected:<code>`).
+ */
+export const LATE_WATCHED: FailureReasons = { exact: [FUNDING_UNSEEN], prefixes: [TRANSFER_REJECTED] };
+const isLateWatched = (p: PayoutRecord): boolean =>
+  p.state === "failed" &&
+  p.failureReason !== null &&
+  (LATE_WATCHED.exact.includes(p.failureReason) || LATE_WATCHED.prefixes.some((x) => p.failureReason?.startsWith(x) === true));
+
+/** How long a released payout (`LATE_WATCHED`) keeps its deposit address watched. */
 export const LATE_WATCH_MS = 7 * 24 * 3_600_000;
 /** How many watched payouts one pass reads (the poll pages through them with a cursor). */
 export const LATE_WATCH_BATCH = 200;
@@ -24,9 +34,9 @@ const isLateFunding = (t: ObservedTransfer, w: Watched): boolean =>
   fundsDeposit(t, w.amount);
 
 /**
- * The late funding watch, for a page of payouts whose funding transfer answered `unknown` and that were
- * released because nothing reached the deposit address before the window closed. A late broadcast may
- * still fund them. One chain scan covers every deposit address in the page (the observer batches the
+ * The late funding watch, for a page of released payouts whose funding transfer was attempted
+ * (`LATE_WATCHED`): it answered `unknown` and nothing reached the deposit address before the window
+ * closed, or the provider refused it. A late broadcast, or a refusal that was wrong, may still fund them. One chain scan covers every deposit address in the page (the observer batches the
  * addresses), from the lowest cursor, so every watched payout is read on every pass of its page.
  *
  * A transfer from the user's own Base wallet that would have counted as funding (one confirmed USDC
@@ -39,7 +49,7 @@ const isLateFunding = (t: ObservedTransfer, w: Watched): boolean =>
  * is read again. A failed read is no conclusion and changes nothing.
  */
 export async function watchLateFunding(deps: ResolveDeps, payouts: readonly PayoutRecord[]): Promise<LateWatchResult> {
-  const candidates = payouts.filter((p) => p.state === "failed" && p.failureReason === FUNDING_UNSEEN);
+  const candidates = payouts.filter(isLateWatched);
   const watched: Watched[] = await deps.uow.run(async (r) => {
     const out: Watched[] = [];
     for (const p of candidates) {
@@ -78,7 +88,7 @@ export async function watchLateFunding(deps: ResolveDeps, payouts: readonly Payo
       const now = deps.clock.now();
       const result = await payoutTx(deps, async (r, alerts) => {
         const cur = await r.payouts.get(w.p.id);
-        if (!cur || cur.state !== "failed" || cur.failureReason !== FUNDING_UNSEEN) return "skipped" as const;
+        if (!cur || !isLateWatched(cur)) return "skipped" as const;
         return (await applyTransition(r, cur, { t: "late_transfer_seen" }, { now, alerts })).result;
       });
       deps.log.warn("payout.late_funding", { payoutId: w.p.id, result });

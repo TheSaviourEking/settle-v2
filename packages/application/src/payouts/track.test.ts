@@ -123,6 +123,17 @@ describe("trackPayout", () => {
     expect(await kinds()).toEqual(["payout_reserve", "payout_sent"]);
   });
 
+  it("a webhook status on a failed payout (money left after the release) flags review, with no money effect", async () => {
+    // Released after a transfer that answered rejected; the provider then reports progress.
+    await t.uow.run((r) => r.payouts.advance(payoutId, 1, { state: "failed", failureReason: "transfer_rejected:TRANSFER_REFUSED" }, { at: NOW, data: { t: "test" } }));
+    await offramp.setStatus(payoutId, "processing");
+    expect(await trackPayout(deps(), payoutId)).toBe("applied");
+    expect((await read()).state).toBe("needs_review"); // the fake reports processing, then completed
+    expect(await kinds()).toEqual(["payout_reserve"]);
+    expect(logs.filter((l) => l.event === "payout.needs_review")).toEqual([{ event: "payout.needs_review", payoutId }]);
+    expect(await topics()).toEqual([]);
+  });
+
   it("refund first: the earlier deposit is linked and the payout returned in the transition's own transaction", async () => {
     clock.advance(1_000);
     const tx = await deposit(AMOUNT); // credited as an ordinary payment: nothing is returning yet

@@ -425,6 +425,8 @@ export type PayoutRecord = NewPayout & {
 
 /** A position in a `listActive` sweep: the last payout seen. */
 export type PayoutCursor = { updatedAt: Date; id: string };
+/** A set of `failure_reason` values: exact values, and literal prefixes such as `transfer_rejected:`. */
+export type FailureReasons = { exact: readonly string[]; prefixes: readonly string[] };
 
 export type PayoutActivityItem = { serial: string; amount: Usd; bankLabel: string; state: PayoutState; createdAt: Date };
 
@@ -474,8 +476,11 @@ export interface PayoutRepo {
    * False if the payout is no longer in `state` or was already flagged in it.
    */
   markReviewFlagged(id: string, state: PayoutState, at: Date): Promise<boolean>;
-  /** `failed` payouts with this `failure_reason` that failed at or after `since` (by `updated_at`). Oldest first. */
-  listFailedSince(reason: string, since: Date, limit: number, after?: PayoutCursor): Promise<PayoutRecord[]>;
+  /**
+   * `failed` payouts whose `failure_reason` is one of `reasons.exact` or starts with one of
+   * `reasons.prefixes` (literally: no wildcards), that failed at or after `since` (by `updated_at`). Oldest first.
+   */
+  listFailedSince(reasons: FailureReasons, since: Date, limit: number, after?: PayoutCursor): Promise<PayoutRecord[]>;
   /** Moves the late watch's scan start forward to `block` (never backwards). No version bump, no event. */
   setLateScanFrom(id: string, block: bigint): Promise<void>;
   /** The user's oldest payout in `returning`, or null. */

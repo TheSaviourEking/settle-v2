@@ -209,6 +209,31 @@ describe("payout poll", () => {
     expect(mail.filter((m) => m.template === "cashout_returned").length).toBeGreaterThanOrEqual(1);
   });
 
+  it("late funding watch: a transfer-rejected release is watched too, and a late transfer from the user's wallet is caught", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const poll = createPayoutPoll(deps);
+    const p = await seedPayout(h, clock, { amount: "50.78" }); // .78: the fake moves nothing
+    await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId));
+    // The provider definitively refused the transfer: released at once, but still watched.
+    fakes.afterTransfer = async () => ({ kind: "rejected", code: "TRANSFER_REFUSED", message: "x" });
+    await payoutFund(deps, msgFor("payout.fund", p.payoutId));
+    const released = await payout(h, p.payoutId);
+    expect(released).toMatchObject({ state: "failed", failureReason: "transfer_rejected:TRANSFER_REFUSED" });
+    expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("failed");
+
+    // The refusal was wrong after all: the money reaches the deposit address from the user's wallet.
+    await confirmed(fakes, released.depositAddress ?? "", p.amount, p.address);
+    h.logs.length = 0;
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("returning");
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_late_sent", "payout_release", "payout_reserve"]);
+    expect(await balances(h, p.userId)).toEqual({ available: 49_220_000n, reserved: 0n });
+    expect(reviewAlerts(p.payoutId)).toEqual([{ event: "payout.needs_review", payoutId: p.payoutId }]);
+  });
+
   it("the late watch ignores a full transfer from anyone but the user's own wallet", async () => {
     const fakes = payoutFakes(clock);
     const deps = payoutDeps(h, clock, fakes);

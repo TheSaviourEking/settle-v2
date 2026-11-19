@@ -1,6 +1,6 @@
 import { newId, ngn, TERMINAL_PAYOUT_STATES, usd, type PayoutState } from "@settle/contracts";
 import type { PayoutActivityItem, PayoutPatch, PayoutRecord, PayoutRepo } from "@settle/ports";
-import { and, asc, desc, eq, gte, inArray, isNull, lte, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { payoutEvents, payoutQuotes, payouts } from "../schema/index.js";
 
@@ -253,14 +253,19 @@ export function createPayoutRepo(tx: Tx): PayoutRepo {
       return true;
     },
 
-    async listFailedSince(reason, since, limit, after) {
+    async listFailedSince(reasons, since, limit, after) {
+      const matches: SQL[] = [
+        ...(reasons.exact.length > 0 ? [inArray(payouts.failureReason, [...reasons.exact])] : []),
+        ...reasons.prefixes.map((prefix) => sql`starts_with(${payouts.failureReason}, ${prefix})`),
+      ];
+      if (matches.length === 0) return [];
       const rows = await tx
         .select()
         .from(payouts)
         .where(
           and(
             eq(payouts.state, "failed"),
-            eq(payouts.failureReason, reason),
+            or(...matches),
             gte(payouts.updatedAt, since),
             after ? sql`(${payouts.updatedAt}, ${payouts.id}) > (${after.updatedAt.toISOString()}::timestamptz, ${after.id}::uuid)` : undefined,
           ),
