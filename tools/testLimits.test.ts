@@ -15,7 +15,7 @@ const dbPackages = ["packages", "apps", "tools"].flatMap((d) =>
 
 describe("database test concurrency", () => {
   it("finds the database packages", () => {
-    expect(dbPackages.sort()).toEqual(["apps/api", "apps/worker", "packages/adapter-escrow", "packages/application", "packages/fakes", "packages/persistence", "tools/escrow"]);
+    expect(dbPackages.sort()).toEqual(["apps/api", "apps/worker", "packages/adapter-escrow", "packages/application", "packages/fakes", "packages/persistence", "tools/config", "tools/escrow"]);
   });
 
   it.each(dbPackages)("%s uses the shared DB test limits (bounded workers, template-clone headroom)", (p) => {

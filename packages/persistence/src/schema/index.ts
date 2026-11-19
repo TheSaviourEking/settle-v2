@@ -5,3 +5,4 @@ export * from "./accounts.js";
 export * from "./links.js";
 export * from "./deposits.js";
 export * from "./webhooks.js";
+export * from "./config.js";

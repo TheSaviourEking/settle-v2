@@ -1,4 +1,4 @@
-import type { AccountKind, Asset, Chain, ChainAddress, JournalDraft, Usd } from "@settle/contracts";
+import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Usd, Versioned } from "@settle/contracts";
 
 export type LedgerEntryLine = {
   entryId: string;
@@ -280,7 +280,22 @@ export interface OpsRepo {
   purgeBatch(kind: RetentionKind, cutoff: Date, limit: number): Promise<number>;
 }
 
+export interface ConfigRepo {
+  /** The highest version of `kind` whose `effectiveFrom` is at or before `at`. Throws `ConfigMissingError` if none. */
+  effective<K extends ConfigKind>(kind: K, at: Date): Promise<Versioned<ConfigValue<K>>>;
+  /**
+   * Appends the next version of `kind` (validated against its shape). The app role cannot do this:
+   * only the owner CLI (`pnpm config:set`) holds the privilege.
+   */
+  insert<K extends ConfigKind>(
+    kind: K,
+    value: ConfigValue<K>,
+    meta: { effectiveFrom: Date; actor: string; reason: string; now: Date },
+  ): Promise<{ version: number }>;
+}
+
 export interface Repos {
+  config: ConfigRepo;
   ops: OpsRepo;
   accounts: AccountRepo;
   deposits: DepositRepo;

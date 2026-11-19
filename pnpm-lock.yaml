@@ -413,6 +413,22 @@ importers:
         specifier: 3.2.7
         version: 3.2.7(@types/node@24.19.2)(terser@5.51.2)(yaml@2.9.0)
 
+  tools/config:
+    dependencies:
+      '@settle/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@settle/persistence':
+        specifier: workspace:*
+        version: link:../../packages/persistence
+      postgres:
+        specifier: 3.4.7
+        version: 3.4.7
+    devDependencies:
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../../packages/ports
+
   tools/escrow:
     dependencies:
       '@settle/adapter-escrow':
