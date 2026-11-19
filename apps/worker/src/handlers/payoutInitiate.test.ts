@@ -1,5 +1,4 @@
 import { unknown } from "@settle/contracts";
-import { createOnSwitch } from "@settle/adapter-onswitch";
 import { FixedClock } from "@settle/fakes";
 import type { OfframpProvider } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -116,6 +115,8 @@ describe("payout.initiate", () => {
     expect(await fakes.offramp.count()).toBe(1);
   });
 
+  // The adapter maps a genuine decline (initiate refused, status "not found") to PAYOUT_DECLINED:
+  // packages/adapter-onswitch/src/offramp.test.ts pins that half; this pins what the worker does with it.
   it("a definitive rejection fails the payout and releases the reserve", async () => {
     await seedConfig(h);
     const fakes = payoutFakes(clock);
@@ -123,30 +124,6 @@ describe("payout.initiate", () => {
     const deps = payoutDeps(h, clock, fakes, { offramp });
     const p = await seedPayout(h, clock, { amount: "50.00" });
     expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "complete" });
-    const after = await payout(h, p.payoutId);
-    expect(after.state).toBe("failed");
-    expect(after.failureReason).toBe("initiate_rejected:PAYOUT_DECLINED");
-    expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
-    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned:release`]);
-  });
-
-  it("a genuine decline through the real adapter (initiate refused, status not found) fails and releases", async () => {
-    await seedConfig(h);
-    const fakes = payoutFakes(clock);
-    const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-    const calls: string[] = [];
-    const fetch: typeof globalThis.fetch = async (input) => {
-      const path = new URL(String(input)).pathname;
-      calls.push(path);
-      if (path === "/offramp/initiate") return json({ success: false, message: "Invalid bank code" }, 400);
-      if (path === "/payment/status") return json({ success: false, message: "Payment not found" }, 404);
-      throw new Error(`unexpected ${path}`);
-    };
-    const { offramp } = createOnSwitch({ baseUrl: "https://offramp.test", apiKey: "sk_live_TEST", callbackUrl: "https://api.settle.test/v1/hooks/x", feeRecipient: `0x${"fe".repeat(20)}`, fetch });
-    const deps = payoutDeps(h, clock, fakes, { offramp, feeRecipient: `0x${"fe".repeat(20)}` });
-    const p = await seedPayout(h, clock, { amount: "50.00" });
-    expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "complete" });
-    expect(calls).toEqual(["/offramp/initiate", "/payment/status"]);
     const after = await payout(h, p.payoutId);
     expect(after.state).toBe("failed");
     expect(after.failureReason).toBe("initiate_rejected:PAYOUT_DECLINED");
