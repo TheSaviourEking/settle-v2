@@ -7,11 +7,11 @@ const MIN = 60_000;
 const CODE_RE = /^\d{6}$/;
 
 /**
- * Proof that a step-up code was entered correctly for one user, purpose and subject. The only way
- * to get one is `verifyStepUpCode`, so `consumeStepUp` can never be reached with a guess.
+ * Proof that a step-up code was entered correctly for one user, purpose and subject (`key`). The only
+ * way to get one is `verifyStepUpCode`, so `consumeStepUp` can never be reached with a guess.
  */
 declare const verified: unique symbol;
-export type StepUpProof = { readonly codeId: string; readonly [verified]: true };
+export type StepUpProof = { readonly codeId: string; readonly key: Readonly<StepUpKey>; readonly [verified]: true };
 
 /** Sends a fresh code to the account's own contact (never one supplied by the caller). */
 export async function requestStepUp(
@@ -60,7 +60,7 @@ export async function requestStepUp(
  *
  *   const proof = unwrap(await verifyStepUpCode(deps, { userId, purpose, subjectId, code }));
  *   await uow.run(async (r) => {
- *     unwrap(await consumeStepUp(r, proof, now)); // atomic with the reserve below
+ *     unwrap(await consumeStepUp(r, proof, { userId, purpose, subjectId }, now)); // atomic with the reserve below
  *     ...reserve / write the cash-out...
  *   });
  *
@@ -78,7 +78,7 @@ export async function verifyStepUpCode(
     if (a.status === "expired") return rejected("CODE_EXPIRED", "Code expired");
     if (a.status !== "attempt") return rejected("CODE_INVALID", "Invalid code");
     if (!hexEqual(a.codeHmac, stepUpHmac(deps.pepper, i, code))) return rejected("CODE_INVALID", "Invalid code");
-    return ok({ codeId: a.codeId } as StepUpProof);
+    return ok({ codeId: a.codeId, key: { userId: i.userId, purpose: i.purpose, subjectId: i.subjectId } } as StepUpProof);
   });
 }
 
@@ -86,7 +86,13 @@ export async function verifyStepUpCode(
  * Step 2 of 2: call INSIDE the caller's transaction, with the repos of that transaction. Marks the
  * verified code used, so it commits or rolls back together with the cash-out. A second use (or a code
  * that expired between the two steps) is CODE_INVALID, so one code can never fund two cash-outs.
+ * `expected` is what the caller is about to authorise: a proof verified for any other user, purpose or
+ * subject is CODE_INVALID and the code is left unused.
  */
-export async function consumeStepUp(r: Repos, proof: StepUpProof, now: Date): Promise<Outcome<void>> {
+export async function consumeStepUp(r: Repos, proof: StepUpProof, expected: StepUpKey, now: Date): Promise<Outcome<void>> {
+  const k = proof.key;
+  if (k.userId !== expected.userId || k.purpose !== expected.purpose || k.subjectId !== expected.subjectId) {
+    return rejected("CODE_INVALID", "Invalid code");
+  }
   return (await r.identity.consumeStepUpCode(proof.codeId, now)) ? ok(undefined) : rejected("CODE_INVALID", "Invalid code");
 }

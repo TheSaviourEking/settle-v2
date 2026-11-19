@@ -1,5 +1,5 @@
 import { PAYOUT_STATES, ngn, newId, usd } from "@settle/contracts";
-import type { PayoutQuoteRecord } from "@settle/ports";
+import type { NewPayout, PayoutQuoteRecord } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useTestDb } from "../test/index.js";
 
@@ -128,5 +128,167 @@ describe("migration 0017 shape", () => {
     await expect(t.db.$client.unsafe("delete from payouts")).rejects.toThrow(/permission denied/);
     await expect(t.db.$client.unsafe("update deposits set payout_id = payout_id")).resolves.toBeDefined();
     await expect(t.db.$client.unsafe("update deposits set amount = amount")).rejects.toThrow(/permission denied/);
+  });
+});
+
+const newPayout = (q: PayoutQuoteRecord, over: Partial<NewPayout> = {}): NewPayout => ({
+  id: newId(),
+  userId: q.userId,
+  serial: `STL-ABCD-${String(Math.floor(Math.random() * 10000)).padStart(4, "0")}`,
+  quoteId: q.id,
+  bankAccountId: q.bankAccountId,
+  bankLabel: "GTBank ···6789",
+  amountUsd: q.amountUsd,
+  feeUsd: q.feeUsd,
+  feeBps: q.feeBps,
+  ngnNetKobo: q.ngnNetKobo,
+  effectiveRate: q.effectiveRate,
+  fundingMode: "deposit_address",
+  feeVersion: 1,
+  riskVersion: 1,
+  limitsVersion: 1,
+  createdAt: NOW,
+  ...over,
+});
+
+/** A quote and its payout, written through the app role's repo. */
+async function inserted(over: Partial<NewPayout> = {}, q = quote()): Promise<NewPayout> {
+  const p = newPayout(q, over);
+  await t.uow.run(async (r) => {
+    await r.payouts.insertQuote(q);
+    expect(await r.payouts.insert(p)).toBe(true);
+  });
+  return p;
+}
+
+describe("payouts: insert and reads", () => {
+  it("inserts a reserved payout at version 0 with the caller's time, and its first event", async () => {
+    const p = await inserted();
+    const got = await t.uow.run((r) => r.payouts.get(p.id));
+    expect(got).toMatchObject({ ...p, state: "reserved", stateVersion: 0, providerStatus: null, depositAddress: null, ngnOutKobo: null, updatedAt: NOW, completedAt: null });
+    expect(await t.owner`select from_state, to_state, at from payout_events where payout_id = ${p.id}`).toEqual([{ from_state: null, to_state: "reserved", at: NOW }]);
+  });
+
+  it("a serial collision is false (the caller draws another) and writes nothing", async () => {
+    const a = await inserted();
+    const q = quote();
+    await t.uow.run(async (r) => {
+      await r.payouts.insertQuote(q);
+      expect(await r.payouts.insert(newPayout(q, { serial: a.serial }))).toBe(false);
+      // The transaction stays usable.
+      expect(await r.payouts.insert(newPayout(q))).toBe(true);
+    });
+    expect(await t.owner`select 1 from payouts`).toHaveLength(2);
+  });
+
+  it("getForUser, getBySerial and findByQuote only see the user's own payout", async () => {
+    const p = await inserted();
+    expect((await t.uow.run((r) => r.payouts.getForUser(ADA, p.id)))?.id).toBe(p.id);
+    expect((await t.uow.run((r) => r.payouts.getBySerial(ADA, p.serial)))?.id).toBe(p.id);
+    expect((await t.uow.run((r) => r.payouts.findByQuote(ADA, p.quoteId)))?.id).toBe(p.id);
+    expect(await t.uow.run((r) => r.payouts.getForUser(BOB, p.id))).toBeNull();
+    expect(await t.uow.run((r) => r.payouts.getBySerial(BOB, p.serial))).toBeNull();
+    expect(await t.uow.run((r) => r.payouts.findByQuote(BOB, p.quoteId))).toBeNull();
+    expect(await t.uow.run((r) => r.payouts.get(newId()))).toBeNull();
+  });
+
+  it("getQuote is the user's own quote with its used time; markQuoteUsed works once", async () => {
+    const q = quote();
+    await t.uow.run((r) => r.payouts.insertQuote(q));
+    expect(await t.uow.run((r) => r.payouts.getQuote(ADA, q.id))).toEqual({ ...q, usedAt: null });
+    expect(await t.uow.run((r) => r.payouts.getQuote(BOB, q.id))).toBeNull();
+    expect(await t.uow.run((r) => r.payouts.markQuoteUsed(q.id, NOW))).toBe(true);
+    expect(await t.uow.run((r) => r.payouts.markQuoteUsed(q.id, NOW))).toBe(false);
+    expect((await t.uow.run((r) => r.payouts.getQuote(ADA, q.id)))?.usedAt).toEqual(NOW);
+  });
+});
+
+describe("payouts.advance", () => {
+  const later = new Date(NOW.getTime() + 5_000);
+  it("moves the payout from the expected version, bumps the version and appends the event", async () => {
+    const p = await inserted();
+    const moved = await t.uow.run((r) =>
+      r.payouts.advance(p.id, 0, { state: "initiated", depositAddress: "0xabc", initiatedAt: later }, { at: later, data: { t: "initiated" } }),
+    );
+    expect(moved).toBe(true);
+    expect(await t.uow.run((r) => r.payouts.get(p.id))).toMatchObject({ state: "initiated", stateVersion: 1, depositAddress: "0xabc", initiatedAt: later, updatedAt: later });
+    expect(await t.owner`select from_state, to_state, at, event from payout_events where payout_id = ${p.id} order by at`).toEqual([
+      { from_state: null, to_state: "reserved", at: NOW, event: { t: "reserved" } },
+      { from_state: "reserved", to_state: "initiated", at: later, event: { t: "initiated" } },
+    ]);
+  });
+
+  it("a stale version is false and changes nothing", async () => {
+    const p = await inserted();
+    expect(await t.uow.run((r) => r.payouts.advance(p.id, 0, { state: "initiated" }, { at: later, data: {} }))).toBe(true);
+    expect(await t.uow.run((r) => r.payouts.advance(p.id, 0, { state: "failed" }, { at: later, data: {} }))).toBe(false);
+    expect((await t.uow.run((r) => r.payouts.get(p.id)))?.state).toBe("initiated");
+    expect(await t.owner`select 1 from payout_events where payout_id = ${p.id}`).toHaveLength(2);
+  });
+
+  it("a patch without a state keeps it and still records the event", async () => {
+    const p = await inserted();
+    expect(await t.uow.run((r) => r.payouts.advance(p.id, 0, { slowNotifiedAt: later }, { at: later, data: { t: "slow" } }))).toBe(true);
+    expect(await t.uow.run((r) => r.payouts.get(p.id))).toMatchObject({ state: "reserved", stateVersion: 1, slowNotifiedAt: later });
+    expect((await t.owner<{ from_state: string; to_state: string }[]>`select from_state, to_state from payout_events where event->>'t' = 'slow'`)[0]).toEqual({ from_state: "reserved", to_state: "reserved" });
+  });
+
+  it("two racing advances from the same version: exactly one wins", async () => {
+    const p = await inserted();
+    const results = await Promise.all([
+      t.uow.run((r) => r.payouts.advance(p.id, 0, { state: "initiated" }, { at: later, data: {} })),
+      t.uow.run((r) => r.payouts.advance(p.id, 0, { state: "failed" }, { at: later, data: {} })),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect((await t.uow.run((r) => r.payouts.get(p.id)))?.stateVersion).toBe(1);
+  });
+});
+
+describe("payouts.listActive, oldestReturning, listForActivity", () => {
+  it("listActive returns payouts in the given states, least recently updated first, up to the limit", async () => {
+    const a = await inserted({ createdAt: new Date(NOW.getTime() + 2_000) });
+    const b = await inserted({ createdAt: NOW });
+    const c = await inserted();
+    await t.uow.run((r) => r.payouts.advance(c.id, 0, { state: "completed" }, { at: NOW, data: {} }));
+    expect((await t.uow.run((r) => r.payouts.listActive(["reserved", "initiated"], 10))).map((p) => p.id)).toEqual([b.id, a.id]);
+    expect((await t.uow.run((r) => r.payouts.listActive(["reserved"], 1))).map((p) => p.id)).toEqual([b.id]);
+  });
+
+  it("oldestReturning is the user's oldest returning payout", async () => {
+    const a = await inserted({ createdAt: new Date(NOW.getTime() + 1_000) });
+    const b = await inserted({ createdAt: NOW });
+    expect(await t.uow.run((r) => r.payouts.oldestReturning(ADA))).toBeNull();
+    for (const p of [a, b]) await t.uow.run((r) => r.payouts.advance(p.id, 0, { state: "returning" }, { at: NOW, data: {} }));
+    expect((await t.uow.run((r) => r.payouts.oldestReturning(ADA)))?.id).toBe(b.id);
+    expect(await t.uow.run((r) => r.payouts.oldestReturning(BOB))).toBeNull();
+  });
+
+  it("listForActivity pages like receipts: newest first, or ascending after a cursor", async () => {
+    const a = await inserted({ serial: "STL-AAAA-0001", createdAt: NOW });
+    const b = await inserted({ serial: "STL-AAAA-0002", createdAt: NOW });
+    const c = await inserted({ serial: "STL-AAAA-0003", createdAt: new Date(NOW.getTime() + 1_000) });
+    const all = await t.uow.run((r) => r.payouts.listForActivity(ADA, { limit: 10 }));
+    expect(all.map((i) => i.serial)).toEqual([c.serial, b.serial, a.serial]);
+    expect(all[0]).toEqual({ serial: c.serial, amount: c.amountUsd, bankLabel: "GTBank ···6789", createdAt: c.createdAt });
+    const after = await t.uow.run((r) => r.payouts.listForActivity(ADA, { after: { at: NOW, serial: a.serial }, limit: 10 }));
+    expect(after.map((i) => i.serial)).toEqual([b.serial, c.serial]);
+    expect(await t.uow.run((r) => r.payouts.listForActivity(BOB, { limit: 10 }))).toEqual([]);
+  });
+});
+
+describe("deposits.payout_id is set once", () => {
+  it("can be set from null, never re-pointed or cleared, even by the owner", async () => {
+    const p1 = await inserted();
+    const p2 = await inserted();
+    const dep = newId();
+    await t.owner`insert into deposits (id, chain, tx_hash, log_index, user_id, to_address, token_contract, raw_amount, status)
+      values (${dep}, 'base', ${`0x${"b".repeat(64)}`}, 0, ${ADA}, '0xabc', '0xtoken', 1, 'unsupported')`;
+    await t.db.$client`update deposits set payout_id = ${p1.id} where id = ${dep}`;
+    // Writing the same value again is harmless.
+    await t.db.$client`update deposits set payout_id = ${p1.id} where id = ${dep}`;
+    await expect(t.db.$client`update deposits set payout_id = ${p2.id} where id = ${dep}`).rejects.toThrow(/set once/);
+    await expect(t.db.$client`update deposits set payout_id = null where id = ${dep}`).rejects.toThrow(/set once/);
+    await expect(t.owner`update deposits set payout_id = ${p2.id} where id = ${dep}`).rejects.toThrow(/set once/);
+    expect(await t.owner`select payout_id from deposits`).toEqual([{ payout_id: p1.id }]);
   });
 });

@@ -50,10 +50,10 @@ describe("step-up codes", () => {
 
     const proof = await confirm(deps, code);
     if (proof.kind !== "ok") throw new Error("expected proof");
-    expect((await t.uow.run((r) => consumeStepUp(r, proof.value, deps.clock.now()))).kind).toBe("ok");
+    expect((await t.uow.run((r) => consumeStepUp(r, proof.value, K, deps.clock.now()))).kind).toBe("ok");
     // Used: neither verifying nor consuming again works.
     expect(await confirm(deps, code)).toMatchObject({ kind: "rejected", code: "CODE_INVALID" });
-    expect(await t.uow.run((r) => consumeStepUp(r, proof.value, deps.clock.now()))).toMatchObject({ kind: "rejected", code: "CODE_INVALID" });
+    expect(await t.uow.run((r) => consumeStepUp(r, proof.value, K, deps.clock.now()))).toMatchObject({ kind: "rejected", code: "CODE_INVALID" });
   });
 
   it("expires after 10 minutes", async () => {
@@ -70,7 +70,7 @@ describe("step-up codes", () => {
     const proof = await confirm(deps, await sentCode(notifier));
     if (proof.kind !== "ok") throw new Error("expected proof");
     clock.advance(10 * MIN);
-    expect(await t.uow.run((r) => consumeStepUp(r, proof.value, clock.now()))).toMatchObject({ kind: "rejected", code: "CODE_INVALID" });
+    expect(await t.uow.run((r) => consumeStepUp(r, proof.value, K, clock.now()))).toMatchObject({ kind: "rejected", code: "CODE_INVALID" });
   });
 
   it("the fourth request in 15 minutes is rate-limited", async () => {
@@ -99,7 +99,13 @@ describe("step-up codes", () => {
     await requestStepUp(deps, K);
     const code = await sentCode(notifier);
     for (let i = 0; i < 5; i++) {
+      // The caller's flow: verify first, then its own transaction, which fails and rolls back.
       expect(await confirm(deps, wrongOf(code))).toMatchObject({ kind: "rejected", code: "CODE_INVALID" });
+      await expect(
+        t.uow.run(async () => {
+          throw new Error("caller rolled back");
+        }),
+      ).rejects.toThrow("caller rolled back");
     }
     const rows = await t.owner<{ attempts: number }[]>`select attempts from step_up_codes`;
     expect(rows[0]?.attempts).toBe(5);
@@ -114,11 +120,38 @@ describe("step-up codes", () => {
     if (proof.kind !== "ok") throw new Error("expected proof");
     await expect(
       t.uow.run(async (r) => {
-        await consumeStepUp(r, proof.value, deps.clock.now());
+        await consumeStepUp(r, proof.value, K, deps.clock.now());
         throw new Error("reserve failed");
       }),
     ).rejects.toThrow("reserve failed");
     expect((await confirm(deps, code)).kind).toBe("ok");
+  });
+
+  it("a proof is refused for any other user, purpose or subject than the one it was verified for", async () => {
+    const { deps, notifier } = await setup();
+    await requestStepUp(deps, K);
+    const proof = await confirm(deps, await sentCode(notifier));
+    if (proof.kind !== "ok") throw new Error("expected proof");
+    expect(proof.value.key).toEqual(K);
+    const now = deps.clock.now();
+    for (const other of [{ ...K, subjectId: "quote-2" }, { ...K, userId: "0192f0a0-0000-7000-8000-000000000009" }]) {
+      expect(await t.uow.run((r) => consumeStepUp(r, proof.value, other, now))).toMatchObject({ kind: "rejected", code: "CODE_INVALID" });
+    }
+    // Refusing a mismatch does not use the code up.
+    expect((await t.uow.run((r) => consumeStepUp(r, proof.value, K, now))).kind).toBe("ok");
+  });
+
+  it("two concurrent consumes of one proof: exactly one succeeds", async () => {
+    const { deps, notifier } = await setup();
+    await requestStepUp(deps, K);
+    const proof = await confirm(deps, await sentCode(notifier));
+    if (proof.kind !== "ok") throw new Error("expected proof");
+    const now = deps.clock.now();
+    const results = await Promise.all([
+      t.uow.run((r) => consumeStepUp(r, proof.value, K, now)),
+      t.uow.run((r) => consumeStepUp(r, proof.value, K, now)),
+    ]);
+    expect(results.map((x) => x.kind).sort()).toEqual(["ok", "rejected"]);
   });
 
   it("the code is sent to the account's own contact", async () => {

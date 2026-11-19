@@ -26,6 +26,8 @@ export const ResolveBankBody = z.object({ bankCode: z.string().min(1).max(16), a
 export const StepUpCodeBody = z.object({ purpose: z.literal("cash_out"), subjectId: z.string().min(1).max(128) }).strict();
 /** `amountUsd` is whole micro-USD, like every other amount on the wire. The user comes from the session, never the body. */
 export const CashoutQuoteBody = z.object({ amountUsd: Money, bankAccountId: z.string().min(1).max(64) });
+/** Confirms a quote with the step-up code sent for it. The user comes from the session, never the body. */
+export const CashoutConfirmBody = z.object({ quoteId: z.string().min(1).max(64), code: z.string().min(1).max(16) });
 export const CreateLinkBody = z.object({
   amount: Money.optional(),
   note: z.string().max(500).optional(),
@@ -79,7 +81,17 @@ export const MeResponse = z
   })
   .strict();
 export const ActivityItemJson = z
-  .object({ serial: z.string(), amount: Money, display: z.string(), payerName: z.string().nullable(), createdAt: Iso })
+  .object({
+    kind: z.enum(["received", "cash_out"]),
+    serial: z.string(),
+    amount: Money,
+    /** "$10.00" for money received, "−$50.00" for a cash-out. */
+    display: z.string(),
+    payerName: z.string().nullable(),
+    /** "Cash out to GTBank ···6789"; null for money received. */
+    label: z.string().nullable(),
+    createdAt: Iso,
+  })
   .strict();
 export const ActivityResponse = z.object({ items: z.array(ActivityItemJson) }).strict();
 export const LinkJson = z

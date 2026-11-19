@@ -44,6 +44,15 @@ describe("configRepo", () => {
     expect((await t.uow.run((r) => r.config.effective("fee_schedule", at("2026-10-01T00:00:00Z")))).version).toBe(1);
   });
 
+  it("atVersion reads one exact version, whatever is in effect now, and throws ConfigMissingError if it does not exist", async () => {
+    await seed();
+    await asOwner((r) => r.insert("fee_schedule", { cashoutFeeBps: 200 }, { actor: "ada", reason: "test", now: NOW, effectiveFrom: at("2026-11-01T00:00:00Z") }));
+    expect(await t.uow.run((r) => r.config.atVersion("fee_schedule", 1))).toEqual({ version: 1, value: { cashoutFeeBps: 80 } });
+    expect(await t.uow.run((r) => r.config.atVersion("fee_schedule", 2))).toEqual({ version: 2, value: { cashoutFeeBps: 200 } });
+    await expect(t.uow.run((r) => r.config.atVersion("fee_schedule", 3))).rejects.toBeInstanceOf(ConfigMissingError);
+    await expect(t.uow.run((r) => r.config.atVersion("limit_tiers", 2))).rejects.toBeInstanceOf(ConfigMissingError);
+  });
+
   it("rejects a value with an unknown key", async () => {
     await seed();
     const bad = { cashoutFeeBps: 80, extra: 1 } as never;

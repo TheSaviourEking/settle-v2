@@ -1,5 +1,5 @@
-import { cashoutOptions, createQuote } from "@settle/application";
-import { CashoutQuoteBody, formatNgn, formatUsd, usd } from "@settle/contracts";
+import { cashoutOptions, confirmCashout, createQuote, getPayout } from "@settle/application";
+import { CashoutConfirmBody, CashoutQuoteBody, formatNgn, formatUsd, usd } from "@settle/contracts";
 import { Hono } from "hono";
 import { parseJson, unwrap } from "../middleware/errors.js";
 import { limitByUser, RATE } from "../middleware/rateLimit.js";
@@ -48,6 +48,36 @@ export function cashoutRoutes(deps: AppDeps): Hono<AppEnv> {
       },
       expiresAt: q.expiresAt.toISOString(),
       bank: q.bank,
+    });
+  });
+
+  app.post("/cashouts", session, limitByUser(deps, RATE.cashout), async (c) => {
+    const body = await parseJson(c, CashoutConfirmBody);
+    const p = unwrap(await confirmCashout(deps, c.get("userId"), { quoteId: body.quoteId, code: body.code }));
+    return c.json({ payoutId: p.payoutId, serial: p.serial, state: p.state }, 201);
+  });
+
+  app.get("/cashouts/:idOrSerial", session, async (c) => {
+    const p = unwrap(await getPayout(deps, c.get("userId"), c.req.param("idOrSerial")));
+    return c.json({
+      id: p.id,
+      serial: p.serial,
+      state: p.state,
+      amountUsd: p.amountUsd.toString(),
+      feeUsd: p.feeUsd.toString(),
+      effectiveRate: p.effectiveRate,
+      ngnNet: p.ngnNet.toString(),
+      ngnOut: p.ngnOut === null ? null : p.ngnOut.toString(),
+      display: {
+        amountUsd: formatUsd(p.amountUsd),
+        feeUsd: formatUsd(p.feeUsd),
+        ngnNet: formatNgn(p.ngnNet),
+        ngnOut: p.ngnOut === null ? null : formatNgn(p.ngnOut),
+      },
+      bank: p.bank,
+      createdAt: p.createdAt.toISOString(),
+      completedAt: p.completedAt ? p.completedAt.toISOString() : null,
+      seconds: p.seconds,
     });
   });
 

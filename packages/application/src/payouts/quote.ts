@@ -1,5 +1,5 @@
 import { formatUsd, newId, parseUsd, usd, type Ngn, type Outcome, type Usd } from "@settle/contracts";
-import { checkLimits, effectiveRate, feeFromBps, lagosDayStart, mulUsdRate, userAvailable } from "@settle/domain";
+import { checkLimits, effectiveRate, feeFromBps, lagosDayStart, mulUsdRate, userAvailable, type LimitCheck } from "@settle/domain";
 import { resolveConfig } from "../config/resolve.js";
 import { isId } from "../links/links.js";
 import { bankNames, corridorOf, minCashout, type CashoutDeps } from "./options.js";
@@ -22,6 +22,22 @@ export type Quote = {
 };
 
 const UNAVAILABLE = "Cash-out is not available right now. Try again shortly.";
+
+/** The person-facing refusal for a failed `checkLimits`, with the figure that applies today. */
+export function limitRefusal<T>(check: Exclude<LimitCheck, { ok: true }>, minUsd: Usd, perTxUsd: bigint, corridorMaxUsd: Usd): Outcome<T> {
+  switch (check.code) {
+    case "AMOUNT_TOO_SMALL":
+      return refuse(check.code, `The smallest cash-out today is ${formatUsd(minUsd)}.`);
+    case "AMOUNT_TOO_LARGE":
+      return refuse(check.code, `The most you can cash out at once today is ${formatUsd(usd(perTxUsd < corridorMaxUsd ? perTxUsd : corridorMaxUsd))}.`);
+    case "LIMIT_EXCEEDED": {
+      const remaining = check.remaining ?? usd(0n);
+      return refuse(check.code, `That is over today's cash-out limit. You can cash out ${formatUsd(remaining)} more today.`, { remainingUsd: remaining.toString() });
+    }
+    case "INSUFFICIENT_BALANCE":
+      return refuse(check.code, "That is more than your balance.");
+  }
+}
 
 /**
  * Checks the user may cash out `amountUsd` and, if so, asks the provider for the naira it will pay
@@ -70,22 +86,7 @@ export async function createQuote(
     minUsd,
     corridorMaxUsd: corridor.maxUsd,
   });
-  if (!check.ok) {
-    switch (check.code) {
-      case "AMOUNT_TOO_SMALL":
-        return refuse(check.code, `The smallest cash-out today is ${formatUsd(minUsd)}.`);
-      case "AMOUNT_TOO_LARGE": {
-        const perTx = tier ? parseUsd(tier.perTxUsd) : 0n;
-        return refuse(check.code, `The most you can cash out at once today is ${formatUsd(usd(perTx < corridor.maxUsd ? perTx : corridor.maxUsd))}.`);
-      }
-      case "LIMIT_EXCEEDED": {
-        const remaining = check.remaining ?? usd(0n);
-        return refuse(check.code, `That is over today's cash-out limit. You can cash out ${formatUsd(remaining)} more today.`, { remainingUsd: remaining.toString() });
-      }
-      case "INSUFFICIENT_BALANCE":
-        return refuse(check.code, "That is more than your balance.");
-    }
-  }
+  if (!check.ok) return limitRefusal(check, minUsd, tier ? parseUsd(tier.perTxUsd) : 0n, corridor.maxUsd);
 
   const feeBps = config.fee.value.cashoutFeeBps;
   const quoted = await deps.offramp.quote({ amount: i.amountUsd, country: "NG", asset: "base:usdc", feeBps });

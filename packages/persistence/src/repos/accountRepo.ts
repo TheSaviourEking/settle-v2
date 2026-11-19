@@ -118,6 +118,15 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
       return row ?? null;
     },
 
+    async lockCashoutProfile(userId) {
+      const [row] = await tx
+        .select({ tier: users.tier, walletStatus: users.walletStatus, moneyOutLockedUntil: users.moneyOutLockedUntil })
+        .from(users)
+        .where(eq(users.id, userId))
+        .for("update");
+      return row ?? null;
+    },
+
     async getCashoutProfile(userId) {
       const [row] = await tx
         .select({ tier: users.tier, walletStatus: users.walletStatus, moneyOutLockedUntil: users.moneyOutLockedUntil })

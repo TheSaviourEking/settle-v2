@@ -1,4 +1,4 @@
-import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, Usd, Versioned } from "@settle/contracts";
+import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, Usd, Versioned } from "@settle/contracts";
 
 export type LedgerEntryLine = {
   entryId: string;
@@ -77,6 +77,9 @@ export interface IdentityRepo {
 
 export type WalletStatus = "pending" | "ready" | "needs_review";
 
+/** What cash-out needs to know about the user. */
+export type CashoutProfile = { tier: number; walletStatus: WalletStatus; moneyOutLockedUntil: Date | null };
+
 /** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
 export interface AccountRepo {
   /** Marks a live (unused, unexpired) ticket used and returns its contact; null if unknown, used or expired. */
@@ -105,8 +108,13 @@ export interface AccountRepo {
   ticketIsLive(tokenSha256: string, now: Date): Promise<boolean>;
   /** The signed-in user's own profile. Null if the user does not exist. */
   getProfile(userId: string): Promise<{ username: string; displayName: string; tier: number; walletStatus: WalletStatus } | null>;
+  /**
+   * The same as `getCashoutProfile`, but takes the user's row lock (`SELECT ... FOR UPDATE`) for the
+   * rest of the transaction: the per-user mutex that serialises confirming cash-outs. Take it first.
+   */
+  lockCashoutProfile(userId: string): Promise<CashoutProfile | null>;
   /** What cash-out needs to know about the user. Null if the user does not exist. */
-  getCashoutProfile(userId: string): Promise<{ tier: number; walletStatus: WalletStatus; moneyOutLockedUntil: Date | null } | null>;
+  getCashoutProfile(userId: string): Promise<CashoutProfile | null>;
   /** What a public page may show about a username (already lowercased). No contact, bank or wallet detail. */
   getPublicProfile(username: string): Promise<{ username: string; displayName: string; createdAt: Date } | null>;
   /** Where to reach the user: their email if they have one, else their phone. Null if they have no contact. */
@@ -300,6 +308,8 @@ export interface OpsRepo {
 export interface ConfigRepo {
   /** The highest version of `kind` whose `effectiveFrom` is at or before `at`. Throws `ConfigMissingError` if none. */
   effective<K extends ConfigKind>(kind: K, at: Date): Promise<Versioned<ConfigValue<K>>>;
+  /** Exactly `version` of `kind`, whether or not it is in effect. Throws `ConfigMissingError` if it does not exist. */
+  atVersion<K extends ConfigKind>(kind: K, version: number): Promise<Versioned<ConfigValue<K>>>;
   /**
    * Appends the next version of `kind` (validated against its shape). The app role cannot do this:
    * only the owner CLI (`pnpm config:set`) holds the privilege.
@@ -332,10 +342,100 @@ export type PayoutQuoteRecord = {
   createdAt: Date;
 };
 
+export type FundingMode = "deposit_address" | "from_account";
+
+/** What confirming a quote writes: who, how much and under which config. Never changes afterwards. */
+export type NewPayout = {
+  id: string;
+  userId: string;
+  serial: string;
+  quoteId: string;
+  bankAccountId: string;
+  /** What the person sees of the account ("GTBank ···6789"): never the number. */
+  bankLabel: string;
+  amountUsd: Usd;
+  feeUsd: Usd;
+  feeBps: number;
+  ngnNetKobo: Ngn;
+  effectiveRate: string;
+  fundingMode: FundingMode;
+  feeVersion: number;
+  riskVersion: number;
+  limitsVersion: number;
+  createdAt: Date;
+};
+
+/** What moves as a payout progresses (the columns the app role may update). */
+export type PayoutPatch = Partial<{
+  state: PayoutState;
+  providerStatus: ProviderPayoutStatus | null;
+  ngnOutKobo: Ngn | null;
+  depositAddress: string | null;
+  depositAmountUsd: Usd | null;
+  depositExpiresAt: Date | null;
+  fundingFromBlock: bigint | null;
+  transferRef: string | null;
+  transferTxHash: string | null;
+  failureReason: string | null;
+  initiatedAt: Date | null;
+  fundedAt: Date | null;
+  completedAt: Date | null;
+  slowNotifiedAt: Date | null;
+}>;
+
+export type PayoutRecord = NewPayout & {
+  state: PayoutState;
+  stateVersion: number;
+  providerStatus: ProviderPayoutStatus | null;
+  ngnOutKobo: Ngn | null;
+  depositAddress: string | null;
+  depositAmountUsd: Usd | null;
+  depositExpiresAt: Date | null;
+  fundingFromBlock: bigint | null;
+  transferRef: string | null;
+  transferTxHash: string | null;
+  failureReason: string | null;
+  initiatedAt: Date | null;
+  fundedAt: Date | null;
+  completedAt: Date | null;
+  slowNotifiedAt: Date | null;
+  updatedAt: Date;
+};
+
+export type PayoutActivityItem = { serial: string; amount: Usd; bankLabel: string; createdAt: Date };
+
+/** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
 export interface PayoutRepo {
   /** Total of the user's payouts created at or after `since` that are not `failed` or `returned`. */
   usedToday(userId: string, since: Date): Promise<Usd>;
   insertQuote(q: PayoutQuoteRecord): Promise<void>;
+  /** The user's own quote, with when it was used (null while unused). Null if unknown or another user's. */
+  getQuote(userId: string, quoteId: string): Promise<(PayoutQuoteRecord & { usedAt: Date | null }) | null>;
+  /** Sets `used_at` if the quote is unused. False if it was already used. */
+  markQuoteUsed(quoteId: string, now: Date): Promise<boolean>;
+  /**
+   * Inserts the payout in state `reserved` at version 0 (`updated_at = createdAt`) and its first
+   * `payout_events` row. False if the serial is taken (the caller draws another).
+   */
+  insert(p: NewPayout): Promise<boolean>;
+  get(id: string): Promise<PayoutRecord | null>;
+  getForUser(userId: string, id: string): Promise<PayoutRecord | null>;
+  /** `serial` must already be normalised (upper case). */
+  getBySerial(userId: string, serial: string): Promise<PayoutRecord | null>;
+  /** The user's payout made from this quote, if any. */
+  findByQuote(userId: string, quoteId: string): Promise<PayoutRecord | null>;
+  /**
+   * Optimistic update: applies `patch` only if the payout is still at `fromVersion`, bumps the version,
+   * sets `updated_at = event.at` and appends a `payout_events` row (from the old state to the new one,
+   * or to the same state when the patch does not move it). False on a version conflict: nothing changes.
+   */
+  advance(id: string, fromVersion: number, patch: PayoutPatch, event: { at: Date; data: Record<string, unknown> }): Promise<boolean>;
+  /** Payouts in any of `states`, least recently updated first. */
+  listActive(states: readonly PayoutState[], limit: number): Promise<PayoutRecord[]>;
+  /** The user's oldest payout in `returning`, or null. */
+  oldestReturning(userId: string): Promise<PayoutRecord | null>;
+  /** Same ordering and cursor rules as `DepositRepo.listReceipts`. */
+  listForActivity(userId: string, opts: { after?: ActivityCursor; limit: number }): Promise<PayoutActivityItem[]>;
 }
 
 export interface Repos {

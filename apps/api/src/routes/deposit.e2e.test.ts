@@ -40,7 +40,7 @@ describe("a payment, end to end through HTTP", () => {
     expect(activity.items).toHaveLength(1);
     const item = activity.items[0] ?? {};
     expect(item).toMatchObject({ amount: "10000000", display: "$10.00", payerName: "Chidi" });
-    expect(Object.keys(item).sort()).toEqual(["amount", "createdAt", "display", "payerName", "serial"]);
+    expect(Object.keys(item).sort()).toEqual(["amount", "createdAt", "display", "kind", "label", "payerName", "serial"]);
 
     const received = await status();
     expect(received).toEqual({ status: "received", receiptSerial: item["serial"] });

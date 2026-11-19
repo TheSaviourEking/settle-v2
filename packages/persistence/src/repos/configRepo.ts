@@ -17,6 +17,15 @@ export function createConfigRepo(tx: Tx): ConfigRepo {
       return { version: row.version, value: CONFIG_SHAPES[kind].parse(row.value) as ConfigValue<K> };
     },
 
+    async atVersion<K extends ConfigKind>(kind: K, version: number): Promise<Versioned<ConfigValue<K>>> {
+      const [row] = await tx
+        .select({ version: configVersions.version, value: configVersions.value })
+        .from(configVersions)
+        .where(and(eq(configVersions.kind, kind), eq(configVersions.version, version)));
+      if (!row) throw new ConfigMissingError(kind);
+      return { version: row.version, value: CONFIG_SHAPES[kind].parse(row.value) as ConfigValue<K> };
+    },
+
     async insert(kind, value, meta) {
       const checked = CONFIG_SHAPES[kind].parse(value);
       const [row] = await tx

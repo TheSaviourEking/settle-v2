@@ -1,4 +1,4 @@
-import { parseUsd, type Usd } from "@settle/contracts";
+import { newId, ngn, parseUsd, usd, type Usd } from "@settle/contracts";
 import { createFakeChain, FixedClock, type FakeChain } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
 import type { RandomSource } from "@settle/ports";
@@ -101,10 +101,10 @@ describe("listActivity", () => {
 
     const all = await listActivity({ uow: t.uow }, ADA);
     expect(all).toEqual([
-      { serial: second, amount: parseUsd("2"), payerName: null, createdAt: new Date(NOW.getTime() + 120_000) },
-      { serial: first, amount: parseUsd("1"), payerName: null, createdAt: NOW },
+      { kind: "received", serial: second, amount: parseUsd("2"), payerName: null, label: null, createdAt: new Date(NOW.getTime() + 120_000) },
+      { kind: "received", serial: first, amount: parseUsd("1"), payerName: null, label: null, createdAt: NOW },
     ]);
-    for (const item of all) expect(Object.keys(item).sort()).toEqual(["amount", "createdAt", "payerName", "serial"]);
+    for (const item of all) expect(Object.keys(item).sort()).toEqual(["amount", "createdAt", "kind", "label", "payerName", "serial"]);
     expect((await listActivity({ uow: t.uow }, ADA, { at: NOW, serial: first })).map((i) => i.serial)).toEqual([second]);
     expect(await listActivity({ uow: t.uow }, ADA, { at: new Date(NOW.getTime() + 120_000), serial: second })).toEqual([]);
     expect((await listActivity({ uow: t.uow }, BOB)).map((i) => i.amount)).toEqual([parseUsd("9")]);
@@ -155,4 +155,45 @@ describe("listActivity", () => {
     expect(await listActivity({ uow: t.uow }, ADA, start, 1000)).toHaveLength(3);
     await expect(listActivity({ uow: t.uow }, ADA, start, 0)).rejects.toThrow(RangeError);
   });
+
+  it("includes the user's cash-outs as 'Cash out to {bank} ···{last4}', merged by time and paged with the same cursor", async () => {
+    const r1 = await credit(ADA_ADDR, parseUsd("100"));
+    clock.advance(60_000);
+    const payoutSerial = await cashOut(ADA, parseUsd("50"), clock.now());
+    clock.advance(60_000);
+    const r2 = await credit(ADA_ADDR, parseUsd("5"));
+    const all = await listActivity({ uow: t.uow }, ADA);
+    expect(all.map((i) => [i.kind, i.serial])).toEqual([["received", r2], ["cash_out", payoutSerial], ["received", r1]]);
+    expect(all[1]).toEqual({
+      kind: "cash_out",
+      serial: payoutSerial,
+      amount: parseUsd("50"),
+      payerName: null,
+      label: "Cash out to GTBank ···6789",
+      createdAt: new Date(NOW.getTime() + 60_000),
+    });
+    expect((await listActivity({ uow: t.uow }, ADA, undefined, 2)).map((i) => i.serial)).toEqual([r2, payoutSerial]);
+    expect((await listActivity({ uow: t.uow }, ADA, { at: NOW, serial: r1 })).map((i) => i.serial)).toEqual([payoutSerial, r2]);
+    expect((await listActivity({ uow: t.uow }, ADA, { at: NOW, serial: r1 }, 1)).map((i) => i.serial)).toEqual([payoutSerial]);
+    expect(await listActivity({ uow: t.uow }, BOB)).toEqual([]);
+  });
 });
+
+/** A reserved payout for `userId`, written through the repos as confirm writes it. Returns its serial. */
+async function cashOut(userId: string, amount: Usd, at: Date): Promise<string> {
+  const bankId = (await t.owner<{ id: string }[]>`select id from bank_accounts where user_id = ${userId}`)[0]?.id ?? "";
+  const quoteId = newId();
+  const serial = "STL-CASH-0001";
+  await t.uow.run(async (r) => {
+    await r.payouts.insertQuote({
+      id: quoteId, userId, bankAccountId: bankId, amountUsd: amount, feeBps: 80, feeUsd: usd(400_000n), providerRate: "1416.74", effectiveRate: "1416.74",
+      ngnGrossKobo: ngn(7_083_700n), feeNgnKobo: ngn(56_670n), ngnNetKobo: ngn(7_027_030n), expiresAt: new Date(at.getTime() + 60_000),
+      providerExpiresAt: new Date(at.getTime() + 60_000), feeVersion: 1, riskVersion: 1, limitsVersion: 1, createdAt: at,
+    });
+    await r.payouts.insert({
+      id: newId(), userId, serial, quoteId, bankAccountId: bankId, bankLabel: "GTBank ···6789", amountUsd: amount, feeUsd: usd(400_000n), feeBps: 80,
+      ngnNetKobo: ngn(7_027_030n), effectiveRate: "1416.74", fundingMode: "deposit_address", feeVersion: 1, riskVersion: 1, limitsVersion: 1, createdAt: at,
+    });
+  });
+  return serial;
+}
