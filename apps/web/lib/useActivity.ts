@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
+import type { PayoutStatus } from "./cashout";
 import type { WalletStatus } from "./copy";
 
 export interface Me {
@@ -13,10 +14,40 @@ export interface Me {
 }
 
 export interface ActivityItem {
+  /** Absent only in old fixtures: treated as money received. */
+  kind?: "received" | "cash_out";
   serial: string;
   amount: string;
   payerName?: string | null;
+  /** "Cash out to GTBank ···6789" for a cash-out. */
+  label?: string | null;
+  /** A cash-out's outcome for display; null for money received. */
+  status?: PayoutStatus | null;
   createdAt: string;
+}
+
+export const isCashOut = (i: ActivityItem): boolean => i.kind === "cash_out";
+
+/** A cash-out that has not settled yet: its row (and the balance) can still change. */
+export const isOpenCashOut = (i: ActivityItem): boolean =>
+  isCashOut(i) && (i.status === "on_its_way" || i.status === "delayed" || i.status === "coming_back" || i.status === "checking");
+
+/**
+ * Balance right after each received item in `fresh` (oldest first), working back from `now`. A cash-out
+ * in the span is undone going back unless it never left the balance; only received items get an entry.
+ */
+export function balancesAfter(fresh: ActivityItem[], now: bigint): Map<string, bigint> {
+  const out = new Map<string, bigint>();
+  let running = now;
+  for (const i of [...fresh].reverse()) {
+    if (isCashOut(i)) {
+      if (i.status !== "back_in_balance" && i.status !== "coming_back") running += BigInt(i.amount);
+    } else {
+      out.set(i.serial, running);
+      running -= BigInt(i.amount);
+    }
+  }
+  return out;
 }
 
 /** A payment that arrived while the page was open, with the balance as it stood right after it. */
@@ -67,6 +98,10 @@ export function useActivity() {
     let meStale = false; // /me failed during an arrival; fetch it again until it succeeds
     let settingUp = false; // the wallet is not ready yet; fetch /me on every tick until it is
     const known = seen.current;
+    const open = new Map<string, ActivityItem["status"]>(); // cash-outs that had not settled when last seen, with the status then
+    const track = (list: ActivityItem[]): void => {
+      for (const i of list) if (isOpenCashOut(i)) open.set(i.serial, i.status);
+    };
 
     const failure = (e: unknown): void => {
       if (e instanceof ApiError && e.code === "UNAUTHENTICATED") router.replace("/signin");
@@ -88,6 +123,7 @@ export function useActivity() {
         ]);
         if (stopped) return;
         for (const i of page.items) known.add(i.serial);
+        track(page.items);
         newest([...page.items].reverse()); // the first page is newest first
         setMe(profile);
         settingUp = profile.walletStatus !== "ready";
@@ -120,6 +156,20 @@ export function useActivity() {
             /* still failing: the next tick tries again */
           }
         }
+        // A cash-out that was open when last seen can have settled since: re-read the newest page for its status.
+        if (open.size > 0) {
+          const page = await api<{ items: ActivityItem[] }>("/activity?limit=50");
+          if (stopped) return;
+          const changed = new Map(page.items.filter((i) => open.has(i.serial) && open.get(i.serial) !== i.status).map((i) => [i.serial, i]));
+          if (changed.size > 0) {
+            for (const i of changed.values()) {
+              if (isOpenCashOut(i)) open.set(i.serial, i.status);
+              else open.delete(i.serial);
+            }
+            setItems((prev) => prev?.map((i) => changed.get(i.serial) ?? i));
+            meStale = true; // a cash-out that came back changes the balance: fetched on the next tick
+          }
+        }
         let more = true;
         while (more && !stopped) {
           const q = cursor
@@ -130,6 +180,7 @@ export function useActivity() {
           const ascending = cursor ? page.items : [...page.items].reverse();
           const fresh = ascending.filter((i) => !known.has(i.serial));
           for (const i of fresh) known.add(i.serial);
+          track(fresh);
           more = fresh.length > 0 && page.items.length === PAGE;
           if (fresh.length === 0) break;
           newest(ascending);
@@ -146,13 +197,11 @@ export function useActivity() {
             setMe(profile);
             settingUp = profile.walletStatus !== "ready";
           }
-          // Each arrival shows the balance right after its own payment.
-          let running = profile ? BigInt(profile.balance) : undefined;
-          const made: Arrival[] = [];
-          for (const i of [...fresh].reverse()) {
-            made.unshift({ ...i, balance: running?.toString() });
-            if (running !== undefined) running -= BigInt(i.amount);
-          }
+          // Each arrival shows the balance right after its own payment. A cash-out is not an arrival.
+          const after = profile ? balancesAfter(fresh, BigInt(profile.balance)) : undefined;
+          const made: Arrival[] = fresh
+            .filter((i) => !isCashOut(i))
+            .map((i) => ({ ...i, balance: after?.get(i.serial)?.toString() }));
           const newestFirst = [...fresh].reverse();
           setItems((prev) => [...newestFirst, ...(prev ?? [])]);
           setArrivals((prev) => [...prev, ...made]);

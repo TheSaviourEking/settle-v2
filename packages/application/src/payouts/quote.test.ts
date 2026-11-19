@@ -166,6 +166,7 @@ describe("createQuote", () => {
 
   it("applies the limit codes, with what remains of today's limit", async () => {
     expect(refusal(await quote("0.5"))).toBe("AMOUNT_TOO_SMALL");
+    expect(detailOf(await quote("0.5"))).toEqual({ minUsd: "1000000" });
     expect(refusal(await quote("200.01"))).toBe("AMOUNT_TOO_LARGE");
     expect(refusal(await quote("200"))).toBe("ok");
     // Today's use: a $150 payout (a failed one is ignored).

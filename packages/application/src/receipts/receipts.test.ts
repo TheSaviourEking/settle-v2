@@ -102,10 +102,10 @@ describe("listActivity", () => {
 
     const all = await listActivity({ uow: t.uow }, ADA);
     expect(all).toEqual([
-      { kind: "received", serial: second, amount: parseUsd("2"), payerName: null, label: null, createdAt: new Date(NOW.getTime() + 120_000) },
-      { kind: "received", serial: first, amount: parseUsd("1"), payerName: null, label: null, createdAt: NOW },
+      { kind: "received", serial: second, amount: parseUsd("2"), payerName: null, label: null, status: null, createdAt: new Date(NOW.getTime() + 120_000) },
+      { kind: "received", serial: first, amount: parseUsd("1"), payerName: null, label: null, status: null, createdAt: NOW },
     ]);
-    for (const item of all) expect(Object.keys(item).sort()).toEqual(["amount", "createdAt", "kind", "label", "payerName", "serial"]);
+    for (const item of all) expect(Object.keys(item).sort()).toEqual(["amount", "createdAt", "kind", "label", "payerName", "serial", "status"]);
     expect((await listActivity({ uow: t.uow }, ADA, { at: NOW, serial: first })).map((i) => i.serial)).toEqual([second]);
     expect(await listActivity({ uow: t.uow }, ADA, { at: new Date(NOW.getTime() + 120_000), serial: second })).toEqual([]);
     expect((await listActivity({ uow: t.uow }, BOB)).map((i) => i.amount)).toEqual([parseUsd("9")]);
@@ -171,20 +171,37 @@ describe("listActivity", () => {
       amount: parseUsd("50"),
       payerName: null,
       label: "Cash out to GTBank ···6789",
+      status: "on_its_way",
       createdAt: new Date(NOW.getTime() + 60_000),
     });
+    expect(all[0]?.status).toBeNull();
     expect((await listActivity({ uow: t.uow }, ADA, undefined, 2)).map((i) => i.serial)).toEqual([r2, payoutSerial]);
     expect((await listActivity({ uow: t.uow }, ADA, { at: NOW, serial: r1 })).map((i) => i.serial)).toEqual([payoutSerial, r2]);
     expect((await listActivity({ uow: t.uow }, ADA, { at: NOW, serial: r1 }, 1)).map((i) => i.serial)).toEqual([payoutSerial]);
     expect(await listActivity({ uow: t.uow }, BOB)).toEqual([]);
   });
+
+  it("tells a cash-out's outcome apart: a failed or returned one is back_in_balance, a completed one arrived", async () => {
+    const failed = await cashOut(ADA, parseUsd("50"), clock.now());
+    const done = await cashOutAs(ADA, parseUsd("20"), clock.now(), "STL-CASH-0002");
+    await t.uow.run(async (r) => {
+      const id = async (serial: string) => (await r.payouts.getBySerial(ADA, serial))?.id ?? "";
+      await r.payouts.advance(await id(failed), 0, { state: "failed" }, { at: clock.now(), data: {} });
+      await r.payouts.advance(await id(done), 0, { state: "completed" }, { at: clock.now(), data: {} });
+    });
+    const byStatus = Object.fromEntries((await listActivity({ uow: t.uow }, ADA)).map((i) => [i.serial, i.status]));
+    expect(byStatus).toEqual({ [failed]: "back_in_balance", [done]: "arrived" });
+  });
 });
 
 /** A reserved payout for `userId`, written through the repos as confirm writes it. Returns its serial. */
 async function cashOut(userId: string, amount: Usd, at: Date): Promise<string> {
+  return cashOutAs(userId, amount, at, "STL-CASH-0001");
+}
+
+async function cashOutAs(userId: string, amount: Usd, at: Date, serial: string): Promise<string> {
   const bankId = (await t.owner<{ id: string }[]>`select id from bank_accounts where user_id = ${userId}`)[0]?.id ?? "";
   const quoteId = newId();
-  const serial = "STL-CASH-0001";
   await t.uow.run(async (r) => {
     await r.payouts.insertQuote({
       id: quoteId, userId, bankAccountId: bankId, amountUsd: amount, feeBps: 80, feeUsd: usd(400_000n), providerRate: "1416.74", effectiveRate: "1416.74",

@@ -1,6 +1,7 @@
 import { isSerial } from "@settle/domain";
 import type { Usd } from "@settle/contracts";
 import type { ActivityCursor, PublicReceipt, UnitOfWork } from "@settle/ports";
+import { displayStatus, type PayoutStatus } from "../payouts/read.js";
 
 export type ReceiptDeps = { uow: UnitOfWork };
 export type { ActivityCursor, PublicReceipt } from "@settle/ports";
@@ -17,6 +18,8 @@ export type ActivityItem = {
   payerName: string | null;
   /** What a cash-out says; null for money received. */
   label: string | null;
+  /** What the person is told about a cash-out (a failed or returned one is `back_in_balance`: no deduction); null for money received. */
+  status: PayoutStatus | null;
   createdAt: Date;
 };
 
@@ -65,8 +68,8 @@ export async function listActivity(
     cashOuts: await r.payouts.listForActivity(userId, opts),
   }));
   const items: ActivityItem[] = [
-    ...received.map((i): ActivityItem => ({ kind: "received", serial: i.serial, amount: i.amount, payerName: i.payerName, label: null, createdAt: i.createdAt })),
-    ...cashOuts.map((i): ActivityItem => ({ kind: "cash_out", serial: i.serial, amount: i.amount, payerName: null, label: `Cash out to ${i.bankLabel}`, createdAt: i.createdAt })),
+    ...received.map((i): ActivityItem => ({ kind: "received", serial: i.serial, amount: i.amount, payerName: i.payerName, label: null, status: null, createdAt: i.createdAt })),
+    ...cashOuts.map((i): ActivityItem => ({ kind: "cash_out", serial: i.serial, amount: i.amount, payerName: null, label: `Cash out to ${i.bankLabel}`, status: displayStatus(i.state, false), createdAt: i.createdAt })),
   ];
   items.sort(after ? byPosition : (a, b) => byPosition(b, a));
   return items.slice(0, opts.limit);

@@ -58,6 +58,11 @@ export const ChainHookBody = z.object({
   txHash: z.string().min(1).max(128),
 });
 export const TestEmitBody = z.object({ to: z.string().min(1).max(128), amount: Money });
+/** Fake surface only: which feature flags to override. At least one. */
+export const TestFlagsBody = z
+  .object({ payoutsPaused: z.boolean().optional(), offrampFromAccount: z.boolean().optional() })
+  .strict()
+  .refine((b) => b.payoutsPaused !== undefined || b.offrampFromAccount !== undefined, "set at least one flag");
 export const TestConfirmBody = z.object({ txHash: z.string().min(1).max(128), n: z.number().int().min(1).max(1_000_000) });
 
 // ---- responses ------------------------------------------------------------------------------
@@ -85,11 +90,13 @@ export const ActivityItemJson = z
     kind: z.enum(["received", "cash_out"]),
     serial: z.string(),
     amount: Money,
-    /** "$10.00" for money received, "−$50.00" for a cash-out. */
+    /** "$10.00" for money received, "−$50.00" for a cash-out (no minus once it is back in the balance). */
     display: z.string(),
     payerName: z.string().nullable(),
     /** "Cash out to GTBank ···6789"; null for money received. */
     label: z.string().nullable(),
+    /** A cash-out's outcome for display; null for money received. `back_in_balance` was never a deduction. */
+    status: z.enum(["on_its_way", "delayed", "arrived", "coming_back", "back_in_balance", "checking"]).nullable(),
     createdAt: Iso,
   })
   .strict();

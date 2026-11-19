@@ -426,7 +426,7 @@ export type PayoutRecord = NewPayout & {
 /** A position in a `listActive` sweep: the last payout seen. */
 export type PayoutCursor = { updatedAt: Date; id: string };
 
-export type PayoutActivityItem = { serial: string; amount: Usd; bankLabel: string; createdAt: Date };
+export type PayoutActivityItem = { serial: string; amount: Usd; bankLabel: string; state: PayoutState; createdAt: Date };
 
 /** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
 export interface PayoutRepo {

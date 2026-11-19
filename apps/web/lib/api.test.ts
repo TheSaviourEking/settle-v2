@@ -19,6 +19,28 @@ describe("api", () => {
     await expect(api("/auth/verify")).rejects.toMatchObject({ code: "CODE_INVALID", message: "That code isn't right. Try again.", status: 401 });
     await expect(api("/auth/verify")).rejects.toBeInstanceOf(ApiError);
   });
+  it("words cash-out refusals itself, from the error's detail", async () => {
+    const fail = async (code: string, detail?: Record<string, string>) => {
+      respond(400, { error: { code, message: "server words", ...(detail ? { detail } : {}) } });
+      try {
+        await api("/cashouts");
+      } catch (e) {
+        return e as ApiError;
+      }
+      throw new Error("expected a failure");
+    };
+    expect((await fail("PAYOUTS_PAUSED")).message).toBe("Cash outs are paused right now. Your dollars are safe.");
+    expect((await fail("INSUFFICIENT_BALANCE")).message).toBe("That's more than your balance.");
+    expect((await fail("LIMIT_EXCEEDED", { remainingUsd: "150000000" })).message).toBe("That's more than you can cash out today. You have $150.00 left.");
+    expect((await fail("AMOUNT_TOO_SMALL", { minUsd: "1000000" })).message).toBe("The smallest cash out is $1.00.");
+    expect((await fail("MONEY_OUT_LOCKED", { unlockAt: new Date(Date.now() + 3_600_000).toISOString() })).message).toMatch(/^Cash-outs and sends unlock at \d{2}:\d{2} (today|tomorrow)\.$/);
+    const e = await fail("LIMIT_EXCEEDED", { remainingUsd: "150000000" });
+    expect(e.detail).toEqual({ remainingUsd: "150000000" });
+  });
+  it("falls back to the server's words when the detail a message needs is missing", async () => {
+    respond(400, { error: { code: "LIMIT_EXCEEDED", message: "server words" } });
+    await expect(api("/cashouts")).rejects.toMatchObject({ message: "server words" });
+  });
   it("maps a network failure to a calm message", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("x"))));
     await expect(api("/me")).rejects.toMatchObject({ code: "NETWORK", status: 0 });

@@ -15,6 +15,7 @@ import {
   createFakeWallet,
   createFakeWatcher,
   memoryStore,
+  createFakeFlagOverlay,
   type FakeChain,
 } from "./index.js";
 import {
@@ -359,6 +360,14 @@ for (const mode of ["memory", "postgres"] as const) {
     });
 
     describe("other fakes", () => {
+      it("FakeFlagOverlay keeps what a test set and merges patches", async () => {
+        const o = createFakeFlagOverlay(opts());
+        await o.set({ payoutsPaused: true, offrampFromAccount: false });
+        await o.set({ payoutsPaused: false });
+        expect(await o.flags()).toEqual({ payoutsPaused: false, offrampFromAccount: false });
+        // A second handle on the same store (the worker's) sees it.
+        if (mode === "postgres") expect(await createFakeFlagOverlay(opts()).flags()).toEqual({ payoutsPaused: false, offrampFromAccount: false });
+      });
       it("FakeWallet is stable per account and retry-safe", async () => {
         const w = createFakeWallet(opts());
         expect(w.manifest).toEqual({

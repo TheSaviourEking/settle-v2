@@ -1,6 +1,6 @@
 import type { Env } from "@settle/config";
 import type { Asset, Chain } from "@settle/contracts";
-import type { FakeChain, FakeNotifier, FakeOfframp, FakeVault } from "@settle/fakes";
+import type { FakeChain, FakeFlagOverlay, FakeNotifier, FakeOfframp, FakeVault } from "@settle/fakes";
 import type { BankDirectory, Clock, Logger, Notifier, OfframpProvider, ProviderHint, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
 
 export type AppEnv = {
@@ -13,7 +13,7 @@ export type AppEnv = {
   };
 };
 
-export type Fakes = { chain: FakeChain; notifier: FakeNotifier; wallet: WalletProvider; vault: FakeVault; offramp: FakeOfframp };
+export type Fakes = { chain: FakeChain; notifier: FakeNotifier; wallet: WalletProvider; vault: FakeVault; offramp: FakeOfframp; flags: FakeFlagOverlay };
 
 /** Everything the HTTP layer needs. Built by compose.ts; the routes know no provider by name. */
 export type AppDeps = {

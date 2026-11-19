@@ -289,7 +289,7 @@ export function createPayoutRepo(tx: Tx): PayoutRepo {
 
     async listForActivity(userId, { after, limit }) {
       const rows = await tx
-        .select({ serial: payouts.serial, amount: payouts.amountUsd, bankLabel: payouts.bankLabel, createdAt: payouts.createdAt })
+        .select({ serial: payouts.serial, amount: payouts.amountUsd, bankLabel: payouts.bankLabel, state: payouts.state, createdAt: payouts.createdAt })
         .from(payouts)
         .where(
           and(

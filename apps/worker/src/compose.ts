@@ -5,10 +5,10 @@ import { createEvmObserver, TOKENS } from "@settle/adapter-evm";
 import { createOnSwitch } from "@settle/adapter-onswitch";
 import { createSesEmail } from "@settle/adapter-ses";
 import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
-import { createRoutedNotifier, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withSmokeSink } from "@settle/application";
+import { createRoutedNotifier, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withFlagOverlay, withSmokeSink } from "@settle/application";
 import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
 import { renderNotification, type Chain } from "@settle/contracts";
-import { createFakeChain, createFakeNotifier, createFakeOfframp, createFakeVault, createFakeWallet, createFakeWatcher } from "@settle/fakes";
+import { createFakeChain, createFakeFlagOverlay, createFakeNotifier, createFakeOfframp, createFakeVault, createFakeWallet, createFakeWatcher } from "@settle/fakes";
 import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { createSentryReporter, loggerFromEnv, noopReporter } from "@settle/observability";
 import type {
@@ -169,7 +169,10 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
   let observer: ChainObserver;
   let vault: KeyVault;
   let watcher: AddressWatcher;
+  let uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env) });
   if (env.providers === "fake") {
+    // Fake surface only: feature flags resolve through the test overlay (the api's route sets it). The real composition never wires it.
+    uow = withFlagOverlay(uow, createFakeFlagOverlay({ db }));
     const chain = createFakeChain({ db });
     observer = chain;
     // On one store with the chain: a funding transfer lands on the fake chain, where the offramp and the
@@ -202,7 +205,7 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
 
   const deps: WorkerDeps = {
     db,
-    uow: createUnitOfWork(db, { cipher: fieldCipherForEnv(env) }),
+    uow,
     clock,
     random: systemRandom,
     observer,

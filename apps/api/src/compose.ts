@@ -4,10 +4,10 @@ import { createOnSwitch, onSwitchWebhookToHints, verifyOnSwitchWebhook } from "@
 import { createSesEmail } from "@settle/adapter-ses";
 import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
 import { TOKENS } from "@settle/adapter-evm";
-import { createRoutedNotifier, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withSmokeSink } from "@settle/application";
+import { createRoutedNotifier, withFlagOverlay, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withSmokeSink } from "@settle/application";
 import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
 import { renderNotification } from "@settle/contracts";
-import { createFakeBanks, createFakeChain, createFakeNotifier, createFakeOfframp, createFakeVault, createFakeWallet } from "@settle/fakes";
+import { createFakeBanks, createFakeChain, createFakeFlagOverlay, createFakeNotifier, createFakeOfframp, createFakeVault, createFakeWallet } from "@settle/fakes";
 import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { loggerFromEnv } from "@settle/observability";
 import type { BankDirectory, Clock, EmailSender, Logger, Notifier, OfframpProvider, SmsSender, WalletProvider } from "@settle/ports";
@@ -143,7 +143,7 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
   const logger = opts.logger ?? loggerFromEnv("api", env);
   const http: HttpOpt = opts.fetch ? { fetch: opts.fetch } : {};
   const db = opts.db ?? createDb(env.databaseAppUrl);
-  const uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env) });
+  let uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env) });
 
   let wallet: WalletProvider;
   let banks: BankDirectory;
@@ -154,7 +154,10 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
     banks = createFakeBanks();
     const fakeOfframp = createFakeOfframp({ db, ...(opts.clock ? { clock: opts.clock } : {}) });
     offramp = fakeOfframp;
-    fakes = { chain: createFakeChain({ db }), notifier: createFakeNotifier({ db }), wallet, vault: createFakeVault({ db }), offramp: fakeOfframp };
+    const flags = createFakeFlagOverlay({ db });
+    // Fake surface only: feature flags resolve through the test overlay. The real composition never wires it.
+    uow = withFlagOverlay(uow, flags);
+    fakes = { chain: createFakeChain({ db }), notifier: createFakeNotifier({ db }), wallet, vault: createFakeVault({ db }), offramp: fakeOfframp, flags };
   } else {
     const onswitch = createOnSwitch({
       baseUrl: env.onswitchBaseUrl,

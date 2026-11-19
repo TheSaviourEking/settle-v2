@@ -270,7 +270,7 @@ describe("payouts.listActive, oldestReturning, listForActivity", () => {
     const c = await inserted({ serial: "STL-AAAA-0003", createdAt: new Date(NOW.getTime() + 1_000) });
     const all = await t.uow.run((r) => r.payouts.listForActivity(ADA, { limit: 10 }));
     expect(all.map((i) => i.serial)).toEqual([c.serial, b.serial, a.serial]);
-    expect(all[0]).toEqual({ serial: c.serial, amount: c.amountUsd, bankLabel: "GTBank ···6789", createdAt: c.createdAt });
+    expect(all[0]).toEqual({ serial: c.serial, amount: c.amountUsd, bankLabel: "GTBank ···6789", state: "reserved", createdAt: c.createdAt });
     const after = await t.uow.run((r) => r.payouts.listForActivity(ADA, { after: { at: NOW, serial: a.serial }, limit: 10 }));
     expect(after.map((i) => i.serial)).toEqual([b.serial, c.serial]);
     expect(await t.uow.run((r) => r.payouts.listForActivity(BOB, { limit: 10 }))).toEqual([]);

@@ -27,7 +27,7 @@ const UNAVAILABLE = "Cash-out is not available right now. Try again shortly.";
 export function limitRefusal<T>(check: Exclude<LimitCheck, { ok: true }>, minUsd: Usd, perTxUsd: bigint, corridorMaxUsd: Usd): Outcome<T> {
   switch (check.code) {
     case "AMOUNT_TOO_SMALL":
-      return refuse(check.code, `The smallest cash-out today is ${formatUsd(minUsd)}.`);
+      return refuse(check.code, `The smallest cash-out today is ${formatUsd(minUsd)}.`, { minUsd: minUsd.toString() });
     case "AMOUNT_TOO_LARGE":
       return refuse(check.code, `The most you can cash out at once today is ${formatUsd(usd(perTxUsd < corridorMaxUsd ? perTxUsd : corridorMaxUsd))}.`);
     case "LIMIT_EXCEEDED": {
@@ -96,7 +96,7 @@ export async function createQuote(
 
   const feeUsd = feeFromBps(i.amountUsd, feeBps);
   const ngnNet = quoted.value.ngnOut;
-  if (ngnNet <= 0n) return refuse("AMOUNT_TOO_SMALL", `The smallest cash-out today is ${formatUsd(minUsd)}.`);
+  if (ngnNet <= 0n) return refuse("AMOUNT_TOO_SMALL", `The smallest cash-out today is ${formatUsd(minUsd)}.`, { minUsd: minUsd.toString() });
   const rate = effectiveRate(ngnNet, usd(i.amountUsd - feeUsd));
   const feeNgn = mulUsdRate(feeUsd, rate);
   const ngnGross = (ngnNet + feeNgn) as Ngn;

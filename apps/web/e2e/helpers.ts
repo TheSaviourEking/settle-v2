@@ -1,4 +1,4 @@
-import { expect, test as base, type APIRequestContext } from "@playwright/test";
+import { expect, test as base, type APIRequestContext, type Page } from "@playwright/test";
 
 // The e2e api trusts x-forwarded-for (TRUST_PROXY=true) and the Next rewrite passes the browser's
 // header through untouched, so each test context gets its own address: the real per-IP limits stay
@@ -65,4 +65,27 @@ export async function createUser(request: APIRequestContext, contact: string, us
   });
   expect(res.ok()).toBe(true);
   return code; // the code already used, so a later sign-in can wait for a fresh one
+}
+
+/** Pays the user as a payer would: an intent for the address, then the chain event and its confirmations. */
+export async function pay(page: Page, username: string, payerName: string, amount: string, sent = amount): Promise<void> {
+  await expect
+    .poll(async () => ((await (await page.request.get("/api/v1/me")).json()) as { walletStatus: string }).walletStatus)
+    .toBe("ready");
+  const made = await page.request.post(`/api/v1/public/${username}/intents`, { data: { payerName, amount } });
+  expect(made.ok()).toBe(true);
+  const { addresses } = (await made.json()) as { addresses: { chain: string; address: string }[] };
+  const to = addresses.find((a) => a.chain === "base")?.address;
+  expect(to).toBeTruthy();
+  const emitted = await page.request.post("/api/v1/_test/chain/emit", { data: { to, amount: sent } });
+  expect(emitted.ok()).toBe(true);
+  const { txHash } = (await emitted.json()) as { txHash: string };
+  const confirmed = await page.request.post("/api/v1/_test/chain/confirm", { data: { txHash, n: 12 } });
+  expect(confirmed.ok()).toBe(true);
+  // The indexer's hook (the worker's own chain poll runs only every 15 s): a hint, then the worker credits it.
+  const hook = await page.request.post("/api/v1/hooks/chain", {
+    data: { chain: "base", txHash },
+    headers: { "x-settle-hook": "e2e-chain-hook-secret-0123456789" },
+  });
+  expect(hook.ok()).toBe(true);
 }

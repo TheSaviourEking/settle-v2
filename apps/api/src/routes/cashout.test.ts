@@ -175,8 +175,16 @@ describe("cash-out routes", () => {
       const p = await json(await api.call("POST", "/v1/cashouts", { cookie: ada.token, json: { quoteId, code } }));
       const activity = (await json(await api.call("GET", "/v1/activity", { cookie: ada.token }))) as { items: Array<Record<string, unknown>> };
       expect(activity.items).toEqual([
-        expect.objectContaining({ kind: "cash_out", serial: p["serial"], amount: "50000000", display: "−$50.00", label: "Cash out to GTBank ···6789", payerName: null }),
+        expect.objectContaining({ kind: "cash_out", serial: p["serial"], amount: "50000000", display: "−$50.00", label: "Cash out to GTBank ···6789", payerName: null, status: "on_its_way" }),
       ]);
+    });
+
+    it("a cash-out that failed is shown without a minus and as back in the balance", async () => {
+      const { quoteId, code } = await quoteAndCode();
+      const p = await json(await api.call("POST", "/v1/cashouts", { cookie: ada.token, json: { quoteId, code } }));
+      await api.t.owner`update payouts set state = 'failed' where serial = ${String(p["serial"])}`;
+      const activity = (await json(await api.call("GET", "/v1/activity", { cookie: ada.token }))) as { items: Array<Record<string, unknown>> };
+      expect(activity.items).toEqual([expect.objectContaining({ kind: "cash_out", amount: "50000000", display: "$50.00", status: "back_in_balance" })]);
     });
   });
 });
