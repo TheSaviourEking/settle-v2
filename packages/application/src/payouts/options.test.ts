@@ -58,8 +58,11 @@ describe("cashoutOptions", () => {
   it("options never contains an account number", async () => {
     const o = await options();
     const text = JSON.stringify(o, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
-    expect(text).not.toMatch(/\d{10}/);
+    // Ids are random UUIDs whose digits can run to ten by chance: mask them before looking for a number.
+    const masked = text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<id>");
+    expect(masked).not.toMatch(/\d{10}/);
     expect(text).not.toContain("0123456789");
+    expect(text).not.toContain("0222233334");
     expect(Object.keys(o.bankAccounts[0] ?? {}).sort()).toEqual(["accountName", "bankName", "id", "last4"]);
   });
 

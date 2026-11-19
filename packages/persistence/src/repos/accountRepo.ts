@@ -76,6 +76,14 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
         .orderBy(bankAccounts.createdAt, bankAccounts.id);
     },
 
+    async bankAccountForQuote(userId, id) {
+      const [row] = await tx
+        .select({ id: bankAccounts.id, bankCode: bankAccounts.bankCode, accountName: bankAccounts.accountName, last4: bankAccounts.accountNumberLast4 })
+        .from(bankAccounts)
+        .where(and(eq(bankAccounts.id, id), eq(bankAccounts.userId, userId), eq(bankAccounts.verified, true)));
+      return row ?? null;
+    },
+
     async bankAccountForPayout(userId, id) {
       const [row] = await tx
         .select({

@@ -40,7 +40,9 @@ describe("cash-out routes", () => {
     const res = await api.call("GET", "/v1/cashout/options", { cookie: ada.token });
     expect(res.status).toBe(200);
     const text = JSON.stringify(await res.json());
-    expect(text).not.toMatch(/\d{10}/);
+    // Ids are random UUIDs whose digits can run to ten by chance: mask them before looking for a number.
+    expect(text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<id>")).not.toMatch(/\d{10}/);
+    expect(text).not.toContain("0123456789");
     const o = JSON.parse(text);
     expect(o).toMatchObject({ tier: 1, dailyUsd: "200000000", remainingUsd: "200000000", minUsd: "1000000", feeBps: 80, paused: false, moneyOutLockedUntil: null });
     expect(o.bankAccounts).toHaveLength(1);

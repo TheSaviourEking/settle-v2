@@ -114,7 +114,11 @@ describe("bank accounts for cash-out", () => {
     const list = await t.uow.run((r) => r.accounts.listBankAccountsPublic(ADA));
     expect(list.map((a) => [a.bankCode, a.accountName, a.last4])).toEqual([["058", "ADA OKONKWO", "6789"], ["058", "ADA TWO", "3334"]]);
     expect(list.every((a) => /^[0-9a-f-]{36}$/.test(a.id))).toBe(true);
-    expect(JSON.stringify(list)).not.toMatch(/\d{10}/);
+    const text = JSON.stringify(list);
+    // Ids are random UUIDs whose digits can run to ten by chance: mask them before looking for a number.
+    expect(text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<id>")).not.toMatch(/\d{10}/);
+    expect(text).not.toContain("0123456789");
+    expect(text).not.toContain("0222233334");
     expect(Object.keys(list[0] ?? {}).sort()).toEqual(["accountName", "bankCode", "id", "last4"]);
   });
 

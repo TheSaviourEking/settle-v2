@@ -1,9 +1,10 @@
-import { PAYOUT_STATES, formatNgn, formatUsd, ngn, ok, parseUsd, unknown, usd, type Usd } from "@settle/contracts";
+import { PAYOUT_STATES, formatNgn, formatUsd, ngn, ok, parseUsd, unknown, type Usd } from "@settle/contracts";
 import { depositEntry, holder, userAvailable } from "@settle/domain";
 import { createFakeBanks, createFakeOfframp, FixedClock, memoryStore } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
 import type { OfframpProvider } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
+import { createUnitOfWork } from "@settle/persistence";
 import { createQuote, type Quote } from "./quote.js";
 import { detailOf } from "./refusal.js";
 import type { CashoutDeps } from "./options.js";
@@ -69,6 +70,13 @@ const good = (o: Awaited<ReturnType<typeof quote>>): Quote => {
 };
 
 describe("createQuote", () => {
+  it("quoting never opens the account number (a cipher that throws on open still quotes)", async () => {
+    const noOpen = { seal: () => "x", index: () => "x", last4: () => "0000", open: () => { throw new Error("opened an account number"); } };
+    const uow = createUnitOfWork(t.db, { cipher: noOpen });
+    const q = good(await quote("50", deps({ uow })));
+    expect(q.bank.last4).toBe("6789");
+  });
+
   it("quote for $50 at 80 bps shows ₦70,837.00, fee ₦566.70, gets ₦70,270.30 (the fake rate)", async () => {
     const q = good(await quote("50"));
     expect(formatUsd(q.amountUsd)).toBe("$50.00");
@@ -172,7 +180,7 @@ describe("createQuote", () => {
   it("yesterday's payouts (Lagos day) and failed ones do not count", async () => {
     const q1 = good(await quote("150"));
     const q2 = good(await quote("150"));
-    // 22:59 UTC the day before is still the previous Lagos day at 10:00 UTC today? No: Lagos midnight is 23:00 UTC.
+    // Lagos midnight is 23:00 UTC, so 22:59 UTC on the 18th is the previous Lagos day.
     await insertPayout(ADA, q1.id, "completed", 150_000_000n, new Date("2026-11-18T22:59:00Z"));
     await insertPayout(ADA, q2.id, "failed", 150_000_000n, new Date("2026-11-19T09:00:00Z"));
     expect(refusal(await quote("200"))).toBe("ok");
@@ -224,4 +232,3 @@ async function insertPayout(userId: string, quoteId: string, state: string, amou
     values (${`0192f0a0-0000-7000-8000-${quoteId.slice(-12)}`}, ${userId}, ${`S-${quoteId}`}, ${quoteId}, ${adaBank}, 'GTBank 6789',
       ${String(amount)}, 0, 80, 100, '1416.74', 'deposit_address', ${state}, 1, 1, 1, ${createdAt}, ${createdAt})`;
 }
-void usd;

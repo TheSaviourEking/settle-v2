@@ -44,7 +44,7 @@ export async function createQuote(
     if (!profile) return null;
     return {
       profile,
-      bank: isId(i.bankAccountId) ? await r.accounts.bankAccountForPayout(userId, i.bankAccountId) : null,
+      bank: isId(i.bankAccountId) ? await r.accounts.bankAccountForQuote(userId, i.bankAccountId) : null,
       used: await r.payouts.usedToday(userId, lagosDayStart(now)),
       available: usd(await r.ledger.balance(userAvailable(userId))),
     };

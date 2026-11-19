@@ -97,6 +97,8 @@ export interface AccountRepo {
   listBankAccounts(userId: string): Promise<Array<{ bankCode: string; accountNumber: string; accountName: string; verified: boolean }>>;
   /** The user's verified bank accounts, oldest first. Never carries the account number. */
   listBankAccountsPublic(userId: string): Promise<Array<{ id: string; bankCode: string; accountName: string; last4: string }>>;
+  /** One of the user's own verified accounts for a quote: the same lookup as `bankAccountForPayout`, but the number is never opened. */
+  bankAccountForQuote(userId: string, id: string): Promise<{ id: string; bankCode: string; accountName: string; last4: string } | null>;
   /** One of the user's own verified accounts with its number opened, for a payout. Null if it is unknown, unverified or another user's. */
   bankAccountForPayout(userId: string, id: string): Promise<{ id: string; bankCode: string; accountName: string; last4: string; accountNumber: string } | null>;
   /** Cheap read-only check: the ticket exists, is unused and unexpired at `now`. Does not consume it. */
