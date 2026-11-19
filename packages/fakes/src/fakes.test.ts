@@ -186,6 +186,8 @@ for (const mode of ["memory", "postgres"] as const) {
         const scan = await w.chain.transfersTo("base", [addr(0xbeef)], 0n);
         if (scan.kind !== "ok") throw new Error("expected ok");
         expect(scan.value.transfers.map((x) => x.amount)).toEqual([amount]);
+        // Lands confirmed, like the wallet's own transfers: nothing else would ever confirm it.
+        expect(scan.value.transfers[0]?.confirmations).toBeGreaterThanOrEqual(12);
       });
 
       it(".66 without a chain only sets the status", async () => {
@@ -265,7 +267,7 @@ for (const mode of ["memory", "postgres"] as const) {
         const wallet = createFakeWallet({ store });
         let boom = true;
         const real = c.emit.bind(c);
-        const flaky = { ...c, emit: async (...a: Parameters<typeof c.emit>) => { if (boom) throw new Error("emit down"); return real(...a); } } as typeof c;
+        const flaky = Object.assign(Object.create(c) as typeof c, { emit: async (...a: Parameters<typeof c.emit>) => { if (boom) throw new Error("emit down"); return real(...a); } });
         const offramp = createFakeOfframp({ store, chain: flaky });
         const amount = usd(10_660_000n);
         const init = await offramp.initiate(input("p12", amount));
