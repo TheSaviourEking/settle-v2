@@ -130,6 +130,13 @@ describe("payout transition table", () => {
     expect(transition("initiated", st("failed"))).toEqual({ next: "failed", effects: ["post_release", "notify_returned"] });
   });
 
+  it("initiated + reversed releases the reserve", () => {
+    expect(transition("initiated", st("reversed"))).toEqual({ next: "failed", effects: ["post_release", "notify_returned"] });
+  });
+  it("initiated + blocked releases the reserve", () => {
+    expect(transition("initiated", st("blocked"))).toEqual({ next: "failed", effects: ["post_release", "notify_returned"] });
+  });
+
   it("anything not listed is a no-op, including the paused marker and every terminal state", () => {
     const states: PayoutState[] = ["failed", "returned", "needs_review"];
     for (const s of states) {

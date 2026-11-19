@@ -70,7 +70,7 @@ export function transition(state: PayoutState, e: PayoutEvent): PayoutTransition
       return stay(state);
     case "initiated":
       if (e.t === "funding_started") return to("funding");
-      if (e.t === "status" && e.status === "failed") return to("failed", "post_release", "notify_returned");
+      if (e.t === "status" && isFailure(e.status)) return to("failed", "post_release", "notify_returned");
       return stay(state);
     case "funding":
       if (e.t === "transfer") {
