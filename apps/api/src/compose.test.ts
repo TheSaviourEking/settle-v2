@@ -142,6 +142,22 @@ describe("compose with PROVIDERS=real", () => {
   });
 });
 
+describe("offramp wiring", () => {
+  it("uses the OnSwitch offramp with PROVIDERS=real and the fake offramp otherwise", async () => {
+    await withComposed(realEnv(), async (c) => {
+      expect(c.services.offramp.manifest.provider).toBe("onswitch");
+    });
+    await withComposed(testEnv(t.ownerUrl), async (c) => {
+      expect(c.services.offramp.manifest.provider).toBe("fake");
+    });
+  });
+
+  it("SETTLE_ENV=production refuses the fake offramp, even if loadEnv was bypassed", async () => {
+    const env = testEnv(t.ownerUrl, PROD);
+    await expect(compose({ ...env, providers: "fake" }, { db: t.db, logger: quiet })).rejects.toThrow(/PROVIDERS=fake/);
+  });
+});
+
 describe("production gates", () => {
   it("SETTLE_ENV=production refuses PROVIDERS=fake at compose, even if loadEnv was bypassed", async () => {
     const env = testEnv(t.ownerUrl, PROD);

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
-import { CONFIG_KINDS, CONFIG_SHAPES, isConfigKind, type ConfigKind } from "@settle/contracts";
+import { CONFIG_KINDS, CONFIG_SHAPES, isConfigKind, limitsConflictWithRisk, type ConfigKind, type LimitTiers, type RiskSettings } from "@settle/contracts";
 import { createConfigRepo, createDb } from "@settle/persistence";
 
 export type CliIo = {
@@ -39,6 +39,8 @@ function parse(argv: string[], names: readonly string[]): { positional: string[]
   }
   return { positional, values };
 }
+
+class CrossKindConflict extends Error {}
 
 const json = (v: unknown): string => JSON.stringify(v);
 
@@ -88,6 +90,18 @@ export async function runSet(argv: string[], io: CliIo): Promise<number> {
     const result = await db.transaction(async (tx) => {
       const repo = createConfigRepo(tx);
       const before = await repo.effective(kind, now).catch(() => null);
+      // The would-be effective set must still satisfy the rule that spans kinds (resolveConfig fails closed
+      // on it, which would stop every quote): check the new value against the other kind in effect then.
+      if (kind === "risk_settings" || kind === "limit_tiers") {
+        const other = await repo.effective(kind === "risk_settings" ? "limit_tiers" : "risk_settings", effectiveFrom).catch(() => null);
+        if (other) {
+          const problem =
+            kind === "risk_settings"
+              ? limitsConflictWithRisk(other.value as LimitTiers, parsed.data as RiskSettings)
+              : limitsConflictWithRisk(parsed.data as LimitTiers, other.value as RiskSettings);
+          if (problem) throw new CrossKindConflict(`${problem} (limit_tiers v${kind === "limit_tiers" ? "new" : other.version} / risk_settings v${kind === "risk_settings" ? "new" : other.version})`);
+        }
+      }
       const { version } = await repo.insert(kind, parsed.data as never, { effectiveFrom, actor, reason, now });
       return { before, version };
     });
@@ -96,6 +110,7 @@ export async function runSet(argv: string[], io: CliIo): Promise<number> {
     io.out(`effective from ${effectiveFrom.toISOString()}, by ${actor}: ${reason}`);
     return 0;
   } catch (e) {
+    if (e instanceof CrossKindConflict) return fail(io, `${file} would break the config rules: ${e.message}; nothing written`);
     return fail(io, `could not write config (${errorCode(e)})`);
   } finally {
     await db.$client.end().catch(() => undefined);

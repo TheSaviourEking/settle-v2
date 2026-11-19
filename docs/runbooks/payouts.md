@@ -1,0 +1,155 @@
+# Runbook: payouts (cash-out)
+
+Design and the reasons behind each rule: ADR 0011. The state machine is `packages/domain/src/payouts/machine.ts`.
+Run SQL as the owner (`psql "$DATABASE_URL"` from the box, owner env file). Amounts are micro-USD (1 USD = 1000000)
+and NGN kobo. Never paste an account number, code or key into a ticket or chat.
+
+## 1. States
+
+| State | Meaning | Money |
+|---|---|---|
+| `reserved` | Confirmed; the amount is held (`user:reserved`). Waiting for `payout.initiate`. | held |
+| `initiated` | The provider created the payout and gave a deposit address. `payout.fund` is queued. | held |
+| `funding` | The USDC transfer is being made (committed before the call, never retried). | held |
+| `funding_unknown` | The transfer's outcome is not known (timeout or crash). Resolved from provider status plus the chain. | held |
+| `funded` | The deposit reached the provider. | left Settle (`sent` posted on failure, `complete` on success) |
+| `processing` | The provider is paying the bank (`processing` or `scheduled`). | at provider |
+| `completed` | Paid. Fee and completion posted; the user is told. | done |
+| `failed` | Nothing was sent. The reserve was released. See `failure_reason`. | back in balance |
+| `returning` | The provider failed after taking the money; the refund is on its way to the user's wallet. | at provider, then back |
+| `returned` | The refund landed and credited the balance. | back in balance |
+| `needs_review` | The records contradict each other or something unexpected happened. A person decides. The reserve stays as it was. | see section 5 |
+
+Automatic flags: a payout in `funding_unknown` or `returning` for more than 48 hours raises a review alert once (no
+state change).
+
+## 2. Find stuck payouts
+
+Open (still moving) payouts older than 15 minutes, oldest first:
+
+```sql
+select id, serial, state, provider_status, funding_mode, failure_reason,
+       now() - updated_at as stale, now() - created_at as age
+from payouts
+where state not in ('completed', 'failed', 'returned', 'needs_review')
+  and updated_at < now() - interval '15 minutes'
+order by updated_at;
+```
+
+Everything waiting for a person:
+
+```sql
+select id, serial, state, failure_reason, amount_usd, updated_at from payouts
+where state = 'needs_review' order by updated_at;
+```
+
+Normal waits: `reserved` and `initiated` are seconds; `funding` is up to `fundingStaleSeconds` (default 120 s);
+`processing` is usually minutes (the user gets a "taking longer" email after `slowNoticeSeconds`).
+`funding_unknown` resolves on its own once the chain scan reaches head and the deposit window plus
+`depositGraceSeconds` has passed (up to about 30 minutes plus the grace). Anything beyond that, or `returning` for
+hours, deserves a look. Failed `funding_unseen` payouts stay under a 7-day late watch (section 6).
+
+## 3. Read one payout's history
+
+`payout_events` is append-only: one row per transition, with the event that caused it.
+
+```sql
+select e.at, e.from_state, e.to_state, e.event
+from payout_events e join payouts p on p.id = e.payout_id
+where p.serial = 'STL-XXXX-0000'   -- or: where e.payout_id = '<uuid>'
+order by e.at, e.id;
+
+select state, provider_status, funding_mode, failure_reason, deposit_address, deposit_amount_usd,
+       deposit_expires_at, funding_from_block, transfer_ref, transfer_tx_hash,
+       fee_version, risk_version, limits_version, initiated_at, funded_at, completed_at
+from payouts where serial = 'STL-XXXX-0000';
+```
+
+The ledger side, for the same payout (keys are `payout:{id}:reserve|release|sent|complete|network_fee|late_sent`):
+
+```sql
+select j.idempotency_key, j.kind, j.created_at
+from journal_entries j where j.idempotency_key like 'payout:<uuid>:%' order by j.created_at;
+```
+
+At most one of `release`, `sent` and `complete` exists per payout (`late_sent` can follow `release`).
+
+## 4. Pause cash-outs
+
+The kill switch refuses new quotes and confirms (`PAYOUTS_PAUSED`) and defers queued `payout.initiate` jobs.
+Payouts already funded keep being tracked to the end.
+
+```sh
+cat > flags.json <<'JSON'
+{ "payoutsPaused": true, "offrampFromAccount": false }
+JSON
+pnpm config:set feature_flags flags.json --actor "<your name>" --reason "<why>"
+```
+
+Flags (both are required in the file; unknown keys are refused):
+
+- `payoutsPaused`: the kill switch.
+- `offrampFromAccount`: fund from the provider account (`from_account`) instead of a deposit-address transfer. Off by
+  default; leave it off.
+
+Resume by setting `payoutsPaused` to `false` the same way. Check the result with `pnpm config:show`. The CLI needs the
+owner `DATABASE_URL`. Optional: `--effective-from <ISO time>` schedules a change.
+
+Other kinds use the same command (`fee_schedule`, `limit_tiers`, `risk_settings`). Each write is a new version with
+your name and reason. A quote keeps the versions it was made under. `config:set` refuses a value that would break the
+cross-kind rule `minCashoutUsd <= tier 1 perTxUsd` (it prints which rule and writes nothing).
+
+## 5. `needs_review`: what it asks of you
+
+First, read the history (section 3) and the `failure_reason`. Then compare three records:
+
+1. **The provider's status** for the payout (its dashboard, by our payout id, with the key that initiated it).
+2. **The chain:** was there a USDC transfer on Base from the user's wallet to `deposit_address`, at least 12
+   confirmations, of at least `deposit_amount_usd`? Look at `transfer_tx_hash` and the deposit address on a block
+   explorer.
+3. **The ledger:** which of `release`, `sent`, `complete`, `late_sent` posted (section 3), and the user's balance.
+
+Then record the outcome in the ticket: what each source said, what you concluded, who decided. **Phase 6 adds
+adjustments; until then do not post ledger entries by hand and do not edit `payouts`: escalate to the founder with
+the three comparisons.** The money is safe in every case (nothing is released by guessing).
+
+How a payout reaches `needs_review`, from the machine and the workers:
+
+| Cause | `failure_reason` | What it usually means |
+|---|---|---|
+| Initiate: rates drifted on a `from_account` payout | `drift` | The provider may already be pulling funds on terms we did not quote. Reserve held. |
+| Initiate: job ran out of attempts | `initiate_dead` | The provider never gave a definitive answer (outage). Check whether a payment exists at the provider. |
+| Initiate: rejected in `from_account` mode | `initiate_rejected:<code>`, `wallet_unavailable`, `bank_account_unavailable` | Money may be moving; a person decides. (In `deposit_address` mode these release instead and the state is `failed`.) |
+| Provider says completed, then failed, reversed or blocked | none | Paid then reversed. Compare the bank outcome. |
+| Transfer rejected after the provider already holds money, or transfer ok after the payout failed | none | The records disagree about whether the money left. Check the chain first. |
+| Provider progress or completion on a `failed` payout | none | Money left after the reserve was released. Check the chain and the user's balance for a double credit. |
+| Refund smaller than the payout (`returning`) | none | The provider sent back less. Compare amounts on chain. |
+| `completed` on a `returning` or `returned` payout | none | Provider contradicts its own failure. |
+| Late watch saw funding after release (`failed -> returning`, alert, not a review state) | `funding_unseen` | Expected rare path, section 6. |
+
+`failure_reason` values on `failed` payouts (released, nothing sent): `drift` and `deposit_mismatch` (provider terms
+differ from the quote), `initiate_rejected:<code>` and the two `_unavailable` reasons (deposit-address mode),
+`transfer_rejected:<code>` (the wallet refused the transfer), `funding_unseen` (the transfer's outcome was unknown and
+the chain never showed it).
+
+## 6. Late funding (`failed` with `funding_unseen`)
+
+For 7 days after such a release the worker scans the deposit address. If the user's own wallet funded it late, the
+payout becomes `returning` with an alert and the released amount is taken back (`late_sent`); the provider's refund
+then credits the balance and the payout becomes `returned`. Expect this to be rare. If it does not return within 48
+hours the stuck-payout flag fires. The user may receive two "back in your balance" emails here; that is expected.
+
+## 7. The fee recipient
+
+`OFFRAMP_FEE_RECIPIENT` (in `env/{environment}.env`) is the address the provider pays Settle's fee to. **It must be a
+wallet Settle controls and can reach**, with its key held under the same custody rules as other Settle keys. It is
+required with `PROVIDERS=real` (0x plus 40 hex); the api and worker refuse to start with the fake default
+`0x000000000000000000000000000000000000fee1`. It is not in the database on purpose, so an admin edit can never
+redirect fees. Changing it needs an env change and a redeploy of both the api and the worker; payouts already
+initiated keep the recipient they were created with. Fees accumulate in `settle:fee_wallet` (ledger) and should match
+the on-chain balance of this address (Phase 6 reconciliation).
+
+## 8. After a deploy
+
+`pnpm e2e:smoke` includes `GET /v1/cashout/options` for the smoke user (200). A failure there means the api cannot
+read config or the bank accounts: check `pnpm config:show` first (all four kinds must have a version in effect).

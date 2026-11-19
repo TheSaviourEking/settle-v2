@@ -193,6 +193,38 @@ describe("composeWorker with PROVIDERS=real", () => {
   });
 });
 
+describe("composeWorker offramp and transfer wiring", () => {
+  beforeAll(async () => {
+    await migrateFakes(t.ownerUrl);
+  });
+
+  it("wires the OnSwitch offramp and wallet.transfer with PROVIDERS=real, the fakes otherwise", async () => {
+    const real = await composeWorker(env(REAL), { db: t.db, log, fetch: providerFetch().fetch });
+    try {
+      expect(real.deps.offramp.manifest.provider).toBe("onswitch");
+      expect(real.deps.wallet.manifest.provider).toBe("onswitch");
+      expect(typeof real.deps.wallet.transfer).toBe("function");
+      expect(real.deps.feeRecipient).toBe(REAL["OFFRAMP_FEE_RECIPIENT"]);
+    } finally {
+      await real.close();
+    }
+    const fake = await composeWorker(env(BASE), { db: t.db, log, fetch: providerFetch().fetch });
+    try {
+      expect(fake.deps.offramp.manifest.provider).toBe("fake");
+      expect(fake.deps.wallet.manifest.provider).toBe("fake");
+      expect(fake.deps.feeRecipient).toBe("0x000000000000000000000000000000000000fee1");
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it("SETTLE_ENV=production refuses the fake offramp, even if loadEnv was bypassed", async () => {
+    const prod = env({ ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" });
+    await expect(composeWorker({ ...prod, providers: "fake" }, { db: t.db, log })).rejects.toThrow(/PROVIDERS=fake/);
+    await expect(composeWorker({ ...prod, offrampFeeRecipient: "0x000000000000000000000000000000000000fee1" }, { db: t.db, log })).rejects.toThrow(/OFFRAMP_FEE_RECIPIENT/);
+  });
+});
+
 describe("composeWorker connections", () => {
   it("never connects as the owner", async () => {
     for (const src of [BASE, REAL]) {

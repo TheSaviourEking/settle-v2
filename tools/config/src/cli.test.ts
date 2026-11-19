@@ -80,6 +80,22 @@ describe("config:set", () => {
     expect(await count()).toBe(4);
   });
 
+  it.each([
+    ["risk_settings with a minCashoutUsd above tier 1 perTxUsd", "risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "250.00" }],
+    ["limit_tiers with a tier 1 perTxUsd below minCashoutUsd", "limit_tiers", { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "0.50" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" } } }],
+  ])("refuses %s and writes nothing", async (_n, kind, value) => {
+    await writeFile(join(dir, "cross.json"), JSON.stringify(value));
+    expect(await runSet([kind, "cross.json", "--actor", "ada", "--reason", "x"], io())).toBe(1);
+    expect(err.join("\n")).toContain("minCashoutUsd exceeds tier 1 perTxUsd");
+    expect(await count()).toBe(4);
+  });
+
+  it("accepts a risk_settings min equal to tier 1 perTxUsd", async () => {
+    await writeFile(join(dir, "edge.json"), JSON.stringify({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "200.00" }));
+    expect(await runSet(["risk_settings", "edge.json", "--actor", "ada", "--reason", "x"], io())).toBe(0);
+    expect(await count()).toBe(5);
+  });
+
   it("refuses without DATABASE_URL", async () => {
     expect(await runSet(["fee_schedule", "fee.json", "--actor", "ada", "--reason", "x"], { ...io(), env: {} })).toBe(1);
     expect(await count()).toBe(4);
