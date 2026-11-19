@@ -93,6 +93,44 @@ describe("payout poll", () => {
     expect(worker.health.status().stale).toContain("payouts");
   });
 
+  it("an initiated deposit-address payout never funded is tracked once its window closes, and released on a provider failure", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const poll = createPayoutPoll(deps);
+    const p = await seedPayout(h, clock, { amount: "50.00" });
+    await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId)); // the fund job never runs
+    const { depositExpiresAt } = await payout(h, p.payoutId);
+    if (!depositExpiresAt) throw new Error("no deposit expiry");
+    await fakes.offramp.setStatus(p.payoutId, "failed"); // the provider expired the deposit
+
+    // Window plus grace (1800 s) still open: the poll leaves it to its own fund job.
+    clock.advance(depositExpiresAt.getTime() + 1_800_000 - clock.now().getTime());
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("initiated");
+
+    clock.advance(1_000);
+    await poll();
+    expect(await payout(h, p.payoutId)).toMatchObject({ state: "failed", providerStatus: "failed" });
+    expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_release", "payout_reserve"]);
+    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toContain(`${p.payoutId}:returned:release`);
+    // A fund job delivered now does nothing.
+    expect(await payoutFund(deps, msgFor("payout.fund", p.payoutId))).toEqual({ do: "complete" });
+    expect(fakes.transfers).toEqual([]);
+  });
+
+  it("an initiated deposit-address payout past its window still awaiting the deposit is not released", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const poll = createPayoutPoll(deps);
+    const p = await seedPayout(h, clock, { amount: "50.00" });
+    await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId));
+    clock.advance(2 * 3_600_000);
+    await poll();
+    expect(await payout(h, p.payoutId)).toMatchObject({ state: "initiated", providerStatus: "awaiting_deposit" });
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve"]);
+  });
+
   it("funding_unknown for more than 48 h is flagged for review once, with no state or money change", async () => {
     const fakes = payoutFakes(clock);
     const deps = payoutDeps(h, clock, fakes);

@@ -1,4 +1,4 @@
-import type { Outcome, ProviderPayoutStatus } from "@settle/contracts";
+import type { Outcome, ProviderPayoutStatus, RiskSettings } from "@settle/contracts";
 import { REQUIRED_CONFIRMATIONS, transition, type PayoutEvent } from "@settle/domain";
 import type { ChainObserver, ObservedTransfer, OfframpProvider, OfframpView, PayoutPatch, PayoutRecord } from "@settle/ports";
 import { applyTransition, payoutTx, type PayoutJobDeps } from "./applyTransition.js";
@@ -64,6 +64,15 @@ export async function depositSeenOnChain(observer: ChainObserver, p: PayoutRecor
   return false;
 }
 
+/**
+ * Whether the payout's deposit window, plus `depositGraceSeconds`, has closed at `now`; undefined when the
+ * payout has no deposit expiry.
+ */
+export function depositWindowClosed(p: PayoutRecord, risk: Pick<RiskSettings, "depositGraceSeconds">, now: Date): boolean | undefined {
+  const expiresAt = p.depositExpiresAt;
+  return expiresAt ? now.getTime() > expiresAt.getTime() + risk.depositGraceSeconds * 1000 : undefined;
+}
+
 async function apply(deps: ResolveDeps, payoutId: string, expect: PayoutRecord["state"], event: PayoutEvent, extra: { patch?: PayoutPatch; view?: OfframpView } = {}): Promise<Resolution> {
   const now = deps.clock.now();
   return payoutTx(deps, async (r, alerts): Promise<Resolution> => {
@@ -106,8 +115,7 @@ export async function resolveFunding(deps: ResolveDeps, payout: PayoutRecord): P
   const view = status.value;
   const weighsChain = view.status === "awaiting_deposit" || FAILURES.has(view.status);
   const seen = weighsChain ? await depositSeenOnChain(deps.observer, payout) : undefined;
-  const expiresAt = payout.depositExpiresAt;
-  const windowClosed = expiresAt ? now.getTime() > expiresAt.getTime() + risk.depositGraceSeconds * 1000 : undefined;
+  const windowClosed = depositWindowClosed(payout, risk, now);
   const event: PayoutEvent = {
     t: "status",
     status: view.status,

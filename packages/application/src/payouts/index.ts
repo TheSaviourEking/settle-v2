@@ -20,7 +20,7 @@ export { CONFLICT_DEFER_MS, driftOk, initiatePayout, initiatePayoutDead, PAUSED_
 export { fundPayout, HEAD_DEFER_MS, type FundDeps } from "./fund.js";
 export { depositSeenOnChain, resolveFunding, type Resolution, type ResolveDeps } from "./resolveFunding.js";
 export { FUNDING_UNSEEN, fundsDeposit, TRANSFER_REJECTED } from "./resolveFunding.js";
-export { enqueuePaymentStatusHint, PAYOUT_TRACK, trackPayout, type TrackDeps } from "./track.js";
+export { enqueuePaymentStatusHint, PAYOUT_TRACK, pollTracks, trackPayout, type TrackDeps } from "./track.js";
 export { LATE_WATCH_BATCH, LATE_WATCH_MS, LATE_WATCHED, watchLateFunding, type LateWatchResult } from "./lateWatch.js";
 export { flagStuckPayouts, sendSlowNotices, STUCK_REVIEW_MS } from "./sweeps.js";
 export { linkRefund } from "./returns.js";

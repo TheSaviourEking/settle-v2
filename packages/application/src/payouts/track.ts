@@ -1,8 +1,8 @@
 import type { PayoutState } from "@settle/contracts";
-import type { PayoutPatch, Repos } from "@settle/ports";
+import type { PayoutPatch, PayoutRecord, Repos } from "@settle/ports";
 import { isId } from "../links/links.js";
 import { applyTransition, payoutTx } from "./applyTransition.js";
-import { resolveFunding, safely, type Resolution, type ResolveDeps } from "./resolveFunding.js";
+import { depositWindowClosed, resolveFunding, safely, type Resolution, type ResolveDeps } from "./resolveFunding.js";
 
 /** The worker topic that reads a payout's provider status and applies it (a webhook said it changed). */
 export const PAYOUT_TRACK = "payout.track";
@@ -17,6 +17,21 @@ export type TrackDeps = ResolveDeps;
  */
 const TRACKED: ReadonlySet<PayoutState> = new Set(["initiated", "funded", "processing", "returning", "failed"]);
 const RACE_TRIES = 5;
+
+/**
+ * Whether the payout poll reads this payout's provider status (`trackPayout`): `funded` and `processing`;
+ * a from-account `initiated`; and a deposit-address `initiated` only once its deposit window plus
+ * `depositGraceSeconds` has closed. Until then its own fund job owns it; after that the job never funds
+ * it, and a provider failure without chain evidence releases the reserve. A fund job that wins the
+ * `initiated → funding` advance first leaves nothing for this to apply (the version check decides).
+ */
+export async function pollTracks(deps: Pick<TrackDeps, "uow" | "clock">, p: PayoutRecord): Promise<boolean> {
+  if (p.state === "funded" || p.state === "processing") return true;
+  if (p.state !== "initiated") return false;
+  if (p.fundingMode === "from_account") return true;
+  const risk = (await deps.uow.run((r) => r.config.atVersion("risk_settings", p.riskVersion))).value;
+  return depositWindowClosed(p, risk, deps.clock.now()) === true;
+}
 
 /**
  * Reads the provider's status of one payout and applies it.

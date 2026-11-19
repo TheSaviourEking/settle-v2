@@ -3,6 +3,7 @@ import {
   LATE_WATCH_BATCH,
   LATE_WATCH_MS,
   LATE_WATCHED,
+  pollTracks,
   resolveFunding,
   sendSlowNotices,
   trackPayout,
@@ -18,8 +19,9 @@ const FUNDING: readonly PayoutState[] = ["funding", "funding_unknown"];
 
 /**
  * One pass of the payout poll (every 5 s, at most `payoutBatch` payouts per sweep):
- * 1. tracks the provider status of `funded`, `processing` and from-account `initiated` payouts
- *    (a deposit-address payout is still waiting for its own funding job)
+ * 1. tracks the provider status of `funded`, `processing` and from-account `initiated` payouts, and of
+ *    deposit-address `initiated` payouts once their deposit window plus grace has closed (until then the
+ *    payout is waiting for its own fund job; after it, a provider failure releases it: `pollTracks`)
  * 2. resolves `funding` and `funding_unknown` (`resolveFunding`, with its chain-evidence rules)
  * 3. watches, for 7 days, the deposit address of payouts released after a funding transfer was attempted
  *    (never seen, or refused: `LATE_WATCHED`), up to 200 per pass in one batched chain scan, paged with
@@ -60,11 +62,9 @@ export function createPayoutPoll(deps: WorkerDeps): () => Promise<boolean> {
       for (const p of rows) await step(sweep, () => run(p), p.id);
     };
 
-    await each(
-      "track",
-      async () => (await page("track", TRACKED)).filter((p) => p.state !== "initiated" || p.fundingMode === "from_account"),
-      (p) => trackPayout(deps, p.id),
-    );
+    await each("track", () => page("track", TRACKED), async (p) => {
+      if (await pollTracks(deps, p)) await trackPayout(deps, p.id);
+    });
     await each("funding", () => page("funding", FUNDING), (p) => resolveFunding(deps, p));
     // One batched chain scan for a whole page of watched payouts; the cursor rotates through larger sets.
     await step("late_watch", async () => {
