@@ -150,6 +150,50 @@ describe("payout poll", () => {
     expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve"]);
   });
 
+  it("a funded payout whose status reads keep failing is flagged for review at 48 h, once", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const p = await seedPayout(h, clock, { amount: "50.00" });
+    await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId));
+    await payoutFund(deps, msgFor("payout.fund", p.payoutId));
+    expect((await payout(h, p.payoutId)).state).toBe("funded");
+    // From here every status read is refused (PAYOUT_NOT_FOUND): nothing moves it on.
+    const forgetful = payoutFakes(clock, { offrampStore: memoryStore() });
+    const poll = createPayoutPoll({ ...deps, offramp: forgetful.offramp });
+    clock.advance(HOURS_48);
+    await poll();
+    expect(reviewAlerts(p.payoutId)).toEqual([]);
+    clock.advance(1_000);
+    await poll();
+    await poll();
+    expect(reviewAlerts(p.payoutId)).toEqual([{ event: "payout.needs_review", payoutId: p.payoutId }]);
+    expect(await flags(p.payoutId)).toEqual(["funded"]);
+    expect((await payout(h, p.payoutId)).state).toBe("funded");
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve"]);
+  });
+
+  it("initiated and processing payouts stuck for more than 48 h are flagged once each", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const waiting = await seedPayout(h, clock, { amount: "50.00" });
+    await payoutInitiate(deps, msgFor("payout.initiate", waiting.payoutId)); // awaiting its deposit, never funded
+    const paying = await seedPayout(h, clock, { amount: "20.00" });
+    await payoutInitiate(deps, msgFor("payout.initiate", paying.payoutId));
+    await payoutFund(deps, msgFor("payout.fund", paying.payoutId));
+    await fakes.offramp.setStatus(paying.payoutId, "scheduled");
+    await createPayoutPoll(deps)();
+    expect((await payout(h, paying.payoutId)).state).toBe("processing");
+    const forgetful = payoutFakes(clock, { offrampStore: memoryStore() });
+    const poll = createPayoutPoll({ ...deps, offramp: forgetful.offramp });
+    clock.advance(HOURS_48 + 1_000);
+    await poll();
+    await poll();
+    expect(await flags(waiting.payoutId)).toEqual(["initiated"]);
+    expect(await flags(paying.payoutId)).toEqual(["processing"]);
+    expect(reviewAlerts(waiting.payoutId)).toHaveLength(1);
+    expect(reviewAlerts(paying.payoutId)).toHaveLength(1);
+  });
+
   it("returning with nothing back for more than 48 h is flagged for review once", async () => {
     const fakes = payoutFakes(clock);
     const deps = payoutDeps(h, clock, fakes);

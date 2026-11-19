@@ -87,6 +87,8 @@ describe("payout.fund", () => {
     await runOutboxOnce(deps); // payout.fund: throws, and with maxAttempts 1 it is dead at once
     expect((await outboxRows(h, "payout.fund")).map((r) => r.status)).toEqual(["dead"]);
     expect((await payout(h, p.payoutId)).state).toBe("funding");
+    // Dead after funding began: the stale sweep owns it, nobody is alerted.
+    expect(h.logs.filter((l) => l.event === "payout.needs_review")).toEqual([]);
     expect(fakes.transfers).toHaveLength(1);
 
     // A duplicate delivery of the job, before or after the sweep, never sends again.
@@ -108,6 +110,24 @@ describe("payout.fund", () => {
     expect(await transfersTo(fakes, resolved.depositAddress ?? "")).toHaveLength(1);
     // Money left: the reserve is still held and never released.
     expect(await balances(h, p.userId)).toEqual({ available: 50_000_000n, reserved: 50_000_000n });
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve"]);
+  });
+
+  it("a fund job that dies while the payout is still initiated alerts a person once, with no money effect", async () => {
+    const fakes = payoutFakes(clock);
+    const p = await seedPayout(h, clock, { amount: "50.00" });
+    await initiated(payoutDeps(h, clock, fakes), p.payoutId);
+    // The chain head read hangs past the handler timeout: dead at once (maxAttempts 1), nothing committed.
+    const hanging = { ...fakes.chain, head: () => new Promise<never>(() => {}) };
+    const deps = payoutDeps(h, clock, fakes, { observer: hanging, handlerTimeoutMs: 50 });
+    h.logs.length = 0;
+    await runOutboxOnce(deps);
+    expect((await outboxRows(h, "payout.fund")).map((r) => r.status)).toEqual(["dead"]);
+    expect((await payout(h, p.payoutId)).state).toBe("initiated");
+    expect(h.logs.filter((l) => l.event === "payout.needs_review")).toEqual([{ event: "payout.needs_review", payoutId: p.payoutId }]);
+    const flagged = await h.t.owner<{ to_state: string }[]>`select to_state from payout_events where payout_id = ${p.payoutId} and event->>'t' = 'review_flagged'`;
+    expect(flagged.map((f) => f.to_state)).toEqual(["initiated"]);
+    expect(fakes.transfers).toEqual([]);
     expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve"]);
   });
 

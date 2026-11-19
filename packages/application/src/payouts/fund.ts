@@ -113,3 +113,19 @@ export async function fundPayout(deps: FundDeps, payoutId: string): Promise<JobS
   await recordTransfer(deps, payoutId, out);
   return { do: "done" };
 }
+
+/**
+ * A `payout.fund` that died (it threw or timed out; it is never retried). If the payout is still
+ * `initiated` nothing was committed and nothing was sent: a person is alerted once (the `review_flagged`
+ * marker, so the 48 h stuck sweep does not alert again), after the commit, with no state or money change.
+ * The poll still releases it once its deposit window has closed. A payout that reached `funding` is left
+ * to the stale sweep.
+ */
+export async function fundPayoutDead(deps: PayoutJobDeps, payoutId: string): Promise<void> {
+  const now = deps.clock.now();
+  await payoutTx(deps, async (r, alerts) => {
+    const p = await r.payouts.get(payoutId);
+    if (!p || p.state !== "initiated") return;
+    if (await r.payouts.markReviewFlagged(p.id, "initiated", now)) alerts.push(p.id);
+  });
+}

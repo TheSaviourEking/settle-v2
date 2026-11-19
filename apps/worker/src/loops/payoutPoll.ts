@@ -27,7 +27,8 @@ const FUNDING: readonly PayoutState[] = ["funding", "funding_unknown"];
  *    (never seen, or refused: `LATE_WATCHED`), up to 200 per pass in one batched chain scan, paged with
  *    a cursor beyond that
  * 4. sends the slow notice once
- * 5. flags payouts stuck 48 h in `funding_unknown` or `returning` for review, once
+ * 5. flags payouts stuck 48 h in `initiated`, `funded`, `processing`, `funding_unknown` or `returning`
+ *    for review, once per state
  * Tracking and funding page through their states with a cursor, so payouts whose status never changes
  * (and so are never re-dated) cannot starve the rest. One payout's failure is logged and the pass goes
  * on. Returns whether every step ran without an error.

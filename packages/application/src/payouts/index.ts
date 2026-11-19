@@ -17,7 +17,7 @@ export {
   type TransitionContext,
 } from "./applyTransition.js";
 export { CONFLICT_DEFER_MS, driftOk, initiatePayout, initiatePayoutDead, PAUSED_DEFER_MS, type InitiateDeps, type JobStep } from "./initiate.js";
-export { fundPayout, HEAD_DEFER_MS, type FundDeps } from "./fund.js";
+export { FUND_EXPIRY_MARGIN_MS, fundPayout, fundPayoutDead, HEAD_DEFER_MS, type FundDeps } from "./fund.js";
 export { depositSeenOnChain, resolveFunding, type Resolution, type ResolveDeps } from "./resolveFunding.js";
 export { FUNDING_UNSEEN, fundsDeposit, TRANSFER_REJECTED } from "./resolveFunding.js";
 export { enqueuePaymentStatusHint, PAYOUT_TRACK, pollTracks, trackPayout, type TrackDeps } from "./track.js";
