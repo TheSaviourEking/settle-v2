@@ -118,16 +118,73 @@ describe("payout.initiate", () => {
   it("a definitive rejection fails the payout and releases the reserve", async () => {
     await seedConfig(h);
     const fakes = payoutFakes(clock);
-    const offramp: OfframpProvider = { ...fakes.offramp, initiate: async () => ({ kind: "rejected", code: "PROVIDER_REJECTED", message: "declined" }) };
+    const offramp: OfframpProvider = { ...fakes.offramp, initiate: async () => ({ kind: "rejected", code: "BENEFICIARY_REFUSED", message: "declined" }) };
     const deps = payoutDeps(h, clock, fakes, { offramp });
     const p = await seedPayout(h, clock, { amount: "50.00" });
     expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "complete" });
     const after = await payout(h, p.payoutId);
     expect(after.state).toBe("failed");
-    expect(after.failureReason).toBe("initiate_rejected:PROVIDER_REJECTED");
+    expect(after.failureReason).toBe("initiate_rejected:BENEFICIARY_REFUSED");
     expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
     expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned`]);
   });
+
+  for (const mode of ["deposit_address", "from_account"] as const) {
+    it(`an auth refusal (PROVIDER_REJECTED) is no answer and never releases (${mode})`, async () => {
+      await seedConfig(h, { offrampFromAccount: mode === "from_account" });
+      const fakes = payoutFakes(clock);
+      const offramp: OfframpProvider = { ...fakes.offramp, initiate: async () => ({ kind: "rejected", code: "PROVIDER_REJECTED", message: "bad key" }) };
+      const deps = payoutDeps(h, clock, fakes, { offramp });
+      const p = await seedPayout(h, clock, { amount: "50.00", fundingMode: mode });
+      expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toMatchObject({ do: "fail", maxAttempts: PAYOUT_INITIATE_MAX_ATTEMPTS });
+      expect((await payout(h, p.payoutId)).state).toBe("reserved");
+      expect(await balances(h, p.userId)).toEqual({ available: 50_000_000n, reserved: 50_000_000n });
+    });
+  }
+
+  it("from_account: a rejection after an attempt that may have reached the provider goes to review, never a release", async () => {
+    await seedConfig(h, { offrampFromAccount: true });
+    const fakes = payoutFakes(clock);
+    let calls = 0;
+    // Attempt 1 creates the payment and the answer is lost; attempt 2 is refused.
+    const offramp: OfframpProvider = {
+      ...fakes.offramp,
+      initiate: async (i) => (++calls === 1 ? (await fakes.offramp.initiate(i), unknown("timed out")) : { kind: "rejected", code: "BENEFICIARY_REFUSED", message: "no" }),
+    };
+    const deps = payoutDeps(h, clock, fakes, { offramp });
+    const p = await seedPayout(h, clock, { amount: "50.00", fundingMode: "from_account" });
+    expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toMatchObject({ do: "fail" });
+    expect(await payoutInitiate(deps, { ...msgFor("payout.initiate", p.payoutId), attempts: 1 })).toEqual({ do: "complete" });
+    expect((await payout(h, p.payoutId)).state).toBe("needs_review");
+    expect(await balances(h, p.userId)).toEqual({ available: 50_000_000n, reserved: 50_000_000n });
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve"]);
+  });
+
+  it("from_account: a first-attempt rejection also goes to review (attempt counts do not survive a crash mid-call)", async () => {
+    await seedConfig(h, { offrampFromAccount: true });
+    const fakes = payoutFakes(clock);
+    const offramp: OfframpProvider = { ...fakes.offramp, initiate: async () => ({ kind: "rejected", code: "BENEFICIARY_REFUSED", message: "no" }) };
+    const deps = payoutDeps(h, clock, fakes, { offramp });
+    const p = await seedPayout(h, clock, { amount: "50.00", fundingMode: "from_account" });
+    await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId));
+    expect((await payout(h, p.payoutId)).state).toBe("needs_review");
+    expect(await balances(h, p.userId)).toEqual({ available: 50_000_000n, reserved: 50_000_000n });
+  });
+
+  for (const mode of ["deposit_address", "from_account"] as const) {
+    it(`a bank account that is no longer usable: ${mode === "from_account" ? "review, reserve held" : "failed, reserve released"} (${mode})`, async () => {
+      await seedConfig(h, { offrampFromAccount: mode === "from_account" });
+      const fakes = payoutFakes(clock);
+      const deps = payoutDeps(h, clock, fakes);
+      const p = await seedPayout(h, clock, { amount: "50.00", fundingMode: mode });
+      await h.t.owner`update bank_accounts set verified = false where user_id = ${p.userId}`;
+      await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId));
+      const after = await payout(h, p.payoutId);
+      expect(after.state).toBe(mode === "from_account" ? "needs_review" : "failed");
+      expect(await balances(h, p.userId)).toEqual(mode === "from_account" ? { available: 50_000_000n, reserved: 50_000_000n } : { available: 100_000_000n, reserved: 0n });
+      expect(await fakes.offramp.count()).toBe(0);
+    });
+  }
 
   it("a dead payout.initiate leaves the payout for review with the reserve held", async () => {
     await seedConfig(h);
@@ -138,7 +195,8 @@ describe("payout.initiate", () => {
     expect((await payout(h, p.payoutId)).state).toBe("needs_review");
     expect(await balances(h, p.userId)).toEqual({ available: 50_000_000n, reserved: 50_000_000n });
     expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve"]);
-    expect(h.logs.filter((l) => l.event === "payout.needs_review")).toEqual([{ event: "payout.needs_review", payoutId: p.payoutId }]);
+    // The harness log is shared by the whole file: this payout's alert, carrying its id and nothing else.
+    expect(h.logs.filter((l) => l.event === "payout.needs_review" && l["payoutId"] === p.payoutId)).toEqual([{ event: "payout.needs_review", payoutId: p.payoutId }]);
   });
 
   it("paused defers initiate but not tracking", async () => {

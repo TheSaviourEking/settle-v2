@@ -11,6 +11,8 @@ export type JobStep = { do: "done" } | { do: "defer"; ms: number } | { do: "retr
 const DONE: JobStep = { do: "done" };
 /** D15: while cash-outs are paused, a queued initiate waits this long before looking again. */
 export const PAUSED_DEFER_MS = 60_000;
+/** The port's code for a refusal of our own credentials (any provider): never a definitive answer. */
+const AUTH_REFUSED = "PROVIDER_REJECTED";
 /** A lost optimistic race: look again shortly. */
 export const CONFLICT_DEFER_MS = 1_000;
 
@@ -58,8 +60,8 @@ function fromView(p: PayoutRecord, view: OfframpView, toleranceBps: number, now:
  * - paused (D15): defer
  * - ok: store the deposit and move to `initiated` (deposit address: `payout.fund` is enqueued), or `funded`
  *   (from account), or `failed` with the reserve released when the provider's terms drift
- * - rejected: `failed`, reserve released
- * - unknown: retry with backoff
+ * - rejected: `failed`, reserve released (from account: `needs_review`, reserve held)
+ * - unknown, or our credentials refused: retry with backoff
  */
 export async function initiatePayout(deps: InitiateDeps, payoutId: string): Promise<JobStep> {
   const now = deps.clock.now();
@@ -78,9 +80,14 @@ export async function initiatePayout(deps: InitiateDeps, payoutId: string): Prom
   if (pre === null) return DONE;
   if (pre === "paused") return { do: "defer", ms: PAUSED_DEFER_MS };
   const { p, risk, bank, wallet } = pre;
+  // Giving up on a payout the provider may already hold. Deposit address: nothing moves until we fund it,
+  // so the reserve is released. From account: the provider pulls the money itself, and an earlier attempt
+  // may have created the payment (attempt counts do not survive a crash mid-call), so a person decides.
+  const giveUp = (failureReason: string): Promise<JobStep> =>
+    settle(deps, payoutId, p.fundingMode === "from_account" ? { t: "initiate_review" } : { t: "initiate_rejected" }, { failureReason });
   if (!bank || !wallet) {
     deps.log.warn("payout.initiate_unavailable", { payoutId, bank: bank !== null, wallet: wallet !== null });
-    return settle(deps, payoutId, { t: "initiate_rejected" }, { failureReason: bank ? "wallet_unavailable" : "bank_account_unavailable" });
+    return giveUp(bank ? "wallet_unavailable" : "bank_account_unavailable");
   }
 
   let out: Outcome<OfframpView>;
@@ -108,7 +115,9 @@ export async function initiatePayout(deps: InitiateDeps, payoutId: string): Prom
   }
   if (out.kind === "rejected") {
     deps.log.warn("payout.initiate", { payoutId, outcome: "rejected", code: out.code });
-    return settle(deps, payoutId, { t: "initiate_rejected" }, { failureReason: `initiate_rejected:${out.code}` });
+    // Our credentials were refused: that says nothing about whether the payment exists. Retried like unknown.
+    if (out.code === AUTH_REFUSED) return { do: "retry", reason: "offramp refused our credentials" };
+    return giveUp(`initiate_rejected:${out.code}`);
   }
   const { event, patch } = fromView(p, out.value, risk.driftToleranceBps, deps.clock.now());
   deps.log.info("payout.initiate", { payoutId, outcome: "ok", event: event.t, ...(patch.failureReason ? { reason: patch.failureReason } : {}) });

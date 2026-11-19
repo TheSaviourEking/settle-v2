@@ -149,6 +149,30 @@ describe("payout.fund", () => {
     expect((await payout(h, p.payoutId)).state).toBe("funding_unknown");
   });
 
+  it("a confirmed transfer smaller than the deposit is no conclusion: neither funded nor released", async () => {
+    const fakes = payoutFakes(clock, { offrampStore: memoryStore() });
+    const deps = payoutDeps(h, clock, fakes);
+    const p = await seedPayout(h, clock, { amount: "50.78" }); // .78: unknown, nothing moved
+    await initiated(deps, p.payoutId);
+    await payoutFund(deps, msgFor("payout.fund", p.payoutId));
+    const before = await payout(h, p.payoutId);
+    expect(before.state).toBe("funding_unknown");
+    const to = before.depositAddress ?? "";
+    // Anyone can send dust to the deposit address.
+    const dust = await fakes.chain.emit({ to, amount: usd(1_000_000n) });
+    await fakes.chain.confirm(dust.txHash, 12);
+    clock.advance(3_601_000); // window and grace closed
+    await resolve(deps, p.payoutId);
+    expect((await payout(h, p.payoutId)).state).toBe("funding_unknown");
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve"]);
+    // A transfer of the full deposit amount is the evidence.
+    const full = await fakes.chain.emit({ to, amount: p.amount });
+    await fakes.chain.confirm(full.txHash, 12);
+    await resolve(deps, p.payoutId);
+    expect((await payout(h, p.payoutId)).state).toBe("funded");
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve"]);
+  });
+
   it("funding_unknown with no transfer after the window releases the reserve", async () => {
     const fakes = payoutFakes(clock);
     const deps = payoutDeps(h, clock, fakes);

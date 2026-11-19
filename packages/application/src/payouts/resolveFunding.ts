@@ -23,12 +23,15 @@ async function safely<T>(call: () => Promise<Outcome<T>>, what: string): Promise
 /**
  * Whether the funding transfer reached the deposit address, from the chain alone (D6): scanned from the
  * block captured before the transfer up to the current head.
- * - true: a confirmed USDC transfer to the address
+ * - true: one confirmed USDC transfer of at least the deposit amount (our funding is a single transfer of
+ *   exactly that amount; summing would let anyone's dust add up to "funded")
  * - false: the whole range was read and holds no USDC transfer to it
- * - undefined: no conclusion (a read failed, the range is not fully read, or a transfer is still confirming)
+ * - undefined: no conclusion (a read failed, the range is not fully read, a transfer is still confirming,
+ *   or only smaller transfers arrived: dust is neither proof of funding nor of its absence)
  */
 export async function depositSeenOnChain(observer: ChainObserver, p: PayoutRecord): Promise<boolean | undefined> {
-  if (!p.depositAddress || p.fundingFromBlock === null) return undefined;
+  const amount = p.depositAmountUsd;
+  if (!p.depositAddress || p.fundingFromBlock === null || amount === null) return undefined;
   const head = await safely(() => observer.head("base"), "chain head");
   if (head.kind !== "ok") return undefined;
   const found: ObservedTransfer[] = [];
@@ -39,7 +42,7 @@ export async function depositSeenOnChain(observer: ChainObserver, p: PayoutRecor
     found.push(...scan.value.transfers.filter((t) => t.asset === "USDC"));
     from = scan.value.scannedTo + 1n;
   }
-  if (found.some((t) => t.confirmations >= REQUIRED_CONFIRMATIONS.base)) return true;
+  if (found.some((t) => t.confirmations >= REQUIRED_CONFIRMATIONS.base && t.amount !== null && t.amount >= amount)) return true;
   if (found.length > 0 || from <= head.value) return undefined;
   return false;
 }
