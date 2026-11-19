@@ -43,7 +43,11 @@ export interface WalletProvider {
     label: string;
   }): Promise<Outcome<{ providerAccountId: string; addresses: ChainAddress[]; key: SecretHandoff | null }>>;
   balances(providerAccountId: string): Promise<Outcome<Array<{ chain: Chain; asset: Asset; amount: Usd }>>>;
-  /** Sends `amount` from the account to `to`. `unknown` means the money may or may not have moved. */
+  /**
+   * Sends `amount` from the account to `to`. `unknown` means the money may or may not have moved.
+   * `rejected` releases the payout's reserve, so an adapter returns it only when nothing can have moved:
+   * its own input checks, or the provider's definitive refusal. Anything ambiguous is `unknown`.
+   */
   transfer(i: {
     providerAccountId: string;
     to: string;
