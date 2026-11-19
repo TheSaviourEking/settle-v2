@@ -167,6 +167,9 @@ describe("production gates", () => {
           expect((await req(c, "GET", path, { headers: { "x-settle-test-key": KEY } })).status, path).toBe(404);
         }
         expect((await req(c, "POST", "/v1/_test/chain/emit", { json: {} })).status).toBe(404);
+        const flags = { json: { payoutsPaused: true } };
+        expect((await req(c, "POST", "/v1/_test/config/flags", flags)).status).toBe(404);
+        expect((await req(c, "POST", "/v1/_test/config/flags", { ...flags, headers: { "x-settle-test-key": KEY } })).status).toBe(404);
       });
     }
   });
@@ -176,6 +179,7 @@ describe("production gates", () => {
     await withComposed(env, async (c) => {
       expect((await req(c, "GET", "/v1/_debug/ip")).status).toBe(404);
       expect((await req(c, "GET", "/v1/_test/last-code?contact=ada@example.com")).status).toBe(404);
+      expect((await req(c, "POST", "/v1/_test/config/flags", { json: { payoutsPaused: true } })).status).toBe(404);
       expect((await req(c, "GET", "/v1/_debug/ip", { headers: { "x-settle-test-key": "wrong" } })).status).toBe(404);
       const ok = await req(c, "GET", "/v1/_debug/ip", { headers: { "x-settle-test-key": KEY } });
       expect(ok.status).toBe(200);

@@ -20,8 +20,10 @@ describe("balancesAfter", () => {
     expect(out.has("C")).toBe(false);
   });
   it("a cash-out coming back still holds the money, so it is undone going back like any in flight", () => {
+    // Oldest first: received 100, cash-out 30 (coming back), received 5. Balance now: 75 (the 30 is still debited).
     const out = balancesAfter([rx("A", "100000000"), co("C", "30000000", "coming_back"), rx("B", "5000000")], 75_000_000n);
-    expect(out.get("A")).toBe(100_000_000n);
+    expect(out.get("B")).toBe(75_000_000n);
+    expect(out.get("A")).toBe(70_000_000n + 30_000_000n);
   });
   it("a cash-out that is back in the balance changes nothing going back", () => {
     const out = balancesAfter([rx("A", "100000000"), co("C", "30000000", "back_in_balance"), rx("B", "5000000")], 105_000_000n);

@@ -5,6 +5,7 @@ const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["POST", "/v1/_test/chain/emit"],
   ["POST", "/v1/_test/chain/confirm"],
   ["GET", "/v1/_test/last-code?contact=ada@example.com"],
+  ["POST", "/v1/_test/config/flags"],
   ["GET", "/v1/_debug/ip"],
 ];
 
@@ -26,6 +27,37 @@ describe("test-only routes with PROVIDERS=fake", () => {
     expect((await api.call("POST", "/v1/_test/chain/confirm", { json: { txHash, n: 12 } })).status).toBe(200);
     expect((await api.call("POST", "/v1/_test/chain/confirm", { json: { txHash: "0xnope", n: 12 } })).status).toBe(404);
     expect((await api.call("POST", "/v1/_test/chain/emit", { json: { to: "x", amount: "-1" } })).status).toBe(400);
+  });
+});
+
+describe("POST /v1/_test/config/flags", () => {
+  const api = useApi();
+  const post = (body: unknown) => api.call("POST", "/v1/_test/config/flags", { json: body });
+  const stored = () => api.composed.services.fakes?.flags.flags();
+
+  it("sets a flag in the overlay, never in config_versions", async () => {
+    const before = await api.t.owner`select 1 from config_versions`;
+    const res = await post({ payoutsPaused: true, offrampFromAccount: false });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ overlay: { payoutsPaused: true, offrampFromAccount: false } });
+    expect(await api.t.owner`select 1 from config_versions`).toHaveLength(before.length);
+    await post({ payoutsPaused: false });
+  });
+
+  it("successive patches merge", async () => {
+    await post({ payoutsPaused: false, offrampFromAccount: false });
+    expect(await json(await post({ payoutsPaused: true }))).toEqual({ overlay: { payoutsPaused: true, offrampFromAccount: false } });
+    expect(await json(await post({ offrampFromAccount: true }))).toEqual({ overlay: { payoutsPaused: true, offrampFromAccount: true } });
+    expect(await stored()).toEqual({ payoutsPaused: true, offrampFromAccount: true });
+    await post({ payoutsPaused: false, offrampFromAccount: false });
+  });
+
+  it("the body is strict: an unknown key, a wrong type or an empty body is 400 and changes nothing", async () => {
+    await post({ payoutsPaused: false, offrampFromAccount: false });
+    for (const bad of [{ payoutsPaused: true, fee: 1 }, { payoutsPaused: "yes" }, { offrampFromAccount: 1 }, {}]) {
+      expect((await post(bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect(await stored()).toEqual({ payoutsPaused: false, offrampFromAccount: false });
   });
 });
 
