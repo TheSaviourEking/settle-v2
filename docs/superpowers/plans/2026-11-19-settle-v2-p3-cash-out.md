@@ -159,7 +159,7 @@ Every payout transition is one database transaction: state change, postings and 
   - `normalSide` makes `settle_fee_wallet` debit-normal.
 - Migration 0015 replaces the `ledger_accounts.kind` CHECK with one that includes `settle_fee_wallet`.
 - Produces in domain (each returns a `JournalDraft`):
-  - `payoutReserveEntry({ payoutId, userId, amount })`: Dr `userReserved`, Cr `userAvailable`, key `payout:{id}:reserve`.
+  - `payoutReserveEntry({ payoutId, userId, amount })`: Dr `userAvailable`, Cr `userReserved` (spec §7.2), key `payout:{id}:reserve`.
   - `payoutReleaseEntry(...)`: the reverse, key `payout:{id}:release`.
   - `payoutSentEntry({ payoutId, userId, holderKey, amount })`: Dr `userReserved`, Cr holder, key `payout:{id}:sent`.
   - `payoutCompleteEntry({ payoutId, userId, holderKey, amount, feeUsd })`: the four postings of D8, key `payout:{id}:complete`. With `feeUsd = 0n` the fee postings are omitted.
