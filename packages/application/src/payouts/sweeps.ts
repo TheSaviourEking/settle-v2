@@ -1,9 +1,12 @@
 import type { PayoutState } from "@settle/contracts";
 import { NOTIFY_CASHOUT, payoutTx, type PayoutJobDeps } from "./applyTransition.js";
 
-/** A payout sitting this long in `funding_unknown`, or in `returning` with nothing back, needs a person. */
+/**
+ * A payout sitting this long in a state that should not last (never funded, at the provider with no
+ * outcome, funding unresolved, or `returning` with nothing back) needs a person.
+ */
 export const STUCK_REVIEW_MS = 48 * 3_600_000;
-const STUCK_STATES: readonly PayoutState[] = ["funding_unknown", "returning"];
+const STUCK_STATES: readonly PayoutState[] = ["initiated", "funded", "processing", "funding_unknown", "returning"];
 
 /**
  * The slow notice (comms: one "taking longer" email, only after `slowNoticeSeconds`): every payout still
@@ -29,7 +32,8 @@ export async function sendSlowNotices(deps: PayoutJobDeps, limit: number): Promi
 }
 
 /**
- * Flags, once per state, a payout in `funding_unknown` (its funding cannot be resolved) or in `returning`
+ * Flags, once per state, a payout in `initiated` (never funded nor released), `funded` or `processing`
+ * (the provider gave no outcome), `funding_unknown` (its funding cannot be resolved) or `returning`
  * (nothing has come back) for longer than 48 hours. No state change and no money effect: the
  * `review_flagged` marker records that it was raised, and the alert goes out after the commit.
  */
