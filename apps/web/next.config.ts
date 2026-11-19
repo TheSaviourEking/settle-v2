@@ -8,6 +8,8 @@ const config: NextConfig = {
   devIndicators: false,
   // The production image runs Next's self-contained server (see Dockerfile).
   output: "standalone",
+  // e2e builds into its own directory so it never clobbers a developer's `next dev` output.
+  distDir: process.env["NEXT_DIST_DIR"] || ".next",
   // Linting runs as its own task (pnpm lint), with the monorepo's config.
   eslint: { ignoreDuringBuilds: true },
   // In development the browser only ever talks to its own origin and the API is reached through this
