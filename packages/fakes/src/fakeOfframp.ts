@@ -61,7 +61,7 @@ const isKnown = (s: string): s is ProviderPayoutStatus => (PROVIDER_PAYOUT_STATU
 
 /**
  * Magic amounts, by the cents of the USD amount at initiate: .66 fails after funding and the chain
- * (when supplied) emits a refund deposit of the full amount to the refund address; .88 drifts
+ * (when supplied) emits a confirmed refund deposit of the full amount to the refund address; .88 drifts
  * ngnOut 1% below the quote. Funding is seen when the fake wallet records a transfer to the
  * deposit address in the shared store: the next status is `processing`, the one after `completed`.
  * Pass the same `store` (or `db`) to the fake wallet and chain.
@@ -153,8 +153,10 @@ export function createFakeOfframp(
             // Refund first: if emit throws, nothing is persisted and the status is still awaiting_deposit,
             // so `failed` never exists without its refund. Once only: after `failed` is stored (same
             // lock) a repeat call never reaches here.
-            if (refund) {
-              await opts.chain?.emit({ from: s.depositAddress, to: s.refundAddress, amount: usd(BigInt(s.amount)) });
+            if (refund && opts.chain) {
+              // Confirmed on arrival, like the fake wallet's transfers: nothing else would ever confirm it.
+              const t = await opts.chain.emit({ from: s.depositAddress, to: s.refundAddress, amount: usd(BigInt(s.amount)) });
+              await opts.chain.confirm(t.txHash, 12);
             }
             s.status = refund ? "failed" : "processing";
             await store.put(NS, payoutId, s);

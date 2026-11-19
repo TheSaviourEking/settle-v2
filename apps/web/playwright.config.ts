@@ -84,11 +84,14 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     {
+      // A production build, not `next dev`: dev compiles each route on its first request, which under
+      // load outlasts the 7 s expect timeout and fails whichever test happens to visit a route first.
+      // API_ORIGIN must be present at build time: the /api rewrite is fixed then.
       name: "web",
-      command: "pnpm exec next dev --port 3000",
-      env: { ...serverEnv, NEXT_TELEMETRY_DISABLED: "1" },
+      command: "pnpm exec next build && pnpm exec next start --port 3000",
+      env: { ...serverEnv, NODE_ENV: "production", NEXT_DIST_DIR: ".next-e2e", NEXT_TELEMETRY_DISABLED: "1" },
       url: WEB,
-      timeout: 120_000,
+      timeout: 300_000,
       reuseExistingServer: false,
     },
   ],
