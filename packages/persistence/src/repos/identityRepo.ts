@@ -112,6 +112,13 @@ export function createIdentityRepo(tx: Tx): IdentityRepo {
       );
     },
 
+    async returnStepUpAttempt(codeId) {
+      await tx
+        .update(stepUpCodes)
+        .set({ attempts: sql`${stepUpCodes.attempts} - 1` })
+        .where(and(eq(stepUpCodes.id, codeId), gt(stepUpCodes.attempts, 0)));
+    },
+
     async consumeStepUpCode(codeId, now) {
       const rows = await tx
         .update(stepUpCodes)

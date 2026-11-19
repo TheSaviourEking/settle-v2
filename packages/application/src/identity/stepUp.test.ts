@@ -1,6 +1,6 @@
 import { rejected } from "@settle/contracts";
 import { createFakeNotifier, FixedClock } from "@settle/fakes";
-import type { StepUpKey } from "@settle/ports";
+import type { Repos, StepUpKey } from "@settle/ports";
 import { useTestDb } from "@settle/persistence/testing";
 import { randomBytes, randomInt } from "node:crypto";
 import { describe, expect, it } from "vitest";
@@ -37,6 +37,28 @@ const sentCode = async (n: ReturnType<typeof createFakeNotifier>) => {
   if (!c) throw new Error("no code");
   return c;
 };
+/** Resolves when `n` callers have arrived, or after `ms` for a caller still waiting. Clears its timers. */
+function rendezvous(n: number, ms: number): () => Promise<void> {
+  let arrived = 0;
+  const waiting: Array<{ release: () => void; timer: ReturnType<typeof setTimeout> }> = [];
+  return () =>
+    new Promise<void>((resolve) => {
+      arrived += 1;
+      if (arrived >= n) {
+        for (const w of waiting.splice(0)) {
+          clearTimeout(w.timer);
+          w.release();
+        }
+        resolve();
+        return;
+      }
+      const w = { release: resolve, timer: setTimeout(() => {
+        waiting.splice(waiting.indexOf(w), 1);
+        resolve();
+      }, ms) };
+      waiting.push(w);
+    });
+}
 const wrongOf = (code: string) => (code === "000000" ? "000001" : "000000");
 const confirm = (deps: IdentityDeps, code: string, subjectId = K.subjectId) =>
   verifyStepUpCode(deps, { ...K, subjectId, code });
@@ -99,17 +121,37 @@ describe("step-up codes", () => {
     await requestStepUp(deps, K);
     const code = await sentCode(notifier);
     for (let i = 0; i < 5; i++) {
-      // The caller's flow: verify first, then its own transaction, which fails and rolls back.
-      expect(await confirm(deps, wrongOf(code))).toMatchObject({ kind: "rejected", code: "CODE_INVALID" });
+      // Verified from inside a caller's transaction that then fails: verify's own transaction still commits the attempt.
       await expect(
         t.uow.run(async () => {
+          expect(await confirm(deps, wrongOf(code))).toMatchObject({ kind: "rejected", code: "CODE_INVALID" });
           throw new Error("caller rolled back");
         }),
       ).rejects.toThrow("caller rolled back");
+      const rows = await t.owner<{ attempts: number }[]>`select attempts from step_up_codes`;
+      expect(rows[0]?.attempts).toBe(i + 1);
     }
-    const rows = await t.owner<{ attempts: number }[]>`select attempts from step_up_codes`;
-    expect(rows[0]?.attempts).toBe(5);
     expect(await confirm(deps, code)).toMatchObject({ kind: "rejected", code: "CODE_INVALID" });
+  });
+
+  it("a correct code spends no attempt, however often it is verified", async () => {
+    const { deps, notifier } = await setup();
+    await requestStepUp(deps, K);
+    const code = await sentCode(notifier);
+    for (let i = 0; i < 7; i++) expect((await confirm(deps, code)).kind).toBe("ok");
+    expect((await confirm(deps, wrongOf(code))).kind).toBe("rejected");
+    const rows = await t.owner<{ attempts: number }[]>`select attempts from step_up_codes`;
+    expect(rows[0]?.attempts).toBe(1);
+  });
+
+  it("concurrent guesses are all counted, and a correct one among them gives only its own back", async () => {
+    const { deps, notifier } = await setup();
+    await requestStepUp(deps, K);
+    const code = await sentCode(notifier);
+    const results = await Promise.all([confirm(deps, code), confirm(deps, wrongOf(code)), confirm(deps, wrongOf(code))]);
+    expect(results.map((x) => x.kind).sort()).toEqual(["ok", "rejected", "rejected"]);
+    const rows = await t.owner<{ attempts: number }[]>`select attempts from step_up_codes`;
+    expect(rows[0]?.attempts).toBe(2);
   });
 
   it("a consume rolled back with the caller's transaction leaves the code usable", async () => {
@@ -147,9 +189,21 @@ describe("step-up codes", () => {
     const proof = await confirm(deps, await sentCode(notifier));
     if (proof.kind !== "ok") throw new Error("expected proof");
     const now = deps.clock.now();
+    // Force the race: both transactions reach the consume before either commits.
+    const meet = rendezvous(2, 1_000);
+    const racing = (r: Repos): Repos => ({
+      ...r,
+      identity: {
+        ...r.identity,
+        consumeStepUpCode: async (id, at) => {
+          await meet();
+          return r.identity.consumeStepUpCode(id, at);
+        },
+      },
+    });
     const results = await Promise.all([
-      t.uow.run((r) => consumeStepUp(r, proof.value, K, now)),
-      t.uow.run((r) => consumeStepUp(r, proof.value, K, now)),
+      t.uow.run((r) => consumeStepUp(racing(r), proof.value, K, now)),
+      t.uow.run((r) => consumeStepUp(racing(r), proof.value, K, now)),
     ]);
     expect(results.map((x) => x.kind).sort()).toEqual(["ok", "rejected"]);
   });

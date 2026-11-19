@@ -86,20 +86,26 @@ const balances = async (userId = ADA) =>
 const count = async (table: "payouts" | "outbox" | "payout_events") =>
   (await t.owner<{ n: number }[]>`select count(*)::int as n from ${t.owner(table)}`)[0]?.n;
 const quoteUsed = async (id: string) => (await t.owner<{ used_at: Date | null }[]>`select used_at from payout_quotes where id = ${id}`)[0]?.used_at ?? null;
-/** Resolves when `n` callers have arrived, or after `ms` for a caller still waiting. */
+/** Resolves when `n` callers have arrived, or after `ms` for a caller still waiting. Clears its timers. */
 function rendezvous(n: number, ms: number): () => Promise<void> {
   let arrived = 0;
-  const waiting: Array<() => void> = [];
+  const waiting: Array<{ release: () => void; timer: ReturnType<typeof setTimeout> }> = [];
   return () =>
     new Promise<void>((resolve) => {
       arrived += 1;
       if (arrived >= n) {
-        for (const w of waiting.splice(0)) w();
+        for (const w of waiting.splice(0)) {
+          clearTimeout(w.timer);
+          w.release();
+        }
         resolve();
         return;
       }
-      waiting.push(resolve);
-      setTimeout(resolve, ms);
+      const w = { release: resolve, timer: setTimeout(() => {
+        waiting.splice(waiting.indexOf(w), 1);
+        resolve();
+      }, ms) };
+      waiting.push(w);
     });
 }
 const codeOf = (o: { kind: string; code?: string }) => (o.kind === "rejected" ? o.code : o.kind);
@@ -264,6 +270,33 @@ describe("confirmCashout", () => {
     expect(await count("payouts")).toBe(0);
   });
 
+  it("a quote that expires while the confirm waits for the lock is QUOTE_EXPIRED and reserves nothing", async () => {
+    await credit(ADA, parseUsd("100"));
+    const quoteId = await quoteOf("50");
+    const code = await codeFor(quoteId);
+    // Pre-flight and the code check pass at NOW; the lock is granted a minute later, after the quote's 60 s.
+    const slow: UnitOfWork = {
+      run: (fn) =>
+        t.uow.run((r) =>
+          fn({
+            ...r,
+            accounts: {
+              ...r.accounts,
+              lockCashoutProfile: async (id) => {
+                clock.advance(60_000);
+                return r.accounts.lockCashoutProfile(id);
+              },
+            },
+          }),
+        ),
+    };
+    expect(codeOf(await confirmCashout(deps({ uow: slow }), ADA, { quoteId, code }))).toBe("QUOTE_EXPIRED");
+    expect(await count("payouts")).toBe(0);
+    expect(await count("outbox")).toBe(0);
+    expect(await quoteUsed(quoteId)).toBeNull();
+    expect(await balances()).toEqual({ available: parseUsd("100"), reserved: 0n });
+  });
+
   it("money_out_locked_until in the future refuses with unlockAt", async () => {
     await credit(ADA, parseUsd("100"));
     const quoteId = await quoteOf("50");
@@ -300,6 +333,11 @@ describe("confirmCashout", () => {
     expect(await quoteUsed(q2)).toBeNull();
     const codes = await t.owner<{ subject_id: string; used_at: Date | null }[]>`select subject_id, used_at from step_up_codes where subject_id = ${q2}`;
     expect(codes).toEqual([{ subject_id: q2, used_at: null }]);
+    // The correct code spent no attempt: refusals after it never use up the person's five.
+    const attempts = async () => (await t.owner<{ attempts: number }[]>`select attempts from step_up_codes where subject_id = ${q2}`)[0]?.attempts;
+    expect(await attempts()).toBe(0);
+    for (let n = 0; n < 6; n++) expect(codeOf(await confirmCashout(deps(), ADA, { quoteId: q2, code: c2 }))).toBe("INSUFFICIENT_BALANCE");
+    expect(await attempts()).toBe(0);
   });
 
   it("funds from the account only when the flag is on and the provider supports it", async () => {

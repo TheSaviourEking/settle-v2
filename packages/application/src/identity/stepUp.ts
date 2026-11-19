@@ -55,8 +55,9 @@ export async function requestStepUp(
 }
 
 /**
- * Step 1 of 2 for the caller's confirm flow. Spends one attempt in its OWN transaction (so a wrong
- * guess counts even if the caller later rolls back) and checks the code. It does not consume it.
+ * Step 1 of 2 for the caller's confirm flow. Checks the code in its OWN transaction and does not
+ * consume it. A wrong guess spends one attempt, committed even if the caller later rolls back; a
+ * correct code spends none, so a later refusal (limits, balance) never uses up the person's attempts.
  *
  *   const proof = unwrap(await verifyStepUpCode(deps, { userId, purpose, subjectId, code }));
  *   await uow.run(async (r) => {
@@ -78,6 +79,8 @@ export async function verifyStepUpCode(
     if (a.status === "expired") return rejected("CODE_EXPIRED", "Code expired");
     if (a.status !== "attempt") return rejected("CODE_INVALID", "Invalid code");
     if (!hexEqual(a.codeHmac, stepUpHmac(deps.pepper, i, code))) return rejected("CODE_INVALID", "Invalid code");
+    // Taking then returning the attempt (rather than not taking it) keeps the row lock, so a guess racing this one is still counted.
+    await r.identity.returnStepUpAttempt(a.codeId);
     return ok({ codeId: a.codeId, key: { userId: i.userId, purpose: i.purpose, subjectId: i.subjectId } } as StepUpProof);
   });
 }

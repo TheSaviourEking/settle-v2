@@ -65,6 +65,12 @@ export interface IdentityRepo {
   insertStepUp(c: { userId: string; purpose: StepUpPurpose; subjectId: string; codeHmac: string; expiresAt: Date; now: Date }): Promise<string>;
   /** Atomically counts one attempt against the latest unused step-up code for this user, purpose and subject, if it is live. */
   takeStepUpAttempt(k: StepUpKey, now: Date): Promise<CodeAttempt>;
+  /**
+   * Gives back the attempt `takeStepUpAttempt` just took, in the same transaction, when the code
+   * matched: only wrong guesses count. The row lock taken by the attempt is still held, so concurrent
+   * guesses stay serialised and counted.
+   */
+  returnStepUpAttempt(codeId: string): Promise<void>;
   /** Marks the step-up code used if it is still unused and unexpired at `now`. False otherwise. */
   consumeStepUpCode(codeId: string, now: Date): Promise<boolean>;
   findUserIdByContact(contact: ContactRef): Promise<string | null>;

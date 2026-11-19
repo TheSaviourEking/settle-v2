@@ -99,13 +99,16 @@ export async function confirmCashout(deps: ConfirmDeps, userId: string, i: { quo
       // The per-user mutex. Everything below reads after it, in this transaction.
       const profile = await r.accounts.lockCashoutProfile(userId);
       if (!profile) throw new Refused(refuse("NOT_FOUND", QUOTE_NOT_FOUND));
+      // Time has passed since pre-flight (the code check, the bank directory, the lock wait): every
+      // expiry check and timestamp from here on uses the time the lock was granted.
+      const at = deps.clock.now();
       const existing = await r.payouts.findByQuote(userId, i.quoteId);
       if (existing) return ok(confirmed(existing));
-      const g = await gates(r, userId, i.quoteId, profile, now);
+      const g = await gates(r, userId, i.quoteId, profile, at);
       if (isRefusal(g)) throw new Refused(g);
       const { quote, bank } = g;
 
-      const consumed = await consumeStepUp(r, proof.value, key, now);
+      const consumed = await consumeStepUp(r, proof.value, key, at);
       if (consumed.kind !== "ok") throw new Refused(consumed);
 
       // The limits the person was quoted under, not today's.
@@ -116,7 +119,7 @@ export async function confirmCashout(deps: ConfirmDeps, userId: string, i: { quo
         amount: quote.amountUsd,
         tier: profile.tier,
         limits,
-        usedToday: await r.payouts.usedToday(userId, lagosDayStart(now)),
+        usedToday: await r.payouts.usedToday(userId, lagosDayStart(at)),
         available: usd(await r.ledger.balance(userAvailable(userId))),
         minUsd,
         corridorMaxUsd: corridor.maxUsd,
@@ -148,7 +151,7 @@ export async function confirmCashout(deps: ConfirmDeps, userId: string, i: { quo
           feeVersion: quote.feeVersion,
           riskVersion: quote.riskVersion,
           limitsVersion: quote.limitsVersion,
-          createdAt: now,
+          createdAt: at,
         });
         if (inserted) serial = candidate;
       }
@@ -156,8 +159,8 @@ export async function confirmCashout(deps: ConfirmDeps, userId: string, i: { quo
 
       await r.ledger.ensureAccount(userReserved(userId), "user_reserved");
       await r.ledger.post(payoutReserveEntry({ payoutId, userId, amount: quote.amountUsd }));
-      if (!(await r.payouts.markQuoteUsed(quote.id, now))) throw new Error(`quote ${quote.id} was used under the user lock`);
-      await r.outbox.enqueue({ topic: PAYOUT_INITIATE, key: payoutId, payload: { payoutId }, availableAt: now });
+      if (!(await r.payouts.markQuoteUsed(quote.id, at))) throw new Error(`quote ${quote.id} was used under the user lock`);
+      await r.outbox.enqueue({ topic: PAYOUT_INITIATE, key: payoutId, payload: { payoutId }, availableAt: at });
       return ok({ payoutId, serial, state: "reserved" });
     });
   } catch (e) {
