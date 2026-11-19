@@ -15,6 +15,7 @@ import { meRoutes } from "./routes/me.js";
 import { publicRoutes } from "./routes/public.js";
 import { receiptRoutes } from "./routes/receipts.js";
 import { signupRoutes } from "./routes/signup.js";
+import { stepUpRoutes } from "./routes/stepUp.js";
 import { testRoutes } from "./routes/testing.js";
 import type { AppDeps, AppEnv, Fakes } from "./types.js";
 
@@ -92,6 +93,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   v1.route("/", meRoutes(deps));
   v1.route("/", activityRoutes(deps));
   v1.route("/", linkRoutes(deps));
+  v1.route("/", stepUpRoutes(deps));
   v1.route("/", receiptRoutes(deps));
   v1.route("/", hookRoutes(deps));
 

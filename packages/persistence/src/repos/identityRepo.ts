@@ -1,11 +1,34 @@
 import { newId } from "@settle/contracts";
-import type { IdentityRepo } from "@settle/ports";
-import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import type { CodeAttempt, IdentityRepo } from "@settle/ports";
+import { and, desc, eq, gt, isNull, lt, sql, type SQL } from "drizzle-orm";
 import type { Tx } from "../db.js";
-import { contacts, rateEvents, sessions, signInCodes, signupTickets } from "../schema/index.js";
+import { contacts, rateEvents, sessions, signInCodes, signupTickets, stepUpCodes } from "../schema/index.js";
 
 /** A code stops accepting guesses after this many attempts. */
 const MAX_ATTEMPTS = 5;
+
+type CodeTable = typeof signInCodes | typeof stepUpCodes;
+
+/**
+ * Counts one attempt against the newest unused code matching `unused` (shared by sign-in and step-up
+ * codes, so both stop guesses after MAX_ATTEMPTS the same way).
+ */
+async function spendAttempt(tx: Tx, table: CodeTable, unused: SQL | undefined, now: Date): Promise<CodeAttempt> {
+  const [latest] = await tx
+    .select({ id: table.id, expiresAt: table.expiresAt })
+    .from(table)
+    .where(unused)
+    .orderBy(desc(table.createdAt), desc(table.id))
+    .limit(1);
+  if (!latest) return { status: "none" };
+  if (latest.expiresAt.getTime() <= now.getTime()) return { status: "expired" };
+  const [row] = await tx
+    .update(table)
+    .set({ attempts: sql`${table.attempts} + 1` })
+    .where(and(eq(table.id, latest.id), isNull(table.usedAt), lt(table.attempts, MAX_ATTEMPTS)))
+    .returning({ id: table.id, codeHmac: table.codeHmac });
+  return row ? { status: "attempt", codeId: row.id, codeHmac: row.codeHmac } : { status: "dead" };
+}
 
 /** All times come from the caller (the application clock), never from database `now()`. */
 export function createIdentityRepo(tx: Tx): IdentityRepo {
@@ -57,26 +80,45 @@ export function createIdentityRepo(tx: Tx): IdentityRepo {
     },
 
     async takeAttempt(contact, now) {
-      const [latest] = await tx
-        .select({ id: signInCodes.id, expiresAt: signInCodes.expiresAt })
-        .from(signInCodes)
-        .where(
-          and(
-            eq(signInCodes.contactKind, contact.kind),
-            eq(signInCodes.contactValue, contact.value),
-            isNull(signInCodes.usedAt),
-          ),
-        )
-        .orderBy(desc(signInCodes.createdAt), desc(signInCodes.id))
-        .limit(1);
-      if (!latest) return { status: "none" };
-      if (latest.expiresAt.getTime() <= now.getTime()) return { status: "expired" };
-      const [row] = await tx
-        .update(signInCodes)
-        .set({ attempts: sql`${signInCodes.attempts} + 1` })
-        .where(and(eq(signInCodes.id, latest.id), isNull(signInCodes.usedAt), lt(signInCodes.attempts, MAX_ATTEMPTS)))
-        .returning({ id: signInCodes.id, codeHmac: signInCodes.codeHmac });
-      return row ? { status: "attempt", codeId: row.id, codeHmac: row.codeHmac } : { status: "dead" };
+      return spendAttempt(
+        tx,
+        signInCodes,
+        and(
+          eq(signInCodes.contactKind, contact.kind),
+          eq(signInCodes.contactValue, contact.value),
+          isNull(signInCodes.usedAt),
+        ),
+        now,
+      );
+    },
+
+    async insertStepUp({ userId, purpose, subjectId, codeHmac, expiresAt, now }) {
+      const id = newId();
+      await tx.insert(stepUpCodes).values({ id, userId, purpose, subjectId, codeHmac, expiresAt, createdAt: now });
+      return id;
+    },
+
+    async takeStepUpAttempt(k, now) {
+      return spendAttempt(
+        tx,
+        stepUpCodes,
+        and(
+          eq(stepUpCodes.userId, k.userId),
+          eq(stepUpCodes.purpose, k.purpose),
+          eq(stepUpCodes.subjectId, k.subjectId),
+          isNull(stepUpCodes.usedAt),
+        ),
+        now,
+      );
+    },
+
+    async consumeStepUpCode(codeId, now) {
+      const rows = await tx
+        .update(stepUpCodes)
+        .set({ usedAt: now })
+        .where(and(eq(stepUpCodes.id, codeId), isNull(stepUpCodes.usedAt), gt(stepUpCodes.expiresAt, now)))
+        .returning({ id: stepUpCodes.id });
+      return rows.length > 0;
     },
 
     async consumeCodes(contact, codeId, now) {

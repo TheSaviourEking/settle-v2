@@ -1,5 +1,5 @@
 /** Template ids and the exact copy for each. Vendor-neutral: adapters send what this renders. */
-export type NotifyTemplate = "sign_in_code" | "payment_received";
+export type NotifyTemplate = "sign_in_code" | "step_up_code" | "payment_received";
 
 export interface RenderedNotification {
   subject: string;
@@ -15,7 +15,8 @@ const page = (heading: string, line: string): string =>
   `<!doctype html><html><body style="font-family:sans-serif;color:#1a1a1a"><h1 style="font-size:20px">${esc(heading)}</h1><p>${esc(line)}</p></body></html>`;
 
 export function renderNotification(template: NotifyTemplate, data: Record<string, string>): RenderedNotification {
-  if (template === "sign_in_code") {
+  // A step-up code reads exactly like a sign-in code: it is the same kind of message to the person.
+  if (template === "sign_in_code" || template === "step_up_code") {
     const code = data["code"] ?? "";
     const spaced = code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
     const subject = `Your Settle code is ${spaced}`;

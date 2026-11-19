@@ -21,6 +21,10 @@ describe("retention loop", () => {
     for (const when of [ago(8 * D), ago(6 * D), ago(-1 * D)]) {
       await o`insert into sign_in_codes (id, contact_kind, contact_value, code_hmac, expires_at) values (${newId()}, 'email', 'a@b.c', 'h', ${when})`;
     }
+    // step_up_codes: expired more than 7 days ago.
+    for (const when of [ago(8 * D), ago(6 * D)]) {
+      await o`insert into step_up_codes (id, user_id, purpose, subject_id, code_hmac, expires_at) values (${newId()}, ${userId}, 'cash_out', 'q', 'h', ${when})`;
+    }
     // sessions: expired or revoked more than 30 days ago.
     const sess = (expires: string, revoked: string | null) =>
       o`insert into sessions (id, user_id, token_sha256, user_agent, expires_at, revoked_at) values (${newId()}, ${userId}, ${newId()}, 'ua', ${expires}, ${revoked})`;
@@ -31,12 +35,12 @@ describe("retention loop", () => {
     await sess(ago(-10 * D), null);
 
     const deps = h.deps({ clock: new FixedClock(NOW) });
-    expect(await runRetentionOnce(deps)).toEqual({ rate_events: 2, sign_in_codes: 1, sessions: 2 });
+    expect(await runRetentionOnce(deps)).toEqual({ rate_events: 2, sign_in_codes: 1, step_up_codes: 1, sessions: 2 });
     const n = async (t: string) => (await o.unsafe(`select count(*)::int as n from ${t}`))[0]?.n;
-    expect([await n("rate_events"), await n("sign_in_codes"), await n("sessions")]).toEqual([1, 2, 3]);
+    expect([await n("rate_events"), await n("sign_in_codes"), await n("step_up_codes"), await n("sessions")]).toEqual([1, 2, 1, 3]);
 
     // Idempotent.
-    expect(await runRetentionOnce(deps)).toEqual({ rate_events: 0, sign_in_codes: 0, sessions: 0 });
+    expect(await runRetentionOnce(deps)).toEqual({ rate_events: 0, sign_in_codes: 0, step_up_codes: 0, sessions: 0 });
     await expect(h.t.db.$client`delete from journal_entries`).rejects.toThrow(/permission denied/);
   });
 });

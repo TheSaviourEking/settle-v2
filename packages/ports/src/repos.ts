@@ -41,6 +41,9 @@ export type CodeAttempt =
   | { status: "dead" }
   | { status: "attempt"; codeId: string; codeHmac: string };
 
+export type StepUpPurpose = "cash_out";
+export type StepUpKey = { userId: string; purpose: StepUpPurpose; subjectId: string };
+
 export interface IdentityRepo {
   /**
    * All-or-nothing rate limit, in the caller's transaction: if every bucket has fewer than `limit`
@@ -58,6 +61,12 @@ export interface IdentityRepo {
   takeAttempt(contact: ContactRef, now: Date): Promise<CodeAttempt>;
   /** Marks every unused code of the contact used. Returns false if `codeId` was already used. */
   consumeCodes(contact: ContactRef, codeId: string, now: Date): Promise<boolean>;
+  /** Returns the new step-up code's id. */
+  insertStepUp(c: { userId: string; purpose: StepUpPurpose; subjectId: string; codeHmac: string; expiresAt: Date; now: Date }): Promise<string>;
+  /** Atomically counts one attempt against the latest unused step-up code for this user, purpose and subject, if it is live. */
+  takeStepUpAttempt(k: StepUpKey, now: Date): Promise<CodeAttempt>;
+  /** Marks the step-up code used if it is still unused and unexpired at `now`. False otherwise. */
+  consumeStepUpCode(codeId: string, now: Date): Promise<boolean>;
   findUserIdByContact(contact: ContactRef): Promise<string | null>;
   createSession(s: { userId: string; tokenSha256: string; userAgent: string; now: Date; expiresAt: Date }): Promise<{ sessionId: string }>;
   /** Null when unknown, revoked or expired at `now`. */
@@ -261,7 +270,7 @@ export interface DepositRepo {
 }
 
 /** Tables the retention loop may purge. */
-export type RetentionKind = "rate_events" | "sign_in_codes" | "sessions";
+export type RetentionKind = "rate_events" | "sign_in_codes" | "step_up_codes" | "sessions";
 
 /** Operational state: liveness probes, worker heartbeats and data retention. */
 export interface OpsRepo {
@@ -274,7 +283,7 @@ export interface OpsRepo {
   /** Last tick of every loop that has ticked. */
   heartbeats(): Promise<Record<string, Date>>;
   /**
-   * Deletes up to `limit` rows of `kind` older than `cutoff` (rate_events: `at`; sign_in_codes: `expires_at`;
+   * Deletes up to `limit` rows of `kind` older than `cutoff` (rate_events: `at`; sign_in_codes and step_up_codes: `expires_at`;
    * sessions: `revoked_at` or `expires_at`). Returns how many were deleted.
    */
   purgeBatch(kind: RetentionKind, cutoff: Date, limit: number): Promise<number>;

@@ -9,6 +9,7 @@ export const RATE = {
   intents: { name: "intents", limit: 20, windowMs: 60 * 60_000 },
   publicRead: { name: "public_read", limit: 60, windowMs: 60_000 },
   receipts: { name: "receipts", limit: 60, windowMs: 60_000 },
+  stepUp: { name: "step_up", limit: 20, windowMs: 60 * 60_000 },
   signup: { name: "signup", limit: 10, windowMs: 60 * 60_000 },
 } as const satisfies Record<string, RateRule>;
 

@@ -22,6 +22,8 @@ export const SignupBody = z.object({
   accountNumber: z.string().min(1).max(32),
 });
 export const ResolveBankBody = z.object({ bankCode: z.string().min(1).max(16), accountNumber: z.string().min(1).max(32) });
+/** Strict: the code goes to the account's own contact, so a `contact` (or any other) field is a 400. */
+export const StepUpCodeBody = z.object({ purpose: z.literal("cash_out"), subjectId: z.string().min(1).max(128) }).strict();
 export const CreateLinkBody = z.object({
   amount: Money.optional(),
   note: z.string().max(500).optional(),

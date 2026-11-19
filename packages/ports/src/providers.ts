@@ -149,7 +149,7 @@ export interface Notifier {
   send(m: {
     channel: "sms" | "email";
     to: string;
-    template: "sign_in_code" | "payment_received";
+    template: "sign_in_code" | "step_up_code" | "payment_received";
     data: Record<string, string>;
   }): Promise<Outcome<void>>;
 }
