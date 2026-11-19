@@ -117,6 +117,8 @@ export interface AddressWatcher {
 }
 
 export interface ChainObserver {
+  /** The chain's current head block as the node reports it (not final: it can reorg). */
+  head(chain: Chain): Promise<Outcome<bigint>>;
   transfersInTx(chain: Chain, txHash: string): Promise<Outcome<ObservedTransfer[] | "not_found">>;
   /**
    * `scannedTo` is the last block fully scanned, never beyond the chain head, and is not final.

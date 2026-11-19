@@ -2,6 +2,8 @@ import { claimBatch, complete, defer, fail, type OutboxMessage } from "@settle/p
 import { addressWatch, ADDRESS_WATCH_MAX_ATTEMPTS } from "../handlers/addressWatch.js";
 import { depositHint, DEPOSIT_HINT_MAX_ATTEMPTS } from "../handlers/depositHint.js";
 import { notifyPaymentReceived, NOTIFY_MAX_ATTEMPTS } from "../handlers/notifyPaymentReceived.js";
+import { payoutFund, PAYOUT_FUND_MAX_ATTEMPTS } from "../handlers/payoutFund.js";
+import { payoutInitiate, payoutInitiateDead, PAYOUT_INITIATE_MAX_ATTEMPTS } from "../handlers/payoutInitiate.js";
 import { walletProvision, walletProvisionDead, WALLET_PROVISION_MAX_ATTEMPTS } from "../handlers/walletProvision.js";
 import { errorName } from "../log.js";
 import { withTimeout } from "../timeout.js";
@@ -19,6 +21,9 @@ const ROUTES: Record<string, Route> = {
   "wallet.provision": { handle: walletProvision, maxAttempts: WALLET_PROVISION_MAX_ATTEMPTS, onDead: walletProvisionDead },
   "address.watch": { handle: addressWatch, maxAttempts: ADDRESS_WATCH_MAX_ATTEMPTS },
   "notify.payment_received": { handle: notifyPaymentReceived, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+  "payout.initiate": { handle: payoutInitiate, maxAttempts: PAYOUT_INITIATE_MAX_ATTEMPTS, onDead: payoutInitiateDead },
+  // No onDead: a dead fund job leaves the payout in `funding` for the stale sweep, never touching money.
+  "payout.fund": { handle: payoutFund, maxAttempts: PAYOUT_FUND_MAX_ATTEMPTS },
 };
 
 /** Errors may echo user or provider data: only the class name is stored, for every topic. */

@@ -1,6 +1,18 @@
 import type { Asset, Chain } from "@settle/contracts";
 import type { Db } from "@settle/persistence";
-import type { AddressWatcher, ChainObserver, Clock, KeyVault, Logger, Notifier, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
+import type {
+  AddressWatcher,
+  ChainObserver,
+  Clock,
+  ErrorReporter,
+  KeyVault,
+  Logger,
+  Notifier,
+  OfframpProvider,
+  RandomSource,
+  UnitOfWork,
+  WalletProvider,
+} from "@settle/ports";
 
 export type WorkerDeps = {
   /** Outbox claim/complete/fail/defer run on this connection, outside any unit of work. */
@@ -10,6 +22,9 @@ export type WorkerDeps = {
   random: RandomSource;
   observer: ChainObserver;
   wallet: WalletProvider;
+  offramp: OfframpProvider;
+  /** D3: where Settle's cash-out fee is paid on-chain (env OFFRAMP_FEE_RECIPIENT, never database config). */
+  feeRecipient: string;
   vault: KeyVault;
   watcher: AddressWatcher;
   notifier: Notifier;
@@ -18,6 +33,8 @@ export type WorkerDeps = {
   chains: ReadonlyArray<Chain>;
   baseStartBlock: bigint;
   log: Logger;
+  /** Alerts for payouts that need a person (payout id only). */
+  reporter: ErrorReporter;
   workerId: string;
   /** Tunables; the defaults are the production values. Tests inject shorter ones. */
   leaseMs?: number;

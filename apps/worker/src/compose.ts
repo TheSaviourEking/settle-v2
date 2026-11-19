@@ -6,11 +6,11 @@ import { createOnSwitch } from "@settle/adapter-onswitch";
 import { createSesEmail } from "@settle/adapter-ses";
 import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
 import { createRoutedNotifier, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withSmokeSink } from "@settle/application";
-import type { Env } from "@settle/config";
+import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
 import { renderNotification, type Chain } from "@settle/contracts";
-import { createFakeChain, createFakeNotifier, createFakeVault, createFakeWallet, createFakeWatcher } from "@settle/fakes";
+import { createFakeChain, createFakeNotifier, createFakeOfframp, createFakeVault, createFakeWallet, createFakeWatcher } from "@settle/fakes";
 import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
-import { loggerFromEnv } from "@settle/observability";
+import { createSentryReporter, loggerFromEnv, noopReporter } from "@settle/observability";
 import type {
   AddressWatcher,
   ChainObserver,
@@ -19,6 +19,7 @@ import type {
   KeyVault,
   Logger,
   Notifier,
+  OfframpProvider,
   RandomSource,
   SmsSender,
   WalletProvider,
@@ -54,6 +55,10 @@ function assertComposable(env: Env): void {
     if (env.sms === "fake") throw new Error("SMS_PROVIDER=fake needs PROVIDERS=fake");
     // The wallet provider calls this URL back: a loopback (loadEnv's default) must never reach wallet creation.
     if (!publicUrl(env.publicApiUrl)) throw new Error("PROVIDERS=real needs a public PUBLIC_API_URL (not empty, not loopback)");
+    // The worker initiates every payout with this address: a fake one would pay Settle's fee to nobody.
+    if (!/^0x[0-9a-fA-F]{40}$/.test(env.offrampFeeRecipient) || env.offrampFeeRecipient.toLowerCase() === FAKE_OFFRAMP_FEE_RECIPIENT) {
+      throw new Error("PROVIDERS=real needs OFFRAMP_FEE_RECIPIENT (a real 0x address, not the fake one)");
+    }
     const missing = Object.entries({
       ONSWITCH_API_KEY: env.onswitchApiKey,
       EVM_RPC_BASE: env.evmRpcBase,
@@ -160,24 +165,32 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
   const db = opts.db ?? createDb(env.databaseAppUrl);
 
   let wallet: WalletProvider;
+  let offramp: OfframpProvider;
   let observer: ChainObserver;
   let vault: KeyVault;
   let watcher: AddressWatcher;
   if (env.providers === "fake") {
-    wallet = createFakeWallet({ db });
-    observer = createFakeChain({ db });
+    const chain = createFakeChain({ db });
+    observer = chain;
+    // On one store with the chain: a funding transfer lands on the fake chain, where the offramp and the
+    // funding resolution can see it, and a failed payout's refund comes back as a deposit.
+    wallet = createFakeWallet({ db, chain });
+    offramp = createFakeOfframp({ db, chain, clock });
     vault = createFakeVault({ db });
     watcher = createFakeWatcher();
   } else {
     const escrow = need(env.escrow, "ESCROW_PUBLIC_KEY_PEM");
     const alchemy = need(env.alchemy, "ALCHEMY_*");
-    wallet = createOnSwitch({
+    const onswitch = createOnSwitch({
       baseUrl: env.onswitchBaseUrl,
       apiKey: need(env.onswitchApiKey, "ONSWITCH_API_KEY"),
       callbackUrl: `${env.publicApiUrl}/v1/hooks/onswitch`,
+      feeRecipient: env.offrampFeeRecipient,
       logger: log.child({ adapter: "onswitch" }),
       ...http,
-    }).wallet;
+    });
+    wallet = onswitch.wallet;
+    offramp = onswitch.offramp;
     observer = createEvmObserver({ rpc: { base: need(env.evmRpcBase, "EVM_RPC_BASE") }, maxBlocks: env.baseScanMaxBlocks, ...http });
     vault = createEscrowVault({ db, publicKeyPem: escrow.publicKeyPem, keyId: escrow.keyId, clock, logger: log.child({ adapter: "escrow" }) });
     watcher = createAlchemyWatcher({ notifyToken: alchemy.notifyToken, webhookId: alchemy.webhookId, log: log.child({ adapter: "alchemy" }), ...http });
@@ -194,6 +207,8 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     random: systemRandom,
     observer,
     wallet,
+    offramp,
+    feeRecipient: env.offrampFeeRecipient,
     vault,
     watcher,
     notifier: buildNotifier(env, () => createFakeNotifier({ db }), log, http),
@@ -201,6 +216,7 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     chains: POLLED_CHAINS,
     baseStartBlock: env.baseStartBlock,
     log,
+    reporter: env.sentryDsn ? createSentryReporter(env.sentryDsn, { service: "worker", env: env.settleEnv }) : noopReporter,
     ...(opts.leaseMs !== undefined ? { leaseMs: opts.leaseMs } : {}),
     ...(opts.handlerTimeoutMs !== undefined ? { handlerTimeoutMs: opts.handlerTimeoutMs } : {}),
     workerId: opts.workerId ?? `worker-${process.pid}-${randomBytes(4).toString("hex")}`,

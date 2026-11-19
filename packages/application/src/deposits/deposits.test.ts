@@ -64,6 +64,7 @@ const hint = (txHash: string, firstSeenAt = NOW, c: Chain = "base") => ({ chain:
 
 /** The fake chain with some methods replaced (spreading the class instance would drop its methods). */
 const observerWith = (over: Partial<ChainObserver>): ChainObserver => ({
+  head: (c) => chain.head(c),
   transfersInTx: (c, h) => chain.transfersInTx(c, h),
   transfersTo: (c, a, f) => chain.transfersTo(c, a, f),
   ...over,
@@ -150,6 +151,7 @@ describe("handleDepositHint", () => {
     const bscDeps = deps({ payable: [{ chain: "bsc", asset: "USDC" }] });
     // The fake knows no bsc tokens, so stub the asset in: only the confirmation gate is under test.
     const withAsset: ChainObserver = {
+      head: chain.head.bind(chain),
       transfersTo: chain.transfersTo.bind(chain),
       transfersInTx: async (c, h) => {
         const r = await chain.transfersInTx(c, h);
@@ -297,6 +299,7 @@ describe("handleDepositHint", () => {
     const e = await confirmed(ADA_ADDR, parseUsd("10"));
     // An observer that reports the checksum-cased address, as some indexers and providers do.
     const checksummed: ChainObserver = {
+      head: chain.head.bind(chain),
       transfersTo: chain.transfersTo.bind(chain),
       transfersInTx: async (c, h) => {
         const r = await chain.transfersInTx(c, h);
@@ -458,6 +461,7 @@ describe("pollDeposits", () => {
   const spy = (inner: ChainObserver = chain) => {
     const calls: Call[] = [];
     const observer: ChainObserver = {
+      head: inner.head.bind(inner),
       transfersInTx: inner.transfersInTx.bind(inner),
       transfersTo: async (c, addresses, fromBlock) => {
         calls.push({ addresses: [...addresses].sort(), fromBlock });

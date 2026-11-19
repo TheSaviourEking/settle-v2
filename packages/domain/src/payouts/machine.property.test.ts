@@ -42,6 +42,8 @@ const anyEvent: fc.Arbitrary<PayoutEvent> = fc.oneof(
     })),
   fc.record({ t: fc.constant("refund_observed" as const), full: fc.boolean() }),
   fc.constant({ t: "paused" } as PayoutEvent),
+  fc.constant({ t: "initiate_rejected" } as PayoutEvent),
+  fc.constant({ t: "initiate_review" } as PayoutEvent),
 );
 
 describe("payout machine properties", () => {
@@ -59,7 +61,8 @@ describe("payout machine properties", () => {
         if (state === "completed") expect(count(effects, "post_complete")).toBe(1);
         if (state === "failed") expect(count(effects, "post_release")).toBe(1);
         if (state === "returning" || state === "returned") expect(count(effects, "post_sent")).toBe(1);
-        if (state === "needs_review") expect(posting.length).toBe(1);
+        // needs_review holds whatever was posted: nothing (the reserve is still held) or exactly one consuming entry.
+        if (state === "needs_review") expect(posting.length).toBeLessThanOrEqual(1);
       }),
       { numRuns: 200 },
     );

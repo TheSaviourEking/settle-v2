@@ -175,6 +175,9 @@ importers:
       '@settle/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@settle/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       '@settle/fakes':
         specifier: workspace:*
         version: link:../../packages/fakes

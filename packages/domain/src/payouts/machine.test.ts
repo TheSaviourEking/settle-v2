@@ -166,11 +166,33 @@ describe("payout transition table", () => {
       effects: [],
     });
   });
-  it("a transfer event after the payout moved on is a no-op", () => {
+  it("a transfer event after the payout moved on is a no-op, except where it contradicts the state", () => {
     for (const s of ["funded", "processing", "returning", "completed", "returned", "failed"] as const) {
       for (const result of ["ok", "rejected", "unknown"] as const) {
+        const contradicts = (s === "failed" && result === "ok") || ((s === "funded" || s === "processing") && result === "rejected");
+        if (contradicts) continue;
         expect(transition(s, { t: "transfer", result })).toEqual({ next: s, effects: [] });
       }
+    }
+  });
+  it("failed + transfer ok -> needs_review (flag_review): money left after the reserve was released", () => {
+    expect(transition("failed", { t: "transfer", result: "ok" })).toEqual({ next: "needs_review", effects: ["flag_review"] });
+  });
+  it("funded or processing + transfer rejected -> needs_review (flag_review): the provider saw money the wallet says never left", () => {
+    for (const s of ["funded", "processing"] as const) {
+      expect(transition(s, { t: "transfer", result: "rejected" })).toEqual({ next: "needs_review", effects: ["flag_review"] });
+    }
+  });
+  it("reserved + initiate_rejected -> failed (release, notify_returned); a no-op anywhere else", () => {
+    expect(transition("reserved", { t: "initiate_rejected" })).toEqual({ next: "failed", effects: ["post_release", "notify_returned"] });
+    for (const s of ["initiated", "funding", "funding_unknown", "funded", "failed", "needs_review"] as const) {
+      expect(transition(s, { t: "initiate_rejected" })).toEqual({ next: s, effects: [] });
+    }
+  });
+  it("reserved + initiate_review -> needs_review (flag_review, the reserve stays held); a no-op anywhere else", () => {
+    expect(transition("reserved", { t: "initiate_review" })).toEqual({ next: "needs_review", effects: ["flag_review"] });
+    for (const s of ["initiated", "funding", "funding_unknown", "funded", "failed"] as const) {
+      expect(transition(s, { t: "initiate_review" })).toEqual({ next: s, effects: [] });
     }
   });
   it("failed + processing, scheduled or completed -> needs_review (flag_review)", () => {

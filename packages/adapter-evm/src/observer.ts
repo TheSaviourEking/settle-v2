@@ -145,6 +145,12 @@ export function createEvmObserver(cfg: EvmObserverConfig): ChainObserver {
   }
 
   return {
+    async head(chain) {
+      const rpc = client(chain);
+      if (!rpc) return rejected("CHAIN_NOT_CONFIGURED", `no RPC configured for ${chain}`);
+      return headOf(rpc);
+    },
+
     async transfersInTx(chain, txHash) {
       const rpc = client(chain);
       if (!rpc) return rejected("CHAIN_NOT_CONFIGURED", `no RPC configured for ${chain}`);

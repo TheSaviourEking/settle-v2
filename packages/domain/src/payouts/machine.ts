@@ -7,7 +7,14 @@ export type PayoutEvent =
   | { t: "funding_stale" }
   | { t: "status"; status: ProviderPayoutStatus; depositSeenOnChain?: boolean; windowClosed?: boolean }
   | { t: "refund_observed"; full: boolean }
-  | { t: "paused" };
+  | { t: "paused" }
+  /** The provider definitively refused to create the payout: nothing can have been sent. */
+  | { t: "initiate_rejected" }
+  /**
+   * Initiation can neither safely continue nor be undone automatically (it never got a definitive answer,
+   * or money may already be moving on terms we did not quote): a person decides; the reserve stays held.
+   */
+  | { t: "initiate_review" };
 
 /**
  * Data-only instructions for the worker. The machine never performs I/O.
@@ -81,6 +88,8 @@ export function transition(state: PayoutState, e: PayoutEvent): PayoutTransition
         if (!e.driftOk) return to("failed", "post_release", "notify_returned");
         return e.mode === "deposit_address" ? to("initiated", "enqueue_fund") : to("funded");
       }
+      if (e.t === "initiate_rejected") return to("failed", "post_release", "notify_returned");
+      if (e.t === "initiate_review") return review();
       return stay(state);
     case "initiated":
       if (e.t === "funding_started") return to("funding");
@@ -104,6 +113,8 @@ export function transition(state: PayoutState, e: PayoutEvent): PayoutTransition
       return e.t === "status" ? fromFundingUnknown(e) : stay(state);
     case "funded":
     case "processing":
+      // Defense in depth: a late rejected transfer contradicts money the provider already holds.
+      if (e.t === "transfer" && e.result === "rejected") return review();
       return e.t === "status" ? applyProviderStatus(state, e) : stay(state);
     case "returning":
       if (e.t === "refund_observed") return e.full ? to("returned", "notify_returned") : review();
@@ -113,6 +124,8 @@ export function transition(state: PayoutState, e: PayoutEvent): PayoutTransition
       if (e.t === "status" && (e.status === "reversed" || e.status === "failed" || e.status === "blocked")) return review();
       return stay(state);
     case "failed":
+      // Defense in depth: money left after the reserve was released. No consuming effect: a person decides.
+      if (e.t === "transfer" && e.result === "ok") return review();
       if (e.t === "status" && (e.status === "processing" || e.status === "scheduled" || e.status === "completed")) {
         return review();
       }

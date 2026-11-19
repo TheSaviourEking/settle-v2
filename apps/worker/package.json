@@ -23,6 +23,7 @@
     "@settle/application": "workspace:*",
     "@settle/config": "workspace:*",
     "@settle/contracts": "workspace:*",
+    "@settle/domain": "workspace:*",
     "@settle/fakes": "workspace:*",
     "@settle/observability": "workspace:*",
     "@settle/persistence": "workspace:*",

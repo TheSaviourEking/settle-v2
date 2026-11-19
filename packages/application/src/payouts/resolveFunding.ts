@@ -1,0 +1,98 @@
+import type { Outcome, ProviderPayoutStatus } from "@settle/contracts";
+import { REQUIRED_CONFIRMATIONS, type PayoutEvent } from "@settle/domain";
+import type { ChainObserver, ObservedTransfer, OfframpProvider, OfframpView, PayoutPatch, PayoutRecord } from "@settle/ports";
+import { applyTransition, type PayoutJobDeps } from "./applyTransition.js";
+
+export type ResolveDeps = PayoutJobDeps & { offramp: OfframpProvider; observer: ChainObserver };
+
+/** `skipped`: not a payout this resolves (any state but funding and funding_unknown). */
+export type Resolution = "applied" | "unchanged" | "conflict" | "skipped";
+
+/** Bounds one resolution's chain reading (each scan covers up to the observer's block window). */
+const MAX_SCANS = 20;
+const FAILURES: ReadonlySet<ProviderPayoutStatus> = new Set(["failed", "reversed", "blocked"]);
+
+async function safely<T>(call: () => Promise<Outcome<T>>, what: string): Promise<Outcome<T>> {
+  try {
+    return await call();
+  } catch {
+    return { kind: "unknown", evidence: `${what} threw` };
+  }
+}
+
+/**
+ * Whether the funding transfer reached the deposit address, from the chain alone (D6): scanned from the
+ * block captured before the transfer up to the current head.
+ * - true: a confirmed USDC transfer to the address
+ * - false: the whole range was read and holds no USDC transfer to it
+ * - undefined: no conclusion (a read failed, the range is not fully read, or a transfer is still confirming)
+ */
+export async function depositSeenOnChain(observer: ChainObserver, p: PayoutRecord): Promise<boolean | undefined> {
+  if (!p.depositAddress || p.fundingFromBlock === null) return undefined;
+  const head = await safely(() => observer.head("base"), "chain head");
+  if (head.kind !== "ok") return undefined;
+  const found: ObservedTransfer[] = [];
+  let from = p.fundingFromBlock;
+  for (let n = 0; n < MAX_SCANS && from <= head.value; n++) {
+    const scan = await safely(() => observer.transfersTo("base", [p.depositAddress ?? ""], from), "chain scan");
+    if (scan.kind !== "ok" || scan.value.scannedTo < from) return undefined;
+    found.push(...scan.value.transfers.filter((t) => t.asset === "USDC"));
+    from = scan.value.scannedTo + 1n;
+  }
+  if (found.some((t) => t.confirmations >= REQUIRED_CONFIRMATIONS.base)) return true;
+  if (found.length > 0 || from <= head.value) return undefined;
+  return false;
+}
+
+async function apply(deps: ResolveDeps, payoutId: string, expect: PayoutRecord["state"], event: PayoutEvent, extra: { patch?: PayoutPatch; view?: OfframpView } = {}): Promise<Resolution> {
+  const now = deps.clock.now();
+  return deps.uow.run(async (r): Promise<Resolution> => {
+    const p = await r.payouts.get(payoutId);
+    if (!p || p.state !== expect) return "skipped";
+    const patch: PayoutPatch = { ...extra.patch };
+    const view = extra.view;
+    if (view && view.status !== p.providerStatus) patch.providerStatus = view.status;
+    if (view?.status === "completed") patch.ngnOutKobo = view.ngnOut;
+    const a = await applyTransition(r, p, event, { now, log: deps.log, reporter: deps.reporter, patch, feeUsd: view?.feeUsd ?? null });
+    return a.result;
+  });
+}
+
+/**
+ * Called by the payout poll for `funding` and `funding_unknown` payouts. Never moves a payout back
+ * towards a transfer: `funding` only ever becomes `funding_unknown` here.
+ * - `funding` older than `fundingStaleSeconds` (the fund job died mid-call) → `funding_stale`
+ * - `funding_unknown` → the provider's status, plus chain evidence where the machine weighs it, decide.
+ *   A status read that fails, or that does not know the payout (`PAYOUT_NOT_FOUND`), changes nothing.
+ */
+export async function resolveFunding(deps: ResolveDeps, payout: PayoutRecord): Promise<Resolution> {
+  const now = deps.clock.now();
+  const risk = (await deps.uow.run((r) => r.config.atVersion("risk_settings", payout.riskVersion))).value;
+
+  if (payout.state === "funding") {
+    if (now.getTime() - payout.updatedAt.getTime() <= risk.fundingStaleSeconds * 1000) return "unchanged";
+    return apply(deps, payout.id, "funding", { t: "funding_stale" });
+  }
+  if (payout.state !== "funding_unknown") return "skipped";
+
+  const status = await safely(() => deps.offramp.status(payout.id), "offramp status");
+  if (status.kind !== "ok") {
+    // Ruling: "not found" is no proof that nothing was sent. Only the D6 rule below releases.
+    deps.log.warn("payout.resolve_funding", { payoutId: payout.id, outcome: status.kind, ...(status.kind === "rejected" ? { code: status.code } : {}) });
+    return "unchanged";
+  }
+  const view = status.value;
+  const weighsChain = view.status === "awaiting_deposit" || FAILURES.has(view.status);
+  const seen = weighsChain ? await depositSeenOnChain(deps.observer, payout) : undefined;
+  const expiresAt = payout.depositExpiresAt;
+  const windowClosed = expiresAt ? now.getTime() > expiresAt.getTime() + risk.depositGraceSeconds * 1000 : undefined;
+  const event: PayoutEvent = {
+    t: "status",
+    status: view.status,
+    ...(seen === undefined ? {} : { depositSeenOnChain: seen }),
+    ...(windowClosed === undefined ? {} : { windowClosed }),
+  };
+  const result = await apply(deps, payout.id, "funding_unknown", event, { view });
+  deps.log.info("payout.resolve_funding", { payoutId: payout.id, status: view.status, seen: seen ?? null, windowClosed: windowClosed ?? null, result });
+  return result;
+}

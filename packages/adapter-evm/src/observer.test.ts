@@ -140,8 +140,15 @@ describe("evm observer: failures are unknown, never a false ok", () => {
       const obs = createEvmObserver({ rpc: { base: RPC_URL }, fetch: f });
       expect((await obs.transfersInTx("base", hash)).kind).toBe("unknown");
       expect((await obs.transfersTo("base", [`0x${"11".repeat(20)}`], 0n)).kind).toBe("unknown");
+      expect((await obs.head("base")).kind).toBe("unknown");
     });
   }
+
+  it("head reads eth_blockNumber; an unconfigured chain is rejected", async () => {
+    const obs = createEvmObserver({ rpc: { base: RPC_URL }, fetch: recordedFetch() });
+    expect(await obs.head("base")).toEqual({ kind: "ok", value: recordedHead() });
+    expect((await obs.head("ethereum")).kind).toBe("rejected");
+  });
 
   it("RPC timeout returns unknown", async () => {
     const hang: typeof fetch = (_u, init) =>
