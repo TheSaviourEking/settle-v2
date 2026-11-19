@@ -46,7 +46,8 @@ const isLateFunding = (t: ObservedTransfer, w: Watched): boolean =>
  * person is credited exactly once.
  *
  * Cursors move to the end of what was read, less the confirmations window, so a transfer still confirming
- * is read again. A failed read is no conclusion and changes nothing.
+ * is read again. A failed read is no conclusion and changes nothing. A payout whose own work throws is
+ * logged (`payout.late_watch`) and the rest of the page is still applied; the result is then not ok.
  */
 export async function watchLateFunding(deps: ResolveDeps, payouts: readonly PayoutRecord[]): Promise<LateWatchResult> {
   const candidates = payouts.filter(isLateWatched);
@@ -83,20 +84,26 @@ export async function watchLateFunding(deps: ResolveDeps, payouts: readonly Payo
   let seen = 0;
   const margin = BigInt(REQUIRED_CONFIRMATIONS.base);
   const next = scannedTo === null ? null : scannedTo + 1n > margin ? scannedTo + 1n - margin : 0n;
+  // Each payout on its own: one that fails is logged (its cursor is not moved) and the rest go on.
   for (const w of watched) {
-    if (transfers.some((t) => isLateFunding(t, w))) {
-      const now = deps.clock.now();
-      const result = await payoutTx(deps, async (r, alerts) => {
-        const cur = await r.payouts.get(w.p.id);
-        if (!cur || !isLateWatched(cur)) return "skipped" as const;
-        return (await applyTransition(r, cur, { t: "late_transfer_seen" }, { now, alerts })).result;
-      });
-      deps.log.warn("payout.late_funding", { payoutId: w.p.id, result });
-      if (result === "applied") seen++;
-      else if (result === "conflict") ok = false; // looked at again next pass: its cursor is not moved
-      continue;
+    try {
+      if (transfers.some((t) => isLateFunding(t, w))) {
+        const now = deps.clock.now();
+        const result = await payoutTx(deps, async (r, alerts) => {
+          const cur = await r.payouts.get(w.p.id);
+          if (!cur || !isLateWatched(cur)) return "skipped" as const;
+          return (await applyTransition(r, cur, { t: "late_transfer_seen" }, { now, alerts })).result;
+        });
+        deps.log.warn("payout.late_funding", { payoutId: w.p.id, result });
+        if (result === "applied") seen++;
+        else if (result === "conflict") ok = false; // looked at again next pass: its cursor is not moved
+        continue;
+      }
+      if (next !== null && next > w.start) await deps.uow.run((r) => r.payouts.setLateScanFrom(w.p.id, next));
+    } catch (e) {
+      ok = false;
+      deps.log.error("payout.late_watch", { payoutId: w.p.id, outcome: "error", errorName: e instanceof Error ? e.name : "Error" });
     }
-    if (next !== null && next > w.start) await deps.uow.run((r) => r.payouts.setLateScanFrom(w.p.id, next));
   }
   return { scanned: watched.length, seen, ok };
 }

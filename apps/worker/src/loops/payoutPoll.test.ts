@@ -11,6 +11,8 @@ import { balances, entryKinds, msgFor, payout, payoutDeps, payoutFakes, seedConf
 import type { WorkerDeps } from "../types.js";
 import { createWorker } from "../worker.js";
 import { createPayoutPoll } from "./payoutPoll.js";
+import { watchLateFunding } from "@settle/application";
+import type { UnitOfWork } from "@settle/ports";
 
 const h = useWorker();
 let clock: FixedClock;
@@ -314,6 +316,35 @@ describe("payout poll", () => {
     expect(await entryKinds(h, p.payoutId)).toEqual(["payout_late_sent", "payout_release", "payout_reserve"]);
     expect(await balances(h, p.userId)).toEqual({ available: 49_220_000n, reserved: 0n });
     expect(reviewAlerts(p.payoutId)).toEqual([{ event: "payout.needs_review", payoutId: p.payoutId }]);
+  });
+
+  it("one payout failing in the late watch does not stop the rest of its page", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const [broken, late, quiet] = [await toFundingUnknown(deps), await toFundingUnknown(deps), await toFundingUnknown(deps)];
+    if (!broken || !late || !quiet) throw new Error("none");
+    clock.advance(3_601_000);
+    await createPayoutPoll(deps)(); // all three released as funding_unseen
+    const page = await Promise.all([broken, late, quiet].map((x) => payout(h, x.payoutId)));
+    for (const x of page) expect(x).toMatchObject({ state: "failed", lateScanFromBlock: null });
+    for (const x of [broken, late]) await confirmed(fakes, (await payout(h, x.payoutId)).depositAddress ?? "", x.amount, x.address);
+
+    // Reading the first payout back throws; the others are still applied, and the quiet one's cursor moves.
+    const uow: UnitOfWork = {
+      run: (fn) =>
+        deps.uow.run((r) =>
+          fn({ ...r, payouts: { ...r.payouts, get: async (id) => (id === broken.payoutId ? Promise.reject(new Error("boom")) : r.payouts.get(id)) } }),
+        ),
+    };
+    h.logs.length = 0;
+    const result = await watchLateFunding({ ...deps, uow }, page);
+    expect(result).toMatchObject({ scanned: 3, seen: 1, ok: false });
+    expect((await payout(h, broken.payoutId)).state).toBe("failed");
+    expect((await payout(h, late.payoutId)).state).toBe("returning");
+    expect((await payout(h, quiet.payoutId)).lateScanFromBlock).not.toBeNull();
+    expect(h.logs.filter((l) => l.event === "payout.late_watch")).toEqual([
+      { event: "payout.late_watch", payoutId: broken.payoutId, outcome: "error", errorName: "Error" },
+    ]);
   });
 
   it("the late watch ignores a full transfer from anyone but the user's own wallet", async () => {
