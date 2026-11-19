@@ -86,7 +86,7 @@ describe("payout.initiate", () => {
     expect(fakes.transfers).toEqual([]);
     expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
     expect(await entryKinds(h, p.payoutId)).toEqual(["payout_release", "payout_reserve"]);
-    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned`]);
+    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned:release`]);
   });
 
   it("initiate retried after unknown creates one provider payment", async () => {
@@ -127,7 +127,7 @@ describe("payout.initiate", () => {
     expect(after.state).toBe("failed");
     expect(after.failureReason).toBe("initiate_rejected:PAYOUT_DECLINED");
     expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
-    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned`]);
+    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned:release`]);
   });
 
   it("a genuine decline through the real adapter (initiate refused, status not found) fails and releases", async () => {
@@ -151,7 +151,7 @@ describe("payout.initiate", () => {
     expect(after.state).toBe("failed");
     expect(after.failureReason).toBe("initiate_rejected:PAYOUT_DECLINED");
     expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
-    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned`]);
+    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned:release`]);
   });
 
   for (const mode of ["deposit_address", "from_account"] as const) {

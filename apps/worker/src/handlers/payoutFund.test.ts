@@ -193,7 +193,7 @@ describe("payout.fund", () => {
     expect(after.state).toBe("failed");
     expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
     expect(await entryKinds(h, p.payoutId)).toEqual(["payout_release", "payout_reserve"]);
-    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned`]);
+    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned:release`]);
     expect(fakes.transfers).toHaveLength(1);
     // Resolving again changes nothing: the release is posted once.
     expect(await resolve(deps, p.payoutId)).toBe("skipped");
@@ -263,7 +263,7 @@ describe("payout.fund", () => {
     await payoutFund(deps, msgFor("payout.fund", p.payoutId));
     expect((await payout(h, p.payoutId)).state).toBe("failed");
     expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
-    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned`]);
+    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned:release`]);
   });
 
   it("the transfer's network fee is posted once, from the transfer response", async () => {

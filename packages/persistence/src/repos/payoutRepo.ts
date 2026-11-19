@@ -253,11 +253,18 @@ export function createPayoutRepo(tx: Tx): PayoutRepo {
       return true;
     },
 
-    async listFailedSince(reason, since, limit) {
+    async listFailedSince(reason, since, limit, after) {
       const rows = await tx
         .select()
         .from(payouts)
-        .where(and(eq(payouts.state, "failed"), eq(payouts.failureReason, reason), gte(payouts.updatedAt, since)))
+        .where(
+          and(
+            eq(payouts.state, "failed"),
+            eq(payouts.failureReason, reason),
+            gte(payouts.updatedAt, since),
+            after ? sql`(${payouts.updatedAt}, ${payouts.id}) > (${after.updatedAt.toISOString()}::timestamptz, ${after.id}::uuid)` : undefined,
+          ),
+        )
         .orderBy(asc(payouts.updatedAt), asc(payouts.id))
         .limit(limit);
       return rows.map(toRecord);

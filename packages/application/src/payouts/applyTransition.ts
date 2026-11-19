@@ -89,7 +89,14 @@ export async function payoutTx<T>(deps: Pick<PayoutJobDeps, "uow" | "log" | "rep
   return out;
 }
 
-async function runEffect(r: Repos, p: PayoutRecord, effect: PayoutEffect, ctx: TransitionContext): Promise<void> {
+/**
+ * Which "back in your balance" a returned notice is: `release` (the reserve was released, nothing went or it
+ * was never seen to go) or `refund` (the money came back on chain). Each has its own outbox key, so a release
+ * notice that is skipped because the payout moved on never uses up the key of the refund notice that follows.
+ */
+export type ReturnedVia = "release" | "refund";
+
+async function runEffect(r: Repos, p: PayoutRecord, effect: PayoutEffect, ctx: TransitionContext, effects: readonly PayoutEffect[]): Promise<void> {
   switch (effect) {
     case "post_release":
       await r.ledger.ensureAccount(userAvailable(p.userId), "user_available");
@@ -113,9 +120,11 @@ async function runEffect(r: Repos, p: PayoutRecord, effect: PayoutEffect, ctx: T
       await r.outbox.enqueue({ topic: PAYOUT_FUND, key: p.id, payload: { payoutId: p.id }, availableAt: ctx.now });
       return;
     case "notify_done":
+      await r.outbox.enqueue({ topic: NOTIFY_CASHOUT, key: `${p.id}:done`, payload: { payoutId: p.id, kind: "done" }, availableAt: ctx.now });
+      return;
     case "notify_returned": {
-      const kind = effect === "notify_done" ? "done" : "returned";
-      await r.outbox.enqueue({ topic: NOTIFY_CASHOUT, key: `${p.id}:${kind}`, payload: { payoutId: p.id, kind }, availableAt: ctx.now });
+      const via: ReturnedVia = effects.includes("post_release") ? "release" : "refund";
+      await r.outbox.enqueue({ topic: NOTIFY_CASHOUT, key: `${p.id}:returned:${via}`, payload: { payoutId: p.id, kind: "returned", via }, availableAt: ctx.now });
       return;
     }
     case "flag_review":
@@ -146,6 +155,30 @@ export async function applyTransition(r: Repos, p: PayoutRecord, event: PayoutEv
   if (!(await r.payouts.advance(p.id, p.stateVersion, patch, { at: ctx.now, data: { ...event } }))) {
     return { result: "conflict", next: p.state, effects: [] };
   }
-  for (const effect of effects) await runEffect(r, p, effect, ctx);
+  for (const effect of effects) await runEffect(r, p, effect, ctx, effects);
+  if (next === "returning" && p.state !== "returning") {
+    const settled = await settleEarlierRefund(r, p, ctx);
+    if (settled) return { result: "applied", next: settled.next, effects: [...effects, ...settled.effects] };
+  }
   return { result: "applied", next, effects };
+}
+
+/**
+ * The refund may have landed before we knew the payout was coming back: it was then credited as an ordinary
+ * deposit. On the way into `returning`, in the same transaction, the user's oldest unlinked base USDC deposit
+ * of at least the payout amount that arrived after the money left (after funding; on the late path, after
+ * the release) is taken as the refund: linked (set once) and the payout returned at once. The credit is not
+ * touched, so the person is still credited exactly once; a payment_received not yet sent for it is skipped.
+ */
+async function settleEarlierRefund(r: Repos, before: PayoutRecord, ctx: TransitionContext): Promise<{ next: PayoutState; effects: PayoutEffect[] } | null> {
+  const since = before.state === "failed" ? before.updatedAt : (before.fundedAt ?? before.createdAt);
+  const deposit = await r.deposits.findUnlinkedRefund(before.userId, since, before.amountUsd);
+  if (!deposit) return null;
+  if (!(await r.deposits.linkPayout(deposit.id, before.id))) return null; // another payout took it first
+  const moved = await r.payouts.get(before.id);
+  if (!moved) throw new Error(`payout ${before.id} vanished in its own transaction`);
+  // We hold the payout's row lock from the advance above, so this cannot lose a race.
+  const a = await applyTransition(r, moved, { t: "refund_observed", full: true }, { now: ctx.now, alerts: ctx.alerts });
+  if (a.result !== "applied") throw new Error(`payout ${before.id} could not take its earlier refund`);
+  return { next: a.next, effects: a.effects };
 }

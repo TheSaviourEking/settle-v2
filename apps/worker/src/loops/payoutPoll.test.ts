@@ -29,6 +29,12 @@ const hintMsg = (txHash: string, at: Date): OutboxMessage => ({
   attempts: 0,
 });
 
+/** Delivers every queued cash-out email, oldest first, through the real handler. */
+async function sendCashoutMail(deps: WorkerDeps): Promise<void> {
+  const rows = await h.t.owner<{ key: string; payload: unknown }[]>`select key, payload from outbox where topic = 'notify.cashout' order by created_at, id`;
+  for (const r of rows) await notifyCashout(deps, { id: newId(), topic: "notify.cashout", key: r.key, payload: r.payload, attempts: 0 });
+}
+
 const reviewAlerts = (payoutId: string) => h.logs.filter((l) => l.event === "payout.needs_review" && l["payoutId"] === payoutId);
 const flags = async (payoutId: string) =>
   (await h.t.owner<{ to_state: string }[]>`select to_state from payout_events where payout_id = ${payoutId} and event->>'t' = 'review_flagged'`).map((r) => r.to_state);
@@ -41,8 +47,8 @@ async function toFundingUnknown(deps: WorkerDeps, amount = "50.78") {
   return p;
 }
 
-async function confirmed(fakes: PayoutFakes, to: string, amount: bigint) {
-  const t = await fakes.chain.emit({ to, amount: amount as never });
+async function confirmed(fakes: PayoutFakes, to: string, amount: bigint, from?: string) {
+  const t = await fakes.chain.emit({ to, amount: amount as never, ...(from ? { from } : {}) });
   await fakes.chain.confirm(t.txHash, 12);
   return t;
 }
@@ -160,9 +166,84 @@ describe("payout poll", () => {
     // Credited exactly once overall: the user has what they started with.
     expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
     expect(await outboxRows(h, "notify.payment_received")).toEqual([]);
-    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned`]);
+    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key).filter((k) => k.includes(":returned"))).toEqual([
+      `${p.payoutId}:returned:release`,
+      `${p.payoutId}:returned:refund`,
+    ]);
     for (let i = 0; i < 3; i++) await poll();
     expect(await entryKinds(h, p.payoutId)).toEqual(["payout_late_sent", "payout_release", "payout_reserve"]);
+
+    // The release notice, delivered after the money turned out to have left, is no longer true and is
+    // skipped; the refund's own notice still goes: exactly one "back in your balance".
+    await sendCashoutMail(deps);
+    expect((await h.notifier.sent()).filter((m) => m.to === p.email && m.template === "cashout_returned")).toHaveLength(1);
+  });
+
+  it("late watch, refund first: a refund credited before the late transfer is seen is taken as the refund at once", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const poll = createPayoutPoll(deps);
+    const p = await toFundingUnknown(deps);
+    const { depositAddress } = await payout(h, p.payoutId);
+    clock.advance(3_601_000);
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("failed");
+    clock.advance(1_000);
+
+    // The late transfer and the provider's refund both land; the refund is credited first, as a payment.
+    const late = await fakes.chain.emit({ to: depositAddress ?? "", from: p.address, amount: p.amount });
+    const refund = await confirmed(fakes, p.address, p.amount);
+    await fakes.chain.confirm(late.txHash, 13);
+    await depositHint(deps, hintMsg(refund.txHash, clock.now()));
+    expect((await payout(h, p.payoutId)).state).toBe("failed");
+    expect(await balances(h, p.userId)).toEqual({ available: 150_780_000n, reserved: 0n }); // for now, too much
+
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("returned");
+    expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
+    expect(await h.t.owner`select payout_id from deposits where tx_hash = ${refund.txHash}`).toEqual([{ payout_id: p.payoutId }]);
+    await sendCashoutMail(deps);
+    const mail = (await h.notifier.sent()).filter((m) => m.to === p.email);
+    // The release email may have gone first; the payment email for the refund never does.
+    expect(mail.filter((m) => m.template === "payment_received")).toEqual([]);
+    expect(mail.filter((m) => m.template === "cashout_returned").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("the late watch ignores a full transfer from anyone but the user's own wallet", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const poll = createPayoutPoll(deps);
+    const p = await toFundingUnknown(deps);
+    const { depositAddress } = await payout(h, p.payoutId);
+    clock.advance(3_601_000);
+    await poll();
+    await confirmed(fakes, depositAddress ?? "", p.amount); // a stranger's transfer
+    await poll();
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("failed");
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_release", "payout_reserve"]);
+  });
+
+  it("the late watch scans every watched payout in one pass, however many there are", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const poll = createPayoutPoll(deps);
+    const watched = [];
+    for (let i = 0; i < 12; i++) watched.push(await toFundingUnknown(deps));
+    clock.advance(3_601_000);
+    await poll();
+    await poll(); // resolution pages 10 at a time
+    for (const w of watched) expect((await payout(h, w.payoutId)).state).toBe("failed");
+    const newest = watched.at(-1);
+    if (!newest) throw new Error("none");
+    await h.t.owner`update payouts set updated_at = updated_at + interval '1 second' where id = ${newest.payoutId}`; // last released
+    const late = await payout(h, newest.payoutId);
+    await confirmed(fakes, late.depositAddress ?? "", newest.amount, newest.address);
+    let transfers = 0;
+    const counting = { ...deps, observer: { ...fakes.chain, head: fakes.chain.head.bind(fakes.chain), transfersInTx: fakes.chain.transfersInTx.bind(fakes.chain), transfersTo: (...a: Parameters<typeof fakes.chain.transfersTo>) => (transfers++, fakes.chain.transfersTo(...a)) } };
+    await createPayoutPoll(counting)();
+    expect((await payout(h, newest.payoutId)).state).toBe("returning");
+    expect(transfers).toBeLessThanOrEqual(1); // one batched scan for all twelve addresses
   });
 
   it("the late watch ignores payouts released before anything was sent, and stops after 7 days", async () => {
@@ -185,7 +266,7 @@ describe("payout poll", () => {
     await poll();
     expect((await payout(h, p.payoutId)).state).toBe("failed");
     clock.advance(7 * 24 * 3_600_000 + 1_000);
-    await confirmed(fakes, depositAddress ?? "", p.amount);
+    await confirmed(fakes, depositAddress ?? "", p.amount, p.address);
     await poll();
     expect((await payout(h, p.payoutId)).state).toBe("failed");
     expect(await entryKinds(h, p.payoutId)).toEqual(["payout_release", "payout_reserve"]);

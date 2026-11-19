@@ -6,6 +6,8 @@ GRANT UPDATE (late_scan_from_block) ON payouts TO settle_app;
 
 -- The watch's sweep: released payouts whose funding was never seen, by when they failed.
 CREATE INDEX payouts_late_watch_idx ON payouts (updated_at, id) WHERE state = 'failed' AND failure_reason = 'funding_unseen';
+-- A refund that landed before its payout was known to be coming back: the user's unlinked deposits.
+CREATE INDEX deposits_unlinked_idx ON deposits (user_id, created_at) WHERE payout_id IS NULL;
 -- The slow-notice sweep: open payouts nobody has been told about yet.
 CREATE INDEX payouts_slow_idx ON payouts (created_at, id)
   WHERE slow_notified_at IS NULL AND state NOT IN ('completed', 'failed', 'returned', 'needs_review', 'returning');

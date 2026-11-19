@@ -273,8 +273,19 @@ export interface DepositRepo {
   insertDeposit(d: DepositRecord): Promise<{ created: boolean; status: DepositStatus }>;
   /** The user's open intents for exactly `amount`, excluding those on a link that is not open (any window: the caller applies matchIntent). */
   openIntents(userId: string, amount: Usd): Promise<MatchCandidate[]>;
-  /** Points the deposit at the payout it refunds. Set once (a trigger refuses re-pointing or clearing it). */
-  linkPayout(depositId: string, payoutId: string): Promise<void>;
+  /**
+   * Points the deposit at the payout it refunds, if it points nowhere yet. False if it is already linked
+   * (a concurrent linker is waited for). Set once: a trigger refuses re-pointing or clearing it.
+   */
+  linkPayout(depositId: string, payoutId: string): Promise<boolean>;
+  /**
+   * The user's oldest credited base USDC deposit created after `after`, of at least `minAmount`, linked to
+   * no payout and not claimed by a payer's intent: a refund that landed before its payout was known to be
+   * coming back.
+   */
+  findUnlinkedRefund(userId: string, after: Date, minAmount: Usd): Promise<{ id: string; amount: Usd } | null>;
+  /** The payout a deposit is linked to, or null (also for an unknown deposit). */
+  payoutOf(depositId: string): Promise<string | null>;
   /** `status = 'matched' WHERE status = 'open'`. False if another transaction matched (or expired) it first. */
   claimIntent(intentId: string): Promise<boolean>;
   /** Marks the link paid if it is open and has a fixed amount; otherwise leaves it. */
@@ -464,7 +475,7 @@ export interface PayoutRepo {
    */
   markReviewFlagged(id: string, state: PayoutState, at: Date): Promise<boolean>;
   /** `failed` payouts with this `failure_reason` that failed at or after `since` (by `updated_at`). Oldest first. */
-  listFailedSince(reason: string, since: Date, limit: number): Promise<PayoutRecord[]>;
+  listFailedSince(reason: string, since: Date, limit: number, after?: PayoutCursor): Promise<PayoutRecord[]>;
   /** Moves the late watch's scan start forward to `block` (never backwards). No version bump, no event. */
   setLateScanFrom(id: string, block: bigint): Promise<void>;
   /** The user's oldest payout in `returning`, or null. */

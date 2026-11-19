@@ -72,7 +72,7 @@ describe("applyTransition", () => {
     expect(a).toEqual({ result: "applied", next: "failed", effects: ["post_release", "notify_returned"] });
     expect(await read()).toMatchObject({ state: "failed", stateVersion: 1, failureReason: "drift", updatedAt: NOW });
     expect(await kinds()).toEqual(["payout_release", "payout_reserve"]);
-    expect(await outbox()).toEqual([`notify.cashout ${payoutId}:returned`]);
+    expect(await outbox()).toEqual([`notify.cashout ${payoutId}:returned:release`]);
     const [event] = await t.owner<{ at: Date; event: unknown }[]>`select at, event from payout_events where to_state = 'failed'`;
     expect(event).toEqual({ at: NOW, event: { t: "initiated", mode: "deposit_address", driftOk: false } });
   });

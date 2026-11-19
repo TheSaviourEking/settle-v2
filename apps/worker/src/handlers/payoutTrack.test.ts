@@ -10,6 +10,8 @@ import { balances, entryKinds, msgFor, payout, payoutDeps, payoutFakes, seedConf
 import type { WorkerDeps } from "../types.js";
 import { depositHint } from "./depositHint.js";
 import { notifyCashout } from "./notifyCashout.js";
+import { notifyPaymentReceived } from "./notifyPaymentReceived.js";
+import { payoutTrack } from "./payoutTrack.js";
 import { payoutFund } from "./payoutFund.js";
 import { payoutInitiate } from "./payoutInitiate.js";
 
@@ -113,7 +115,7 @@ describe("payout tracking", () => {
     const linked = await h.t.owner<{ payout_id: string | null }[]>`select payout_id from deposits where tx_hash = ${refund.txHash}`;
     expect(linked).toEqual([{ payout_id: p.payoutId }]);
     expect(await outboxRows(h, "notify.payment_received")).toEqual([]);
-    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned`]);
+    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned:refund`]);
     expect(await h.t.owner`select 1 from receipts r join deposits d on d.id = r.deposit_id where d.tx_hash = ${refund.txHash}`).toHaveLength(0);
 
     // A duplicate hint and more polls change nothing: available is restored exactly once.
@@ -127,6 +129,52 @@ describe("payout tracking", () => {
     expect(sent).toEqual([
       { channel: "email", to: p.email, template: "cashout_returned", data: { amount: "50.66", bank: "GTBank", last4: "6789", retryUrl: "http://localhost:3000/cash-out" } },
     ]);
+  });
+
+  it("refund first: a refund credited before the failure is tracked is taken as the refund when the payout turns returning", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const poll = createPayoutPoll(deps);
+    const p = await funded(deps, "50.00");
+    clock.advance(1_000);
+    // The provider fails the payout and its refund lands before we look at the status.
+    await fakes.offramp.setStatus(p.payoutId, "failed");
+    const refund = await fakes.chain.emit({ to: p.address, amount: p.amount });
+    await fakes.chain.confirm(refund.txHash, 12);
+    await depositHint(deps, hintMsg(refund.txHash, clock.now()));
+    expect((await outboxRows(h, "notify.payment_received")).map((r) => r.key)).toHaveLength(1); // credited as a payment, for now
+    expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 50_000_000n });
+
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("returned");
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve", "payout_sent"]);
+    expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
+    expect(await h.t.owner`select payout_id from deposits where tx_hash = ${refund.txHash}`).toEqual([{ payout_id: p.payoutId }]);
+    expect((await outboxRows(h, "notify.cashout")).map((r) => r.key)).toEqual([`${p.payoutId}:returned:refund`]);
+
+    // At send time the payment email sees the deposit is a refund and stays quiet; the return email goes.
+    const [paid] = await h.t.owner<{ key: string; payload: unknown }[]>`select key, payload from outbox where topic = 'notify.payment_received'`;
+    expect(await notifyPaymentReceived(deps, { id: newId(), topic: "notify.payment_received", key: paid?.key ?? "", payload: paid?.payload, attempts: 0 })).toEqual({ do: "complete" });
+    expect(await notifyCashout(deps, { id: newId(), topic: "notify.cashout", key: "k", payload: { payoutId: p.payoutId, kind: "returned", via: "refund" }, attempts: 0 })).toEqual({ do: "complete" });
+    expect((await h.notifier.sent()).filter((m) => m.to === p.email).map((m) => m.template)).toEqual(["cashout_returned"]);
+  });
+
+  it("a webhook still tracks a returning payout: a later completed goes to review (the poll does not track it)", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const poll = createPayoutPoll(deps);
+    const p = await funded(deps, "50.00");
+    await fakes.offramp.setStatus(p.payoutId, "failed");
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("returning");
+    await fakes.offramp.setStatus(p.payoutId, "completed");
+    await poll();
+    expect((await payout(h, p.payoutId)).state).toBe("returning");
+    h.logs.length = 0;
+    expect(await payoutTrack(deps, msgFor("payout.track", p.payoutId))).toEqual({ do: "complete" });
+    expect((await payout(h, p.payoutId)).state).toBe("needs_review");
+    expect(h.logs.filter((l) => l.event === "payout.needs_review")).toEqual([{ event: "payout.needs_review", payoutId: p.payoutId }]);
+    expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve", "payout_sent"]);
   });
 
   it("a short refund flags review", async () => {

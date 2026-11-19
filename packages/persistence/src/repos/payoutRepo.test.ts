@@ -1,6 +1,7 @@
 import { PAYOUT_STATES, ngn, newId, usd } from "@settle/contracts";
 import type { NewPayout, PayoutPatch, PayoutQuoteRecord } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
+import { depositEntry, holder, userAvailable } from "@settle/domain";
 import { useTestDb } from "../test/index.js";
 
 const t = useTestDb();
@@ -353,5 +354,52 @@ describe("payouts: Task 11 sweeps", () => {
     await t.uow.run((r) => r.payouts.setLateScanFrom(watched.id, 500n));
     await t.uow.run((r) => r.payouts.setLateScanFrom(watched.id, 400n));
     expect(await t.uow.run((r) => r.payouts.get(watched.id))).toMatchObject({ lateScanFromBlock: 500n, stateVersion: 1 });
+  });
+});
+
+describe("deposits: refunds that landed first", () => {
+  /** A credited deposit, with its journal entry, written through the app role's repos. */
+  const dep = async (over: { amount?: bigint; createdAt?: Date } = {}) => {
+    const id = newId();
+    const txHash = `0x${id.replace(/-/g, "").padEnd(64, "0")}`;
+    const amount = usd(over.amount ?? 50_000_000n);
+    const entry = depositEntry({ userId: ADA, provider: "fake", providerAccountId: "acct", asset: "USDC", chain: "base", txHash, logIndex: 0, amount });
+    await t.uow.run(async (r) => {
+      await r.ledger.ensureAccount(holder("fake", "acct", "USDC"), "holder");
+      await r.ledger.ensureAccount(userAvailable(ADA), "user_available");
+      await r.deposits.insertDeposit({
+        id, chain: "base", txHash, logIndex: 0, userId: ADA, toAddress: "0xabc", tokenContract: "0xtoken", asset: "USDC", rawAmount: amount, amount,
+        status: "credited", entryKey: entry.idempotencyKey, createdAt: over.createdAt ?? NOW,
+      });
+      await r.ledger.post(entry);
+    });
+    return id;
+  };
+
+  it("findUnlinkedRefund: oldest unlinked credited base USDC deposit after the time, of at least the amount; linkPayout once", async () => {
+    const later = new Date(NOW.getTime() + 1_000);
+    await dep({ createdAt: NOW }); // not after
+    await dep({ createdAt: later, amount: 49_999_999n }); // too small
+    const want = await dep({ createdAt: new Date(NOW.getTime() + 2_000) });
+    await dep({ createdAt: new Date(NOW.getTime() + 3_000) });
+    const found = await t.uow.run((r) => r.deposits.findUnlinkedRefund(ADA, NOW, usd(50_000_000n)));
+    expect(found).toEqual({ id: want, amount: usd(50_000_000n) });
+    expect(await t.uow.run((r) => r.deposits.findUnlinkedRefund(BOB, NOW, usd(1n)))).toBeNull();
+    const p = await inserted();
+    expect(await t.uow.run((r) => r.deposits.payoutOf(want))).toBeNull();
+    expect(await t.uow.run((r) => r.deposits.linkPayout(want, p.id))).toBe(true);
+    expect(await t.uow.run((r) => r.deposits.linkPayout(want, p.id))).toBe(false);
+    expect(await t.uow.run((r) => r.deposits.payoutOf(want))).toBe(p.id);
+    expect((await t.uow.run((r) => r.deposits.findUnlinkedRefund(ADA, NOW, usd(50_000_000n))))?.id).not.toBe(want);
+  });
+
+  it("listFailedSince pages after a cursor", async () => {
+    const a = await inserted();
+    const b = await inserted();
+    for (const p of [a, b]) await t.uow.run((r) => r.payouts.advance(p.id, 0, { state: "failed", failureReason: "funding_unseen" }, { at: NOW, data: {} }));
+    const [first] = await t.uow.run((r) => r.payouts.listFailedSince("funding_unseen", NOW, 1));
+    if (!first) throw new Error("none");
+    const rest = await t.uow.run((r) => r.payouts.listFailedSince("funding_unseen", NOW, 1, { updatedAt: first.updatedAt, id: first.id }));
+    expect([first.id, ...rest.map((p) => p.id)].sort()).toEqual([a.id, b.id].sort());
   });
 });

@@ -1,14 +1,18 @@
-import { CASHOUT_KINDS, cashoutNotice, type CashoutKind } from "@settle/application";
+import { CASHOUT_KINDS, cashoutNotice, type CashoutKind, type ReturnedVia } from "@settle/application";
 import type { OutboxMessage } from "@settle/persistence";
 import { complete, failWith, type Action, type WorkerDeps } from "../types.js";
 import { NOTIFY_MAX_ATTEMPTS } from "./notifyPaymentReceived.js";
 
-function parse(payload: unknown): { payoutId: string; kind: CashoutKind } | null {
+const VIAS: readonly ReturnedVia[] = ["release", "refund"];
+
+function parse(payload: unknown): { payoutId: string; kind: CashoutKind; via?: ReturnedVia } | null {
   if (typeof payload !== "object" || payload === null) return null;
   const p = payload as Record<string, unknown>;
   const kind = CASHOUT_KINDS.find((k) => k === p["kind"]);
   if (typeof p["payoutId"] !== "string" || p["payoutId"] === "" || !kind) return null;
-  return { payoutId: p["payoutId"], kind };
+  if (p["via"] === undefined) return { payoutId: p["payoutId"], kind };
+  const via = VIAS.find((v) => v === p["via"]);
+  return via ? { payoutId: p["payoutId"], kind, via } : null;
 }
 
 /**
@@ -20,7 +24,7 @@ function parse(payload: unknown): { payoutId: string; kind: CashoutKind } | null
 export async function notifyCashout(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
   const n = parse(msg.payload);
   if (!n) return failWith("malformed notify.cashout payload", 1);
-  const notice = await cashoutNotice(deps, n.payoutId, n.kind);
+  const notice = await cashoutNotice(deps, n.payoutId, n.kind, n.via);
   if (!notice.send) {
     deps.log.info("outbox.notify_skipped", { topic: msg.topic, key: msg.key, reason: notice.reason });
     return complete;

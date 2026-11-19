@@ -1,6 +1,7 @@
 import {
   flagStuckPayouts,
   FUNDING_UNSEEN,
+  LATE_WATCH_BATCH,
   LATE_WATCH_MS,
   resolveFunding,
   sendSlowNotices,
@@ -21,6 +22,7 @@ const FUNDING: readonly PayoutState[] = ["funding", "funding_unknown"];
  *    (a deposit-address payout is still waiting for its own funding job)
  * 2. resolves `funding` and `funding_unknown` (`resolveFunding`, with its chain-evidence rules)
  * 3. watches, for 7 days, the deposit address of payouts released because their funding was never seen
+ *    (up to 200 per pass in one batched chain scan, paged with a cursor beyond that)
  * 4. sends the slow notice once
  * 5. flags payouts stuck 48 h in `funding_unknown` or `returning` for review, once
  * Tracking and funding page through their states with a cursor, so payouts whose status never changes
@@ -63,11 +65,16 @@ export function createPayoutPoll(deps: WorkerDeps): () => Promise<boolean> {
       (p) => trackPayout(deps, p.id),
     );
     await each("funding", () => page("funding", FUNDING), (p) => resolveFunding(deps, p));
-    await each(
-      "late_watch",
-      () => deps.uow.run((r) => r.payouts.listFailedSince(FUNDING_UNSEEN, new Date(deps.clock.now().getTime() - LATE_WATCH_MS), limit)),
-      (p) => watchLateFunding(deps, p),
-    );
+    // One batched chain scan for a whole page of watched payouts; the cursor rotates through larger sets.
+    await step("late_watch", async () => {
+      const since = new Date(deps.clock.now().getTime() - LATE_WATCH_MS);
+      const watched = await deps.uow.run((r) => r.payouts.listFailedSince(FUNDING_UNSEEN, since, LATE_WATCH_BATCH, cursors.get("late_watch")));
+      const last = watched.at(-1);
+      if (last && watched.length === LATE_WATCH_BATCH) cursors.set("late_watch", { updatedAt: last.updatedAt, id: last.id });
+      else cursors.delete("late_watch");
+      const r = await watchLateFunding(deps, watched);
+      if (!r.ok) deps.log.warn("payout.late_watch", { outcome: "incomplete", scanned: r.scanned });
+    });
     // After tracking: a payout that has just landed is never told it is slow.
     await step("slow", () => sendSlowNotices(deps, limit));
     await step("stuck", () => flagStuckPayouts(deps, limit));
