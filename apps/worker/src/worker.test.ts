@@ -1,6 +1,6 @@
 import { usd, ok, rejected, unknown } from "@settle/contracts";
 import type { Notifier } from "@settle/ports";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { runChainPollOnce } from "./loops/chainPoll.js";
 import { runOutboxOnce } from "./loops/outbox.js";
 import { enqueue, EMAIL, outboxRows, seedUser, testEnv, useWorker, walletAddress } from "./testing/harness.js";
@@ -315,6 +315,13 @@ describe("chain poll", () => {
 });
 
 describe("shutdown", () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  afterEach(() => {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+  });
+
   it("finishes the in-flight message, then stops claiming", async () => {
     const userId = await seedUser(h);
     await h.t.owner`delete from outbox`;
@@ -324,14 +331,36 @@ describe("shutdown", () => {
     const inHandler = new Promise<void>((r) => (entered = r));
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => { release = r; });
-    let sends = 0;
     const slow: Notifier["send"] = async () => {
-      sends += 1;
       entered();
       await gate;
       return ok(undefined);
     };
-    const worker = createWorker(h.deps({ notifier: { send: slow }, outboxIntervalMs: 10, pollIntervalMs: 10 }));
+    // The loops' sleeps use the marker interval below. Those timers are captured instead of scheduled, so the test
+    // (not the clock) decides when a sleeping loop wakes; every other timer is the real one.
+    const MARK = 7_777;
+    const sleeping = new Map<object, () => void>();
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== MARK) return realSetTimeout(fn, ms, ...(rest as []));
+      const handle = {};
+      sleeping.set(handle, fn);
+      return handle as unknown as NodeJS.Timeout;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((t: unknown) => {
+      if (sleeping.delete(t as object)) return;
+      realClearTimeout(t as NodeJS.Timeout);
+    }) as typeof clearTimeout;
+    // Counts every claim the loops make: `claimBatch` runs through `db.execute`.
+    const base = h.deps({ notifier: { send: slow }, outboxIntervalMs: MARK, pollIntervalMs: MARK });
+    let dbCalls = 0;
+    const db = new Proxy(base.db, {
+      get(target, prop, recv) {
+        const v = Reflect.get(target, prop, recv);
+        if (prop !== "execute") return v;
+        return (...args: unknown[]) => { dbCalls += 1; return (v as (...a: unknown[]) => unknown).apply(target, args); };
+      },
+    });
+    const worker = createWorker({ ...base, db });
     await inHandler;
 
     let stopped = false;
@@ -344,14 +373,14 @@ describe("shutdown", () => {
     await stopping;
     expect((await outboxRows(h))[0]).toMatchObject({ status: "done" });
 
-    // stop() resolved only after every loop returned, so a message enqueued now is not claimed by the worker...
-    expect(sends).toBe(1);
+    // stop() resolved, so no loop may claim again, however much (virtual) time passes.
+    const callsAtStop = dbCalls;
     await enqueue(h, "notify.payment_received", "deposit:late", { userId, depositId: "late", serial: "L", amount: "1000000", payerName: null });
-    expect(sends).toBe(1);
+    // Wake every loop that is still sleeping, as its interval elapsing would, and let any claim it starts reach the db.
+    for (const wake of [...sleeping.values()]) wake();
+    await new Promise<void>((r) => setImmediate(r));
+    expect(dbCalls).toBe(callsAtStop);
     expect((await outboxRows(h)).find((r) => r.key === "deposit:late")).toMatchObject({ status: "pending", attempts: 0 });
-    // ...though it is claimable: one explicit claim attempt picks it up, which proves the assertions above can fail.
-    expect(await runOutboxOnce(h.deps({ notifier: { send: slow } }))).toBe(1);
-    expect(sends).toBe(2);
   });
 
   it("releases the unprocessed rest of a claimed batch without counting an attempt", async () => {
