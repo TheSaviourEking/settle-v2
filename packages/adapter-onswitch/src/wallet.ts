@@ -74,6 +74,7 @@ export function createWallet(http: Http, log: Logger, callbackUrl: string): Wall
     // name: a wallet already labelled for this user is found with `GET /wallets?name=` and its key
     // re-fetched with `/wallet/export`, so a create that timed out is adopted, never duplicated.
     createAccountRetrySafe: true,
+    transferRetrySafe: false,
   };
   // Every modelled address is returned; the manifest only says which chains payers are shown.
   return {
@@ -167,6 +168,11 @@ export function createWallet(http: Http, log: Logger, callbackUrl: string): Wall
         out.push({ chain: network as Chain, asset: m[2] === "usdc" ? "USDC" : "USDT", amount });
       }
       return ok(out);
+    },
+
+    // Task 6 implements this. Until then a definite rejection: nothing was sent.
+    async transfer() {
+      return rejected("TRANSFER_NOT_IMPLEMENTED", "onswitch wallet transfer is not implemented yet");
     },
   };
 }

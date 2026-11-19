@@ -10,6 +10,7 @@ import {
   createFakeBanks,
   createFakeChain,
   createFakeNotifier,
+  createFakeOfframp,
   createFakeVault,
   createFakeWallet,
   createFakeWatcher,
@@ -20,6 +21,7 @@ import {
   describeAddressWatcherConformance,
   describeBankDirectoryConformance,
   describeChainObserverConformance,
+  describeOfframpConformance,
   describeWalletProviderConformance,
 } from "./conformance/index.js";
 
@@ -89,6 +91,152 @@ for (const mode of ["memory", "postgres"] as const) {
       unknownAccount: () => ({ bankCode: "058", accountNumber: "0000000000" }),
     });
     describeWalletProviderConformance(`FakeWallet ${mode}`, () => createFakeWallet(opts()));
+    {
+      let offramp: ReturnType<typeof createFakeOfframp>;
+      describeOfframpConformance(`FakeOfframp ${mode}`, () => (offramp = createFakeOfframp(opts())), {
+        paymentCount: async () => (await offramp.views()).length,
+        setUnrecognisedStatus: (id) => offramp.setRawStatus(id, "mystery_state"),
+      });
+    }
+
+    describe("FakeOfframp semantics", () => {
+      // One store shared by the chain, wallet and offramp, as in the api/worker/e2e processes.
+      const wiring = () => {
+        const store = mode === "postgres" ? undefined : memoryStore();
+        const shared = store ? { store } : { db: ctx.db };
+        const c = createFakeChain(shared);
+        return { chain: c, wallet: createFakeWallet({ ...shared, chain: c }), offramp: createFakeOfframp({ ...shared, chain: c }) };
+      };
+      const input = (payoutId: string, amount: Usd) => ({
+        payoutId,
+        amount,
+        asset: "base:usdc" as const,
+        feeBps: 100,
+        feeRecipient: addr(0xfee),
+        refundAddress: addr(0xbeef),
+        beneficiary: { bankCode: "058", accountNumber: "0123456789", accountName: "ADA OKONKWO" },
+        senderName: "Settle",
+        narration: "n",
+        purpose: "own_account" as const,
+        funding: { mode: "deposit_address" as const },
+      });
+      const start = async (w: ReturnType<typeof wiring>, id: string, amount: Usd) => {
+        const init = await w.offramp.initiate(input(id, amount));
+        if (init.kind !== "ok" || !init.value.deposit) throw new Error("expected a deposit address");
+        const acct = await w.wallet.createAccount({ userId: `u-${id}`, label: "main" });
+        if (acct.kind !== "ok") throw new Error("expected ok");
+        return { init: init.value, from: acct.value.providerAccountId, address: init.value.deposit.address };
+      };
+      const statusOf = async (w: ReturnType<typeof wiring>, id: string) => {
+        const r = await w.offramp.status(id);
+        if (r.kind !== "ok") throw new Error(`expected ok, got ${r.kind}`);
+        return r.value;
+      };
+
+      it("quotes at 1416.74 with the fee applied", async () => {
+        const { offramp } = wiring();
+        const q = await offramp.quote({ amount: usd(100_000_000n), country: "NG", asset: "base:usdc", feeBps: 100 });
+        expect(q).toMatchObject({ kind: "ok", value: { providerRate: "1416.74", ngnOut: 14_025_726n } });
+      });
+
+      it("initiate is awaiting_deposit with a deterministic address and a 30 minute expiry", async () => {
+        const w = wiring();
+        const { init } = await start(w, "p1", usd(25_000_000n));
+        expect(init.status).toBe("awaiting_deposit");
+        expect(init.deposit?.address).toMatch(/^0x[0-9a-f]{40}$/);
+        expect(init.deposit?.amount).toBe(25_000_000n);
+        const ms = (init.deposit?.expiresAt.getTime() ?? 0) - Date.now();
+        expect(ms).toBeGreaterThan(29 * 60_000);
+        expect(ms).toBeLessThanOrEqual(30 * 60_000);
+        const again = await createFakeOfframp(opts()).initiate(input("p1", usd(25_000_000n)));
+        expect(again.kind === "ok" && again.value.deposit?.address).toBe(init.deposit?.address);
+      });
+
+      it("stays awaiting_deposit until funded, then processing, then completed", async () => {
+        const w = wiring();
+        const { from, address } = await start(w, "p2", usd(25_000_000n));
+        expect((await statusOf(w, "p2")).status).toBe("awaiting_deposit");
+        const t = await w.wallet.transfer({ providerAccountId: from, to: address, asset: "base:usdc", amount: usd(25_000_000n) });
+        expect(t.kind).toBe("ok");
+        const processing = await statusOf(w, "p2");
+        expect(processing.status).toBe("processing");
+        expect(processing.depositTxHash).toBe(t.kind === "ok" ? t.value.txHash : "");
+        expect((await statusOf(w, "p2")).status).toBe("completed");
+      });
+
+      it("a wallet transfer shows up on the chain as a confirmed transfer to the deposit address", async () => {
+        const w = wiring();
+        const { from, address } = await start(w, "p3", usd(25_000_000n));
+        await w.wallet.transfer({ providerAccountId: from, to: address, asset: "base:usdc", amount: usd(25_000_000n) });
+        const scan = await w.chain.transfersTo("base", [address], 0n);
+        if (scan.kind !== "ok") throw new Error("expected ok");
+        expect(scan.value.transfers).toHaveLength(1);
+        expect(scan.value.transfers[0]).toMatchObject({ amount: 25_000_000n });
+        expect(scan.value.transfers[0]?.confirmations).toBeGreaterThanOrEqual(12);
+      });
+
+      it(".66 fails after funding and the chain emits a full refund to the refund address, once", async () => {
+        const w = wiring();
+        const amount = usd(10_660_000n);
+        const { from, address } = await start(w, "p4", amount);
+        await w.wallet.transfer({ providerAccountId: from, to: address, asset: "base:usdc", amount });
+        expect((await statusOf(w, "p4")).status).toBe("failed");
+        expect((await statusOf(w, "p4")).status).toBe("failed");
+        const scan = await w.chain.transfersTo("base", [addr(0xbeef)], 0n);
+        if (scan.kind !== "ok") throw new Error("expected ok");
+        expect(scan.value.transfers.map((x) => x.amount)).toEqual([amount]);
+      });
+
+      it(".66 without a chain only sets the status", async () => {
+        const store = memoryStore();
+        const wallet = createFakeWallet({ store });
+        const offramp = createFakeOfframp({ store });
+        const amount = usd(10_660_000n);
+        const init = await offramp.initiate(input("p5", amount));
+        if (init.kind !== "ok" || !init.value.deposit) throw new Error("expected deposit");
+        await wallet.transfer({ providerAccountId: "a", to: init.value.deposit.address, asset: "base:usdc", amount });
+        expect(await offramp.status("p5")).toMatchObject({ kind: "ok", value: { status: "failed" } });
+      });
+
+      it(".77 transfer is unknown but moved the money", async () => {
+        const w = wiring();
+        const amount = usd(10_770_000n);
+        const { from, address } = await start(w, "p6", amount);
+        const t = await w.wallet.transfer({ providerAccountId: from, to: address, asset: "base:usdc", amount });
+        expect(t.kind).toBe("unknown");
+        expect((await statusOf(w, "p6")).status).toBe("processing");
+        const scan = await w.chain.transfersTo("base", [address], 0n);
+        expect(scan.kind === "ok" && scan.value.transfers).toHaveLength(1);
+      });
+
+      it(".78 transfer is unknown and did not move the money", async () => {
+        const w = wiring();
+        const amount = usd(10_780_000n);
+        const { from, address } = await start(w, "p7", amount);
+        const t = await w.wallet.transfer({ providerAccountId: from, to: address, asset: "base:usdc", amount });
+        expect(t.kind).toBe("unknown");
+        expect((await statusOf(w, "p7")).status).toBe("awaiting_deposit");
+        const scan = await w.chain.transfersTo("base", [address], 0n);
+        expect(scan.kind === "ok" && scan.value.transfers).toEqual([]);
+      });
+
+      it(".88 initiate drifts ngnOut 1% below the quote", async () => {
+        const { offramp } = wiring();
+        const amount = usd(10_880_000n);
+        const q = await offramp.quote({ amount, country: "NG", asset: "base:usdc", feeBps: 100 });
+        const i = await offramp.initiate(input("p8", amount));
+        if (q.kind !== "ok" || i.kind !== "ok") throw new Error("expected ok");
+        expect(i.value.ngnOut).toBe((q.value.ngnOut * 99n) / 100n);
+      });
+
+      it("setStatus forces a status and views lists payouts", async () => {
+        const w = wiring();
+        await start(w, "p9", usd(25_000_000n));
+        await w.offramp.setStatus("p9", "blocked");
+        expect((await statusOf(w, "p9")).status).toBe("blocked");
+        expect((await w.offramp.views()).map((v) => v.payoutId)).toEqual(["p9"]);
+      });
+    });
 
     describe("FakeChain semantics", () => {
       it("emits Base USDC with head+1 block, advancing head", async () => {
@@ -168,6 +316,7 @@ for (const mode of ["memory", "postgres"] as const) {
           provider: "fake",
           receive: [{ chain: "base", assets: ["USDC"] }],
           createAccountRetrySafe: true,
+          transferRetrySafe: false,
         });
         const a = await w.createAccount({ userId: "u1", label: "main" });
         const b = await w.createAccount({ userId: "u2", label: "main" });

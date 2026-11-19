@@ -1,4 +1,4 @@
-import type { Asset, Chain, ChainAddress, Outcome, Usd } from "@settle/contracts";
+import type { Asset, Chain, ChainAddress, Ngn, Outcome, ProviderPayoutStatus, Usd } from "@settle/contracts";
 
 /** Key material that must never leak into logs, JSON or string interpolation. */
 export interface SecretHandoff {
@@ -32,6 +32,8 @@ export interface WalletManifest {
   provider: string;
   receive: Array<{ chain: Chain; assets: Asset[] }>;
   createAccountRetrySafe: boolean;
+  /** A transfer moves money: it is never safe to repeat blindly after an `unknown`. */
+  transferRetrySafe: false;
 }
 
 export interface WalletProvider {
@@ -41,6 +43,54 @@ export interface WalletProvider {
     label: string;
   }): Promise<Outcome<{ providerAccountId: string; addresses: ChainAddress[]; key: SecretHandoff | null }>>;
   balances(providerAccountId: string): Promise<Outcome<Array<{ chain: Chain; asset: Asset; amount: Usd }>>>;
+  /** Sends `amount` from the account to `to`. `unknown` means the money may or may not have moved. */
+  transfer(i: {
+    providerAccountId: string;
+    to: string;
+    asset: "base:usdc";
+    amount: Usd;
+  }): Promise<Outcome<{ providerRef: string | null; txHash: string | null; feeUsd: Usd | null }>>;
+}
+
+export interface OfframpManifest {
+  provider: string;
+  corridors: Array<{ country: "NG"; currency: "NGN"; minUsd: Usd; maxUsd: Usd }>;
+  funding: Array<"deposit_address" | "from_account">;
+}
+
+/** An unrecognised provider status is `unknown`, never a view. */
+export interface OfframpView {
+  status: ProviderPayoutStatus;
+  providerRate: string;
+  ngnOut: Ngn;
+  deposit: { address: string; amount: Usd; expiresAt: Date } | null;
+  feeUsd: Usd | null;
+  depositTxHash: string | null;
+}
+
+export interface OfframpProvider {
+  manifest: OfframpManifest;
+  quote(i: {
+    amount: Usd;
+    country: "NG";
+    asset: "base:usdc";
+    feeBps: number;
+  }): Promise<Outcome<{ providerRate: string; ngnOut: Ngn; expiresAt: Date }>>;
+  /** Idempotent on `payoutId`: initiating an existing payout returns its view. */
+  initiate(i: {
+    payoutId: string;
+    amount: Usd;
+    asset: "base:usdc";
+    feeBps: number;
+    feeRecipient: string;
+    refundAddress: string;
+    beneficiary: { bankCode: string; accountNumber: string; accountName: string };
+    senderName: string;
+    narration: string;
+    purpose: "own_account";
+    funding: { mode: "deposit_address" } | { mode: "from_account"; providerAccountId: string };
+  }): Promise<Outcome<OfframpView>>;
+  status(payoutId: string): Promise<Outcome<OfframpView>>;
 }
 
 export interface ObservedTransfer {
