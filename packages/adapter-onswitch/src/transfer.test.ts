@@ -55,6 +55,36 @@ describe("wallet transfer", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("a 2xx whose status is not processing or a documented success is unknown", async () => {
+    for (const status of ["failed", "pending_review", ""]) {
+      const f = JSON.parse(fx("wallet_transfer.json"));
+      f.data.status = status;
+      expect((await makeOnSwitch(() => json(f)).wallet.transfer(input)).kind).toBe("unknown");
+    }
+    const f = JSON.parse(fx("wallet_transfer.json"));
+    delete f.data.status;
+    expect((await makeOnSwitch(() => json(f)).wallet.transfer(input)).kind).toBe("unknown");
+    const g = JSON.parse(fx("wallet_transfer.json"));
+    g.data.status = "completed";
+    expect((await makeOnSwitch(() => json(g)).wallet.transfer(input)).kind).toBe("ok");
+  });
+
+  it("amounts of zero or less are INVALID_AMOUNT without a provider call", async () => {
+    const { wallet, calls } = makeOnSwitch(okRoute);
+    for (const amount of [usd(0n), usd(-1n)]) {
+      expect(await wallet.transfer({ ...input, amount })).toMatchObject({ kind: "rejected", code: "INVALID_AMOUNT" });
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it("provider text never crosses the port; outcomes carry adapter-owned messages", async () => {
+    const rej = await makeOnSwitch(() => json({ success: false, message: "SENTINEL_TEXT" }, 400)).wallet.transfer(input);
+    const unk = await makeOnSwitch(() => json({ success: false, message: "SENTINEL_TEXT" }, 503)).wallet.transfer(input);
+    expect(JSON.stringify([rej, unk])).not.toContain("SENTINEL_TEXT");
+    expect(rej).toEqual({ kind: "rejected", code: "PROVIDER_REJECTED", message: "provider declined the request" });
+    expect(unk).toEqual({ kind: "unknown", evidence: "provider unavailable" });
+  });
+
   it("a success with neither reference nor hash is unknown, never ok", async () => {
     const f = JSON.parse(fx("wallet_transfer.json"));
     delete f.data.reference;

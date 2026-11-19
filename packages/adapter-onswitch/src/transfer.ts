@@ -3,11 +3,15 @@ import type { WalletProvider } from "@settle/ports";
 import { z } from "zod";
 import { parseProviderUsd, usdToDecimal } from "./amounts.js";
 import type { Http, Logger } from "./http.js";
+import { ownText } from "./outcomes.js";
 
+/** Statuses a 2xx transfer may carry: the documented `processing`, and the success words the provider uses elsewhere. */
+const SUCCESS_STATUSES = new Set(["processing", "completed", "successful"]);
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 // Numbers arrive as source text (numbersAsStrings), so the fee is parsed exactly.
 const transferData = z.object({
+  status: z.string().optional(),
   reference: z.string().min(1).optional(),
   transaction_hash: z.string().min(1).optional(),
   fee: z.object({ amount: z.string().regex(/^\d+(\.\d+)?$/) }).nullable().optional(),
@@ -20,6 +24,7 @@ const transferData = z.object({
  */
 export function createTransfer(http: Http, log: Logger): WalletProvider["transfer"] {
   return async ({ providerAccountId, to, asset, amount }) => {
+    if (amount <= 0n) return rejected("INVALID_AMOUNT", "amount must be positive");
     if (!EVM_ADDRESS.test(to)) return rejected("INVALID_ADDRESS", "recipient is not a valid base address");
     const r = await http.request({
       method: "POST",
@@ -28,7 +33,10 @@ export function createTransfer(http: Http, log: Logger): WalletProvider["transfe
       schema: transferData,
       numbersAsStrings: true,
     });
-    if (r.kind !== "ok") return r;
+    if (r.kind !== "ok") return ownText(r);
+    if (!SUCCESS_STATUSES.has(r.value.status ?? "")) {
+      return unknown("transfer response status is not a recognised success");
+    }
     const providerRef = r.value.reference ?? null;
     const txHash = r.value.transaction_hash ?? null;
     // The provider accepted something but gave us nothing to find it by: it may have moved money.

@@ -120,24 +120,44 @@ describe("offramp initiate", () => {
     expect(r).toMatchObject({ kind: "ok", value: { status: "processing", deposit: null } });
   });
 
-  it("a duplicate-reference 400 is recovered through status and returned ok", async () => {
-    const h: Handler = (url) =>
-      url.pathname === "/offramp/initiate" ? json(fx("offramp_duplicate_reference.json"), 400) : json(fx("payment_status_processing.json"));
-    const { offramp, calls } = makeOnSwitch(h);
-    const r = await offramp.initiate(initiateInput());
-    expect(r).toMatchObject({ kind: "ok", value: { status: "processing", depositTxHash: `0x${"ab".repeat(32)}` } });
-    expect(calls.map((c) => c.url.pathname)).toEqual(["/offramp/initiate", "/payment/status"]);
-    expect(calls[1]?.url.searchParams.get("reference")).toBe(REF);
+  const recovering = (initiateBody: unknown, statusRes: () => Response): Handler => (url) =>
+    url.pathname === "/offramp/initiate" ? json(initiateBody, 400) : statusRes();
+
+  it("recovers through status for the live DUPLICATE_REQUEST_EXISTS body, the fixture body and any 400 body", async () => {
+    const bodies = [
+      { success: false, message: "DUPLICATE_REQUEST_EXISTS" },
+      fxJson("offramp_duplicate_reference.json"),
+      { success: false, message: "something we have never seen" },
+    ];
+    for (const body of bodies) {
+      const { offramp, calls } = makeOnSwitch(recovering(body, () => json(fx("payment_status_processing.json"))));
+      const r = await offramp.initiate(initiateInput());
+      expect(r).toMatchObject({ kind: "ok", value: { status: "processing", depositTxHash: `0x${"ab".repeat(32)}` } });
+      expect(calls.map((c) => c.url.pathname)).toEqual(["/offramp/initiate", "/payment/status"]);
+      expect(calls[1]?.url.searchParams.get("reference")).toBe(REF);
+    }
   });
 
-  it("a duplicate whose recovery read fails is unknown", async () => {
-    const h: Handler = (url) =>
-      url.pathname === "/offramp/initiate" ? json(fx("offramp_duplicate_reference.json"), 400) : json({ success: false, message: "x" }, 502);
-    expect((await makeOnSwitch(h).offramp.initiate(initiateInput())).kind).toBe("unknown");
+  it("a 400 where status says not found stays rejected with an adapter-owned message", async () => {
+    const h = recovering({ success: false, message: "Invalid bank code SENTINEL" }, () => json({ success: false, message: "Payment not found" }, 404));
+    const r = await makeOnSwitch(h).offramp.initiate(initiateInput());
+    expect(r).toEqual({ kind: "rejected", code: "PROVIDER_REJECTED", message: "provider declined the payout" });
   });
 
-  it("any other 4xx is rejected and never triggers a status read", async () => {
-    const { offramp, calls } = makeOnSwitch(() => json({ success: false, message: "Invalid bank code" }, 400));
+  it("a 400 where the status read times out or fails is unknown", async () => {
+    for (const res of [() => json({ success: false, message: "x" }, 502), () => json({ success: false, message: "weird" }, 400)]) {
+      const r = await makeOnSwitch(recovering({ success: false, message: "boom" }, res)).offramp.initiate(initiateInput());
+      expect(r.kind).toBe("unknown");
+    }
+    const h: Handler = (url, init) =>
+      url.pathname === "/offramp/initiate"
+        ? json({ success: false, message: "boom" }, 400)
+        : new Promise((_res, rej) => init.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "TimeoutError"))));
+    expect((await makeOnSwitch(h, { timeoutMs: 20 }).offramp.initiate(initiateInput())).kind).toBe("unknown");
+  });
+
+  it("an auth failure on initiate is rejected without a status read", async () => {
+    const { offramp, calls } = makeOnSwitch(() => json({ success: false, message: "bad key" }, 401));
     expect(await offramp.initiate(initiateInput())).toMatchObject({ kind: "rejected", code: "PROVIDER_REJECTED" });
     expect(calls).toHaveLength(1);
   });
@@ -154,16 +174,33 @@ describe("offramp initiate", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("the account number never reaches a log line or a returned message; last4 does", async () => {
+  it("provider text (account number in any form, sentinels) never reaches an Outcome or a log line; last4 does", async () => {
     const lines: string[] = [];
     const rec = (m: string, c?: Record<string, unknown>) => void lines.push(JSON.stringify([m, c]));
     const logger: Logger = { info: rec, warn: rec, error: rec };
-    const echo = json({ success: false, message: `Account ${ACCOUNT} is invalid` }, 400);
-    const { offramp } = makeOnSwitch(() => echo, { logger });
-    const r = await offramp.initiate(initiateInput());
-    expect(lines.join("\n")).not.toContain(ACCOUNT);
+    const text = `Account ${ACCOUNT} / 0123 456 789 / 0123-4567-89 / 01 23 45 67 89 invalid SENTINEL_TEXT`;
+    const h = recovering({ success: false, message: text }, () => json({ success: false, message: `Payment not found ${text}` }, 404));
+    const { offramp } = makeOnSwitch(h, { logger });
+    const outcomes = [
+      await offramp.initiate(initiateInput()),
+      await offramp.quote({ amount: usd(50_000_000n), country: "NG", asset: "base:usdc", feeBps: 80 }),
+      await offramp.status(REF),
+    ];
+    const all = JSON.stringify(outcomes) + lines.join("\n");
+    for (const needle of [ACCOUNT, "0123 456 789", "0123-4567-89", "01 23 45 67 89", "SENTINEL_TEXT"]) expect(all).not.toContain(needle);
     expect(lines.join("\n")).toContain("6789");
-    expect(JSON.stringify(r)).not.toContain(ACCOUNT);
+  });
+
+  it("amounts of zero or less are INVALID_AMOUNT without a provider call; quote enforces the corridor", async () => {
+    const { offramp, calls } = makeOnSwitch(() => json({}));
+    for (const amount of [usd(0n), usd(-1n)]) {
+      expect(await offramp.initiate(initiateInput({ amount }))).toMatchObject({ kind: "rejected", code: "INVALID_AMOUNT" });
+      expect(await offramp.quote({ amount, country: "NG", asset: "base:usdc", feeBps: 80 })).toMatchObject({ kind: "rejected", code: "INVALID_AMOUNT" });
+    }
+    for (const amount of [usd(999_999n), usd(100_000_000_001n)]) {
+      expect(await offramp.quote({ amount, country: "NG", asset: "base:usdc", feeBps: 80 })).toMatchObject({ kind: "rejected", code: "AMOUNT_OUT_OF_RANGE" });
+    }
+    expect(calls).toHaveLength(0);
   });
 });
 
@@ -215,9 +252,15 @@ describe("offramp status", () => {
     expect((await makeOnSwitch(() => json(JSON.stringify(g).replace("1e-7", "0.0000001"))).offramp.status(REF)).kind).toBe("unknown");
   });
 
-  it("payment not found is rejected", async () => {
+  it("only a genuine payment-not-found is PAYOUT_NOT_FOUND", async () => {
     const r = await makeOnSwitch(() => json({ success: false, message: "Payment not found" }, 404)).offramp.status(REF);
-    expect(r).toMatchObject({ kind: "rejected", code: "PAYOUT_NOT_FOUND" });
+    expect(r).toEqual({ kind: "rejected", code: "PAYOUT_NOT_FOUND", message: "no payment with this reference" });
+  });
+
+  it("any other non-auth 4xx or an unparseable body is unknown; auth is PROVIDER_REJECTED", async () => {
+    expect((await makeOnSwitch(() => json({ success: false, message: "Invalid reference format" }, 400)).offramp.status(REF)).kind).toBe("unknown");
+    expect((await makeOnSwitch(() => json("<html>nope</html>", 404)).offramp.status(REF)).kind).toBe("unknown");
+    expect(await makeOnSwitch(() => json({ success: false, message: "bad key" }, 401)).offramp.status(REF)).toMatchObject({ kind: "rejected", code: "PROVIDER_REJECTED" });
   });
 });
 
@@ -237,7 +280,12 @@ function statefulOfframp() {
   const store = new Map<string, any>(); // eslint-disable-line @typescript-eslint/no-explicit-any
   const h: Handler = (url, init) => {
     const body = typeof init.body === "string" ? JSON.parse(init.body) : {};
-    if (url.pathname === "/offramp/quote") return json(fx("offramp_quote.json"));
+    if (url.pathname === "/offramp/quote") {
+      // Relative to now, so the suite's "expires in the future" check never depends on the calendar.
+      const q = fxJson("offramp_quote.json");
+      q.data.expiry = new Date(Date.now() + 300_000).toISOString();
+      return json(q);
+    }
     if (url.pathname === "/offramp/initiate") {
       if (store.has(body.reference)) return json(fx("offramp_duplicate_reference.json"), 400);
       const f = fxJson("offramp_initiate.json");

@@ -2,6 +2,7 @@ import { ngn, usd, type Ngn, type Usd } from "@settle/contracts";
 
 /** Micro-USD as the shortest exact decimal string: 50_000_000n is "50", 12_500_000n is "12.5". */
 export function usdToDecimal(v: Usd): string {
+  if (v < 0n) throw new RangeError("usdToDecimal: negative amount");
   const whole = v / 1_000_000n;
   const frac = (v % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
   return frac ? `${whole}.${frac}` : `${whole}`;
