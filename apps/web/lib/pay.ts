@@ -6,6 +6,12 @@ export function memberSince(value: string): string {
   return m ? `${MONTHS[Number(m[2]) - 1]} ${m[1]}` : "";
 }
 
+/** The trust lines under a name: only what is true and shown. Payments received is not shown here yet. */
+export function trustLines(p: { verifiedBank: boolean; memberSince: string | null }): string[] {
+  const since = p.memberSince === null ? "" : memberSince(p.memberSince);
+  return [...(p.verifiedBank ? ["Verified bank"] : []), ...(since ? [`Member since ${since}`] : [])];
+}
+
 export const SERIAL = /^STL-[0-9A-HJKMNP-TV-Z]{4}-[0-9]{4}$/;
 
 /** "16 Nov 2026, 12:04 UTC". UTC and a fixed locale, so the server and a later reader see the same words. */

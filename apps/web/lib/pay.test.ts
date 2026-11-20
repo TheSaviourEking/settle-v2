@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkState, memberSince, payerError, prefillNote, receiptDate, SERIAL, SLUG_PATH, USERNAME_PATH } from "./pay";
+import { linkState, memberSince, trustLines, payerError, prefillNote, receiptDate, SERIAL, SLUG_PATH, USERNAME_PATH } from "./pay";
 
 describe("memberSince", () => {
   it("names the month", () => {
@@ -62,5 +62,14 @@ describe("payerError", () => {
     expect(payerError("WEIRD", "stack trace")).not.toContain("stack");
     expect(payerError("RATE_LIMITED", "x")).toContain("Nothing has been sent.");
     expect(payerError("VALIDATION", "Amounts are in whole cents")).toBe("Amounts are in whole cents. Nothing has been sent.");
+  });
+});
+
+describe("trustLines", () => {
+  it("shows what is true and shown, and nothing else", () => {
+    expect(trustLines({ verifiedBank: true, memberSince: "2026-03" })).toEqual(["Verified bank", "Member since March 2026"]);
+    expect(trustLines({ verifiedBank: false, memberSince: "2026-03" })).toEqual(["Member since March 2026"]);
+    expect(trustLines({ verifiedBank: true, memberSince: null })).toEqual(["Verified bank"]);
+    expect(trustLines({ verifiedBank: false, memberSince: null })).toEqual([]);
   });
 });

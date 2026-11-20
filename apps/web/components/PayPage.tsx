@@ -1,6 +1,6 @@
 import { Mark, Screen } from "@settle/ui";
 import { PUBLIC_LINK_HOST } from "../lib/config";
-import { linkState, memberSince, type LinkState } from "../lib/pay";
+import { linkState, trustLines, type LinkState } from "../lib/pay";
 import type { PublicLink, PublicProfile } from "../lib/server";
 import { PayForm } from "./PayForm";
 import { TopBar } from "./TopBar";
@@ -23,7 +23,6 @@ function unavailable(state: Exclude<LinkState, "open">, first: string): { title:
 export function PayPage({ profile, link, slug, now, prefill }: { profile: PublicProfile; link?: PublicLink; slug?: string; now: number; prefill?: { amount?: string; note?: string } }) {
   const first = firstWord(profile.displayName);
   const state = link ? linkState(link, now) : "open";
-  const since = memberSince(profile.memberSince);
   const closed = state === "open" ? undefined : unavailable(state, first);
 
   return (
@@ -34,8 +33,11 @@ export function PayPage({ profile, link, slug, now, prefill }: { profile: Public
           <Mark seed={profile.username} size={72} framed />
         </span>
         <h1 className="pay-name">{profile.displayName}</h1>
-        <p className="pay-meta">Verified bank</p>
-        {since ? <p className="pay-meta">Member since {since}</p> : null}
+        {trustLines(profile).map((line) => (
+          <p key={line} className="pay-meta">
+            {line}
+          </p>
+        ))}
         <p className="pay-url">
           {PUBLIC_LINK_HOST}/{profile.username}
         </p>

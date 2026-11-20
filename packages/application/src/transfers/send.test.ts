@@ -9,6 +9,7 @@ import { handleDepositHint, type DepositDeps } from "../deposits/recordDeposit.j
 import { requestStepUp } from "../identity/stepUp.js";
 import { createIntent } from "../links/intents.js";
 import { createLink } from "../links/links.js";
+import { getPublicProfile } from "../profile/profile.js";
 import { applyTransition } from "../payouts/applyTransition.js";
 import { cleanPayerName } from "./applyTransition.js";
 import { confirmTransfer } from "./confirm.js";
@@ -612,6 +613,17 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
     expect((await depositOf(tr.id)).rows.map((d) => d.transfer_id)).toEqual([tr.id]);
     expect(await receipts()).toEqual([sendReceipt(tr)]);
     expect(await notices()).toEqual([expect.objectContaining({ userId: TUNDE, serial: tr.serial, amount: "50000000", payerName: "Ada Okafor", note: "Second shooter, Saturday", via: "send" })]);
+  });
+
+  it("a send's receipt counts toward payments received", async () => {
+    const tr = await confirmSend("50");
+    await sendTransfer(sendDeps(), tr.id);
+    expect(await hint(await sentTx())).toBe("credited");
+    // The receipt rests on a credited deposit (the schema's composite FK), and the public count includes it.
+    const rows = await t.owner<{ deposit_status: string; status: string }[]>`
+      select r.deposit_status, d.status from receipts r join deposits d on d.id = r.deposit_id where r.user_id = ${TUNDE}`;
+    expect(rows).toEqual([{ deposit_status: "credited", status: "credited" }]);
+    expect((await getPublicProfile({ uow: t.uow }, "tunde"))?.paymentsReceived).toBe(1);
   });
 
   it("a deposit and its send recorded at the same moment still link exactly once", async () => {
