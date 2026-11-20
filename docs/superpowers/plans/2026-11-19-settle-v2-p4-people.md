@@ -243,7 +243,7 @@ Every transition is one database transaction: state change, postings and outbox 
   - `transfer_quotes(id uuid pk, user_id, kind text CHECK (send|withdraw), recipient_user_id uuid NULL, withdraw_address_id uuid NULL, to_address text, amount_usd numeric(38,0) CHECK (>= 1000000), buffer_usd numeric(38,0), estimate_usd numeric(38,0), link_id uuid NULL, note text NULL CHECK (<= 80), risk_version, limits_version, flags_version, expires_at, used_at NULL, created_at)`
   - `transfers(id uuid pk, user_id, serial text unique, quote_id uuid unique references transfer_quotes, kind, recipient_user_id, withdraw_address_id, to_address, amount_usd, buffer_usd, link_id, note, state text CHECK (the 7 states), state_version int default 0, from_block numeric NULL, tx_hash text NULL, provider_ref text NULL, reported_fee_usd numeric NULL, actual_fee_usd numeric NULL, failure_reason text NULL, review_flagged_at NULL, created_at, sending_at, sent_at, completed_at, updated_at)`
     - partial unique index on `(tx_hash)` where not null
-    - index on `(state)` where state is `sending`, `send_unknown`, `sent` or `needs_review`
+    - index on `(state)` where state is `sending`, `send_unknown`, `send_unseen`, `sent` or `needs_review`
   - `transfer_events(id, transfer_id, at, from_state, to_state, event jsonb)`, append-only by trigger, like `payout_events`
   - `deposits.transfer_id uuid NULL`, set-once (`UPDATE (transfer_id)` granted; guarded `WHERE transfer_id IS NULL`)
   - `receipts`: `UPDATE (payer_name)`, guarded `WHERE payer_name IS NULL`
@@ -351,9 +351,9 @@ Every transition is one database transaction: state change, postings and outbox 
 - `transferSendDead`: still `reserved` → alert a person once and set `review_flagged_at`. A `sending` row is left to the stale sweep.
 - `resolveTransfers(deps)`, called by `transferPoll` every `payoutPollIntervalMs`, in batches of `payoutBatch`, isolating each transfer (one failure never aborts the page):
   - `sending` older than `sendStaleSeconds` → `stale` (→ `send_unknown`).
-  - `send_unknown` and `needs_review`(`send_unseen`, under 7 days) → `transfersTo(base, [to_address], from_block)`.
+  - `send_unknown` and `send_unseen` (under 7 days) → `transfersTo(base, [to_address], from_block)`. `needs_review` is never scanned into a ledger effect (absorbing).
     - A transfer matching D5 → `chain_seen`.
-    - A `send_unknown` past `created_at + sendResolveSeconds`, with a scan that reached head and no match → `chain_absent_past_window` (→ `needs_review`, `failure_reason 'send_unseen'`).
+    - A `send_unknown` past `created_at + sendResolveSeconds`, with a scan that reached head and no match → `chain_absent_past_window` (→ `send_unseen`, reserve held).
   - `sent` → `transfersInTx(base, tx_hash)`:
     - Fewer than 12 confirmations → wait.
     - Principal (from the sender's Base address, to `to_address`, exactly `amount`, USDC) missing → `principal_missing`.
@@ -706,9 +706,9 @@ Every screen or state that Tasks 12 and 13 build is drawn first in the design ca
   - `apps/web/e2e/smoke.staging.spec.ts` (only the read-only parts: the public profile fields)
 
 **Interfaces:**
-- ADR 0012 records D1, D2, D4–D7, D10 and D11, and the rule that a `needs_review` send is never auto-released.
+- ADR 0012 records D1, D2, D4–D7, D10 and D11, and the rule that a `send_unseen` or `needs_review` send is never auto-released, and that `needs_review` is absorbing.
 - The runbook covers:
-  - how to read a `send_unknown` or `needs_review` transfer (`transfer_events`, the chain scan)
+  - how to read a `send_unknown`, `send_unseen` or `needs_review` transfer (`transfer_events`, the chain scan)
   - what evidence settles it
   - how to raise `sendFeeBufferBps`
   - how to turn withdrawals on once a screening adapter exists
