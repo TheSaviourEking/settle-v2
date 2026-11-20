@@ -10,6 +10,7 @@ import { linkUrl } from "../../../lib/config";
 import { payerInSentence, walletNotice } from "../../../lib/copy";
 import { api } from "../../../lib/api";
 import { cashoutLine, unlockTime, type CashoutOptions } from "../../../lib/cashout";
+import { sentLine } from "../../../lib/send";
 import { toUsd } from "../../../lib/money";
 import type { ActivityItem } from "../../../lib/useActivity";
 
@@ -41,12 +42,32 @@ function CashOutRow({ item }: { item: ActivityItem }) {
   );
 }
 
+function SentRow({ item }: { item: ActivityItem }) {
+  const line = sentLine(item.label ?? null, item.status ?? null);
+  const voided = line.sign === "";
+  return (
+    <li className={`app-row${voided ? " is-void" : ""}`}>
+      <span className="app-row-who">{line.who}</span>
+      <span className="app-row-amt">
+        {line.sign ? <span aria-hidden="true">{line.sign}</span> : null}
+        <Amount value={toUsd(item.amount)} size="row" />
+      </span>
+      <span className="app-row-sub">
+        {voided ? "Didn't go through, " : ""}
+        {when(item.createdAt)}, <Link href={`/activity/${item.serial}`}>{item.serial}</Link>
+      </span>
+      <span className="app-chip">{line.chip}</span>
+    </li>
+  );
+}
+
 function Row({ item }: { item: ActivityItem }) {
   if (item.kind === "cash_out") return <CashOutRow item={item} />;
+  if (item.kind === "sent" || item.kind === "withdrawal") return <SentRow item={item} />;
   return (
     <li className="app-row">
       <Mark seed={item.serial} size={34} />
-      <span className="app-row-who">{payerInSentence(item.payerName)}</span>
+      <span className="app-row-who">{item.label ?? payerInSentence(item.payerName)}</span>
       <span className="app-row-amt">
         <span aria-hidden="true">+</span>
         <Amount value={toUsd(item.amount)} size="row" />
@@ -143,6 +164,9 @@ export default function Home() {
           <div className="btns co-acts">
             <Link href="/cash-out" className="stl-btn stl-btn-line">
               Cash out
+            </Link>
+            <Link href="/send" className="stl-btn stl-btn-line">
+              Send
             </Link>
           </div>
           {walletNotice(me.walletStatus) ? (

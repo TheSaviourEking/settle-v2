@@ -27,3 +27,15 @@ export function walletNotice(status: WalletStatus | undefined): string | undefin
   if (status === "needs_review") return "We're finishing setting up your account. You can't receive payments just yet.";
   return undefined;
 }
+
+/** Send, in the designed words. Names are first names; amounts are passed in already formatted. */
+export const SEND = {
+  pickSmall: "Arrives in seconds between Settle users. You see the small network cost before you send.",
+  networkNote: "The network cost goes to the network that carries the money, not to Settle. It's set by the network and can change.",
+  noSuchUser: "No one on Settle has that username.",
+  onItsWay: (first: string): string => `On its way to ${first}.`,
+  arrived: (first: string): string => `${first} has it now.`,
+  sameMark: (first: string): string => `${first}'s receipt carries the same mark.`,
+  checking: "We're confirming this send. Your money is held until we know, and nothing is lost.",
+  backInBalance: (total: string): string => `This send didn't go through. ${total} is back in your balance.`,
+} as const;

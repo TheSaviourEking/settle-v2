@@ -15,7 +15,7 @@ export interface Me {
 
 export interface ActivityItem {
   /** Absent only in old fixtures: treated as money received. */
-  kind?: "received" | "cash_out";
+  kind?: "received" | "cash_out" | "sent" | "withdrawal";
   serial: string;
   amount: string;
   payerName?: string | null;
@@ -26,11 +26,12 @@ export interface ActivityItem {
   createdAt: string;
 }
 
-export const isCashOut = (i: ActivityItem): boolean => i.kind === "cash_out";
+/** Money leaving the balance: a cash-out, a send or a withdrawal. None of these is an arrival. */
+export const isMoneyOut = (i: ActivityItem): boolean => i.kind === "cash_out" || i.kind === "sent" || i.kind === "withdrawal";
 
 /** A cash-out that has not settled yet: its row (and the balance) can still change. */
-export const isOpenCashOut = (i: ActivityItem): boolean =>
-  isCashOut(i) && (i.status === "on_its_way" || i.status === "delayed" || i.status === "coming_back" || i.status === "checking");
+export const isOpenMoneyOut = (i: ActivityItem): boolean =>
+  isMoneyOut(i) && (i.status === "on_its_way" || i.status === "delayed" || i.status === "coming_back" || i.status === "checking");
 
 /** An open cash-out is watched for this long, then left alone: the status page and a reload still show the truth. */
 export const OPEN_WATCH_MS = 10 * 60_000;
@@ -53,7 +54,7 @@ export function reconcileOpen(open: OpenWatch, page: ActivityItem[], now: number
     }
     if (i.status === w.status) continue;
     changed.push(i);
-    if (isOpenCashOut(i)) open.set(serial, { status: i.status, since: w.since });
+    if (isOpenMoneyOut(i)) open.set(serial, { status: i.status, since: w.since });
     else open.delete(serial);
   }
   return changed;
@@ -67,7 +68,7 @@ export function balancesAfter(fresh: ActivityItem[], now: bigint): Map<string, b
   const out = new Map<string, bigint>();
   let running = now;
   for (const i of [...fresh].reverse()) {
-    if (isCashOut(i)) {
+    if (isMoneyOut(i)) {
       if (i.status !== "back_in_balance") running += BigInt(i.amount);
     } else {
       out.set(i.serial, running);
@@ -127,7 +128,7 @@ export function useActivity() {
     const known = seen.current;
     const open: OpenWatch = new Map(); // cash-outs that had not settled when last seen
     const track = (list: ActivityItem[]): void => {
-      for (const i of list) if (isOpenCashOut(i) && !open.has(i.serial)) open.set(i.serial, { status: i.status, since: Date.now() });
+      for (const i of list) if (isOpenMoneyOut(i) && !open.has(i.serial)) open.set(i.serial, { status: i.status, since: Date.now() });
     };
 
     const failure = (e: unknown): void => {
@@ -224,7 +225,7 @@ export function useActivity() {
           // Each arrival shows the balance right after its own payment. A cash-out is not an arrival.
           const after = profile ? balancesAfter(fresh, BigInt(profile.balance)) : undefined;
           const made: Arrival[] = fresh
-            .filter((i) => !isCashOut(i))
+            .filter((i) => !isMoneyOut(i))
             .map((i) => ({ ...i, balance: after?.get(i.serial)?.toString() }));
           const newestFirst = [...fresh].reverse();
           setItems((prev) => [...newestFirst, ...(prev ?? [])]);

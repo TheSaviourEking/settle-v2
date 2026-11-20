@@ -191,3 +191,21 @@ h1,h2{margin:0}
 .co-status{margin:8px 0 22px}
 .co-status .l1{font-size:15px;color:var(--ink-2);margin:0 0 10px}
 .co-status .note{font-size:14px;color:var(--ink-2);line-height:1.5;margin:14px 0 0;max-width:46ch}
+.uname{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--line);padding:10px 0;margin-bottom:18px;font-size:22px;font-weight:300}
+.uname>span{color:var(--ink-3)}
+.uname input{border:0;background:transparent;color:var(--ink);font:inherit;width:100%;min-width:0;padding:0;outline:none}
+.uname.err{border-bottom-color:var(--warn)}
+.uname+.help{margin:-12px 0 14px;font-size:13.5px;color:var(--ink-2);min-height:20px}
+.uname+.help.err{color:var(--warn)}
+.uname+.help b{font-weight:500;color:var(--ink)}
+.people{margin:0 0 8px;padding:0;list-style:none}
+.person{display:grid;grid-template-columns:auto 1fr auto;gap:0 14px;align-items:center;padding:12px 0;border-top:1px solid var(--line-soft);text-align:left;width:100%;background:transparent;border-left:0;border-right:0;border-bottom:0;color:var(--ink);font:inherit;cursor:pointer}
+.person:last-child{border-bottom:1px solid var(--line-soft)}
+.person b{font-weight:500;font-size:15.5px;overflow-wrap:anywhere}
+.person .who{display:grid;min-width:0}
+.person .who span,.person .micro{font-size:13px;color:var(--ink-3);overflow-wrap:anywhere}
+.sendto{display:flex;align-items:center;gap:14px}
+.seal{display:grid;grid-template-columns:auto 1fr;gap:0 18px;align-items:center}
+.seal .sn{font-size:15px;font-variant-numeric:tabular-nums}
+.seal .why{font-size:13px;color:var(--ink-2);margin:6px 0 0;max-width:32ch;line-height:1.45}
+.fail-big .figure-m{font-weight:200;font-size:34px;letter-spacing:-.03em}
