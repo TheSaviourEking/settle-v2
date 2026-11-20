@@ -150,6 +150,13 @@ describe("transfers", () => {
     expect(await t.uow.run((r) => r.transfers.getForUser(ADA, "not-a-serial"))).toBeNull();
   });
 
+  it("findByQuote finds the quote's transfer, for its owner only", async () => {
+    const n = await make();
+    expect((await t.uow.run((r) => r.transfers.findByQuote(ADA, n.quoteId)))?.id).toBe(n.id);
+    expect(await t.uow.run((r) => r.transfers.findByQuote(BOB, n.quoteId))).toBeNull();
+    expect(await t.uow.run((r) => r.transfers.findByQuote(ADA, newId()))).toBeNull();
+  });
+
   it("marks a quote used once", async () => {
     const q = quote();
     await t.uow.run((r) => r.transfers.insertQuote(q));

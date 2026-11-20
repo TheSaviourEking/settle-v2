@@ -595,6 +595,8 @@ export interface TransferRepo {
    */
   insert(t: NewTransfer): Promise<boolean>;
   get(id: string): Promise<TransferRecord | null>;
+  /** The user's own transfer made from `quoteId`, or null (unknown, unused, or another user's). */
+  findByQuote(userId: string, quoteId: string): Promise<TransferRecord | null>;
   /** The user's own transfer, by id or by serial (`idOrSerial`: a serial must already be upper case). */
   getForUser(userId: string, idOrSerial: string): Promise<TransferRecord | null>;
   /**

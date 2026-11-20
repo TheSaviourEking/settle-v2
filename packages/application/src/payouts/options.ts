@@ -1,6 +1,6 @@
 import { parseUsd, usd, type RiskSettings, type Usd } from "@settle/contracts";
 import { lagosDayStart } from "@settle/domain";
-import type { BankDirectory, Clock, OfframpProvider, UnitOfWork } from "@settle/ports";
+import type { BankDirectory, Clock, OfframpProvider, Repos, UnitOfWork } from "@settle/ports";
 import { resolveConfig } from "../config/resolve.js";
 import { refuse } from "./refusal.js";
 import type { Outcome } from "@settle/contracts";
@@ -19,6 +19,15 @@ export type CashoutOptions = {
   /** Set only while the lock is still in force. */
   moneyOutLockedUntil: Date | null;
 };
+
+/**
+ * What the user has moved out today (Lagos day of `now`), against the one daily limit cash-outs, sends and
+ * withdrawals share (P4 D12): payouts plus transfers. Read it under the user lock when deciding.
+ */
+export async function moneyOutToday(r: Repos, userId: string, now: Date): Promise<Usd> {
+  const since = lagosDayStart(now);
+  return usd((await r.payouts.usedToday(userId, since)) + (await r.transfers.usedToday(userId, since)));
+}
 
 /** The Nigerian corridor's bounds, which cap what the config allows. */
 export function corridorOf(offramp: OfframpProvider): { minUsd: Usd; maxUsd: Usd } | null {
@@ -56,7 +65,7 @@ export async function cashoutOptions(deps: CashoutDeps, userId: string): Promise
     return {
       profile,
       accounts: await r.accounts.listBankAccountsPublic(userId),
-      used: await r.payouts.usedToday(userId, lagosDayStart(now)),
+      used: await moneyOutToday(r, userId, now),
     };
   });
   if (!data) return refuse("NOT_FOUND", "Not found");

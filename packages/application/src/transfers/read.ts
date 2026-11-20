@@ -1,0 +1,90 @@
+import { ok, usd, type Outcome, type TransferState, type Usd } from "@settle/contracts";
+import { isSerial } from "@settle/domain";
+import type { TransferKind, TransferRecord, UnitOfWork } from "@settle/ports";
+import { isId } from "../links/links.js";
+import { refuse } from "../payouts/refusal.js";
+
+/** What the person is told about a transfer (P4 D15). Internal states never leave the server. */
+export type TransferStatus = "on_its_way" | "arrived" | "checking" | "back_in_balance";
+
+export type TransferView = {
+  id: string;
+  serial: string;
+  kind: TransferKind;
+  status: TransferStatus;
+  amount: Usd;
+  /** The buffered network cost shown and set aside at the quote. */
+  networkCost: Usd;
+  /** What the sender was actually charged for the network: `min(actual, buffer)` once completed, 0 if it failed, null until known. */
+  charged: Usd | null;
+  /** `amount + charged`, or `amount + networkCost` while the charge is not yet known. */
+  total: Usd;
+  /** A send names the person; a withdrawal shows a shortened address, never the full one. */
+  recipient: { username: string; displayName: string } | { address: string; label: string | null };
+  note: string | null;
+  createdAt: Date;
+  completedAt: Date | null;
+};
+
+export function transferStatus(state: TransferState): TransferStatus {
+  switch (state) {
+    case "completed":
+      return "arrived";
+    case "failed":
+      return "back_in_balance";
+    case "send_unknown":
+    case "send_unseen":
+    case "needs_review":
+      return "checking";
+    case "reserved":
+    case "sending":
+    case "sent":
+      return "on_its_way";
+  }
+}
+
+/** `0x12…ab34`: enough to recognise, never enough to copy. */
+export const shortAddress = (address: string): string => `${address.slice(0, 4)}…${address.slice(-4)}`;
+
+function chargedOf(x: TransferRecord): Usd | null {
+  if (x.state === "failed") return usd(0n);
+  if (x.state !== "completed" || x.actualFeeUsd === null) return null;
+  return x.actualFeeUsd < x.bufferUsd ? x.actualFeeUsd : x.bufferUsd;
+}
+
+/**
+ * One of the user's own transfers, by id or serial (any case). Exactly the person's view, picked field by
+ * field: no full address, tx hash, provider reference, block or failure detail.
+ */
+export async function getTransfer(deps: { uow: UnitOfWork }, userId: string, idOrSerial: string): Promise<Outcome<TransferView>> {
+  const key = idOrSerial.trim();
+  const serial = key.toUpperCase();
+  if (!isId(key) && !isSerial(serial)) return refuse("NOT_FOUND", "Not found");
+  const found = await deps.uow.run(async (r) => {
+    const x = await r.transfers.getForUser(userId, isId(key) ? key : serial);
+    if (!x) return null;
+    const person = x.kind === "send" && x.recipientUserId ? await r.accounts.getProfile(x.recipientUserId) : null;
+    return { x, person };
+  });
+  if (!found) return refuse("NOT_FOUND", "Not found");
+  const { x, person } = found;
+  const charged = chargedOf(x);
+  return ok({
+    id: x.id,
+    serial: x.serial,
+    kind: x.kind,
+    status: transferStatus(x.state),
+    amount: x.amountUsd,
+    networkCost: x.bufferUsd,
+    charged,
+    total: usd(x.amountUsd + (charged ?? x.bufferUsd)),
+    recipient:
+      x.kind === "send"
+        ? { username: person?.username ?? "", displayName: person?.displayName ?? "" }
+        : // TODO(Task 8): the saved address's label, once withdraw_addresses exists.
+          { address: shortAddress(x.toAddress), label: null },
+    note: x.note,
+    createdAt: x.createdAt,
+    completedAt: x.completedAt,
+  });
+}

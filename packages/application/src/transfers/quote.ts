@@ -1,0 +1,165 @@
+import { formatUsd, newId, ok, parseUsd, usd, type Outcome, type Usd } from "@settle/contracts";
+import { checkLimits, userAvailable, type LimitCheck } from "@settle/domain";
+import type { Clock, Repos, UnitOfWork, WalletProvider } from "@settle/ports";
+import { resolveConfig } from "../config/resolve.js";
+import { CENT, cleanNote, isId, NOTE_MAX } from "../links/links.js";
+import { payoutWallet } from "../payouts/applyTransition.js";
+import { moneyOutToday } from "../payouts/options.js";
+import { refuse } from "../payouts/refusal.js";
+import { resolveRecipient } from "./recipients.js";
+
+export type SendDeps = { uow: UnitOfWork; clock: Clock; wallet: WalletProvider };
+
+export type SendQuote = {
+  quoteId: string;
+  amount: Usd;
+  /** The buffered network cost the sender pays on top (P4 D2). Never more is charged. */
+  networkCost: Usd;
+  /** `amount + networkCost`: what is set aside on confirm. */
+  total: Usd;
+  recipient: { username: string; displayName: string };
+  expiresAt: Date;
+};
+
+const PAUSED = "Sending is paused right now. Your balance is unchanged.";
+
+/**
+ * P4 D2: `max(ceil_to_cent(estimate × bufferBps / 10 000), minUsd)`, in integer micro-USD. The estimate is
+ * scaled exactly (no float), then rounded up to the next whole cent.
+ */
+export function networkBuffer(estimate: Usd, bufferBps: number, minUsd: Usd): Usd {
+  if (!Number.isInteger(bufferBps) || bufferBps < 0) throw new RangeError("bufferBps must be a non-negative integer");
+  if (estimate < 0n) throw new RangeError("estimate must not be negative");
+  // ceil(estimate * bps / 10 000 / CENT) * CENT, as one integer division.
+  const den = 10_000n * CENT;
+  const scaled = ((estimate * BigInt(bufferBps) + den - 1n) / den) * CENT;
+  return usd(scaled > minUsd ? scaled : minUsd);
+}
+
+/** The person-facing refusal for a failed `checkLimits` on a send. The daily limit is shared with cash-outs (P4 D12). */
+export function sendLimitRefusal<T>(check: Exclude<LimitCheck, { ok: true }>, minUsd: Usd, perTxUsd: Usd): Outcome<T> {
+  switch (check.code) {
+    case "AMOUNT_TOO_SMALL":
+      return refuse(check.code, `The smallest send is ${formatUsd(minUsd)}.`, { minUsd: minUsd.toString() });
+    case "AMOUNT_TOO_LARGE":
+      return refuse(check.code, `The most you can send at once today is ${formatUsd(perTxUsd)}.`);
+    case "LIMIT_EXCEEDED": {
+      const remaining = check.remaining ?? usd(0n);
+      return refuse(check.code, `That is over today's limit for sending and cashing out. You can send ${formatUsd(remaining)} more today.`, {
+        remainingUsd: remaining.toString(),
+      });
+    }
+    case "INSUFFICIENT_BALANCE":
+      return refuse(check.code, "That is more than your balance, with the network cost. Nothing was sent.");
+  }
+}
+
+/** The tier's per-transaction limit, for refusal copy. */
+export const perTxOf = (limits: { tiers: Record<string, { perTxUsd: string } | undefined> }, tier: number): Usd => {
+  const t = limits.tiers[String(tier)];
+  return t ? parseUsd(t.perTxUsd) : usd(0n);
+};
+
+/**
+ * Whether `linkId` is a request this send may pay: an open, unexpired link of the recipient for exactly
+ * `amount`.
+ * TODO(Task 9): also require `requested_from = senderId` once `payment_links.requested_from` exists. Until
+ * then any user can pay a recipient's open fixed-amount link by id; the link is only carried on the transfer.
+ */
+async function requestPayable(r: Repos, recipientId: string, linkId: string, amount: Usd, now: Date): Promise<boolean> {
+  if (!isId(linkId)) return false;
+  const link = await r.links.getLink(recipientId, linkId);
+  if (!link || link.status !== "open" || link.amount !== amount) return false;
+  return link.expiresAt === null || link.expiresAt.getTime() > now.getTime();
+}
+
+/**
+ * Quotes a send of `amount` to the Settle user `username`: checks the kill switch, the recipient, the amount
+ * (whole cents, at least `minSendUsd`) and a limits preview; asks the wallet for a network fee estimate from
+ * the sender's account to the recipient's Base address, buffers it (D2) and stores a quote pinned to the
+ * config versions it was decided under. Nothing is reserved: confirming re-checks under the user lock.
+ * A fee estimate that is not `ok` is FEE_UNAVAILABLE and stores nothing.
+ */
+export async function quoteSend(
+  deps: SendDeps,
+  userId: string,
+  i: { username: string; amount: Usd; note?: string; linkId?: string },
+): Promise<Outcome<SendQuote>> {
+  const now = deps.clock.now();
+  const config = await resolveConfig(deps.uow, deps.clock);
+  if (config.flags.value.sendsPaused) return refuse("SENDS_PAUSED", PAUSED);
+
+  const state = await deps.uow.run(async (r) => {
+    const recipient = await resolveRecipient(r, userId, i.username);
+    if (recipient.kind !== "ok") return recipient;
+    const profile = await r.accounts.getCashoutProfile(userId);
+    if (!profile) return refuse("NOT_FOUND", "Not found");
+    return ok({
+      recipient: recipient.value,
+      profile,
+      sender: await payoutWallet(r, userId),
+      used: await moneyOutToday(r, userId, now),
+      available: usd(await r.ledger.balance(userAvailable(userId))),
+    });
+  });
+  if (state.kind !== "ok") return state;
+  const { recipient, profile, sender } = state.value;
+
+  if (i.amount % CENT !== 0n) return refuse("VALIDATION", "Amounts are in whole cents.");
+  const n = cleanNote(i.note);
+  if (!n) return refuse("VALIDATION", `Note must be at most ${NOTE_MAX} characters, with no control or invisible characters.`);
+  const lockedUntil = profile.moneyOutLockedUntil;
+  if (lockedUntil && lockedUntil.getTime() > now.getTime()) {
+    return refuse("MONEY_OUT_LOCKED", `Sending is on hold for your account until ${lockedUntil.toISOString()}.`, { unlockAt: lockedUntil.toISOString() });
+  }
+  if (profile.walletStatus !== "ready" || !sender) return refuse("WALLET_NOT_READY", "Your wallet is still being set up.");
+
+  const risk = config.risk.value;
+  const minUsd = parseUsd(risk.minSendUsd);
+  const limitInput = { amount: i.amount, tier: profile.tier, limits: config.limits.value, usedToday: state.value.used, minUsd };
+  const preview = checkLimits({ ...limitInput, available: state.value.available });
+  if (!preview.ok) return sendLimitRefusal(preview, minUsd, perTxOf(config.limits.value, profile.tier));
+
+  const estimate = await deps.wallet.estimateFee({ providerAccountId: sender.providerAccountId, to: recipient.baseAddress, asset: "base:usdc", amount: i.amount });
+  if (estimate.kind !== "ok") return refuse("FEE_UNAVAILABLE", "We couldn't get the network cost right now. Nothing was sent. Try again shortly.");
+  const buffer = networkBuffer(estimate.value, risk.sendFeeBufferBps, parseUsd(risk.sendFeeMinUsd));
+  // The balance must cover what confirm will set aside: the amount and the network cost.
+  const covered = checkLimits({ ...limitInput, available: usd(state.value.available - buffer) });
+  if (!covered.ok) return sendLimitRefusal(covered, minUsd, perTxOf(config.limits.value, profile.tier));
+
+  if (i.linkId !== undefined) {
+    const payable = await deps.uow.run((r) => requestPayable(r, recipient.userId, i.linkId ?? "", i.amount, now));
+    if (!payable) return refuse("REQUEST_NOT_FOUND", "That request was not found, or is no longer open.");
+  }
+
+  const quoteId = newId();
+  const expiresAt = new Date(now.getTime() + risk.quoteTtlSeconds * 1000);
+  await deps.uow.run((r) =>
+    r.transfers.insertQuote({
+      id: quoteId,
+      userId,
+      kind: "send",
+      recipientUserId: recipient.userId,
+      withdrawAddressId: null,
+      toAddress: recipient.baseAddress,
+      amountUsd: i.amount,
+      bufferUsd: buffer,
+      estimateUsd: estimate.value,
+      linkId: i.linkId ?? null,
+      note: n.note,
+      riskVersion: config.risk.version,
+      limitsVersion: config.limits.version,
+      flagsVersion: config.flags.version,
+      expiresAt,
+      createdAt: now,
+    }),
+  );
+  return ok({
+    quoteId,
+    amount: i.amount,
+    networkCost: buffer,
+    total: usd(i.amount + buffer),
+    recipient: { username: recipient.username, displayName: recipient.displayName },
+    expiresAt,
+  });
+}

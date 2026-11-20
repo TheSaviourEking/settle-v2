@@ -107,6 +107,8 @@ export function createTransferRepo(tx: Tx): TransferRepo {
 
     get: (id) => one(eq(transfers.id, id)),
 
+    findByQuote: (userId, quoteId) => one(and(eq(transfers.quoteId, quoteId), eq(transfers.userId, userId))),
+
     getForUser: (userId, idOrSerial) =>
       // A non-uuid never reaches the uuid column (that would be a cast error, not "not found").
       one(and(eq(transfers.userId, userId), UUID.test(idOrSerial) ? or(eq(transfers.id, idOrSerial), eq(transfers.serial, idOrSerial)) : eq(transfers.serial, idOrSerial))),
