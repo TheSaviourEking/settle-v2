@@ -544,7 +544,52 @@ Every transition is one database transaction: state change, postings and outbox 
 - [ ] **Step 2:** Implement. Run the full pipeline. Expected: pass.
 - [ ] **Step 3:** Commit `feat(api): people, sends, withdrawals, requests and privacy routes; transfers in activity`.
 
-### Task 11: Web: Send
+### Task 11: Design the missing screens in the prototype
+
+Every screen or state that Tasks 12 and 13 build is drawn first in `docs/v2/design/settle-app.html`. That file is the design canvas, and LOCKED.md calls it the canonical prototype. Tasks 12 and 13 build from these views. Copy its tokens, CSS, helpers and view system (`data-view`, the screen tabs, the per-view fill functions, the `states` gallery). Follow every rule in `docs/v2/design/LOCKED.md`: no icons, black and white, warn colour only for failure, Geist, the Mark only where something is vouched for, and no crypto words outside the crypto disclosure.
+
+**Files:**
+- Modify: `docs/v2/design/settle-app.html`
+
+**Views to add or change:**
+
+- **Send** (`send.*`):
+  - `send.done` gets two states. "On its way to {first}." holds until arrival. Then it becomes "{first} has it now." (today's view). Add a `send.done.onway` state to the states list.
+  - `send.checking`: "We're confirming this send. Your money is held until we know, and nothing is lost."
+  - `send.back`: "This send didn't go through. ${total} is back in your balance."
+  - `send.pick`: an inline error for an unknown username ("No one on Settle has that username.").
+- **Request** (`request.*`):
+  - `request.amount` gets a two-way choice at the top: "Anyone with the link can pay it" (default) or "Ask someone on Settle", which reveals an `@` field with the same look as `send.pick`.
+  - `request.status` gets two groups:
+    - "Sent": the existing rows, with a status chip Waiting, Paid or Expired, and "Anyone" when no person was asked.
+    - "For you": each row is the Mark, name, amount and note, with "Pay" and "Not now".
+- **Pay page** (`pay.page`): the trust list becomes:
+  - "Name: Verified with their bank"
+  - "On Settle since"
+  - "Payments received"
+  
+  Remove the "Bank account: Kuda, verified" row. Show one variant with both optional rows hidden.
+- **Settings:** a disclosure row "Sending to a crypto wallet?", shown only to Tier 2. It opens the new `crypto.*` views:
+  - `crypto.list`:
+    - the lede: "Send dollars as USDC on Base to a wallet you own. Settle checks every address, and a new address can receive money 24 hours after you add it."
+    - address rows: label, `0x12…ab34`, and "Ready" or "Ready from {date, time}"
+    - an empty state
+    - "Add an address" and "Send to a wallet"
+  - `crypto.add`: "Address on Base" and "Name it (optional)". Then the check, then the code step (reuse the existing code view pattern), then "Added. It can receive money from {date, time}."
+  - `crypto.amount`, `crypto.confirm`, `crypto.done`, mirroring `cashout.*`:
+    - confirm reads "You send ${amount} USDC on Base to {label} 0x12…ab34", "Network cost ${buffer}", "You pay ${total}".
+    - done uses the same on-its-way and arrived pattern as Send.
+  - Refusal states in the states gallery, each saying where the money is:
+    - "We can't send to this address."
+    - "We couldn't check this address right now. Nothing was sent. Try again later."
+    - "That address belongs to someone on Settle. Send to their username instead."
+- Every new view works in Paper and Dark, fits 400px with no sideways scroll, and has an entry in the screen's sub-nav and the states gallery.
+
+- [ ] **Step 1:** Add the views. Open the file in a browser and check each new view in light and dark at 400px and at desktop width.
+- [ ] **Step 2:** Run `grep -nE "USDC|Base|0x" docs/v2/design/settle-app.html`. Expected: hits only inside `crypto.*` views, the settings disclosure, and the existing payer-side crypto disclosure.
+- [ ] **Step 3:** Commit `design: Phase 4 screens (send states, requests for you, trust list, crypto withdraw)`.
+
+### Task 12: Web: Send
 
 **Files:**
 - Create:
@@ -556,7 +601,7 @@ Every transition is one database transaction: state change, postings and outbox 
   - `apps/web/app/(app)/activity/[serial]/page.tsx`
   - `apps/web/lib/copy.ts` (+ test)
 
-**Interfaces and copy** (from `send.*` in settle-app.html, adapted by D15):
+**Interfaces and copy** (from `send.*` in settle-app.html, including the states added in Task 11):
 - **pick:**
   - an `@` field; "Recent" from `/people/recent` (the Mark seeded by username, name, `@username`, date)
   - small print: "Arrives in seconds between Settle users. You see the small network cost before you send."
@@ -583,7 +628,7 @@ Every transition is one database transaction: state change, postings and outbox 
 - [ ] **Step 2:** Implement. Run `pnpm --filter @settle/web e2e` and the unit tests. Expected: pass.
 - [ ] **Step 3:** Commit `feat(web): send to a Settle user`.
 
-### Task 12: Web: Requests, Settings, trust profile, withdraw
+### Task 13: Web: Requests, Settings, trust profile, withdraw
 
 **Files:**
 - Create:
@@ -622,7 +667,7 @@ Every transition is one database transaction: state change, postings and outbox 
   - a preview of the block
   - "Payers never see your account number, email, phone or balance."
 - **Settings:** rows Privacy and, only when `canWithdraw`, a disclosure "Sending to a crypto wallet?" → `/settings/crypto`.
-- **Settings › crypto** (invented copy, listed for design sign-off):
+- **Settings › crypto** (as designed in Task 11):
   - Lede: "Send dollars as USDC on Base to a wallet you own. Settle checks every address, and a new address can receive money 24 hours after you add it."
   - List: each row is the label, `0x12…ab34`, and "Ready" or "Ready from {date, time}"
   - "Add an address":
@@ -647,7 +692,7 @@ Every transition is one database transaction: state change, postings and outbox 
 - [ ] **Step 2:** Implement. Run `pnpm --filter @settle/web e2e`. Expected: all specs pass.
 - [ ] **Step 3:** Commit `feat(web): requests, privacy, trust profile and withdraw to a crypto wallet`.
 
-### Task 13: Composition, ADR, runbook and roadmap
+### Task 14: Composition, ADR, runbook and roadmap
 
 **Files:**
 - Create:
