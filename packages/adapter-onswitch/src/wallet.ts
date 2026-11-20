@@ -12,6 +12,8 @@ import {
 } from "@settle/contracts";
 import { secretHandoff, type WalletProvider } from "@settle/ports";
 import { z } from "zod";
+import { parseProviderUsd, usdToDecimal } from "./amounts.js";
+import { ownText } from "./outcomes.js";
 import { createTransfer } from "./transfer.js";
 import type { Http } from "./http.js";
 import type { Logger } from "./http.js";
@@ -49,6 +51,8 @@ function hasMore(page: z.infer<typeof listed>): boolean {
   return page.has_more === true || present(page.next) || present(page.next_cursor) || present(page.next_page);
 }
 const fetched = z.object({ id: z.string().min(1), address: addressMap });
+// Numbers arrive as source text (numbersAsStrings): the fee is parsed exactly, never as a float.
+const feeData = z.object({ estimated_fee: z.string().regex(/^\d+(\.\d+)?$/) });
 const exported = z.object({ private_key: z.string().optional() });
 const balance = z.object({
   breakdown: z.array(z.object({ id: z.string(), balance: z.union([z.string(), z.number()]) })),
@@ -81,9 +85,23 @@ export function createWallet(http: Http, log: Logger, callbackUrl: string): Wall
   return {
     manifest,
 
-    // TODO(Task 3): implement from the documented shape (POST /wallet/fee -> estimated_fee).
-    async estimateFee() {
-      return unknown("not implemented");
+    // From the documented shape: POST /wallet/fee { wallet_id, amount, asset } -> { estimated_fee }.
+    // The docs list no recipient, so `to` is not sent. Read-only: a 400 is the only verdict.
+    async estimateFee({ providerAccountId, asset, amount }) {
+      if (amount <= 0n) return rejected("INVALID_AMOUNT", "amount must be positive");
+      const r = await http.request({
+        method: "POST",
+        path: "/wallet/fee",
+        body: { wallet_id: providerAccountId, amount: usdToDecimal(amount), asset },
+        schema: feeData,
+        rejectCode: "FEE_UNAVAILABLE",
+        rejectOnlyStatuses: [400],
+        numbersAsStrings: true,
+      });
+      if (r.kind !== "ok") return ownText(r);
+      const fee = parseProviderUsd(r.value.estimated_fee);
+      if (fee === undefined) return unknown("estimated fee is not an exact micro-dollar value");
+      return ok(fee);
     },
 
     async createAccount({ label }) {

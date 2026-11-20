@@ -1,0 +1,8 @@
+{
+  "_source": "Follows the documented shape in docs/v2/onswitch-capabilities.md (POST /wallet/fee -> estimated_fee, e.g. 0.18316). Unverified live.",
+  "success": true,
+  "message": "Fee estimated successfully",
+  "data": {
+    "estimated_fee": 0.18316
+  }
+}

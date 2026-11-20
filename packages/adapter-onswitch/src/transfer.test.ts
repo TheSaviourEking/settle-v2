@@ -126,6 +126,7 @@ describeWalletProviderConformance("onswitch transfer (fixtures)", () => {
     if (url.pathname === "/wallet/create") return json(JSON.parse(fx("wallet_create.json")));
     if (/^\/wallet\/[^/]+\/balance$/.test(url.pathname)) return json(fx("balance.json"));
     if (url.pathname === "/wallet/transfer") return json(fx("wallet_transfer.json"));
+    if (url.pathname === "/wallet/fee") return json(fx("wallet-fee.json"));
     void init;
     return json({ success: false, message: "nope" }, 404);
   };

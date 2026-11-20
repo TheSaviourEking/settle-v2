@@ -42,6 +42,7 @@ const routes: Handler = (url, init) => {
   if (url.pathname === "/wallets") return json({ success: true, message: "ok", data: { data: [] } });
   if (url.pathname === "/wallet/create") return json(fx("wallet_create.json"));
   if (/^\/wallet\/[^/]+\/balance$/.test(url.pathname)) return json(fx("balance.json"));
+  if (url.pathname === "/wallet/fee") return json(fx("wallet-fee.json"));
   return json({ success: false, message: "nope" }, 404);
 };
 
