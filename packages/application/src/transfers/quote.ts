@@ -63,14 +63,16 @@ export const perTxOf = (limits: { tiers: Record<string, { perTxUsd: string } | u
 /**
  * Whether `linkId` is a request `senderId` may pay through Send: an open, unexpired link of the recipient for
  * exactly `amount`. If it is addressed to someone (`requested_from`), only that person may pay it; a link addressed
- * to no one can be paid by any Settle user. Dismissing a request only hides it, so a dismissed one is still payable.
+ * to no one can be paid by any Settle user, and only while no other send for it is in flight. Dismissing a request only hides it, so a dismissed one is still payable.
  */
 async function requestPayable(r: Repos, senderId: string, recipientId: string, linkId: string, amount: Usd, now: Date): Promise<boolean> {
   if (!isId(linkId)) return false;
   const link = await r.links.getLink(recipientId, linkId);
   if (!link || link.status !== "open" || link.amount !== amount) return false;
   if (link.requestedFrom !== null && link.requestedFrom !== senderId) return false;
-  return link.expiresAt === null || link.expiresAt.getTime() > now.getTime();
+  if (link.expiresAt !== null && link.expiresAt.getTime() <= now.getTime()) return false;
+  // A request is paid by one send at a time: while one is in flight (not failed) nobody else can start another.
+  return !(await r.transfers.linkInFlight(linkId));
 }
 
 /** What a quote needs to know about the sender, read in one transaction. */

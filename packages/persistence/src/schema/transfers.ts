@@ -1,5 +1,6 @@
 import type { TransferState } from "@settle/contracts";
-import { customType, index, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { customType, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { users } from "./identity.js";
 import { paymentLinks } from "./links.js";
 
@@ -70,7 +71,11 @@ export const transfers = pgTable(
     completedAt: timestamp("completed_at", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("transfers_user_idx").on(t.userId, t.createdAt)],
+  (t) => [
+    index("transfers_user_idx").on(t.userId, t.createdAt),
+    // One transfer at a time pays a request (migration 0025): a failed one frees it.
+    uniqueIndex("transfers_link_in_flight_idx").on(t.linkId).where(sql`${t.linkId} IS NOT NULL AND ${t.state} <> 'failed'`),
+  ],
 );
 
 export const transferEvents = pgTable(

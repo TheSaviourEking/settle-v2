@@ -1,6 +1,6 @@
 import { newId, ok, parseUsd, usd, type Outcome, type TransferState } from "@settle/contracts";
 import { checkLimits, newSerial, transferReserveEntry, userAvailable, userReserved, type SerialRandom } from "@settle/domain";
-import type { CashoutProfile, Repos, ScreeningProvider, StepUpKey, TransferQuoteRecord, TransferRecord } from "@settle/ports";
+import type { CashoutProfile, NewTransfer, Repos, ScreeningProvider, StepUpKey, TransferQuoteRecord, TransferRecord } from "@settle/ports";
 import { consumeStepUp, verifyStepUpCode } from "../identity/stepUp.js";
 import { isId } from "../links/links.js";
 import { moneyOutToday } from "../payouts/options.js";
@@ -25,6 +25,31 @@ class Refused extends Error {
   }
 }
 
+const LINK_INDEX = "transfers_link_in_flight_idx";
+
+/** Whether `e` (or anything it wraps) is the database refusing a second live transfer for one request. */
+function isLinkTaken(e: unknown): boolean {
+  for (let x: unknown = e, depth = 0; x && depth < 5; x = (x as { cause?: unknown }).cause, depth++) {
+    const o = x as { constraint_name?: unknown; message?: unknown };
+    if (o.constraint_name === LINK_INDEX || (typeof o.message === "string" && o.message.includes(LINK_INDEX))) return true;
+  }
+  return false;
+}
+
+/**
+ * `transfers.insert`, with the request backstop (migration 0025) mapped to the same refusal as the gate's check:
+ * a violation can only mean the request was taken, so it is REQUEST_NOT_FOUND and never an error. The refusal
+ * rolls the transaction back (the failed statement has aborted it anyway).
+ */
+async function insertOrTaken(r: Repos, t: NewTransfer): Promise<boolean> {
+  try {
+    return await r.transfers.insert(t);
+  } catch (e) {
+    if (isLinkTaken(e)) throw new Refused(refuse("REQUEST_NOT_FOUND", "That request was not found, or is no longer open. Your balance is unchanged."));
+    throw e;
+  }
+}
+
 const confirmed = (x: TransferRecord): ConfirmedTransfer => ({ transferId: x.id, serial: x.serial, state: x.state });
 
 type Quote = TransferQuoteRecord & { usedAt: Date | null };
@@ -46,8 +71,10 @@ async function gates(r: Repos, userId: string, quoteId: string, profile: Cashout
   if (flags.sendsPaused) return refuse("SENDS_PAUSED", "Sending is paused right now. Your balance is unchanged.");
   // A request the quote pays must still be open and unexpired: it may have been paid or closed since the quote.
   if (quote.kind === "send" && quote.linkId !== null && quote.recipientUserId !== null) {
-    const link = await r.links.getLink(quote.recipientUserId, quote.linkId);
-    const live = link && link.status === "open" && (link.expiresAt === null || link.expiresAt.getTime() > now.getTime());
+    // Under the user lock (`lock`) the link row is held too, so two confirms for one request, by anyone, run one
+    // at a time: the second sees the first's transfer. A transfer that has not failed means the request is taken.
+    const link = lock ? await r.links.getLinkForUpdate(quote.recipientUserId, quote.linkId) : await r.links.getLink(quote.recipientUserId, quote.linkId);
+    const live = link && link.status === "open" && (link.expiresAt === null || link.expiresAt.getTime() > now.getTime()) && !(await r.transfers.linkInFlight(quote.linkId));
     if (!live) return refuse("REQUEST_NOT_FOUND", "That request was not found, or is no longer open. Your balance is unchanged.");
   }
   if (quote.kind === "withdraw") {
@@ -149,7 +176,7 @@ export async function confirmTransfer(deps: ConfirmTransferDeps, userId: string,
       let serial: string | null = null;
       for (let n = 0; n < SERIAL_TRIES && serial === null; n++) {
         const candidate = newSerial(deps.random);
-        const inserted = await r.transfers.insert({
+        const inserted = await insertOrTaken(r, {
           id: transferId,
           userId,
           serial: candidate,

@@ -208,6 +208,15 @@ export function createTransferRepo(tx: Tx): TransferRepo {
       return rows.map((r) => ({ userId: r.userId ?? "", lastSentAt: new Date(r.lastSentAt) }));
     },
 
+    async linkInFlight(linkId) {
+      const [row] = await tx
+        .select({ id: transfers.id })
+        .from(transfers)
+        .where(and(eq(transfers.linkId, linkId), ne(transfers.state, "failed")))
+        .limit(1);
+      return row !== undefined;
+    },
+
     async listForActivity(userId, { after, limit }) {
       const rows = await tx
         .select({

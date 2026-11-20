@@ -71,6 +71,15 @@ export function createLinkRepo(tx: Tx): LinkRepo {
       return row ? toLink(row) : null;
     },
 
+    async getLinkForUpdate(userId, linkId) {
+      const [row] = await tx
+        .select()
+        .from(paymentLinks)
+        .where(and(eq(paymentLinks.id, linkId), eq(paymentLinks.userId, userId)))
+        .for("update");
+      return row ? toLink(row) : null;
+    },
+
     async getLinkBySlug(userId, slug) {
       const [row] = await tx
         .select()

@@ -218,6 +218,8 @@ export interface LinkRepo {
   listLinks(userId: string): Promise<PaymentLink[]>;
   /** Null unless the link exists and belongs to `userId`. */
   getLink(userId: string, linkId: string): Promise<PaymentLink | null>;
+  /** Like `getLink`, holding the row (`FOR UPDATE`) until the transaction ends, so concurrent confirms for one request run one at a time. */
+  getLinkForUpdate(userId: string, linkId: string): Promise<PaymentLink | null>;
   /** Null unless the user has a link with this slug. */
   getLinkBySlug(userId: string, slug: string): Promise<PaymentLink | null>;
   /** "closed" also when it was already closed; "not_open" for a paid link; "not_found" if absent or not the user's. */
@@ -735,6 +737,8 @@ export interface TransferRepo {
   sentWithHash(chain: Chain, txHash: string): Promise<TransferRecord | null>;
   /** Distinct Settle users the user last sent to (failed sends excluded), most recent send first. */
   recentRecipients(userId: string, limit: number): Promise<{ userId: string; lastSentAt: Date }[]>;
+  /** Whether a transfer that is not `failed` is already paying the link: a request is paid by one send at a time. */
+  linkInFlight(linkId: string): Promise<boolean>;
   /** The user's own transfers, any state. Same ordering and cursor rules as `DepositRepo.listReceipts`. */
   listForActivity(userId: string, opts: { after?: ActivityCursor; limit: number }): Promise<TransferActivityItem[]>;
 }

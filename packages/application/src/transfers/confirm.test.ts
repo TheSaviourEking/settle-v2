@@ -34,12 +34,12 @@ async function config(kind: string, version: number, value: unknown, from = "197
     values (${kind}, ${version}, ${t.owner.json(value as never)}, ${from}, 'seed', 'test')`;
 }
 
-async function credit(userId: string, amount: Usd) {
+async function credit(userId: string, amount: Usd, tag = "a") {
   await t.uow.run(async (r) => {
     await r.ledger.ensureAccount(holder("fake", "acct", "USDC"), "holder");
     await r.ledger.ensureAccount(userAvailable(userId), "user_available");
     await r.ledger.post(
-      depositEntry({ userId, provider: "fake", providerAccountId: "acct", asset: "USDC", chain: "base", txHash: `0x${"a".repeat(64)}`, logIndex: 0, amount }),
+      depositEntry({ userId, provider: "fake", providerAccountId: "acct", asset: "USDC", chain: "base", txHash: `0x${tag.repeat(64)}`, logIndex: 0, amount }),
     );
   });
 }
@@ -313,6 +313,121 @@ describe("confirmTransfer", () => {
     expect(await count("transfers")).toBe(0);
   });
 
+  describe("a request is paid once while a send is in flight", () => {
+    const CY = "0192f0a0-0000-7000-8000-000000000003";
+    const CY_ADDR = "0xc700000000000000000000000000000000000c70";
+    async function addCy() {
+      await t.owner`insert into users (id, username, display_name, wallet_status) values (${CY}, 'cy', 'Cy', 'ready')`;
+      await t.owner`insert into contacts (kind, value, user_id) values ('email', 'cy@example.com', ${CY})`;
+      await t.uow.run((r) => r.accounts.insertWallet({ userId: CY, provider: "fake", providerAccountId: "acct-cy", addresses: [{ chain: "base", address: CY_ADDR }], now: NOW }));
+      await credit(CY, parseUsd("100"), "c");
+    }
+    async function openLink(requestedFrom: string | null = null): Promise<string> {
+      const linkId = newId();
+      await t.owner`insert into payment_links (id, user_id, slug, amount, status, expires_at, created_at, requested_from)
+        values (${linkId}, ${BOB}, ${linkId.slice(-8)}, 20000000, 'open', ${new Date(NOW.getTime() + 3_600_000)}, ${NOW}, ${requestedFrom})`;
+      return linkId;
+    }
+    const quoteFor = async (linkId: string, userId = ADA): Promise<string> => {
+      const q = await quoteSend(deps(), userId, { username: "bob", amount: parseUsd("20"), linkId });
+      if (q.kind !== "ok") throw new Error(`quote failed: ${JSON.stringify(q)}`);
+      return q.value.quoteId;
+    };
+    const usedCodes = async () => (await t.owner<{ n: number }[]>`select count(*)::int as n from step_up_codes where used_at is not null`)[0]?.n;
+
+    it("the same sender's second quote for one link is refused at confirm while the first is in flight, and costs nothing", async () => {
+      await credit(ADA, parseUsd("100"));
+      const linkId = await openLink();
+      const first = await quoteFor(linkId);
+      const second = await quoteFor(linkId); // nothing is in flight yet: both quote
+      expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId: first, code: await codeFor(first) }))).toBe("ok");
+      // A third quote now hears it early.
+      expect(codeOf(await quoteSend(deps(), ADA, { username: "bob", amount: parseUsd("20"), linkId }))).toBe("REQUEST_NOT_FOUND");
+      const code = await codeFor(second);
+      expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId: second, code }))).toBe("REQUEST_NOT_FOUND");
+      expect(await count("transfers")).toBe(1);
+      expect(await quoteUsed(second)).toBeNull();
+      expect(await usedCodes()).toBe(1); // only the first confirm's code was spent
+      expect(await balances()).toEqual({ available: parseUsd("79.90"), reserved: parseUsd("20.10") });
+    });
+
+    it("a link addressed to no one is paid once: a second user's confirm is refused", async () => {
+      await credit(ADA, parseUsd("100"));
+      await addCy();
+      const linkId = await openLink(null);
+      const a = await quoteFor(linkId, ADA);
+      const c = await quoteFor(linkId, CY);
+      expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId: a, code: await codeFor(a) }))).toBe("ok");
+      const cyCode = await codeFor(c, "send", CY, "cy@example.com");
+      expect(codeOf(await confirmTransfer(deps(), CY, { quoteId: c, code: cyCode }))).toBe("REQUEST_NOT_FOUND");
+      expect(await count("transfers")).toBe(1);
+      expect(await balances(CY)).toEqual({ available: parseUsd("100"), reserved: 0n });
+    });
+
+    it("after the first transfer fails, the link can be paid again", async () => {
+      await credit(ADA, parseUsd("100"));
+      const linkId = await openLink();
+      const first = await quoteFor(linkId);
+      const second = await quoteFor(linkId);
+      expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId: first, code: await codeFor(first) }))).toBe("ok");
+      await t.owner`update transfers set state = 'failed'`;
+      expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId: second, code: await codeFor(second) }))).toBe("ok");
+      expect(await count("transfers")).toBe(2);
+      // A failed one never blocks a new quote either.
+      await t.owner`update transfers set state = 'failed'`;
+      expect(codeOf(await quoteSend(deps(), ADA, { username: "bob", amount: parseUsd("20"), linkId }))).toBe("ok");
+    });
+
+    it("two users confirming the same link at once make exactly one transfer", async () => {
+      await credit(ADA, parseUsd("100"));
+      await addCy();
+      const linkId = await openLink(null);
+      const a = await quoteFor(linkId, ADA);
+      const c = await quoteFor(linkId, CY);
+      const codeA = await codeFor(a);
+      const codeC = await codeFor(c, "send", CY, "cy@example.com");
+      // Each waits (up to 1 s) for the other just before spending its code, i.e. after the link check. Without the
+      // link lock both would pass the check; with it the second is still waiting on the lock when the first gives up.
+      const meet = rendezvous(2, 1_000);
+      const racing: UnitOfWork = {
+        run: (fn) =>
+          t.uow.run((r) =>
+            fn({
+              ...r,
+              identity: {
+                ...r.identity,
+                consumeStepUpCode: async (id, now) => {
+                  await meet();
+                  return r.identity.consumeStepUpCode(id, now);
+                },
+              },
+            }),
+          ),
+      };
+      const results = await Promise.all([
+        confirmTransfer(deps({ uow: racing }), ADA, { quoteId: a, code: codeA }),
+        confirmTransfer(deps({ uow: racing }), CY, { quoteId: c, code: codeC }),
+      ]);
+      expect(results.map(codeOf).sort()).toEqual(["REQUEST_NOT_FOUND", "ok"]);
+      expect(await count("transfers")).toBe(1);
+      expect(await count("outbox")).toBe(1);
+    });
+
+    it("the database backstop: an insert that slips past the check is REQUEST_NOT_FOUND, never an error", async () => {
+      await credit(ADA, parseUsd("100"));
+      const linkId = await openLink();
+      const first = await quoteFor(linkId);
+      const second = await quoteFor(linkId);
+      expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId: first, code: await codeFor(first) }))).toBe("ok");
+      const blind: UnitOfWork = { run: (fn) => t.uow.run((r) => fn({ ...r, transfers: { ...r.transfers, linkInFlight: async () => false } })) };
+      const code = await codeFor(second);
+      expect(codeOf(await confirmTransfer(deps({ uow: blind }), ADA, { quoteId: second, code }))).toBe("REQUEST_NOT_FOUND");
+      expect(await count("transfers")).toBe(1);
+      expect(await balances()).toEqual({ available: parseUsd("79.90"), reserved: parseUsd("20.10") });
+      expect(await quoteUsed(second)).toBeNull();
+    });
+  });
+
   it("sendsPaused refuses confirm, before the code is tried", async () => {
     await credit(ADA, parseUsd("100"));
     const quoteId = await sendQuote("50");
@@ -429,7 +544,7 @@ describe("confirmTransfer: withdrawals", () => {
     if (q.kind !== "ok") throw new Error(`quote failed: ${JSON.stringify(q)}`);
     return q.value.quoteId;
   }
-  const unusedCodes = async () => (await t.owner<{ n: number }[]>`select count(*)::int as n from step_up_codes where used_at is null`)[0]?.n;
+  const usedCodes = async () => (await t.owner<{ n: number }[]>`select count(*)::int as n from step_up_codes where used_at is null`)[0]?.n;
   const nothingMoved = async (quoteId: string) => {
     expect(await count("transfers")).toBe(0);
     expect(await count("outbox")).toBe(0);
@@ -461,7 +576,7 @@ describe("confirmTransfer: withdrawals", () => {
     expect(await confirmTransfer(deps(), ADA, { quoteId, code })).toMatchObject({ kind: "rejected", code: "ADDRESS_BLOCKED" });
     await nothingMoved(quoteId);
     // Refused before the code was tried: it is unused and has no attempt against it.
-    expect(await unusedCodes()).toBe(1);
+    expect(await usedCodes()).toBe(1);
     expect(await t.owner`select 1 from step_up_codes where attempts = 0`).toHaveLength(1);
   });
 
@@ -473,7 +588,7 @@ describe("confirmTransfer: withdrawals", () => {
     const said = await confirmTransfer(deps({ screening: down }), ADA, { quoteId, code });
     expect(said).toMatchObject({ kind: "rejected", code: "SCREENING_UNAVAILABLE", message: expect.stringMatching(/couldn't check this address right now.*balance is unchanged/i) });
     await nothingMoved(quoteId);
-    expect(await unusedCodes()).toBe(1);
+    expect(await usedCodes()).toBe(1);
   });
 
   it("re-checks the address at confirm: removed, back in cooling-off, or now a Settle user's", async () => {

@@ -480,3 +480,53 @@ describe("transfers: what the send worker reads", () => {
     expect((await t.uow.run((r) => r.transfers.get(n.id)))?.unseenAt).toEqual(NOW);
   });
 });
+
+describe("transfers: one transfer at a time pays a request (migration 0025)", () => {
+  async function link(): Promise<string> {
+    const id = newId();
+    await t.owner`insert into payment_links (id, user_id, slug, amount, status, created_at) values (${id}, ${BOB}, ${id.slice(-8)}, 20000000, 'open', ${NOW})`;
+    return id;
+  }
+
+  it("linkInFlight is true for any state but failed, and false for a link nothing pays or a failed one", async () => {
+    const linkId = await link();
+    expect(await t.uow.run((r) => r.transfers.linkInFlight(linkId))).toBe(false);
+    const n = await make({ linkId }, { linkId });
+    expect(await t.uow.run((r) => r.transfers.linkInFlight(linkId))).toBe(true);
+    await t.uow.run((r) => r.transfers.advance(n.id, 0, { state: "sending", sendingAt: NOW }, { at: NOW, data: {} }));
+    expect(await t.uow.run((r) => r.transfers.linkInFlight(linkId))).toBe(true);
+    await t.uow.run((r) => r.transfers.advance(n.id, 1, { state: "failed" }, { at: NOW, data: {} }));
+    expect(await t.uow.run((r) => r.transfers.linkInFlight(linkId))).toBe(false);
+    expect(await t.uow.run((r) => r.transfers.linkInFlight(newId()))).toBe(false);
+  });
+
+  it("a second live transfer for one link is refused by the database; a failed one frees it; no link is unlimited", async () => {
+    const linkId = await link();
+    const first = await make({ linkId }, { linkId });
+    expect(await dbError(make({ linkId }, { linkId }))).toMatch(/transfers_link_in_flight_idx/);
+    await t.uow.run((r) => r.transfers.advance(first.id, 0, { state: "failed" }, { at: NOW, data: {} }));
+    await make({ linkId }, { linkId });
+    // Transfers without a link are not constrained.
+    await make();
+    await make();
+  });
+
+  it("getLinkForUpdate returns the owner's link only, and holds the row until the transaction ends", async () => {
+    const linkId = await link();
+    expect((await t.uow.run((r) => r.links.getLinkForUpdate(BOB, linkId)))?.id).toBe(linkId);
+    expect(await t.uow.run((r) => r.links.getLinkForUpdate(ADA, linkId))).toBeNull();
+    let order = "";
+    await t.uow.run(async (r) => {
+      await r.links.getLinkForUpdate(BOB, linkId);
+      const other = t.uow.run(async (r2) => {
+        await r2.links.getLinkForUpdate(BOB, linkId);
+        order += "second";
+      });
+      await new Promise((res) => setTimeout(res, 300));
+      order += "first,";
+      void other;
+    });
+    await new Promise((res) => setTimeout(res, 300));
+    expect(order).toBe("first,second");
+  });
+});
