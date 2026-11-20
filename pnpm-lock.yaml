@@ -339,6 +339,9 @@ importers:
 
   packages/domain:
     dependencies:
+      '@noble/hashes':
+        specifier: 1.8.0
+        version: 1.8.0
       '@settle/contracts':
         specifier: workspace:*
         version: link:../contracts

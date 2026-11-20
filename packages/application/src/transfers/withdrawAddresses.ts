@@ -1,4 +1,4 @@
-import { newId, ok, type FeatureFlags, type Outcome } from "@settle/contracts";
+import { lagosTime, newId, ok, type FeatureFlags, type Outcome } from "@settle/contracts";
 import { parseEvmAddress } from "@settle/domain";
 import type { CashoutProfile, Clock, Repos, ScreeningProvider, UnitOfWork, WithdrawAddressRecord } from "@settle/ports";
 import { consumeStepUp, verifyStepUpCode } from "../identity/stepUp.js";
@@ -55,7 +55,7 @@ export async function usableAddress(r: Repos, userId: string, addressId: string,
   if (a.state !== "active" || !a.usableFrom) return refuse("ADDRESS_INVALID", "That address is no longer saved. Add it again in Settings to use it. Your balance is unchanged.");
   if (a.usableFrom.getTime() > now.getTime()) {
     const at = a.usableFrom.toISOString();
-    return refuse("ADDRESS_COOLING_OFF", `A new address can receive money from ${at}. Your balance is unchanged.`, { usableFrom: at });
+    return refuse("ADDRESS_COOLING_OFF", `A new address can receive money from ${lagosTime(at)}, Lagos time. Your balance is unchanged.`, { usableFrom: at });
   }
   if (await r.withdrawAddresses.isSettleAddress(a.address)) return settleUser();
   return ok(a);

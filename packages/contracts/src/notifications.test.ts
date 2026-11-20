@@ -82,7 +82,8 @@ describe("renderNotification", () => {
     expect(r.sms).toContain("A new address was added to your Settle account");
     expect(r.sms).toContain("My Ledger 0x12…ab34");
     expect(r.sms).toContain("10:05 on 21 Nov 2026, Lagos time");
-    expect(r.sms).toContain("If this wasn't you, remove it in Settings now.");
+    expect(r.sms).toContain("It can receive money from you from 10:05 on 21 Nov 2026, Lagos time.");
+    expect(r.sms).toContain("If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.");
   });
   it("withdraw_address_added without a label shows the shortened address alone, and escapes the label", () => {
     const plain = renderNotification("withdraw_address_added", { address: "0x12…ab34", usableFrom: "2026-12-31T23:30:00.000Z" });

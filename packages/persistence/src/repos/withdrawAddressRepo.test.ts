@@ -130,6 +130,26 @@ describe("transfer foreign keys to withdraw_addresses", () => {
   });
 });
 
+describe("owner-bound address keys", () => {
+  it("a transfer cannot reference another user's address", async () => {
+    const bobs = await insert({ userId: BOB });
+    const q = (userId: string, withdrawAddressId: string): TransferQuoteRecord => ({
+      id: newId(), userId, kind: "withdraw", recipientUserId: null, withdrawAddressId, toAddress: EXT, amountUsd: usd(5_000_000n), bufferUsd: usd(100_000n),
+      estimateUsd: usd(50_000n), linkId: null, note: null, riskVersion: 1, limitsVersion: 1, flagsVersion: 1, expiresAt: NOW, createdAt: NOW,
+    });
+    // Ada's quote naming Bob's address: refused, even though the address exists.
+    expect(await dbError(t.uow.run((r) => r.transfers.insertQuote(q(ADA, bobs))))).toMatch(/foreign key/);
+    // Ada's transfer naming Bob's address, on an otherwise valid quote of Ada's own: refused too.
+    const adas = await insert();
+    const mine = q(ADA, adas);
+    await t.uow.run((r) => r.transfers.insertQuote(mine));
+    const base = { userId: ADA, serial: "STL-WDRW-0002", quoteId: mine.id, kind: "withdraw" as const, recipientUserId: null, toAddress: EXT, amountUsd: mine.amountUsd, bufferUsd: mine.bufferUsd, linkId: null, note: null, createdAt: NOW };
+    expect(await dbError(t.uow.run((r) => r.transfers.insert({ ...base, id: newId(), withdrawAddressId: bobs })))).toMatch(/foreign key/);
+    // Bob's own quote may.
+    await t.uow.run((r) => r.transfers.insertQuote(q(BOB, bobs)));
+  });
+});
+
 describe("accounts.contactsOf", () => {
   it("every way to reach the user, email first", async () => {
     await t.owner`insert into contacts (kind, value, user_id) values ('phone', '+2348030000000', ${ADA}), ('email', 'ada@example.com', ${ADA})`;

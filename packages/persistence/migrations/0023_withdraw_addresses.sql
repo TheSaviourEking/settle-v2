@@ -17,7 +17,9 @@ CREATE TABLE withdraw_addresses (
   activated_at timestamptz,
   removed_at   timestamptz,
   CHECK (state <> 'active' OR (usable_from IS NOT NULL AND activated_at IS NOT NULL)),
-  CHECK (state <> 'removed' OR removed_at IS NOT NULL)
+  CHECK (state <> 'removed' OR removed_at IS NOT NULL),
+  -- The target of the owner-bound foreign keys below.
+  UNIQUE (user_id, id)
 );
 -- One live row per user and address. A removed address may be added again: a new row, a new cooling-off.
 CREATE UNIQUE INDEX withdraw_addresses_live_idx ON withdraw_addresses (user_id, chain, address) WHERE state <> 'removed';
@@ -46,11 +48,12 @@ CREATE TRIGGER withdraw_addresses_state_forward
   BEFORE UPDATE OF state ON withdraw_addresses
   FOR EACH ROW EXECUTE FUNCTION withdraw_addresses_state_forward();
 
--- 0021 left these as plain ids until this table existed.
+-- 0021 left these as plain ids until this table existed. Owner-bound: a quote or transfer can only name an address
+-- of its own user. MATCH SIMPLE: a send (withdraw_address_id NULL) is not checked.
 ALTER TABLE transfer_quotes
-  ADD CONSTRAINT transfer_quotes_withdraw_address_fk FOREIGN KEY (withdraw_address_id) REFERENCES withdraw_addresses (id);
+  ADD CONSTRAINT transfer_quotes_withdraw_address_fk FOREIGN KEY (user_id, withdraw_address_id) REFERENCES withdraw_addresses (user_id, id);
 ALTER TABLE transfers
-  ADD CONSTRAINT transfers_withdraw_address_fk FOREIGN KEY (withdraw_address_id) REFERENCES withdraw_addresses (id);
+  ADD CONSTRAINT transfers_withdraw_address_fk FOREIGN KEY (user_id, withdraw_address_id) REFERENCES withdraw_addresses (user_id, id);
 
 -- "Is this a Settle user's address?" compares case-insensitively across every chain.
 CREATE INDEX wallet_addresses_lower_address_idx ON wallet_addresses (lower(address));

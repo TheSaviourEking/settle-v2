@@ -74,6 +74,8 @@ describe("quoteWithdraw", () => {
     const early = await quoteWithdraw(deps(), ADA, { addressId, amount: parseUsd("20") });
     expect(early).toMatchObject({ kind: "rejected", code: "ADDRESS_COOLING_OFF" });
     expect(detailOf(early)).toEqual({ usableFrom: new Date(NOW.getTime() + DAY).toISOString() });
+    // The person reads Lagos time; the ISO instant stays in the detail for the client.
+    expect(early.kind === "rejected" && early.message).toBe("A new address can receive money from 11:00 on 20 Nov 2026, Lagos time. Your balance is unchanged.");
     clock.advance(DAY - 1);
     expect(codeOf(await quoteWithdraw(deps(), ADA, { addressId, amount: parseUsd("20") }))).toBe("ADDRESS_COOLING_OFF");
     expect(await t.owner`select 1 from transfer_quotes`).toHaveLength(0);

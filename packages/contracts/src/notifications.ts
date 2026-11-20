@@ -115,7 +115,8 @@ function renderWithdrawAddressAdded(data: Record<string, string>): RenderedNotif
   const when = `It can receive money from you from ${lagosTime(data["usableFrom"] ?? "")}, Lagos time.`;
   const act = "If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.";
   const mail = cashoutEmail({ subject, pre: named, lines: [when, act], rows: [...(label ? [["Name", label] as Row] : []), ["Address", address]] });
-  return { ...mail, sms: `${subject}: ${named}. ${when} If this wasn't you, remove it in Settings now.` };
+  // Both lines, always: the safety line is never shortened. If an SMS ever has to be shorter, trim `when` only.
+  return { ...mail, sms: `${subject}: ${named}. ${when} ${act}` };
 }
 
 export function renderNotification(template: NotifyTemplate, data: Record<string, string>): RenderedNotification {

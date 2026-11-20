@@ -467,6 +467,33 @@ describe("confirmTransfer: withdrawals", () => {
     }
   });
 
+  // Each change lands inside screenAddress: after the pre-flight passed, before the user lock is taken. Only the
+  // re-check under the lock can catch it.
+  it.each([
+    ["removed", "ADDRESS_INVALID", (id: string) => t.uow.run((r) => r.withdrawAddresses.remove(ADA, id, NOW))],
+    ["now a Settle wallet", "ADDRESS_IS_SETTLE_USER", () => t.owner`insert into wallet_addresses (chain, address, user_id, provider_account_id) values ('ethereum', ${LEDGER}, ${BOB}, 'acct-bob')`],
+    ["back in cooling-off", "ADDRESS_COOLING_OFF", (id: string) => t.owner`update withdraw_addresses set usable_from = ${new Date(NOW.getTime() + 1000)} where id = ${id}`],
+  ] as Array<[string, string, (id: string) => Promise<unknown>]>)("an address %s while screening runs is refused under the lock (%s)", async (_what, want, change) => {
+    await credit(ADA, parseUsd("100"));
+    const addressId = await saved();
+    const quoteId = await withdrawQuote(addressId);
+    const code = await codeFor(quoteId, "withdraw");
+    let changed = 0;
+    const racing: ScreeningProvider = {
+      manifest: screening.manifest,
+      screenAddress: async (i) => {
+        changed += 1;
+        await change(addressId);
+        return screening.screenAddress(i);
+      },
+    };
+    expect(codeOf(await confirmTransfer(deps({ screening: racing }), ADA, { quoteId, code }))).toBe(want);
+    expect(changed).toBe(1);
+    await nothingMoved(quoteId);
+    // The code was verified but never consumed: the refusal came first, under the lock.
+    expect(await t.owner`select 1 from step_up_codes where used_at is null and attempts = 0`).toHaveLength(1);
+  });
+
   it("needs Tier 2 and withdrawals switched on at confirm too", async () => {
     await credit(ADA, parseUsd("100"));
     const quoteId = await withdrawQuote(await saved());

@@ -674,7 +674,7 @@ export type WithdrawAddressRecord = {
   state: WithdrawAddressState;
   /** Set when it becomes active: added + the cooling-off period. Nothing can be sent to it before then. */
   usableFrom: Date | null;
-  /** When it was last screened clear. */
+  /** When it was screened clear when added. Confirm re-screens every withdrawal but does not write this. */
   screenedAt: Date;
   createdAt: Date;
   activatedAt: Date | null;

@@ -1,22 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keccak256, parseEvmAddress, toChecksumAddress } from "./address.js";
-
-const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-const bytes = (s: string): Uint8Array => new TextEncoder().encode(s);
-
-describe("keccak256", () => {
-  it("matches the published Keccak-256 digests (not SHA3-256)", () => {
-    expect(hex(keccak256(bytes("")))).toBe("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470");
-    expect(hex(keccak256(bytes("abc")))).toBe("4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45");
-  });
-  it("absorbs inputs longer than one block (136 bytes)", () => {
-    // Known digest of 200 bytes of 0xa3 is not needed: check rate boundaries are stable and distinct.
-    const a = hex(keccak256(new Uint8Array(135)));
-    const b = hex(keccak256(new Uint8Array(136)));
-    const c = hex(keccak256(new Uint8Array(137)));
-    expect(new Set([a, b, c]).size).toBe(3);
-  });
-});
+import { parseEvmAddress, toChecksumAddress } from "./address.js";
 
 // EIP-55's own test vectors.
 const EIP55 = [
