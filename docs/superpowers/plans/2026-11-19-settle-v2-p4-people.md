@@ -389,7 +389,7 @@ Every transition is one database transaction: state change, postings and outbox 
 
 **Files:**
 - Create:
-  - `packages/persistence/migrations/0022_withdraw_addresses.sql`
+  - `packages/persistence/migrations/0023_withdraw_addresses.sql`
   - `packages/persistence/src/repos/withdrawAddressRepo.ts` (+ test)
   - `packages/application/src/transfers/withdrawAddresses.ts` (+ test)
   - `packages/application/src/transfers/quoteWithdraw.ts` (+ test)
@@ -445,7 +445,7 @@ Every transition is one database transaction: state change, postings and outbox 
 ### Task 9: Requests and the trust profile
 
 **Files:**
-- Create: `packages/persistence/migrations/0023_requests_privacy.sql`
+- Create: `packages/persistence/migrations/0024_requests_privacy.sql`
 - Modify:
   - `packages/application/src/links/links.ts` (+ test)
   - `packages/application/src/profile/profile.ts` (+ test)
@@ -455,7 +455,7 @@ Every transition is one database transaction: state change, postings and outbox 
   - the worker notify handlers
 
 **Interfaces:**
-- Migration 0023:
+- Migration 0024:
   - `payment_links.requested_from uuid NULL REFERENCES users`
   - `payment_links.dismissed_at timestamptz NULL` (`UPDATE (dismissed_at)`)
   - `users.show_member_since boolean NOT NULL DEFAULT true`
