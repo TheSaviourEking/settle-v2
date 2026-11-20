@@ -191,11 +191,11 @@ describe("quoteSend", () => {
   });
 
   describe("paying a request (linkId)", () => {
-    async function link(over: { userId?: string; amount?: bigint | null; status?: string; expiresAt?: Date | null } = {}) {
+    async function link(over: { userId?: string; amount?: bigint | null; status?: string; expiresAt?: Date | null; requestedFrom?: string | null; dismissedAt?: Date | null } = {}) {
       const id = newId();
-      await t.owner`insert into payment_links (id, user_id, slug, amount, note, expires_at, status, created_at)
+      await t.owner`insert into payment_links (id, user_id, slug, amount, note, expires_at, status, created_at, requested_from, dismissed_at)
         values (${id}, ${over.userId ?? BOB}, ${id.slice(-8)}, ${over.amount === undefined ? "20000000" : over.amount === null ? null : over.amount.toString()}, null,
-          ${over.expiresAt === undefined ? new Date(NOW.getTime() + 86_400_000) : over.expiresAt}, ${over.status ?? "open"}, ${NOW})`;
+          ${over.expiresAt === undefined ? new Date(NOW.getTime() + 86_400_000) : over.expiresAt}, ${over.status ?? "open"}, ${NOW}, ${over.requestedFrom ?? null}, ${over.dismissedAt ?? null})`;
       return id;
     }
 
@@ -219,6 +219,32 @@ describe("quoteSend", () => {
       expect(codeOf(await send(newId()))).toBe("REQUEST_NOT_FOUND");
       expect(codeOf(await send("not-an-id"))).toBe("REQUEST_NOT_FOUND");
       expect(await quotes()).toBe(0);
+    });
+
+    it("only the requested user can pay a request through Send", async () => {
+      await credit(ADA, parseUsd("100"));
+      const forCy = await link({ requestedFrom: CY });
+      const forAda = await link({ requestedFrom: ADA });
+      const send = (linkId: string) => quoteSend(deps(), ADA, { username: "bob", amount: parseUsd("20"), linkId });
+      expect(codeOf(await send(forCy))).toBe("REQUEST_NOT_FOUND");
+      expect(await quotes()).toBe(0);
+      expect(codeOf(await send(forAda))).toBe("ok");
+      // Dismissing only hides it from "For you": it is still payable.
+      const dismissed = await link({ requestedFrom: ADA, dismissedAt: NOW });
+      expect(codeOf(await send(dismissed))).toBe("ok");
+    });
+
+    it("an open link without requested_from can be paid through Send", async () => {
+      await credit(ADA, parseUsd("100"));
+      const r = await quoteSend(deps(), ADA, { username: "bob", amount: parseUsd("20"), linkId: await link({ requestedFrom: null }) });
+      expect(codeOf(r)).toBe("ok");
+    });
+
+    it("a bad link costs no provider call", async () => {
+      await credit(ADA, parseUsd("100"));
+      expect(codeOf(await quoteSend(deps(), ADA, { username: "bob", amount: parseUsd("21"), linkId: await link() }))).toBe("REQUEST_NOT_FOUND");
+      expect(codeOf(await quoteSend(deps(), ADA, { username: "bob", amount: parseUsd("20"), linkId: await link({ requestedFrom: CY }) }))).toBe("REQUEST_NOT_FOUND");
+      expect(estimates).toEqual([]);
     });
   });
 });

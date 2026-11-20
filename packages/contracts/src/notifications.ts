@@ -7,7 +7,9 @@ export type NotifyTemplate =
   | "cashout_slow"
   | "cashout_returned"
   /** Security: a withdrawal address was added. Email and SMS. */
-  | "withdraw_address_added";
+  | "withdraw_address_added"
+  /** Someone asked this Settle user for money. Email to an email contact, SMS to a phone contact. */
+  | "request_received";
 
 export interface RenderedNotification {
   subject: string;
@@ -119,6 +121,21 @@ function renderWithdrawAddressAdded(data: Record<string, string>): RenderedNotif
   return { ...mail, sms: `${subject}: ${named}. ${when} ${act}` };
 }
 
+/**
+ * The request notice: subject "<requester> requested $<amount>" plus " for <note>" when there is one, pre
+ * "Tap to review and pay.", linking to the Requests page. `requester` is a display name only: no contact detail ever
+ * goes in this message. `amount` is bare ("50.00").
+ */
+function renderRequestReceived(data: Record<string, string>): RenderedNotification {
+  const note = data["note"]?.trim();
+  const requester = data["requester"]?.trim() || "Someone";
+  const subject = `${requester} requested $${data["amount"] ?? ""}${note ? ` for ${note}` : ""}`;
+  const pre = "Tap to review and pay.";
+  const url = data["url"] ?? "";
+  const mail = cashoutEmail({ subject, pre, lines: [], link: { label: "Review request", url } });
+  return { ...mail, sms: `${subject}. ${pre} ${url}`.trim() };
+}
+
 export function renderNotification(template: NotifyTemplate, data: Record<string, string>): RenderedNotification {
   // A step-up code reads exactly like a sign-in code: it is the same kind of message to the person.
   if (template === "sign_in_code" || template === "step_up_code") {
@@ -135,6 +152,7 @@ export function renderNotification(template: NotifyTemplate, data: Record<string
   }
   if (template === "cashout_done" || template === "cashout_slow" || template === "cashout_returned") return renderCashout(template, data);
   if (template === "withdraw_address_added") return renderWithdrawAddressAdded(data);
+  if (template === "request_received") return renderRequestReceived(data);
   const payer = data["payer"]?.trim() || "Someone";
   const amount = data["amount"] ?? "";
   const serial = data["serial"];

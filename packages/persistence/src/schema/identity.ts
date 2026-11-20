@@ -1,4 +1,4 @@
-import { index, integer, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, integer, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 export type ContactKind = "email" | "phone";
 export type WalletStatus = "pending" | "ready" | "needs_review";
@@ -13,6 +13,9 @@ export const users = pgTable("users", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   /** While in the future, no cash-out may start (migration 0016). */
   moneyOutLockedUntil: timestamp("money_out_locked_until", { withTimezone: true }),
+  /** Public-profile switches (migration 0024). */
+  showMemberSince: boolean("show_member_since").notNull().default(true),
+  showPaymentsReceived: boolean("show_payments_received").notNull().default(true),
 });
 
 export const contacts = pgTable(

@@ -128,9 +128,11 @@ export const PublicProfileResponse = z
   .object({
     username: z.string(),
     displayName: z.string(),
-    verifiedBank: z.literal(true),
-    /** `YYYY-MM`, UTC. */
-    memberSince: z.string().regex(/^\d{4}-\d{2}$/),
+    verifiedBank: z.boolean(),
+    /** `YYYY-MM`, Lagos time; null when the person hides it. */
+    memberSince: z.string().regex(/^\d{4}-\d{2}$/).nullable(),
+    /** Receipts on credited deposits (not dust); null when the person hides it. */
+    paymentsReceived: z.number().int().nonnegative().nullable(),
     /** The Mark is drawn from the username. */
     markSeed: z.string(),
   })

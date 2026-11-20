@@ -12,9 +12,10 @@ describe("public profile", () => {
     expect(res.status).toBe(200);
     const text = await res.text();
     const body = PublicProfileResponse.parse(JSON.parse(text));
-    expect(Object.keys(body).sort()).toEqual(["displayName", "markSeed", "memberSince", "username", "verifiedBank"]);
+    expect(Object.keys(body).sort()).toEqual(["displayName", "markSeed", "memberSince", "paymentsReceived", "username", "verifiedBank"]);
     expect(body).toMatchObject({ username: "ada", displayName: "Ada Okonkwo", verifiedBank: true, markSeed: "ada" });
     expect(body.memberSince).toMatch(/^\d{4}-(0[1-9]|1[0-2])$/);
+    expect(body.paymentsReceived).toBe(0);
     for (const secret of ["ada@example.com", "0123456789", "GTBank", "058", "ADA OKONKWO", "tier", "wallet"]) {
       expect(text).not.toContain(secret);
     }

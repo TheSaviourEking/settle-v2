@@ -121,8 +121,23 @@ export interface AccountRepo {
   lockCashoutProfile(userId: string): Promise<CashoutProfile | null>;
   /** What cash-out needs to know about the user. Null if the user does not exist. */
   getCashoutProfile(userId: string): Promise<CashoutProfile | null>;
-  /** What a public page may show about a username (already lowercased). No contact, bank or wallet detail. */
-  getPublicProfile(username: string): Promise<{ username: string; displayName: string; createdAt: Date } | null>;
+  /**
+   * What a public page may show about a username (already lowercased): the name, the join time, the verified-bank
+   * flag, the two privacy switches and, only when `showPaymentsReceived`, the receipt count (null when hidden).
+   * Read column by column: no contact, bank detail, wallet or balance is selected.
+   */
+  getPublicProfile(username: string): Promise<{
+    username: string;
+    displayName: string;
+    createdAt: Date;
+    verifiedBank: boolean;
+    showMemberSince: boolean;
+    showPaymentsReceived: boolean;
+    paymentsReceived: number | null;
+  } | null>;
+  getPrivacy(userId: string): Promise<Privacy | null>;
+  /** Changes only the switches given; returns the result. Null if the user does not exist. */
+  setPrivacy(userId: string, change: Partial<Privacy>): Promise<Privacy | null>;
   /** Where to reach the user: their email if they have one, else their phone. Null if they have no contact. */
   contactOf(userId: string): Promise<ContactRef | null>;
   /** Every way to reach the user, at most one per kind: email first, then phone. For security notices. */
@@ -144,6 +159,8 @@ export interface AccountRepo {
   }): Promise<void>;
 }
 
+export type Privacy = { showMemberSince: boolean; showPaymentsReceived: boolean };
+
 export type LinkStatus = "open" | "paid" | "closed";
 
 /** A `null` slug is the user's default link `settleme.cash/<username>`. */
@@ -155,6 +172,29 @@ export type PaymentLink = {
   note: string | null;
   expiresAt: Date | null;
   status: LinkStatus;
+  /** The Settle user this request is addressed to, or null for an ordinary link. */
+  requestedFrom: string | null;
+};
+
+/** A request the user made, with who it is for. `paidAt` is when the money was credited. */
+export type SentRequestRow = PaymentLink & {
+  createdAt: Date;
+  requestee: { username: string; displayName: string } | null;
+  paidAt: Date | null;
+};
+
+/** A request addressed to the user. */
+export type ForYouRow = { id: string; from: { username: string; displayName: string }; amount: Usd; note: string | null; expiresAt: Date | null };
+
+/** What the notice for a request needs, read when it is sent. */
+export type RequestNotice = {
+  requestedFrom: string;
+  requesterName: string;
+  amount: Usd;
+  note: string | null;
+  status: LinkStatus;
+  expiresAt: Date | null;
+  dismissedAt: Date | null;
 };
 
 export type IntentRecord = {
@@ -182,6 +222,20 @@ export interface LinkRepo {
   getLinkBySlug(userId: string, slug: string): Promise<PaymentLink | null>;
   /** "closed" also when it was already closed; "not_open" for a paid link; "not_found" if absent or not the user's. */
   closeLink(userId: string, linkId: string): Promise<"closed" | "not_open" | "not_found">;
+  /** The user a request would go to. Null if the username is unknown. */
+  findRequestee(username: string): Promise<{ userId: string; displayName: string } | null>;
+  /** Takes a transaction-scoped advisory lock for the requester's open requests; later callers wait for commit. */
+  lockRequests(userId: string): Promise<void>;
+  /** The requester's requests that are still open and unexpired at `now`. */
+  countOpenRequests(requesterId: string, now: Date): Promise<number>;
+  /** The user's fixed-amount links (requests), newest first, with the requested user and when each was paid. */
+  listSentRequests(userId: string): Promise<SentRequestRow[]>;
+  /** Requests addressed to the user that are open, unexpired at `now` and not dismissed, newest first. */
+  listForYou(userId: string, now: Date): Promise<ForYouRow[]>;
+  /** Hides the request from the requested user's "For you". False unless the link is requested from `userId`. Idempotent; the link stays payable. */
+  dismissRequest(userId: string, linkId: string, now: Date): Promise<boolean>;
+  /** Null unless the link is a request addressed to a user. */
+  requestNotice(linkId: string): Promise<RequestNotice | null>;
   /** Takes a transaction-scoped advisory lock for the payee's intents; later callers wait for commit. */
   lockIntents(userId: string): Promise<void>;
   /** Open intents whose window has not ended at `now`. */

@@ -61,15 +61,15 @@ export const perTxOf = (limits: { tiers: Record<string, { perTxUsd: string } | u
 };
 
 /**
- * Whether `linkId` is a request this send may pay: an open, unexpired link of the recipient for exactly
- * `amount`.
- * TODO(Task 9): also require `requested_from = senderId` once `payment_links.requested_from` exists. Until
- * then any user can pay a recipient's open fixed-amount link by id; the link is only carried on the transfer.
+ * Whether `linkId` is a request `senderId` may pay through Send: an open, unexpired link of the recipient for
+ * exactly `amount`. If it is addressed to someone (`requested_from`), only that person may pay it; a link addressed
+ * to no one can be paid by any Settle user. Dismissing a request only hides it, so a dismissed one is still payable.
  */
-async function requestPayable(r: Repos, recipientId: string, linkId: string, amount: Usd, now: Date): Promise<boolean> {
+async function requestPayable(r: Repos, senderId: string, recipientId: string, linkId: string, amount: Usd, now: Date): Promise<boolean> {
   if (!isId(linkId)) return false;
   const link = await r.links.getLink(recipientId, linkId);
   if (!link || link.status !== "open" || link.amount !== amount) return false;
+  if (link.requestedFrom !== null && link.requestedFrom !== senderId) return false;
   return link.expiresAt === null || link.expiresAt.getTime() > now.getTime();
 }
 
@@ -176,6 +176,10 @@ export async function quoteSend(
     if (recipient.kind !== "ok") return recipient;
     const sender = await senderState(r, userId, now);
     if (sender.kind !== "ok") return sender;
+    // A bad link is refused here, before any provider call (the fee estimate) is made.
+    if (i.linkId !== undefined && !(await requestPayable(r, userId, recipient.value.userId, i.linkId, i.amount, now))) {
+      return refuse("REQUEST_NOT_FOUND", "That request was not found, or is no longer open.");
+    }
     return ok({ recipient: recipient.value, sender: sender.value });
   });
   if (state.kind !== "ok") return state;
@@ -189,11 +193,6 @@ export async function quoteSend(
     state.value.sender,
     { kind: "send", recipientUserId: recipient.userId, withdrawAddressId: null, toAddress: recipient.baseAddress, linkId: i.linkId ?? null },
     { amount: i.amount, note: i.note },
-    async () => {
-      if (i.linkId === undefined) return null;
-      const payable = await deps.uow.run((r) => requestPayable(r, recipient.userId, i.linkId ?? "", i.amount, now));
-      return payable ? null : refuse("REQUEST_NOT_FOUND", "That request was not found, or is no longer open.");
-    },
   );
   if (priced.kind !== "ok") return priced;
   return ok({

@@ -92,4 +92,19 @@ describe("renderNotification", () => {
     const odd = renderNotification("withdraw_address_added", { label: "<b>x</b>", address: "0x12…ab34", usableFrom: "2026-11-21T09:05:00.000Z" });
     expect(odd.html).not.toContain("<b>x</b>");
   });
+  it("request_received: who asked, how much, the note, and where to pay", () => {
+    const r = renderNotification("request_received", { requester: "Ada Okafor", amount: "50.00", note: "Second shooter", url: "https://app.example/requests" });
+    expect(r.subject).toBe("Ada Okafor requested $50.00 for Second shooter");
+    expect(r.text).toContain("Tap to review and pay.");
+    expect(r.text).toContain("https://app.example/requests");
+    expect(r.html).toContain('href="https://app.example/requests"');
+    expect(r.sms).toBe("Ada Okafor requested $50.00 for Second shooter. Tap to review and pay. https://app.example/requests");
+  });
+  it("request_received without a note has no 'for', and escapes the name and note", () => {
+    const plain = renderNotification("request_received", { requester: "Ada", amount: "5.00", url: "https://app.example/requests" });
+    expect(plain.subject).toBe("Ada requested $5.00");
+    const odd = renderNotification("request_received", { requester: "<b>x</b>", amount: "5.00", note: "<i>y</i>", url: "https://app.example/requests" });
+    expect(odd.html).not.toContain("<b>x</b>");
+    expect(odd.html).not.toContain("<i>y</i>");
+  });
 });

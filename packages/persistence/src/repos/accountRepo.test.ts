@@ -154,3 +154,36 @@ describe("cash-out profile", () => {
     expect(await t.uow.run((r) => r.accounts.getCashoutProfile("0192f0a0-0000-7000-8000-0000000000ff"))).toBeNull();
   });
 });
+
+describe("getPublicProfile", () => {
+  it("returns only the public fields and never reads the bank name", async () => {
+    await t.uow.run((r) => r.accounts.insertBankAccount(bank(ADA)));
+    const p = await t.uow.run((r) => r.accounts.getPublicProfile("ada"));
+    expect(p).toEqual({
+      username: "ada",
+      displayName: "Ada",
+      createdAt: expect.any(Date),
+      verifiedBank: true,
+      showMemberSince: true,
+      showPaymentsReceived: true,
+      paymentsReceived: 0,
+    });
+    expect(JSON.stringify(p)).not.toMatch(/058|bank_name|bankName/);
+    expect((await t.uow.run((r) => r.accounts.getPublicProfile("bob")))?.verifiedBank).toBe(false);
+    expect(await t.uow.run((r) => r.accounts.getPublicProfile("nobody"))).toBeNull();
+  });
+
+  it("counts receipts only when the user shows them", async () => {
+    await t.owner`update users set show_payments_received = false where id = ${ADA}`;
+    expect((await t.uow.run((r) => r.accounts.getPublicProfile("ada")))?.paymentsReceived).toBeNull();
+    await t.owner`update users set show_payments_received = true where id = ${ADA}`;
+    expect((await t.uow.run((r) => r.accounts.getPublicProfile("ada")))?.paymentsReceived).toBe(0);
+  });
+
+  it("privacy flags read and write", async () => {
+    expect(await t.uow.run((r) => r.accounts.getPrivacy(ADA))).toEqual({ showMemberSince: true, showPaymentsReceived: true });
+    await t.uow.run((r) => r.accounts.setPrivacy(ADA, { showMemberSince: false }));
+    expect(await t.uow.run((r) => r.accounts.getPrivacy(ADA))).toEqual({ showMemberSince: false, showPaymentsReceived: true });
+    expect(await t.uow.run((r) => r.accounts.getPrivacy("0192f0a0-0000-7000-8000-0000000000ff"))).toBeNull();
+  });
+});
