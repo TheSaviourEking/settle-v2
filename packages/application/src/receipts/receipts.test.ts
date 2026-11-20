@@ -192,6 +192,77 @@ describe("listActivity", () => {
     const byStatus = Object.fromEntries((await listActivity({ uow: t.uow }, ADA)).map((i) => [i.serial, i.status]));
     expect(byStatus).toEqual({ [failed]: "back_in_balance", [done]: "arrived" });
   });
+
+  describe("sends and withdrawals", () => {
+    const ADDR = "0x1200000000000000000000000000000000aaab34";
+    /** A transfer row for ADA, as confirm writes it (the quote row it points at first). */
+    async function transfer(o: { serial: string; kind?: "send" | "withdraw"; state: string; at: Date; amount?: string; buffer?: string; actual?: string | null; to?: string }): Promise<string> {
+      const id = newId();
+      const quoteId = newId();
+      const kind = o.kind ?? "send";
+      const to = o.to ?? BOB_ADDR;
+      let addressId: string | null = null;
+      if (kind === "withdraw") {
+        addressId = newId();
+        await t.owner`insert into withdraw_addresses (id, user_id, chain, address, label, state, screened_at, created_at, usable_from, activated_at)
+          values (${addressId}, ${ADA}, 'base', ${to}, 'Cold', 'active', ${NOW}, ${NOW}, ${NOW}, ${NOW})`;
+      }
+      await t.owner`insert into transfer_quotes (id, user_id, kind, recipient_user_id, withdraw_address_id, to_address, amount_usd, buffer_usd, estimate_usd, risk_version, limits_version, flags_version, expires_at, created_at)
+        values (${quoteId}, ${ADA}, ${kind}, ${kind === "send" ? BOB : null}, ${addressId}, ${to}, ${o.amount ?? "50000000"}, ${o.buffer ?? "100000"}, 50000, 1, 1, 1, ${o.at}, ${o.at})`;
+      await t.owner`insert into transfers (id, user_id, serial, quote_id, kind, recipient_user_id, withdraw_address_id, to_address, amount_usd, buffer_usd, actual_fee_usd, state, created_at)
+        values (${id}, ${ADA}, ${o.serial}, ${quoteId}, ${kind}, ${kind === "send" ? BOB : null}, ${addressId}, ${to}, ${o.amount ?? "50000000"}, ${o.buffer ?? "100000"}, ${o.actual ?? null}, ${o.state}, ${o.at})`;
+      return id;
+    }
+
+    it("a send reads 'Sent to {name}' with the total, a pending one carrying the whole buffer", async () => {
+      await transfer({ serial: "STL-SEND-0001", state: "sending", at: NOW });
+      await transfer({ serial: "STL-SEND-0002", state: "completed", at: new Date(NOW.getTime() + 1000), actual: "60000" });
+      const [done, pending] = await listActivity({ uow: t.uow }, ADA);
+      expect(done).toEqual({ kind: "sent", serial: "STL-SEND-0002", amount: usd(50_060_000n), payerName: null, label: "Sent to Bob", status: "arrived", createdAt: new Date(NOW.getTime() + 1000) });
+      expect(pending).toMatchObject({ kind: "sent", amount: usd(50_100_000n), label: "Sent to Bob", status: "on_its_way" });
+    });
+
+    it("states map per D15, and a failed transfer shows the attempted amount, back in balance, not a total", async () => {
+      let n = 0;
+      for (const state of ["send_unknown", "send_unseen", "needs_review", "failed"]) {
+        await transfer({ serial: `STL-SEND-000${++n}`, state, at: new Date(NOW.getTime() + n * 1000) });
+      }
+      const byState = (await listActivity({ uow: t.uow }, ADA)).reverse().map((i) => [i.status, i.amount]);
+      expect(byState).toEqual([["checking", usd(50_100_000n)], ["checking", usd(50_100_000n)], ["checking", usd(50_100_000n)], ["back_in_balance", usd(50_000_000n)]]);
+    });
+
+    it("a withdrawal reads 'To your wallet ···{last4}' and carries no address", async () => {
+      await transfer({ serial: "STL-WDRW-0001", kind: "withdraw", state: "reserved", at: NOW, to: ADDR });
+      const [w] = await listActivity({ uow: t.uow }, ADA);
+      expect(w).toMatchObject({ kind: "withdrawal", label: "To your wallet ···ab34", payerName: null, status: "on_its_way" });
+      expect(Object.values(w ?? {}).map(String).join("|")).not.toContain(ADDR.slice(2, 30));
+    });
+
+    it("the recipient's received row says From @{sender} with the sender as payer", async () => {
+      const id = await transfer({ serial: "STL-SEND-0001", state: "completed", at: NOW, actual: "60000" });
+      const e = await chain.emit({ to: BOB_ADDR, amount: parseUsd("50") });
+      await chain.confirm(e.txHash, 12);
+      await handleDepositHint(deps(), { chain: "base", txHash: e.txHash, firstSeenAt: clock.now() });
+      await t.owner`update deposits set transfer_id = ${id} where tx_hash = ${e.txHash}`;
+      await t.owner`update receipts set transfer_id = ${id} where deposit_id = (select id from deposits where tx_hash = ${e.txHash})`;
+      const [row] = await listActivity({ uow: t.uow }, BOB);
+      expect(row).toMatchObject({ kind: "received", label: "From @ada", payerName: "Ada Okonkwo", status: null });
+      // An ordinary payment keeps no label.
+      const plain = await credit(BOB_ADDR, parseUsd("2"));
+      expect((await listActivity({ uow: t.uow }, BOB)).find((i) => i.serial === plain)).toMatchObject({ label: null, payerName: null });
+    });
+
+    it("sends and withdrawals page with the same cursor as receipts and cash-outs", async () => {
+      const r1 = await credit(ADA_ADDR, parseUsd("100"));
+      await transfer({ serial: "STL-SEND-0001", state: "completed", at: new Date(NOW.getTime() + 60_000), actual: "60000" });
+      clock.advance(120_000); // strictly after the send, so the order never depends on random serials
+      const r2 = await credit(ADA_ADDR, parseUsd("5"));
+      const all = await listActivity({ uow: t.uow }, ADA);
+      expect(all.map((i) => i.kind).sort()).toEqual(["received", "received", "sent"]);
+      expect((await listActivity({ uow: t.uow }, ADA, { at: NOW, serial: r1 }, 1)).map((i) => i.kind)).toEqual(["sent"]);
+      expect((await listActivity({ uow: t.uow }, ADA)).map((i) => i.serial)[0]).toBe(r2);
+    });
+  });
 });
 
 /** A reserved payout for `userId`, written through the repos as confirm writes it. Returns its serial. */

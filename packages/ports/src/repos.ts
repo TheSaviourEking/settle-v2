@@ -318,7 +318,14 @@ export type PublicReceipt = {
   createdAt: Date;
 };
 
-export type ActivityItem = { serial: string; amount: Usd; payerName: string | null; createdAt: Date };
+export type ActivityItem = {
+  serial: string;
+  amount: Usd;
+  payerName: string | null;
+  /** The Settle user whose send this receipt is for; null for any other payment. */
+  from: { username: string; displayName: string } | null;
+  createdAt: Date;
+};
 /** A position in a user's activity: the last item's `createdAt` and `serial` (serials are unique). */
 export type ActivityCursor = { at: Date; serial: string };
 
@@ -663,6 +670,20 @@ export type TransferRecord = NewTransfer & {
   updatedAt: Date;
 };
 
+/** One of the user's own transfers as the activity feed reads it. `toAddress` is for the last four characters only: never shown whole. */
+export type TransferActivityItem = {
+  serial: string;
+  kind: TransferKind;
+  state: TransferState;
+  amountUsd: Usd;
+  bufferUsd: Usd;
+  actualFeeUsd: Usd | null;
+  toAddress: string;
+  /** A send's recipient; null for a withdrawal. */
+  recipientDisplayName: string | null;
+  createdAt: Date;
+};
+
 /** A position in a transfer sweep: the last row's `updatedAt` and `id`. */
 export type TransferCursor = { updatedAt: Date; id: string };
 
@@ -714,6 +735,8 @@ export interface TransferRepo {
   sentWithHash(chain: Chain, txHash: string): Promise<TransferRecord | null>;
   /** Distinct Settle users the user last sent to (failed sends excluded), most recent send first. */
   recentRecipients(userId: string, limit: number): Promise<{ userId: string; lastSentAt: Date }[]>;
+  /** The user's own transfers, any state. Same ordering and cursor rules as `DepositRepo.listReceipts`. */
+  listForActivity(userId: string, opts: { after?: ActivityCursor; limit: number }): Promise<TransferActivityItem[]>;
 }
 
 export type WithdrawAddressState = "pending" | "active" | "removed";

@@ -195,6 +195,7 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
     banks,
     offramp,
     screening,
+    wallet,
     payable,
     hooks: {
       verifyOnSwitch: (raw, signature) => verifyOnSwitchWebhook(raw, signature, serviceKey),

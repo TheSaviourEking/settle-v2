@@ -26,6 +26,8 @@ export type AppDeps = {
   banks: BankDirectory;
   offramp: OfframpProvider;
   screening: ScreeningProvider;
+  /** Network-cost estimates for sends and withdrawals. */
+  wallet: WalletProvider;
   payable: ReadonlyArray<{ chain: Chain; asset: Asset }>;
   hooks: {
     /** Signature over the raw bytes. False for anything that does not verify. */

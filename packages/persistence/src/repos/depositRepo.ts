@@ -3,7 +3,7 @@ import { normalizeTxHash } from "@settle/domain";
 import type { ActivityItem, DepositRepo } from "@settle/ports";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
-import { chainCursors, deposits, paymentLinks, payerIntents, receipts, users, walletAccounts, walletAddresses } from "../schema/index.js";
+import { chainCursors, deposits, paymentLinks, payerIntents, receipts, transfers, users, walletAccounts, walletAddresses } from "../schema/index.js";
 
 /** Conflicts are reported as `false` via ON CONFLICT DO NOTHING: a unique violation would abort the transaction. */
 export function createDepositRepo(tx: Tx): DepositRepo {
@@ -243,8 +243,18 @@ export function createDepositRepo(tx: Tx): DepositRepo {
 
     async listReceipts(userId, { after, limit }) {
       const rows = await tx
-        .select({ serial: receipts.serial, amount: receipts.amount, payerName: receipts.payerName, createdAt: receipts.createdAt })
+        .select({
+          serial: receipts.serial,
+          amount: receipts.amount,
+          payerName: receipts.payerName,
+          createdAt: receipts.createdAt,
+          fromUsername: users.username,
+          fromDisplayName: users.displayName,
+        })
         .from(receipts)
+        // The sender of the send this receipt is for, if any (no join row for an ordinary payment).
+        .leftJoin(transfers, eq(transfers.id, receipts.transferId))
+        .leftJoin(users, eq(users.id, transfers.userId))
         .where(
           and(
             eq(receipts.userId, userId),
@@ -255,7 +265,15 @@ export function createDepositRepo(tx: Tx): DepositRepo {
         // Forward from a cursor: ascending. Otherwise newest first.
         .orderBy(...(after ? [asc(receipts.createdAt), asc(receipts.serial)] : [desc(receipts.createdAt), desc(receipts.serial)]))
         .limit(limit);
-      return rows.map((r): ActivityItem => ({ ...r, amount: usd(r.amount) }));
+      return rows.map(
+        (r): ActivityItem => ({
+          serial: r.serial,
+          amount: usd(r.amount),
+          payerName: r.payerName,
+          from: r.fromUsername !== null && r.fromDisplayName !== null ? { username: r.fromUsername, displayName: r.fromDisplayName } : null,
+          createdAt: r.createdAt,
+        }),
+      );
     },
 
     async cursor(chain) {

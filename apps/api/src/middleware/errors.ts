@@ -42,6 +42,7 @@ const STATUS: Record<string, ContentfulStatusCode> = {
   ADDRESS_IS_SETTLE_USER: 422,
   SCREENING_UNAVAILABLE: 503,
   REQUEST_NOT_FOUND: 404,
+  FEE_UNAVAILABLE: 503,
 };
 
 /** A failure the client may see: a stable code and a message written for people. */

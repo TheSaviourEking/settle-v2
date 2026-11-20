@@ -1,8 +1,8 @@
 import { newId, usd } from "@settle/contracts";
-import type { TransferPatch, TransferRecord, TransferRepo } from "@settle/ports";
-import { and, asc, eq, gte, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import type { TransferActivityItem, TransferPatch, TransferRecord, TransferRepo } from "@settle/ports";
+import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import type { Tx } from "../db.js";
-import { transferEvents, transferQuotes, transfers } from "../schema/index.js";
+import { transferEvents, transferQuotes, transfers, users } from "../schema/index.js";
 
 type Row = typeof transfers.$inferSelect;
 
@@ -206,6 +206,45 @@ export function createTransferRepo(tx: Tx): TransferRepo {
         .orderBy(sql`max(${transfers.createdAt}) desc`, asc(transfers.recipientUserId))
         .limit(limit);
       return rows.map((r) => ({ userId: r.userId ?? "", lastSentAt: new Date(r.lastSentAt) }));
+    },
+
+    async listForActivity(userId, { after, limit }) {
+      const rows = await tx
+        .select({
+          serial: transfers.serial,
+          kind: transfers.kind,
+          state: transfers.state,
+          amountUsd: transfers.amountUsd,
+          bufferUsd: transfers.bufferUsd,
+          actualFeeUsd: transfers.actualFeeUsd,
+          toAddress: transfers.toAddress,
+          recipientDisplayName: users.displayName,
+          createdAt: transfers.createdAt,
+        })
+        .from(transfers)
+        .leftJoin(users, eq(users.id, transfers.recipientUserId))
+        .where(
+          and(
+            eq(transfers.userId, userId),
+            // Same row-value cursor as receipts and payouts: ties on created_at are broken by the unique serial.
+            after ? sql`(${transfers.createdAt}, ${transfers.serial}) > (${after.at.toISOString()}::timestamptz, ${after.serial}::text)` : undefined,
+          ),
+        )
+        .orderBy(...(after ? [asc(transfers.createdAt), asc(transfers.serial)] : [desc(transfers.createdAt), desc(transfers.serial)]))
+        .limit(limit);
+      return rows.map(
+        (r): TransferActivityItem => ({
+          serial: r.serial,
+          kind: r.kind,
+          state: r.state,
+          amountUsd: usd(r.amountUsd),
+          bufferUsd: usd(r.bufferUsd),
+          actualFeeUsd: optUsd(r.actualFeeUsd),
+          toAddress: r.toAddress,
+          recipientDisplayName: r.recipientDisplayName,
+          createdAt: r.createdAt,
+        }),
+      );
     },
   };
 }

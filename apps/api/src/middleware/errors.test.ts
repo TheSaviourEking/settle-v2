@@ -2,6 +2,28 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, handleError, unwrap } from "./errors.js";
 
+/** Every refusal the people, send, withdraw and request routes can return, and its status. */
+const PHASE4: Array<[string, number]> = [
+  ["SENDS_PAUSED", 503],
+  ["RECIPIENT_NOT_FOUND", 404],
+  ["RECIPIENT_NOT_READY", 409],
+  ["CANNOT_SEND_TO_SELF", 422],
+  ["TIER_REQUIRED", 403],
+  ["WITHDRAWALS_OFF", 403],
+  ["ADDRESS_INVALID", 422],
+  ["ADDRESS_COOLING_OFF", 423],
+  ["ADDRESS_BLOCKED", 422],
+  ["ADDRESS_IS_SETTLE_USER", 422],
+  ["SCREENING_UNAVAILABLE", 503],
+  ["REQUEST_NOT_FOUND", 404],
+  ["FEE_UNAVAILABLE", 503],
+  ["QUOTE_EXPIRED", 409],
+  ["MONEY_OUT_LOCKED", 423],
+  ["WALLET_NOT_READY", 409],
+  ["LIMIT_EXCEEDED", 422],
+  ["INSUFFICIENT_BALANCE", 422],
+];
+
 function app(log = vi.fn()) {
   const a = new Hono();
   a.onError(handleError(log));
@@ -11,7 +33,7 @@ function app(log = vi.fn()) {
   const throwing = (code: string) => () => {
     throw new ApiError(code, "msg");
   };
-  for (const code of ["VALIDATION", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "USERNAME_TAKEN", "RATE_LIMITED", "CODE_INVALID", "CODE_EXPIRED", "BANK_ACCOUNT_UNRESOLVED", "PROVIDER_UNAVAILABLE", "PROVIDER_REJECTED", "PAYOUT_DECLINED", "NOTIFY_REJECTED"]) {
+  for (const code of [...PHASE4.map(([c]) => c), "VALIDATION", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "USERNAME_TAKEN", "RATE_LIMITED", "CODE_INVALID", "CODE_EXPIRED", "BANK_ACCOUNT_UNRESOLVED", "PROVIDER_UNAVAILABLE", "PROVIDER_REJECTED", "PAYOUT_DECLINED", "NOTIFY_REJECTED"]) {
     a.get(`/e/${code}`, throwing(code));
   }
   return { a, log };
@@ -33,6 +55,7 @@ describe("error mapping", () => {
     ["PROVIDER_REJECTED", 502],
     ["PAYOUT_DECLINED", 502],
     ["NOTIFY_REJECTED", 502],
+    ...PHASE4,
   ])("%s -> %i with { error: { code, message } }", async (code, status) => {
     const res = await app().a.request(`/e/${code}`);
     expect(res.status).toBe(status);

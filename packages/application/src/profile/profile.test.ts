@@ -1,3 +1,4 @@
+import { FixedClock } from "@settle/fakes";
 import { usd } from "@settle/contracts";
 import { depositEntry, holder } from "@settle/domain";
 import { useTestDb } from "@settle/persistence/testing";
@@ -8,6 +9,8 @@ const t = useTestDb();
 const ADA = "0192f0a0-0000-7000-8000-000000000001";
 
 async function seed(): Promise<void> {
+  await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
+    values ('feature_flags', 1, ${t.owner.json({ payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false })}, '1970-01-01', 'seed', 'test')`;
   await t.owner`insert into users (id, username, display_name, wallet_status, created_at)
     values (${ADA}, 'ada', 'Ada Okonkwo', 'ready', '2026-03-15T23:59:59Z')`;
   await t.owner`insert into ledger_accounts (key, kind, normal_side) values (${`user:${ADA}:available`}, 'user_available', 'credit')`;
@@ -56,14 +59,30 @@ beforeEach(() => {
 describe("profile queries", () => {
   it("getMe returns the profile and the ledger balance", async () => {
     await seed();
-    expect(await getMe({ uow: t.uow }, ADA)).toEqual({
+    const deps = { uow: t.uow, clock: new FixedClock(new Date("2026-11-19T10:00:00Z")) };
+    expect(await getMe(deps, ADA)).toEqual({
       username: "ada",
       displayName: "Ada Okonkwo",
       tier: 1,
       walletStatus: "ready",
       balance: 0n,
+      canWithdraw: false,
     });
-    expect(await getMe({ uow: t.uow }, "0192f0a0-0000-7000-8000-0000000000ff")).toBeNull();
+    expect(await getMe(deps, "0192f0a0-0000-7000-8000-0000000000ff")).toBeNull();
+  });
+  it("canWithdraw needs Tier 2 and the withdrawals flag together", async () => {
+    await seed();
+    const deps = { uow: t.uow, clock: new FixedClock(new Date("2026-11-19T10:00:00Z")) };
+    const flags = async (version: number, on: boolean) =>
+      t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
+        select 'feature_flags', ${version}, value || ${t.owner.json({ withdrawalsEnabled: on })}::jsonb, '2026-01-01', 'seed', 'test'
+        from config_versions where kind = 'feature_flags' and version = 1`;
+    await t.owner`update users set tier = 2 where id = ${ADA}`;
+    expect((await getMe(deps, ADA))?.canWithdraw).toBe(false); // tier 2, flag off
+    await flags(10, true);
+    expect((await getMe(deps, ADA))?.canWithdraw).toBe(true);
+    await t.owner`update users set tier = 1 where id = ${ADA}`;
+    expect((await getMe(deps, ADA))?.canWithdraw).toBe(false); // flag on, tier 1
   });
   it("getPublicProfile exposes the trust signals; member-since is the Lagos month", async () => {
     await seed();

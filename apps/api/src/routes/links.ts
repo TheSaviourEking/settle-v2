@@ -28,6 +28,8 @@ export function linkRoutes(deps: AppDeps): Hono<AppEnv> {
         ...(body.amount !== undefined ? { amount: usd(BigInt(body.amount)) } : {}),
         ...(body.note !== undefined ? { note: body.note } : {}),
         ...(body.expiresAt !== undefined ? { expiresAt: new Date(body.expiresAt) } : {}),
+        // A username, never a user id (the body is strict).
+        ...(body.requestFrom !== undefined ? { requestFrom: body.requestFrom } : {}),
       }),
     );
     return c.json({ id: r.linkId, slug: r.slug });

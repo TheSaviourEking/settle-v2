@@ -56,7 +56,7 @@ export type CallOpts = {
 export type Api = {
   t: TestDb;
   readonly composed: Composed;
-  call(method: "GET" | "POST", path: string, o?: CallOpts): Promise<Response>;
+  call(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, o?: CallOpts): Promise<Response>;
 };
 
 export function useApi(

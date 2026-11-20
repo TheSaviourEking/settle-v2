@@ -1,7 +1,7 @@
-import { getMe } from "@settle/application";
-import { formatUsd } from "@settle/contracts";
+import { getMe, getPrivacy, setPrivacy } from "@settle/application";
+import { formatUsd, PrivacyBody } from "@settle/contracts";
 import { Hono } from "hono";
-import { ApiError } from "../middleware/errors.js";
+import { ApiError, parseJson } from "../middleware/errors.js";
 import { requireSession } from "../middleware/session.js";
 import type { AppDeps, AppEnv } from "../types.js";
 
@@ -19,7 +19,25 @@ export function meRoutes(deps: AppDeps): Hono<AppEnv> {
       walletStatus: me.walletStatus,
       balance: me.balance.toString(),
       display: formatUsd(me.balance),
+      canWithdraw: me.canWithdraw,
     });
+  });
+
+  // What the public profile shows about the person (Settings > Privacy). Both default to shown.
+  app.get("/me/privacy", requireSession(deps), async (c) => {
+    const p = await getPrivacy(deps, c.get("userId"));
+    if (!p) throw new ApiError("UNAUTHENTICATED", "Sign in to continue");
+    return c.json({ showMemberSince: p.showMemberSince, showPaymentsReceived: p.showPaymentsReceived });
+  });
+
+  app.patch("/me/privacy", requireSession(deps), async (c) => {
+    const body = await parseJson(c, PrivacyBody);
+    const p = await setPrivacy(deps, c.get("userId"), {
+      ...(body.showMemberSince !== undefined ? { showMemberSince: body.showMemberSince } : {}),
+      ...(body.showPaymentsReceived !== undefined ? { showPaymentsReceived: body.showPaymentsReceived } : {}),
+    });
+    if (!p) throw new ApiError("UNAUTHENTICATED", "Sign in to continue");
+    return c.json({ showMemberSince: p.showMemberSince, showPaymentsReceived: p.showPaymentsReceived });
   });
 
   return app;

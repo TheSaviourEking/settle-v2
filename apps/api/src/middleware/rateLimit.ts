@@ -11,6 +11,10 @@ export const RATE = {
   publicRead: { name: "public_read", limit: 60, windowMs: 60_000 },
   receipts: { name: "receipts", limit: 60, windowMs: 60_000 },
   stepUp: { name: "step_up", limit: 20, windowMs: 60 * 60_000 },
+  /** Quotes, confirms and address checks that move money out to a person or a wallet. */
+  send: { name: "send", limit: 20, windowMs: 10 * 60_000 },
+  /** Username lookups, per user: a lookup says whether a username exists, so it is limited against enumeration. */
+  people: { name: "people", limit: 30, windowMs: 60_000 },
   signup: { name: "signup", limit: 10, windowMs: 60 * 60_000 },
 } as const satisfies Record<string, RateRule>;
 

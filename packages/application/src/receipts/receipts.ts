@@ -2,24 +2,27 @@ import { isSerial } from "@settle/domain";
 import type { Usd } from "@settle/contracts";
 import type { ActivityCursor, PublicReceipt, UnitOfWork } from "@settle/ports";
 import { displayStatus, type PayoutStatus } from "../payouts/read.js";
+import { transferStatus, transferTotal, type TransferStatus } from "../transfers/read.js";
 
 export type ReceiptDeps = { uow: UnitOfWork };
 export type { ActivityCursor, PublicReceipt } from "@settle/ports";
 
 /**
- * One line of the user's activity: money received (a receipt) or a cash-out ("Cash out to GTBank ···6789",
- * shown as a minus). `serial` is the receipt's or the payout's.
+ * One line of the user's activity: money received (a receipt), a cash-out ("Cash out to GTBank ···6789"), a send
+ * ("Sent to Tunde") or a withdrawal ("To your wallet ···ab34"); the last three are shown as a minus. `serial`
+ * is the receipt's, the payout's or the transfer's.
  */
 export type ActivityItem = {
-  kind: "received" | "cash_out";
+  kind: "received" | "cash_out" | "sent" | "withdrawal";
   serial: string;
+  /** Money received: the amount. A send or withdrawal: what the sender paid (amount + network cost), or the attempted amount once it failed. */
   amount: Usd;
-  /** As stated by the payer; always null for a cash-out. */
+  /** As stated by the payer (the sender's name for a received send); always null for money out. */
   payerName: string | null;
-  /** What a cash-out says; null for money received. */
+  /** "From @ada" for a received send; what a cash-out, send or withdrawal says; null for any other receipt. Never a full address. */
   label: string | null;
-  /** What the person is told about a cash-out (a failed or returned one is `back_in_balance`: no deduction); null for money received. */
-  status: PayoutStatus | null;
+  /** What the person is told about money out (a failed or returned one is `back_in_balance`: no deduction); null for money received. */
+  status: PayoutStatus | TransferStatus | null;
   createdAt: Date;
 };
 
@@ -63,12 +66,36 @@ export async function listActivity(
   if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("limit must be a positive integer");
   const opts = { ...(after ? { after } : {}), limit: Math.min(limit, ACTIVITY_LIMIT) };
   // Each source returns its own first `limit` in the requested order, so the merged first `limit` is exact.
-  const { received, cashOuts } = await deps.uow.run(async (r) => ({
+  const { received, cashOuts, transfers } = await deps.uow.run(async (r) => ({
     received: await r.deposits.listReceipts(userId, opts),
     cashOuts: await r.payouts.listForActivity(userId, opts),
+    transfers: await r.transfers.listForActivity(userId, opts),
   }));
   const items: ActivityItem[] = [
-    ...received.map((i): ActivityItem => ({ kind: "received", serial: i.serial, amount: i.amount, payerName: i.payerName, label: null, status: null, createdAt: i.createdAt })),
+    ...received.map(
+      (i): ActivityItem => ({
+        kind: "received",
+        serial: i.serial,
+        amount: i.amount,
+        // A send's receipt names its sender even if the payer name was not filled in.
+        payerName: i.payerName ?? i.from?.displayName ?? null,
+        label: i.from ? `From @${i.from.username}` : null,
+        status: null,
+        createdAt: i.createdAt,
+      }),
+    ),
+    ...transfers.map(
+      (i): ActivityItem => ({
+        kind: i.kind === "send" ? "sent" : "withdrawal",
+        serial: i.serial,
+        // A failed transfer shows the amount that was attempted (it cost nothing: `back_in_balance`); otherwise what was paid.
+        amount: i.state === "failed" ? i.amountUsd : transferTotal(i),
+        payerName: null,
+        label: i.kind === "send" ? `Sent to ${i.recipientDisplayName ?? ""}`.trimEnd() : `To your wallet ···${i.toAddress.slice(-4)}`,
+        status: transferStatus(i.state),
+        createdAt: i.createdAt,
+      }),
+    ),
     ...cashOuts.map((i): ActivityItem => ({ kind: "cash_out", serial: i.serial, amount: i.amount, payerName: null, label: `Cash out to ${i.bankLabel}`, status: displayStatus(i.state, false), createdAt: i.createdAt })),
   ];
   items.sort(after ? byPosition : (a, b) => byPosition(b, a));

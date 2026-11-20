@@ -37,4 +37,6 @@ export type ErrorCode =
   | "ADDRESS_BLOCKED"
   | "ADDRESS_IS_SETTLE_USER"
   | "SCREENING_UNAVAILABLE"
-  | "REQUEST_NOT_FOUND";
+  | "REQUEST_NOT_FOUND"
+  /** The network cost could not be estimated; nothing was quoted or sent. */
+  | "FEE_UNAVAILABLE";

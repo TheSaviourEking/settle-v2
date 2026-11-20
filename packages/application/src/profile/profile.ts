@@ -1,18 +1,27 @@
 import { usd, type Usd } from "@settle/contracts";
 import { userAvailable, validateUsername } from "@settle/domain";
-import type { Privacy, UnitOfWork, WalletStatus } from "@settle/ports";
+import type { Clock, Privacy, UnitOfWork, WalletStatus } from "@settle/ports";
 import { isId } from "../links/links.js";
 
 export type ProfileDeps = { uow: UnitOfWork };
 
-export type Me = { username: string; displayName: string; tier: number; walletStatus: WalletStatus; balance: Usd };
+export type Me = {
+  username: string;
+  displayName: string;
+  tier: number;
+  walletStatus: WalletStatus;
+  balance: Usd;
+  /** Tier 2 or above with withdrawals switched on (P4 D10): whether Settings may offer a wallet. */
+  canWithdraw: boolean;
+};
 
 /** The signed-in user's own view. The balance is the ledger's, read in the same transaction as the profile. */
-export async function getMe(deps: ProfileDeps, userId: string): Promise<Me | null> {
+export async function getMe(deps: ProfileDeps & { clock: Clock }, userId: string): Promise<Me | null> {
   return deps.uow.run(async (r) => {
     const p = await r.accounts.getProfile(userId);
     if (!p) return null;
-    return { ...p, balance: usd(await r.ledger.balance(userAvailable(userId))) };
+    const flags = (await r.config.effective("feature_flags", deps.clock.now())).value;
+    return { ...p, balance: usd(await r.ledger.balance(userAvailable(userId))), canWithdraw: p.tier >= 2 && flags.withdrawalsEnabled };
   });
 }
 
