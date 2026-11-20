@@ -546,7 +546,7 @@ Every transition is one database transaction: state change, postings and outbox 
 
 ### Task 11: Design the missing screens in the prototype
 
-Every screen or state that Tasks 12 and 13 build is drawn first in `docs/v2/design/settle-app.html`. That file is the design canvas, and LOCKED.md calls it the canonical prototype. Tasks 12 and 13 build from these views. Copy its tokens, CSS, helpers and view system (`data-view`, the screen tabs, the per-view fill functions, the `states` gallery). Follow every rule in `docs/v2/design/LOCKED.md`: no icons, black and white, warn colour only for failure, Geist, the Mark only where something is vouched for, and no crypto words outside the crypto disclosure.
+Every screen or state that Tasks 12 and 13 build is drawn first in the design canvas, the "Settle V2 Directions" artifact (https://claude.ai/artifact/6BSwQvbQ5WKJeLesJs9sic). Its `settle-app.html` is identical to `docs/v2/design/settle-app.html`: edit the repo copy, and the controller republishes it to the artifact after review. Tasks 12 and 13 build from these views. Copy its tokens, CSS, helpers and view system (`data-view`, the screen tabs, the per-view fill functions, the `states` gallery). Follow every rule in `docs/v2/design/LOCKED.md`: no icons, black and white, warn colour only for failure, Geist, the Mark only where something is vouched for, and no crypto words outside the crypto disclosure.
 
 **Files:**
 - Modify: `docs/v2/design/settle-app.html`
@@ -587,7 +587,8 @@ Every screen or state that Tasks 12 and 13 build is drawn first in `docs/v2/desi
 
 - [ ] **Step 1:** Add the views. Open the file in a browser and check each new view in light and dark at 400px and at desktop width.
 - [ ] **Step 2:** Run `grep -nE "USDC|Base|0x" docs/v2/design/settle-app.html`. Expected: hits only inside `crypto.*` views, the settings disclosure, and the existing payer-side crypto disclosure.
-- [ ] **Step 3:** Commit `design: Phase 4 screens (send states, requests for you, trust list, crypto withdraw)`.
+- [ ] **Step 3 (controller, after review):** Republish the artifact with the updated `settle-app.html`, leaving its other files unchanged.
+- [ ] **Step 4:** Commit `design: Phase 4 screens (send states, requests for you, trust list, crypto withdraw)`.
 
 ### Task 12: Web: Send
 
