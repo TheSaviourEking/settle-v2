@@ -180,6 +180,7 @@ describe("quoteSend", () => {
     const r = await quoteSend(deps(), ADA, { username: "bob", amount: parseUsd("60") });
     expect(codeOf(r)).toBe("LIMIT_EXCEEDED");
     expect(detailOf(r)).toEqual({ remainingUsd: "50000000" });
+    expect(r.kind === "rejected" && r.message).toContain("today's limit for money out");
   });
 
   it("money_out_locked_until and a sender wallet not ready refuse", async () => {

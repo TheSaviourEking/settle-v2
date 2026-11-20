@@ -32,7 +32,7 @@ export function limitRefusal<T>(check: Exclude<LimitCheck, { ok: true }>, minUsd
       return refuse(check.code, `The most you can cash out at once today is ${formatUsd(usd(perTxUsd < corridorMaxUsd ? perTxUsd : corridorMaxUsd))}.`);
     case "LIMIT_EXCEEDED": {
       const remaining = check.remaining ?? usd(0n);
-      return refuse(check.code, `That is over today's cash-out limit. You can cash out ${formatUsd(remaining)} more today.`, { remainingUsd: remaining.toString() });
+      return refuse(check.code, `That is over today's limit for money out. You can cash out ${formatUsd(remaining)} more today.`, { remainingUsd: remaining.toString() });
     }
     case "INSUFFICIENT_BALANCE":
       return refuse(check.code, "That is more than your balance.");

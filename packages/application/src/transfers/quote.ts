@@ -45,7 +45,7 @@ export function sendLimitRefusal<T>(check: Exclude<LimitCheck, { ok: true }>, mi
       return refuse(check.code, `The most you can send at once today is ${formatUsd(perTxUsd)}.`);
     case "LIMIT_EXCEEDED": {
       const remaining = check.remaining ?? usd(0n);
-      return refuse(check.code, `That is over today's limit for sending and cashing out. You can send ${formatUsd(remaining)} more today.`, {
+      return refuse(check.code, `That is over today's limit for money out. You can send ${formatUsd(remaining)} more today.`, {
         remainingUsd: remaining.toString(),
       });
     }

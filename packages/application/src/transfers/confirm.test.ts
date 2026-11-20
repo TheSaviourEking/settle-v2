@@ -285,6 +285,34 @@ describe("confirmTransfer", () => {
     expect(await count("transfers")).toBe(0);
   });
 
+  it("a request paid or closed after the quote is refused at confirm and nothing is reserved", async () => {
+    await credit(ADA, parseUsd("100"));
+    const mk = async (): Promise<{ linkId: string; quoteId: string }> => {
+      const linkId = newId();
+      await t.owner`insert into payment_links (id, user_id, slug, amount, status, expires_at, created_at)
+        values (${linkId}, ${BOB}, ${linkId.slice(-8)}, 20000000, 'open', ${new Date(NOW.getTime() + 3_600_000)}, ${NOW})`;
+      const q = await quoteSend(deps(), ADA, { username: "bob", amount: parseUsd("20"), linkId });
+      if (q.kind !== "ok") throw new Error(`quote failed: ${JSON.stringify(q)}`);
+      return { linkId, quoteId: q.value.quoteId };
+    };
+    for (const status of ["paid", "closed"]) {
+      const { linkId, quoteId } = await mk();
+      const code = await codeFor(quoteId);
+      await t.owner`update payment_links set status = ${status} where id = ${linkId}`;
+      expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId, code }))).toBe("REQUEST_NOT_FOUND");
+      expect(await quoteUsed(quoteId)).toBeNull();
+      expect(await count("transfers")).toBe(0);
+      expect(await balances()).toEqual({ available: parseUsd("100"), reserved: 0n });
+      expect((await t.owner<{ attempts: number; used_at: Date | null }[]>`select attempts, used_at from step_up_codes`).every((c) => c.attempts === 0 && c.used_at === null)).toBe(true);
+    }
+    // An expired link is refused too.
+    const { linkId, quoteId } = await mk();
+    const code = await codeFor(quoteId);
+    await t.owner`update payment_links set expires_at = ${NOW} where id = ${linkId}`;
+    expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId, code }))).toBe("REQUEST_NOT_FOUND");
+    expect(await count("transfers")).toBe(0);
+  });
+
   it("sendsPaused refuses confirm, before the code is tried", async () => {
     await credit(ADA, parseUsd("100"));
     const quoteId = await sendQuote("50");

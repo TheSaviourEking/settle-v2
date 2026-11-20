@@ -17,7 +17,7 @@ export type TransferView = {
   networkCost: Usd;
   /** What the sender was actually charged for the network: `min(actual, buffer)` once completed, 0 if it failed, null until known. */
   charged: Usd | null;
-  /** `amount + charged`, or `amount + networkCost` while the charge is not yet known. */
+  /** `amount + charged`, or `amount + networkCost` while the charge is not yet known; 0 for a failed transfer (nothing was paid). */
   total: Usd;
   /** A send names the person; a withdrawal shows a shortened address, never the full one. */
   recipient: { username: string; displayName: string } | { address: string; label: string | null };
@@ -46,10 +46,22 @@ export function transferStatus(state: TransferState): TransferStatus {
 /** `0x12…ab34`: enough to recognise, never enough to copy. */
 export const shortAddress = (address: string): string => `${address.slice(0, 4)}…${address.slice(-4)}`;
 
-function chargedOf(x: TransferRecord): Usd | null {
+/** The fields `chargedOf` and `transferTotal` read: a `TransferRecord`, or a row of the activity feed. */
+type Charge = Pick<TransferRecord, "state" | "amountUsd" | "bufferUsd" | "actualFeeUsd">;
+
+function chargedOf(x: Charge): Usd | null {
   if (x.state === "failed") return usd(0n);
   if (x.state !== "completed" || x.actualFeeUsd === null) return null;
   return x.actualFeeUsd < x.bufferUsd ? x.actualFeeUsd : x.bufferUsd;
+}
+
+/**
+ * What the sender paid: `amount + charged`, or `amount + buffer` while the charge is not yet known. A failed
+ * transfer cost nothing (the whole reserve came back), so its total is 0; `amount` stays the attempted amount.
+ */
+export function transferTotal(x: Charge): Usd {
+  if (x.state === "failed") return usd(0n);
+  return usd(x.amountUsd + (chargedOf(x) ?? x.bufferUsd));
 }
 
 /**
@@ -79,7 +91,7 @@ export async function getTransfer(deps: { uow: UnitOfWork }, userId: string, idO
     amount: x.amountUsd,
     networkCost: x.bufferUsd,
     charged,
-    total: usd(x.amountUsd + (charged ?? x.bufferUsd)),
+    total: transferTotal(x),
     recipient:
       x.kind === "send"
         ? { username: person?.username ?? "", displayName: person?.displayName ?? "" }

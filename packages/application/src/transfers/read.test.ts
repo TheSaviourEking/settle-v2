@@ -104,7 +104,7 @@ describe("getTransfer", () => {
     expect(pending.value).toMatchObject({ status: "on_its_way", charged: null, total: usd(50_100_000n), completedAt: null });
     const failed = await getTransfer({ uow: t.uow }, ADA, (await transfer("failed")).id);
     if (failed.kind !== "ok") throw new Error(JSON.stringify(failed));
-    expect(failed.value).toMatchObject({ status: "back_in_balance", charged: usd(0n), total: usd(50_000_000n) });
+    expect(failed.value).toMatchObject({ status: "back_in_balance", charged: usd(0n), amount: usd(50_000_000n), total: usd(0n) });
     const unseen = await getTransfer({ uow: t.uow }, ADA, (await transfer("send_unseen")).id);
     expect(unseen.kind === "ok" && unseen.value.status).toBe("checking");
   });

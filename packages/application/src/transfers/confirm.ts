@@ -44,6 +44,12 @@ async function gates(r: Repos, userId: string, quoteId: string, profile: Cashout
   }
   const flags = (await r.config.effective("feature_flags", now)).value;
   if (flags.sendsPaused) return refuse("SENDS_PAUSED", "Sending is paused right now. Your balance is unchanged.");
+  // A request the quote pays must still be open and unexpired: it may have been paid or closed since the quote.
+  if (quote.kind === "send" && quote.linkId !== null && quote.recipientUserId !== null) {
+    const link = await r.links.getLink(quote.recipientUserId, quote.linkId);
+    const live = link && link.status === "open" && (link.expiresAt === null || link.expiresAt.getTime() > now.getTime());
+    if (!live) return refuse("REQUEST_NOT_FOUND", "That request was not found, or is no longer open. Your balance is unchanged.");
+  }
   if (quote.kind === "withdraw") {
     const allowed = withdrawalsAllowed(flags, profile);
     if (allowed) return allowed;

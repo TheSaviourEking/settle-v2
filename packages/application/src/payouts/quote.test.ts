@@ -175,6 +175,7 @@ describe("createQuote", () => {
     const over = await quote("100");
     expect(refusal(over)).toBe("LIMIT_EXCEEDED");
     expect(detailOf(over)).toEqual({ remainingUsd: "50000000" });
+    expect(over.kind === "rejected" && over.message).toContain("today's limit for money out");
     expect(refusal(await quote("50"))).toBe("ok");
   });
 
