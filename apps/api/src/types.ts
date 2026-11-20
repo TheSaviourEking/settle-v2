@@ -1,7 +1,7 @@
 import type { Env } from "@settle/config";
 import type { Asset, Chain } from "@settle/contracts";
-import type { FakeChain, FakeFlagOverlay, FakeNotifier, FakeOfframp, FakeVault } from "@settle/fakes";
-import type { BankDirectory, Clock, Logger, Notifier, OfframpProvider, ProviderHint, RandomSource, UnitOfWork, WalletProvider } from "@settle/ports";
+import type { FakeChain, FakeFlagOverlay, FakeNotifier, FakeOfframp, FakeScreening, FakeUsers, FakeVault } from "@settle/fakes";
+import type { BankDirectory, Clock, Logger, Notifier, OfframpProvider, ProviderHint, RandomSource, ScreeningProvider, UnitOfWork, WalletProvider } from "@settle/ports";
 
 export type AppEnv = {
   Variables: {
@@ -13,7 +13,7 @@ export type AppEnv = {
   };
 };
 
-export type Fakes = { chain: FakeChain; notifier: FakeNotifier; wallet: WalletProvider; vault: FakeVault; offramp: FakeOfframp; flags: FakeFlagOverlay };
+export type Fakes = { chain: FakeChain; notifier: FakeNotifier; wallet: WalletProvider; vault: FakeVault; offramp: FakeOfframp; flags: FakeFlagOverlay; screening: FakeScreening; users: FakeUsers };
 
 /** Everything the HTTP layer needs. Built by compose.ts; the routes know no provider by name. */
 export type AppDeps = {
@@ -25,6 +25,7 @@ export type AppDeps = {
   pepper: string;
   banks: BankDirectory;
   offramp: OfframpProvider;
+  screening: ScreeningProvider;
   payable: ReadonlyArray<{ chain: Chain; asset: Asset }>;
   hooks: {
     /** Signature over the raw bytes. False for anything that does not verify. */

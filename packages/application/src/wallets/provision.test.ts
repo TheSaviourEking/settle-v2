@@ -80,6 +80,7 @@ describe("provisionWallet", () => {
         }),
       balances: async () => ok([]),
       transfer: async () => unknown("not used"),
+      estimateFee: async () => unknown("not used"),
     };
     const vault = recordingVault();
     expect(await provisionWallet(deps({ wallet, vault }), USER)).toBe("ready");
@@ -224,6 +225,7 @@ describe("provisionWallet", () => {
         }),
       balances: async () => ok([]),
       transfer: async () => unknown("not used"),
+      estimateFee: async () => unknown("not used"),
     };
     expect(await provisionWallet(deps({ wallet, vault }), USER)).toBe("needs_review");
     expect(vault.seen).toEqual([]);
@@ -303,6 +305,7 @@ describe("provisionWallet", () => {
         }),
       balances: async () => ok([]),
       transfer: async () => unknown("not used"),
+      estimateFee: async () => unknown("not used"),
     };
     await expect(provisionWallet({ ...deps({ wallet, vault: recordingVault() }) }, B)).rejects.toThrow(/address/i);
     const rows = await t.owner`select 1 from wallet_accounts where user_id = ${B}`;
@@ -363,6 +366,7 @@ describe("provisionWallet", () => {
         ok({ providerAccountId: "acct-s", addresses: [{ chain: "solana", address: "SoLaNaAddr1111" }], key: secretHandoff("k") }),
       balances: async () => ok([]),
       transfer: async () => unknown("not used"),
+      estimateFee: async () => unknown("not used"),
     };
     expect(await provisionWallet(deps({ wallet, vault }), USER)).toBe("needs_review");
     expect(vault.seen).toEqual([]);
@@ -384,6 +388,7 @@ describe("provisionWallet", () => {
         }),
       balances: async () => ok([]),
       transfer: async () => unknown("not used"),
+      estimateFee: async () => unknown("not used"),
     };
     // base is payable twice (USDC, USDT): still one watch. solana is not payable: none.
     const payable = [{ chain: "base", asset: "USDC" }, { chain: "base", asset: "USDT" }] as const;

@@ -1,4 +1,4 @@
-import { normalizeAddress, ok, rejected, unknown, type ChainAddress, type Usd } from "@settle/contracts";
+import { normalizeAddress, ok, rejected, unknown, usd, type ChainAddress, type Usd } from "@settle/contracts";
 import type { Db } from "@settle/persistence";
 import { secretHandoff, type WalletManifest, type WalletProvider } from "@settle/ports";
 import { createHash } from "node:crypto";
@@ -17,6 +17,11 @@ export const FAKE_WALLET_MANIFEST: WalletManifest = {
 
 /** What the fake wallet records for every transfer that moved money, keyed by recipient address. */
 export type FakeTransferRecord = { providerAccountId: string; amount: string; txHash: string };
+/** The network fee every fake transfer carries: above the $0.05 estimate, below the $0.10 minimum buffer. */
+export const FAKE_NETWORK_FEE: Usd = usd(60_000n);
+export const FAKE_ESTIMATED_FEE: Usd = usd(50_000n);
+/** Where the fake network fee goes. No fake wallet owns it (their addresses are derived from random keys). */
+export const FAKE_FEE_SINK = "0x00000000000000000000000000000000000fee00";
 export const FAKE_TRANSFER_NS = "wallet-transfer";
 
 /** The cents of a USD amount, e.g. 10_660000n micro-units ($10.66) is 66. Selects the magic amounts. */
@@ -48,6 +53,8 @@ export function createFakeWallet(opts: { db?: Db; store?: FakeStore; chain?: Fak
         addresses,
         keyMaterial,
       });
+      // So a transfer can find the sender's own address from the account id.
+      await store.put("wallet-account-base", acct.providerAccountId, acct.addresses.find((a) => a.chain === "base")?.address ?? null);
       return ok({
         providerAccountId: acct.providerAccountId,
         addresses: acct.addresses,
@@ -67,11 +74,19 @@ export function createFakeWallet(opts: { db?: Db; store?: FakeStore; chain?: Fak
       const record: FakeTransferRecord = { providerAccountId, amount: String(amount), txHash };
       await store.put(FAKE_TRANSFER_NS, recipient, record);
       if (opts.chain) {
-        await opts.chain.emit({ to: recipient, amount, txHash });
+        // From the sender's own Base address when the account is known; an unknown id falls back to the chain's random sender.
+        const own = await store.get<string | null>("wallet-account-base", providerAccountId);
+        const from = own ? { from: own } : {};
+        const principal = await opts.chain.emit({ to: recipient, amount, txHash, ...from });
+        // The network fee rides in the same tx and block, right after the principal.
+        await opts.chain.emit({ to: FAKE_FEE_SINK, amount: FAKE_NETWORK_FEE, txHash, logIndex: 1, blockNumber: principal.blockNumber, ...from });
         await opts.chain.confirm(txHash, 12);
       }
       if (cents === 77) return unknown("fake transfer outcome unknown (money moved)");
       return ok({ providerRef: `fake-transfer-${n}`, txHash, feeUsd: null });
+    },
+    async estimateFee() {
+      return ok(FAKE_ESTIMATED_FEE);
     },
   };
 }

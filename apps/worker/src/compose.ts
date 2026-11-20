@@ -5,10 +5,10 @@ import { createEvmObserver, TOKENS } from "@settle/adapter-evm";
 import { createOnSwitch } from "@settle/adapter-onswitch";
 import { createSesEmail } from "@settle/adapter-ses";
 import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
-import { createRoutedNotifier, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withFlagOverlay, withSmokeSink } from "@settle/application";
+import { createRoutedNotifier, createUnconfiguredScreening, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withFlagOverlay, withSmokeSink } from "@settle/application";
 import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
 import { renderNotification, type Chain } from "@settle/contracts";
-import { createFakeChain, createFakeFlagOverlay, createFakeNotifier, createFakeOfframp, createFakeVault, createFakeWallet, createFakeWatcher } from "@settle/fakes";
+import { createFakeChain, createFakeFlagOverlay, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeVault, createFakeWallet, createFakeWatcher } from "@settle/fakes";
 import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { createSentryReporter, loggerFromEnv, noopReporter } from "@settle/observability";
 import type {
@@ -22,6 +22,7 @@ import type {
   OfframpProvider,
   RandomSource,
   SmsSender,
+  ScreeningProvider,
   WalletProvider,
 } from "@settle/ports";
 import { randomBytes, randomInt } from "node:crypto";
@@ -166,6 +167,7 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
 
   let wallet: WalletProvider;
   let offramp: OfframpProvider;
+  let screening: ScreeningProvider;
   let observer: ChainObserver;
   let vault: KeyVault;
   let watcher: AddressWatcher;
@@ -179,6 +181,7 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     // funding resolution can see it, and a failed payout's refund comes back as a deposit.
     wallet = createFakeWallet({ db, chain });
     offramp = createFakeOfframp({ db, chain, clock });
+    screening = createFakeScreening({ db });
     vault = createFakeVault({ db });
     watcher = createFakeWatcher();
   } else {
@@ -194,6 +197,8 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     });
     wallet = onswitch.wallet;
     offramp = onswitch.offramp;
+    // No screening provider is chosen yet: every check is unknown, so withdrawals fail closed.
+    screening = createUnconfiguredScreening();
     observer = createEvmObserver({ rpc: { base: need(env.evmRpcBase, "EVM_RPC_BASE") }, maxBlocks: env.baseScanMaxBlocks, ...http });
     vault = createEscrowVault({ db, publicKeyPem: escrow.publicKeyPem, keyId: escrow.keyId, clock, logger: log.child({ adapter: "escrow" }) });
     watcher = createAlchemyWatcher({ notifyToken: alchemy.notifyToken, webhookId: alchemy.webhookId, log: log.child({ adapter: "alchemy" }), ...http });
@@ -211,6 +216,7 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     observer,
     wallet,
     offramp,
+    screening,
     feeRecipient: env.offrampFeeRecipient,
     webOrigin: env.webOrigin,
     vault,

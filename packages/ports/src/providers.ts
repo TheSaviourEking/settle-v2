@@ -54,6 +54,19 @@ export interface WalletProvider {
     asset: "base:usdc";
     amount: Usd;
   }): Promise<Outcome<{ providerRef: string | null; txHash: string | null; feeUsd: Usd | null }>>;
+  /** The network fee a transfer of `amount` to `to` would cost now. Read-only, so retry is safe. */
+  estimateFee(i: { providerAccountId: string; to: string; asset: "base:usdc"; amount: Usd }): Promise<Outcome<Usd>>;
+}
+
+export interface ScreeningManifest {
+  provider: string;
+  chains: Chain[];
+}
+
+/** Checks a crypto address before money goes to it. `unknown` fails closed: the caller treats it as not clear. */
+export interface ScreeningProvider {
+  manifest: ScreeningManifest;
+  screenAddress(i: { chain: Chain; address: string }): Promise<Outcome<{ result: "clear" | "blocked" }>>;
 }
 
 export interface OfframpManifest {

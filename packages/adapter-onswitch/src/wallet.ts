@@ -81,6 +81,11 @@ export function createWallet(http: Http, log: Logger, callbackUrl: string): Wall
   return {
     manifest,
 
+    // TODO(Task 3): implement from the documented shape (POST /wallet/fee -> estimated_fee).
+    async estimateFee() {
+      return unknown("not implemented");
+    },
+
     async createAccount({ label }) {
       // 1. Look up by name. A lookup that fails in any way is `unknown`: it must never fall through
       // to a create, or a wallet we could not see would be duplicated.

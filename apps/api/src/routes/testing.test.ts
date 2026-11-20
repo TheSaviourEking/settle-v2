@@ -6,6 +6,8 @@ const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["POST", "/v1/_test/chain/confirm"],
   ["GET", "/v1/_test/last-code?contact=ada@example.com"],
   ["POST", "/v1/_test/config/flags"],
+  ["POST", "/v1/_test/screening/block"],
+  ["POST", "/v1/_test/users/tier"],
   ["GET", "/v1/_debug/ip"],
 ];
 
@@ -66,6 +68,35 @@ describe("POST /v1/_test/config/flags", () => {
     expect(res.status).toBe(200);
     expect(await json(res)).toMatchObject({ overlay: { sendsPaused: true, withdrawalsEnabled: true } });
     await post({ sendsPaused: false, withdrawalsEnabled: false });
+  });
+});
+
+describe("POST /v1/_test/screening/block and /v1/_test/users/tier", () => {
+  const api = useApi();
+  const address = `0x${"ab".repeat(20)}`;
+  it("blocks an address on the fake screening provider", async () => {
+    const screening = api.composed.services.screening;
+    expect(await screening.screenAddress({ chain: "base", address })).toEqual({ kind: "ok", value: { result: "clear" } });
+    expect((await api.call("POST", "/v1/_test/screening/block", { json: { address } })).status).toBe(200);
+    expect(await screening.screenAddress({ chain: "base", address })).toEqual({ kind: "ok", value: { result: "blocked" } });
+    expect((await api.call("POST", "/v1/_test/screening/block", { json: {} })).status).toBe(400);
+  });
+  it("sets users.tier by username; an unknown username is 404 and a bad tier is 400", async () => {
+    await api.t.owner`insert into users (id, username, display_name) values ('0192f0a0-0000-7000-8000-0000000000aa', 'tiered', 'Tia')`;
+    const res = await api.call("POST", "/v1/_test/users/tier", { json: { username: "tiered", tier: 2 } });
+    expect(res.status).toBe(200);
+    expect((await api.t.owner<{ tier: number }[]>`select tier from users where username = 'tiered'`)[0]?.tier).toBe(2);
+    expect((await api.call("POST", "/v1/_test/users/tier", { json: { username: "nobody", tier: 2 } })).status).toBe(404);
+    expect((await api.call("POST", "/v1/_test/users/tier", { json: { username: "tiered", tier: 9 } })).status).toBe(400);
+  });
+});
+
+describe("staging screening and tier routes need the test key", () => {
+  const KEY = "k".repeat(32);
+  const api = useApi({ SETTLE_ENV: "staging", TEST_ROUTES_KEY: KEY });
+  it("404 without the key", async () => {
+    expect((await api.call("POST", "/v1/_test/screening/block", { json: { address: `0x${"ab".repeat(20)}` } })).status).toBe(404);
+    expect((await api.call("POST", "/v1/_test/users/tier", { json: { username: "x", tier: 2 } })).status).toBe(404);
   });
 });
 

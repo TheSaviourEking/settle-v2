@@ -14,6 +14,9 @@ import {
   createFakeVault,
   createFakeWallet,
   createFakeWatcher,
+  createFakeScreening,
+  FAKE_FEE_SINK,
+  FAKE_NETWORK_FEE,
   memoryStore,
   createFakeFlagOverlay,
   type FakeChain,
@@ -99,6 +102,87 @@ for (const mode of ["memory", "postgres"] as const) {
         setUnrecognisedStatus: (id) => offramp.setRawStatus(id, "mystery_state"),
       });
     }
+
+    describe("FakeWallet honest transfers and screening", () => {
+      const shared = () => (mode === "postgres" ? { db: ctx.db } : { store: memoryStore() });
+      const setup = async () => {
+        const s = shared();
+        const c = createFakeChain(s);
+        const wallet = createFakeWallet({ ...s, chain: c });
+        const acct = await wallet.createAccount({ userId: `u-${Math.random()}`, label: "main" });
+        if (acct.kind !== "ok") throw new Error("expected ok");
+        const own = acct.value.addresses.find((a) => a.chain === "base")?.address ?? "";
+        return { s, c, wallet, id: acct.value.providerAccountId, own };
+      };
+      const to = `0x${"cd".repeat(20)}`;
+
+      it("a fake transfer's principal comes from the sender's own base address", async () => {
+        const { c, wallet, id, own } = await setup();
+        const r = await wallet.transfer({ providerAccountId: id, to, asset: "base:usdc", amount: usd(5_000_000n) });
+        if (r.kind !== "ok" || !r.value.txHash) throw new Error("expected ok");
+        const tx = await c.transfersInTx("base", r.value.txHash);
+        if (tx.kind !== "ok" || tx.value === "not_found") throw new Error("expected transfers");
+        const principal = tx.value.find((t) => t.logIndex === 0);
+        expect(principal).toMatchObject({ from: own, to, amount: 5_000_000n });
+        expect(own).toMatch(/^0x[0-9a-f]{40}$/);
+      });
+
+      it("a fake transfer carries a $0.06 fee transfer in the same tx at log index 1", async () => {
+        const { c, wallet, id, own } = await setup();
+        const r = await wallet.transfer({ providerAccountId: id, to, asset: "base:usdc", amount: usd(5_000_000n) });
+        if (r.kind !== "ok" || !r.value.txHash) throw new Error("expected ok");
+        const tx = await c.transfersInTx("base", r.value.txHash);
+        if (tx.kind !== "ok" || tx.value === "not_found") throw new Error("expected transfers");
+        expect(tx.value).toHaveLength(2);
+        const fee = tx.value.find((t) => t.logIndex === 1);
+        expect(FAKE_NETWORK_FEE).toBe(usd(60_000n));
+        expect(fee).toMatchObject({ from: own, to: FAKE_FEE_SINK, amount: FAKE_NETWORK_FEE });
+        expect(fee?.blockNumber).toBe(tx.value.find((t) => t.logIndex === 0)?.blockNumber);
+        expect(fee?.confirmations).toBeGreaterThanOrEqual(12);
+      });
+
+      it("a .77 transfer still emits both transfers and answers unknown", async () => {
+        const { c, wallet, id } = await setup();
+        const r = await wallet.transfer({ providerAccountId: id, to, asset: "base:usdc", amount: usd(10_770_000n) });
+        expect(r.kind).toBe("unknown");
+        const scan = await c.transfersTo("base", [to, FAKE_FEE_SINK], 0n);
+        if (scan.kind !== "ok") throw new Error("expected ok");
+        expect(scan.value.transfers.map((t) => t.logIndex).sort()).toEqual([0, 1]);
+        expect(new Set(scan.value.transfers.map((t) => t.txHash)).size).toBe(1);
+      });
+
+      it("a .78 transfer answers unknown and moves nothing", async () => {
+        const { c, wallet, id } = await setup();
+        expect((await wallet.transfer({ providerAccountId: id, to, asset: "base:usdc", amount: usd(10_780_000n) })).kind).toBe("unknown");
+        const scan = await c.transfersTo("base", [to, FAKE_FEE_SINK], 0n);
+        if (scan.kind !== "ok") throw new Error("expected ok");
+        expect(scan.value.transfers).toHaveLength(0);
+      });
+
+      it("no fake wallet owns the fee sink", async () => {
+        const { own } = await setup();
+        expect(own).not.toBe(FAKE_FEE_SINK);
+        expect(FAKE_FEE_SINK).toMatch(/^0x[0-9a-f]{40}$/);
+      });
+
+      it("estimateFee on the fake is $0.05", async () => {
+        const { wallet, id } = await setup();
+        const r = await wallet.estimateFee({ providerAccountId: id, to, asset: "base:usdc", amount: usd(5_000_000n) });
+        expect(r).toEqual({ kind: "ok", value: usd(50_000n) });
+      });
+
+      it("fake screening is clear by default and blocked after the test route", async () => {
+        const s = shared();
+        const screening = createFakeScreening(s);
+        const addr1 = `0x${"Ab".repeat(20)}`;
+        expect(await screening.screenAddress({ chain: "base", address: addr1 })).toEqual({ kind: "ok", value: { result: "clear" } });
+        await screening.block(addr1);
+        expect(await screening.screenAddress({ chain: "base", address: addr1.toLowerCase() })).toEqual({ kind: "ok", value: { result: "blocked" } });
+        expect(await screening.screenAddress({ chain: "base", address: to })).toEqual({ kind: "ok", value: { result: "clear" } });
+        // A second instance on the same store sees the block (api and worker share it).
+        expect(await createFakeScreening(s).screenAddress({ chain: "base", address: addr1 })).toEqual({ kind: "ok", value: { result: "blocked" } });
+      });
+    });
 
     describe("FakeOfframp semantics", () => {
       // One store shared by the chain, wallet and offramp, as in the api/worker/e2e processes.

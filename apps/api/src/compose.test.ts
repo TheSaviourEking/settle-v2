@@ -109,6 +109,15 @@ describe("compose with PROVIDERS=real", () => {
     });
   });
 
+  it("the real-mode composition root wires unconfigured screening", async () => {
+    await withComposed(realEnv(), async (c) => {
+      expect(await c.services.screening.screenAddress({ chain: "base", address: `0x${"ab".repeat(20)}` })).toEqual({
+        kind: "unknown",
+        evidence: "no screening provider configured",
+      });
+    });
+  });
+
   it("fails closed when real-provider config is missing, even if loadEnv was bypassed", async () => {
     const env = realEnv();
     for (const broken of [{ escrow: undefined }, { onswitchApiKey: undefined }, { alchemy: undefined }, { evmRpcBase: undefined }]) {
