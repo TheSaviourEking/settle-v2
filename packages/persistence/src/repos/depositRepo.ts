@@ -87,6 +87,34 @@ export function createDepositRepo(tx: Tx): DepositRepo {
       return rows.length === 1;
     },
 
+    async linkTransfer(depositId, transferId) {
+      const rows = await tx
+        .update(deposits)
+        .set({ transferId })
+        .where(and(eq(deposits.id, depositId), isNull(deposits.transferId)))
+        .returning({ id: deposits.id });
+      return rows.length === 1;
+    },
+
+    async depositByTx(chain, txHash, toAddress) {
+      const [row] = await tx
+        .select({ id: deposits.id, userId: deposits.userId, amount: deposits.amount, status: deposits.status, transferId: deposits.transferId })
+        .from(deposits)
+        .where(and(eq(deposits.chain, chain), eq(deposits.txHash, txHash), eq(deposits.toAddress, toAddress)))
+        .orderBy(asc(deposits.logIndex))
+        .limit(1);
+      return row ? { ...row, amount: row.amount === null ? null : usd(row.amount) } : null;
+    },
+
+    async fillPayerName(depositId, name) {
+      const rows = await tx
+        .update(receipts)
+        .set({ payerName: name })
+        .where(and(eq(receipts.depositId, depositId), isNull(receipts.payerName)))
+        .returning({ id: receipts.id });
+      return rows.length === 1;
+    },
+
     async findUnlinkedRefund(userId, after, minAmount) {
       const [row] = await tx
         .select({ id: deposits.id, amount: deposits.amount })

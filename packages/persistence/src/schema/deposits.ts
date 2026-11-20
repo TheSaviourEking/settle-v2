@@ -3,6 +3,7 @@ import { bigint, customType, index, integer, pgTable, text, timestamp, unique, u
 import { users } from "./identity.js";
 import { paymentLinks, payerIntents } from "./links.js";
 import { payouts } from "./payouts.js";
+import { transfers } from "./transfers.js";
 
 /** numeric(38,0) <-> bigint, exact: the driver returns numeric as a string, never a JS Number. */
 const amount = customType<{ data: bigint; driverData: string }>({
@@ -37,6 +38,8 @@ export const deposits = pgTable(
     entryKey: text("entry_key"),
     /** The payout this deposit funds or refunds (migration 0017); null for an ordinary deposit. */
     payoutId: uuid("payout_id").references(() => payouts.id),
+    /** The send this deposit credits (migration 0021); null for an ordinary deposit. */
+    transferId: uuid("transfer_id").references(() => transfers.id),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

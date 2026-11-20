@@ -1,4 +1,4 @@
-import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, Usd, Versioned } from "@settle/contracts";
+import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, TransferState, Usd, Versioned } from "@settle/contracts";
 
 export type LedgerEntryLine = {
   entryId: string;
@@ -259,6 +259,9 @@ export type ActivityItem = { serial: string; amount: Usd; payerName: string | nu
 /** A position in a user's activity: the last item's `createdAt` and `serial` (serials are unique). */
 export type ActivityCursor = { at: Date; serial: string };
 
+/** A stored deposit, as `depositByTx` finds it. */
+export type DepositByTx = { id: string; userId: string; amount: Usd | null; status: DepositStatus; transferId: string | null };
+
 /** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
 export interface DepositRepo {
   /** Owners of the given addresses on `chain` (addresses must already be normalised). Unknown addresses are omitted. */
@@ -286,6 +289,21 @@ export interface DepositRepo {
   findUnlinkedRefund(userId: string, after: Date, minAmount: Usd): Promise<{ id: string; amount: Usd } | null>;
   /** The payout a deposit is linked to, or null (also for an unknown deposit). */
   payoutOf(depositId: string): Promise<string | null>;
+  /**
+   * Points the deposit at the send it credits, if it points nowhere yet. False if it is already linked.
+   * Set once: a trigger refuses re-pointing or clearing it.
+   */
+  linkTransfer(depositId: string, transferId: string): Promise<boolean>;
+  /**
+   * The deposit of `chain`/`txHash` to `toAddress` (both normalised), or null. A transaction can carry several
+   * transfers, so the destination picks the one; the lowest log index wins.
+   */
+  depositByTx(chain: Chain, txHash: string, toAddress: string): Promise<DepositByTx | null>;
+  /**
+   * Fills the receipt's payer name (the sender's) for the deposit, only if it has none. False if the
+   * receipt does not exist yet or already carries a name. Receipts have no repo of their own: they live here.
+   */
+  fillPayerName(depositId: string, name: string): Promise<boolean>;
   /** `status = 'matched' WHERE status = 'open'`. False if another transaction matched (or expired) it first. */
   claimIntent(intentId: string): Promise<boolean>;
   /** Marks the link paid if it is open and has a fixed amount; otherwise leaves it. */
@@ -489,7 +507,118 @@ export interface PayoutRepo {
   listForActivity(userId: string, opts: { after?: ActivityCursor; limit: number }): Promise<PayoutActivityItem[]>;
 }
 
+/** An outgoing transfer's quote as stored: the figures the person was shown and the config versions they were decided under. */
+export type TransferQuoteRecord = {
+  id: string;
+  userId: string;
+  kind: TransferKind;
+  /** Set exactly for a send. */
+  recipientUserId: string | null;
+  /** Set exactly for a withdrawal. */
+  withdrawAddressId: string | null;
+  toAddress: string;
+  amountUsd: Usd;
+  /** The network cost reserved on top of the amount. */
+  bufferUsd: Usd;
+  /** The provider's fee estimate the buffer was derived from. */
+  estimateUsd: Usd;
+  linkId: string | null;
+  note: string | null;
+  riskVersion: number;
+  limitsVersion: number;
+  flagsVersion: number;
+  expiresAt: Date;
+  createdAt: Date;
+};
+
+export type TransferKind = "send" | "withdraw";
+
+/** What confirming a quote writes. Never changes afterwards. */
+export type NewTransfer = {
+  id: string;
+  userId: string;
+  serial: string;
+  quoteId: string;
+  kind: TransferKind;
+  recipientUserId: string | null;
+  withdrawAddressId: string | null;
+  toAddress: string;
+  amountUsd: Usd;
+  bufferUsd: Usd;
+  linkId: string | null;
+  note: string | null;
+  createdAt: Date;
+};
+
+/** What moves as a transfer progresses (the columns the app role may update). */
+export type TransferPatch = Partial<{
+  state: TransferState;
+  fromBlock: bigint | null;
+  txHash: string | null;
+  providerRef: string | null;
+  reportedFeeUsd: Usd | null;
+  actualFeeUsd: Usd | null;
+  failureReason: string | null;
+  reviewFlaggedAt: Date | null;
+  sendingAt: Date | null;
+  sentAt: Date | null;
+  completedAt: Date | null;
+}>;
+
+export type TransferRecord = NewTransfer & {
+  state: TransferState;
+  stateVersion: number;
+  fromBlock: bigint | null;
+  txHash: string | null;
+  providerRef: string | null;
+  reportedFeeUsd: Usd | null;
+  actualFeeUsd: Usd | null;
+  failureReason: string | null;
+  reviewFlaggedAt: Date | null;
+  sendingAt: Date | null;
+  sentAt: Date | null;
+  completedAt: Date | null;
+  updatedAt: Date;
+};
+
+/** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
+export interface TransferRepo {
+  insertQuote(q: TransferQuoteRecord): Promise<void>;
+  /** The user's own quote, with when it was used (null while unused). Null if unknown or another user's. */
+  getQuote(userId: string, quoteId: string): Promise<(TransferQuoteRecord & { usedAt: Date | null }) | null>;
+  /** Sets `used_at` if the quote is unused. False if it was already used. */
+  markQuoteUsed(quoteId: string, now: Date): Promise<boolean>;
+  /**
+   * Inserts the transfer in state `reserved` at version 0 (`updated_at = createdAt`) and its first
+   * `transfer_events` row. False if the serial is taken (the caller draws another). A second transfer
+   * for the same quote still throws.
+   */
+  insert(t: NewTransfer): Promise<boolean>;
+  get(id: string): Promise<TransferRecord | null>;
+  /** The user's own transfer, by id or by serial (`idOrSerial`: a serial must already be upper case). */
+  getForUser(userId: string, idOrSerial: string): Promise<TransferRecord | null>;
+  /**
+   * Optimistic update: applies `patch` only if the transfer is still at `fromVersion`, bumps the version,
+   * sets `updated_at = event.at` and appends a `transfer_events` row (from the old state to the new one,
+   * or to the same state when the patch does not move it). False on a version conflict: nothing changes,
+   * no event is written. A tx hash already on another transfer throws (unique violation).
+   */
+  advance(id: string, fromVersion: number, patch: TransferPatch, event: { at: Date; data: Record<string, unknown> }): Promise<boolean>;
+  /** Transfers in any of `states`, least recently updated first. */
+  listActive(states: readonly TransferState[], limit: number): Promise<TransferRecord[]>;
+  /** Total of the user's transfers created at or after `since` that are not `failed`. */
+  usedToday(userId: string, since: Date): Promise<Usd>;
+  /**
+   * The `sent` or `completed` transfer whose transaction is `txHash` (normalised) on `chain`, or null.
+   * Transfers are Base only for now: any other chain answers null.
+   */
+  sentWithHash(chain: Chain, txHash: string): Promise<TransferRecord | null>;
+  /** Distinct Settle users the user last sent to (failed sends excluded), most recent send first. */
+  recentRecipients(userId: string, limit: number): Promise<{ userId: string; lastSentAt: Date }[]>;
+}
+
 export interface Repos {
+  transfers: TransferRepo;
   payouts: PayoutRepo;
   config: ConfigRepo;
   ops: OpsRepo;

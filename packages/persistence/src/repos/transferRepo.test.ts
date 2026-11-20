@@ -1,0 +1,350 @@
+import { TRANSFER_STATES, newId, usd } from "@settle/contracts";
+import { depositEntry } from "@settle/domain";
+import type { DepositRecord, NewTransfer, ReceiptRecord, TransferQuoteRecord } from "@settle/ports";
+import { beforeEach, describe, expect, it } from "vitest";
+import { useTestDb } from "../test/index.js";
+
+const t = useTestDb();
+const ADA = "0192f0a0-0000-7000-8000-000000000001";
+const BOB = "0192f0a0-0000-7000-8000-000000000002";
+const CY = "0192f0a0-0000-7000-8000-000000000003";
+const NOW = new Date("2026-11-19T10:00:00Z");
+const TX = `0x${"cd".repeat(32)}`;
+const BOB_ADDR = "0xab12ab12ab12ab12ab12ab12ab12ab12ab12ab12";
+
+beforeEach(async () => {
+  await t.owner`insert into users (id, username, display_name) values (${ADA}, 'ada', 'Ada'), (${BOB}, 'bob', 'Bob'), (${CY}, 'cy', 'Cy')`;
+});
+
+const quote = (over: Partial<TransferQuoteRecord> = {}): TransferQuoteRecord => ({
+  id: newId(),
+  userId: ADA,
+  kind: "send",
+  recipientUserId: BOB,
+  withdrawAddressId: null,
+  toAddress: BOB_ADDR,
+  amountUsd: usd(50_000_000n),
+  bufferUsd: usd(100_000n),
+  estimateUsd: usd(50_000n),
+  linkId: null,
+  note: null,
+  riskVersion: 3,
+  limitsVersion: 1,
+  flagsVersion: 3,
+  expiresAt: new Date(NOW.getTime() + 60_000),
+  createdAt: NOW,
+  ...over,
+});
+
+/** Quote + transfer through the app role's repo. */
+async function make(over: Partial<NewTransfer> = {}, qOver: Partial<TransferQuoteRecord> = {}): Promise<NewTransfer> {
+  const q = quote({ ...qOver, ...(over.userId ? { userId: over.userId } : {}), ...(over.amountUsd ? { amountUsd: over.amountUsd } : {}) });
+  const n: NewTransfer = {
+    id: newId(),
+    userId: q.userId,
+    serial: `STL-${newId().slice(-4).toUpperCase()}-0001`,
+    quoteId: q.id,
+    kind: q.kind,
+    recipientUserId: q.recipientUserId,
+    withdrawAddressId: q.withdrawAddressId,
+    toAddress: q.toAddress,
+    amountUsd: q.amountUsd,
+    bufferUsd: q.bufferUsd,
+    linkId: null,
+    note: null,
+    createdAt: NOW,
+    ...over,
+  };
+  await t.uow.run(async (r) => {
+    await r.transfers.insertQuote(q);
+    expect(await r.transfers.insert(n)).toBe(true);
+  });
+  return n;
+}
+
+async function dbError(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    const cause = (e as { cause?: { message?: string } }).cause;
+    return cause?.message ?? (e as Error).message;
+  }
+  throw new Error("expected the database to refuse");
+}
+
+describe("migration 0021 shape", () => {
+  it("every transfer state check lists exactly TRANSFER_STATES", async () => {
+    const defs = await t.owner<{ def: string }[]>`
+      select pg_get_constraintdef(oid) as def from pg_constraint
+      where conrelid in ('transfers'::regclass, 'transfer_events'::regclass) and contype = 'c' and pg_get_constraintdef(oid) ~ 'reserved'`;
+    expect(defs).toHaveLength(3); // transfers.state, transfer_events.from_state, transfer_events.to_state
+    for (const { def } of defs) {
+      const listed = [...def.matchAll(/'([a-z_]+)'::text/g)].map((m) => m[1]).sort();
+      expect(listed).toEqual([...TRANSFER_STATES].sort());
+    }
+  });
+
+  it("transfer_events rejects update and delete, even for the owner", async () => {
+    const n = await make();
+    expect(await t.owner`select 1 from transfer_events where transfer_id = ${n.id}`).toHaveLength(1);
+    await expect(t.owner`update transfer_events set to_state = 'failed'`).rejects.toThrow(/append-only/);
+    await expect(t.owner`delete from transfer_events`).rejects.toThrow(/append-only/);
+    await expect(t.db.$client.unsafe(`update transfer_events set to_state = 'failed'`)).rejects.toThrow(/permission denied/);
+  });
+
+  it("settle_app cannot update a transfer's amount (or who, to whom, or which quote)", async () => {
+    await make();
+    const asApp = (col: string) => t.db.$client.unsafe(`update transfers set ${col} = ${col}`);
+    for (const col of ["amount_usd", "buffer_usd", "user_id", "recipient_user_id", "to_address", "quote_id", "serial", "kind"]) {
+      await expect(asApp(col)).rejects.toThrow(/permission denied/);
+    }
+    await expect(t.db.$client.unsafe(`update transfers set state_version = state_version`)).resolves.toBeDefined();
+    await expect(t.db.$client.unsafe(`update transfer_quotes set amount_usd = amount_usd`)).rejects.toThrow(/permission denied/);
+    await expect(t.db.$client.unsafe(`delete from transfers`)).rejects.toThrow(/permission denied/);
+  });
+
+  it("a send names a recipient and no address; a withdrawal the reverse", async () => {
+    for (const bad of [
+      quote({ recipientUserId: null }),
+      quote({ withdrawAddressId: newId() }),
+      quote({ kind: "withdraw" }),
+      quote({ kind: "withdraw", recipientUserId: null, withdrawAddressId: null }),
+    ]) {
+      expect(await dbError(t.uow.run((r) => r.transfers.insertQuote(bad)))).toMatch(/violates check constraint/);
+    }
+    await t.uow.run((r) => r.transfers.insertQuote(quote({ kind: "withdraw", recipientUserId: null, withdrawAddressId: newId() })));
+  });
+
+  it("a quote below $1 or with a note over 80 characters is refused", async () => {
+    expect(await dbError(t.uow.run((r) => r.transfers.insertQuote(quote({ amountUsd: usd(999_999n) }))))).toMatch(/violates check constraint/);
+    expect(await dbError(t.uow.run((r) => r.transfers.insertQuote(quote({ note: "x".repeat(81) }))))).toMatch(/violates check constraint/);
+  });
+});
+
+describe("transfers", () => {
+  it("stores a transfer as reserved at version 0 with its first event, and reads it back exactly", async () => {
+    const n = await make({ note: "lunch" });
+    const got = await t.uow.run((r) => r.transfers.get(n.id));
+    expect(got).toMatchObject({ ...n, state: "reserved", stateVersion: 0, txHash: null, fromBlock: null, updatedAt: NOW });
+    expect(got?.amountUsd).toBe(usd(50_000_000n));
+    const events = await t.owner`select from_state, to_state from transfer_events where transfer_id = ${n.id}`;
+    expect(events).toEqual([{ from_state: null, to_state: "reserved" }]);
+  });
+
+  it("a taken serial reports false; a second transfer for one quote throws", async () => {
+    const n = await make();
+    const q2 = quote();
+    await t.uow.run(async (r) => {
+      await r.transfers.insertQuote(q2);
+      expect(await r.transfers.insert({ ...n, id: newId(), quoteId: q2.id })).toBe(false);
+    });
+    expect(await dbError(t.uow.run((r) => r.transfers.insert({ ...n, id: newId(), serial: "STL-ZZZZ-0002" })))).toMatch(/duplicate key/);
+  });
+
+  it("looks a transfer up by id or serial, for its owner only", async () => {
+    const n = await make();
+    expect((await t.uow.run((r) => r.transfers.getForUser(ADA, n.id)))?.id).toBe(n.id);
+    expect((await t.uow.run((r) => r.transfers.getForUser(ADA, n.serial)))?.id).toBe(n.id);
+    expect(await t.uow.run((r) => r.transfers.getForUser(BOB, n.id))).toBeNull();
+    expect(await t.uow.run((r) => r.transfers.getForUser(BOB, n.serial))).toBeNull();
+    expect(await t.uow.run((r) => r.transfers.getForUser(ADA, "not-a-serial"))).toBeNull();
+  });
+
+  it("marks a quote used once", async () => {
+    const q = quote();
+    await t.uow.run((r) => r.transfers.insertQuote(q));
+    expect((await t.uow.run((r) => r.transfers.getQuote(ADA, q.id)))?.usedAt).toBeNull();
+    expect(await t.uow.run((r) => r.transfers.getQuote(BOB, q.id))).toBeNull();
+    expect(await t.uow.run((r) => r.transfers.markQuoteUsed(q.id, NOW))).toBe(true);
+    expect(await t.uow.run((r) => r.transfers.markQuoteUsed(q.id, NOW))).toBe(false);
+    expect(await t.uow.run((r) => r.transfers.getQuote(ADA, q.id))).toMatchObject({ usedAt: NOW, estimateUsd: usd(50_000n), flagsVersion: 3 });
+  });
+
+  it("advance applies the patch, bumps the version and writes one event", async () => {
+    const n = await make();
+    const at = new Date(NOW.getTime() + 1000);
+    expect(await t.uow.run((r) => r.transfers.advance(n.id, 0, { state: "sending", fromBlock: 123n, sendingAt: at }, { at, data: { t: "sending" } }))).toBe(true);
+    expect(await t.uow.run((r) => r.transfers.get(n.id))).toMatchObject({ state: "sending", stateVersion: 1, fromBlock: 123n, sendingAt: at, updatedAt: at, txHash: null });
+    expect(await t.owner`select from_state, to_state, event from transfer_events where transfer_id = ${n.id} order by at`).toEqual([
+      { from_state: null, to_state: "reserved", event: { t: "reserved" } },
+      { from_state: "reserved", to_state: "sending", event: { t: "sending" } },
+    ]);
+  });
+
+  it("advance with a stale version is a conflict and writes no event", async () => {
+    const n = await make();
+    const at = new Date(NOW.getTime() + 1000);
+    expect(await t.uow.run((r) => r.transfers.advance(n.id, 0, { state: "sending" }, { at, data: { t: "a" } }))).toBe(true);
+    expect(await t.uow.run((r) => r.transfers.advance(n.id, 0, { state: "failed", failureReason: "x" }, { at, data: { t: "b" } }))).toBe(false);
+    expect(await t.uow.run((r) => r.transfers.get(n.id))).toMatchObject({ state: "sending", stateVersion: 1, failureReason: null });
+    expect(await t.owner`select 1 from transfer_events where transfer_id = ${n.id}`).toHaveLength(2);
+  });
+
+  it("two racing advances from one version: exactly one wins", async () => {
+    const n = await make();
+    const at = new Date(NOW.getTime() + 1000);
+    const results = await Promise.all([
+      t.uow.run((r) => r.transfers.advance(n.id, 0, { state: "sending" }, { at, data: { t: "a" } })),
+      t.uow.run((r) => r.transfers.advance(n.id, 0, { state: "failed" }, { at, data: { t: "b" } })),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await t.owner`select 1 from transfer_events where transfer_id = ${n.id}`).toHaveLength(2);
+  });
+
+  it("a second transfer with the same tx hash is refused", async () => {
+    const a = await make();
+    const b = await make();
+    const at = new Date(NOW.getTime() + 1000);
+    expect(await t.uow.run((r) => r.transfers.advance(a.id, 0, { txHash: TX }, { at, data: {} }))).toBe(true);
+    expect(await dbError(t.uow.run((r) => r.transfers.advance(b.id, 0, { txHash: TX }, { at, data: {} })))).toMatch(/duplicate key/);
+    // Rolled back whole: no event for the refused one, and a null hash is never a clash.
+    expect(await t.owner`select 1 from transfer_events where transfer_id = ${b.id}`).toHaveLength(1);
+  });
+
+  it("listActive returns the named states, least recently updated first", async () => {
+    const a = await make();
+    const b = await make();
+    const c = await make();
+    const later = new Date(NOW.getTime() + 5000);
+    await t.uow.run((r) => r.transfers.advance(a.id, 0, { state: "sending" }, { at: later, data: {} }));
+    await t.uow.run((r) => r.transfers.advance(c.id, 0, { state: "send_unseen" }, { at: new Date(NOW.getTime() + 1000), data: {} }));
+    const ids = async (s: readonly ("reserved" | "sending" | "send_unseen")[]) => (await t.uow.run((r) => r.transfers.listActive(s, 10))).map((x) => x.id);
+    expect(await ids(["reserved"])).toEqual([b.id]);
+    expect(await ids(["sending", "send_unseen"])).toEqual([c.id, a.id]);
+    expect(await ids([])).toEqual([]);
+    expect(await t.uow.run((r) => r.transfers.listActive(["sending", "send_unseen", "reserved"], 2))).toHaveLength(2);
+  });
+});
+
+describe("transfers.usedToday", () => {
+  const since = new Date("2026-11-18T23:00:00Z");
+  it("ignores failed transfers, other users and anything before the cut-off", async () => {
+    const a = await make({ amountUsd: usd(5_000_000n), createdAt: new Date("2026-11-19T09:00:00Z") });
+    const f = await make({ amountUsd: usd(7_000_000n), createdAt: new Date("2026-11-19T09:00:00Z") });
+    await make({ amountUsd: usd(11_000_000n), createdAt: since });
+    await make({ amountUsd: usd(13_000_000n), createdAt: new Date("2026-11-18T22:59:59.999Z") });
+    await make({ userId: BOB, recipientUserId: ADA, amountUsd: usd(17_000_000n), createdAt: new Date("2026-11-19T09:00:00Z") });
+    expect(await t.uow.run((r) => r.transfers.advance(f.id, 0, { state: "failed", failureReason: "x" }, { at: NOW, data: {} }))).toBe(true);
+    expect(a.userId).toBe(ADA);
+    expect(await t.uow.run((r) => r.transfers.usedToday(ADA, since))).toBe(usd(16_000_000n));
+    expect(await t.uow.run((r) => r.transfers.usedToday(BOB, since))).toBe(usd(17_000_000n));
+    expect(await t.uow.run((r) => r.transfers.usedToday(CY, since))).toBe(usd(0n));
+  });
+});
+
+describe("transfers.sentWithHash and recentRecipients", () => {
+  it("finds only a sent or completed transfer by its hash, and only on Base", async () => {
+    const n = await make();
+    const at = new Date(NOW.getTime() + 1000);
+    await t.uow.run((r) => r.transfers.advance(n.id, 0, { state: "send_unknown", txHash: TX }, { at, data: {} }));
+    expect(await t.uow.run((r) => r.transfers.sentWithHash("base", TX))).toBeNull();
+    await t.uow.run((r) => r.transfers.advance(n.id, 1, { state: "sent" }, { at, data: {} }));
+    expect((await t.uow.run((r) => r.transfers.sentWithHash("base", TX)))?.id).toBe(n.id);
+    expect(await t.uow.run((r) => r.transfers.sentWithHash("ethereum", TX))).toBeNull();
+    expect(await t.uow.run((r) => r.transfers.sentWithHash("base", `0x${"00".repeat(32)}`))).toBeNull();
+    await t.uow.run((r) => r.transfers.advance(n.id, 2, { state: "completed" }, { at, data: {} }));
+    expect((await t.uow.run((r) => r.transfers.sentWithHash("base", TX)))?.id).toBe(n.id);
+  });
+
+  it("lists distinct recipients, most recent send first, skipping failed sends", async () => {
+    await make({ createdAt: new Date("2026-11-19T08:00:00Z") });
+    await make({ recipientUserId: CY, createdAt: new Date("2026-11-19T09:00:00Z") });
+    await make({ createdAt: new Date("2026-11-19T10:00:00Z") });
+    const failed = await make({ recipientUserId: ADA, userId: ADA, createdAt: new Date("2026-11-19T11:00:00Z") }, { recipientUserId: ADA });
+    await t.uow.run((r) => r.transfers.advance(failed.id, 0, { state: "failed" }, { at: NOW, data: {} }));
+    await make({ userId: BOB, recipientUserId: CY, createdAt: new Date("2026-11-19T12:00:00Z") });
+    const got = await t.uow.run((r) => r.transfers.recentRecipients(ADA, 10));
+    expect(got.map((x) => x.userId)).toEqual([BOB, CY]);
+    expect(got[0]?.lastSentAt).toEqual(new Date("2026-11-19T10:00:00Z"));
+    expect(await t.uow.run((r) => r.transfers.recentRecipients(ADA, 1))).toHaveLength(1);
+  });
+});
+
+describe("deposit and receipt links", () => {
+  const deposit = (over: Partial<DepositRecord> = {}): DepositRecord => ({
+    id: "0192f0a0-0000-7000-8000-0000000000d1",
+    chain: "base",
+    txHash: TX,
+    logIndex: 0,
+    userId: BOB,
+    toAddress: BOB_ADDR,
+    tokenContract: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    asset: "USDC",
+    rawAmount: 50_000_000n,
+    amount: usd(50_000_000n),
+    status: "credited",
+    entryKey: `deposit:base:${TX}:0`,
+    createdAt: NOW,
+    ...over,
+  });
+  const receipt = (over: Partial<ReceiptRecord> = {}): ReceiptRecord => ({
+    id: newId(),
+    serial: "STL-AAAA-0001",
+    depositId: "0192f0a0-0000-7000-8000-0000000000d1",
+    userId: BOB,
+    linkId: null,
+    intentId: null,
+    payerName: null,
+    amount: usd(50_000_000n),
+    createdAt: NOW,
+    ...over,
+  });
+
+  beforeEach(async () => {
+    await t.owner`insert into ledger_accounts (key, kind, normal_side) values
+      (${`user:${BOB}:available`}, 'user_available', 'credit'), ('holder:fake:a1:USDC', 'holder', 'debit')`;
+    await t.uow.run(async (r) => {
+      await r.ledger.post(depositEntry({ userId: BOB, provider: "fake", providerAccountId: "a1", asset: "USDC", chain: "base", txHash: TX, logIndex: 0, amount: usd(50_000_000n) }));
+      await r.deposits.insertDeposit(deposit());
+    });
+  });
+
+  it("finds a deposit by transaction and destination", async () => {
+    expect(await t.uow.run((r) => r.deposits.depositByTx("base", TX, BOB_ADDR))).toEqual({
+      id: deposit().id,
+      userId: BOB,
+      amount: usd(50_000_000n),
+      status: "credited",
+      transferId: null,
+    });
+    expect(await t.uow.run((r) => r.deposits.depositByTx("base", TX, "0x" + "11".repeat(20)))).toBeNull();
+    expect(await t.uow.run((r) => r.deposits.depositByTx("ethereum", TX, BOB_ADDR))).toBeNull();
+  });
+
+  it("linkTransfer is set-once", async () => {
+    const n1 = await make();
+    const n2 = await make();
+    const id = deposit().id;
+    expect(await t.uow.run((r) => r.deposits.linkTransfer(id, n1.id))).toBe(true);
+    expect(await t.uow.run((r) => r.deposits.linkTransfer(id, n2.id))).toBe(false);
+    expect(await t.uow.run((r) => r.deposits.linkTransfer(id, n1.id))).toBe(false);
+    expect((await t.uow.run((r) => r.deposits.depositByTx("base", TX, BOB_ADDR)))?.transferId).toBe(n1.id);
+    // The trigger binds the owner too.
+    await expect(t.owner`update deposits set transfer_id = ${n2.id}`).rejects.toThrow(/set once/);
+    await expect(t.owner`update deposits set transfer_id = null`).rejects.toThrow(/set once/);
+  });
+
+  it("fillPayerName never overwrites a name", async () => {
+    const id = deposit().id;
+    // No receipt yet: nothing to fill.
+    expect(await t.uow.run((r) => r.deposits.fillPayerName(id, "Ada"))).toBe(false);
+    await t.uow.run((r) => r.deposits.insertReceipt(receipt()));
+    expect(await t.uow.run((r) => r.deposits.fillPayerName(id, "Ada"))).toBe(true);
+    expect(await t.uow.run((r) => r.deposits.fillPayerName(id, "Eve"))).toBe(false);
+    expect((await t.owner<{ payer_name: string }[]>`select payer_name from receipts`)[0]?.payer_name).toBe("Ada");
+    await expect(t.owner`update receipts set payer_name = 'Eve'`).rejects.toThrow(/set once/);
+  });
+
+  it("a send's receipt may carry a name without an intent; an intent's receipt still needs one", async () => {
+    await t.uow.run(async (r) => expect(await r.deposits.insertReceipt(receipt({ payerName: "Ada" }))).toBe(true));
+    expect((await t.owner<{ payer_name: string }[]>`select payer_name from receipts`)[0]?.payer_name).toBe("Ada");
+    await t.owner`insert into payer_intents (id, user_id, payer_name, amount, expires_at) values (${CY}, ${BOB}, 'Zed', 50000000, ${NOW})`;
+    await t.owner`delete from receipts`;
+    expect(await dbError(t.uow.run((r) => r.deposits.insertReceipt(receipt({ intentId: CY }))))).toMatch(/violates check constraint/);
+  });
+
+  it("the app role may update only the payer name of a receipt", async () => {
+    await expect(t.db.$client.unsafe(`update receipts set amount = amount`)).rejects.toThrow(/permission denied/);
+    await expect(t.db.$client.unsafe(`update receipts set payer_name = payer_name`)).resolves.toBeDefined();
+  });
+});

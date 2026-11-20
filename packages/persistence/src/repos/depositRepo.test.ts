@@ -82,7 +82,7 @@ describe("deposits schema", () => {
     await expect(t.db.$client`update deposits set status = 'credited'`).rejects.toThrow(/permission denied/);
     await expect(t.db.$client`update deposits set user_id = user_id`).rejects.toThrow(/permission denied/);
     await expect(t.db.$client`delete from deposits`).rejects.toThrow(/permission denied/);
-    await expect(t.db.$client`update receipts set payer_name = 'x'`).rejects.toThrow(/permission denied/);
+    await expect(t.db.$client`update receipts set amount = amount`).rejects.toThrow(/permission denied/);
     await expect(t.db.$client`delete from receipts`).rejects.toThrow(/permission denied/);
     await expect(t.db.$client`delete from chain_cursors`).rejects.toThrow(/permission denied/);
   });
