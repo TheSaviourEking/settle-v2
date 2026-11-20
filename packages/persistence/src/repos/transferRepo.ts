@@ -137,12 +137,17 @@ export function createTransferRepo(tx: Tx): TransferRepo {
       return true;
     },
 
-    async listActive(states, limit) {
+    async listActive(states, limit, after) {
       if (states.length === 0) return [];
       const rows = await tx
         .select()
         .from(transfers)
-        .where(inArray(transfers.state, [...states]))
+        .where(
+          and(
+            inArray(transfers.state, [...states]),
+            after ? sql`(${transfers.updatedAt}, ${transfers.id}) > (${after.updatedAt.toISOString()}::timestamptz, ${after.id}::uuid)` : undefined,
+          ),
+        )
         .orderBy(asc(transfers.updatedAt), asc(transfers.id))
         .limit(limit);
       return rows.map(toRecord);
@@ -159,6 +164,30 @@ export function createTransferRepo(tx: Tx): TransferRepo {
     async sentWithHash(chain, txHash) {
       if (chain !== "base") return null;
       return one(and(eq(transfers.txHash, txHash), inArray(transfers.state, ["sent", "completed"])));
+    },
+
+    async holderOfHash(txHash) {
+      const [row] = await tx.select({ id: transfers.id }).from(transfers).where(eq(transfers.txHash, txHash)).limit(1);
+      return row?.id ?? null;
+    },
+
+    async pendingSendTo(senderUserId, recipientUserId, amount) {
+      const rows = await tx
+        .select()
+        .from(transfers)
+        .where(
+          and(
+            eq(transfers.userId, senderUserId),
+            eq(transfers.kind, "send"),
+            eq(transfers.recipientUserId, recipientUserId),
+            eq(transfers.amountUsd, amount),
+            inArray(transfers.state, ["sending", "send_unknown", "send_unseen", "needs_review"]),
+            isNull(transfers.txHash),
+          ),
+        )
+        .orderBy(asc(transfers.createdAt), asc(transfers.id))
+        .limit(1);
+      return rows[0] ? toRecord(rows[0]) : null;
     },
 
     async recentRecipients(userId, limit) {

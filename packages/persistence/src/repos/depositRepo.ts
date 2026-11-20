@@ -115,6 +115,11 @@ export function createDepositRepo(tx: Tx): DepositRepo {
       return rows.length === 1;
     },
 
+    async lockTx(chain, txHash) {
+      // Transaction-scoped: released at commit or rollback. Keyed by chain and hash only.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`tx:${chain}:${txHash}`}, 0))`);
+    },
+
     async findUnlinkedRefund(userId, after, minAmount) {
       const [row] = await tx
         .select({ id: deposits.id, amount: deposits.amount })
@@ -123,6 +128,8 @@ export function createDepositRepo(tx: Tx): DepositRepo {
           and(
             eq(deposits.userId, userId),
             isNull(deposits.payoutId),
+            // A send's credit is a payment from a person, never a cash-out coming back.
+            isNull(deposits.transferId),
             eq(deposits.chain, "base"),
             eq(deposits.asset, "USDC"),
             eq(deposits.status, "credited"),

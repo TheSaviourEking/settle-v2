@@ -18,11 +18,14 @@ import type {
   ObservedTransfer,
   OutboxRepo,
   RandomSource,
+  Repos,
+  TransferRecord,
   UnitOfWork,
 } from "@settle/ports";
 import type { Payable } from "../links/intents.js";
 import { payoutTx } from "../payouts/applyTransition.js";
 import { linkRefund } from "../payouts/returns.js";
+import { senderName } from "../transfers/applyTransition.js";
 
 export const DEPOSIT_HINT_TOPIC = "deposit.hint";
 export const PAYMENT_RECEIVED_TOPIC = "notify.payment_received";
@@ -203,6 +206,38 @@ async function recordTransfer(
       // The key was posted without its deposit row: never attach a second receipt to it.
       throw new Error(`Journal entry ${entry.idempotencyKey} exists without its deposit`);
     }
+    // 2b. D7: a Settle send. Credited above like any deposit, and only there; it never meets a payer's intent
+    // or a cash-out's refund.
+    const send = chain === "base" && asset === "USDC" ? await sendBehind(r, x, owner, amount) : null;
+    if (send) {
+      const serial = await insertReceipt(
+        deps.random,
+        async (s) =>
+          r.deposits.insertReceipt({
+            id: newId(),
+            serial: s,
+            depositId,
+            userId: owner.userId,
+            // A receipt names a link only through a payer's intent (0006 CHECK); the request is marked paid below.
+            linkId: null,
+            intentId: null,
+            payerName: send.payerName,
+            amount,
+            createdAt: at.now,
+          }),
+        send.transfer?.serial,
+      );
+      if (send.linked && send.transfer) {
+        if (!(await r.deposits.linkTransfer(depositId, send.transfer.id))) throw new Error(`deposit ${depositId} could not be linked to its send`);
+        if (send.transfer.linkId) await r.deposits.markFixedLinkPaid(send.transfer.linkId);
+      }
+      await r.outbox.enqueue({
+        topic: PAYMENT_RECEIVED_TOPIC,
+        key: `deposit:${depositId}`,
+        payload: { ...paymentReceivedPayload(owner.userId, depositId, serial, amount, send.payerName), note: send.transfer?.note ?? null, via: "send" },
+      });
+      return "credited";
+    }
     if (amount < RECEIPT_MIN_MICROS) return "credited"; // dust: credited, never shown
 
     // 3. Match the oldest open intent for exactly this amount whose window contains the payment.
@@ -244,7 +279,43 @@ async function recordTransfer(
   });
 }
 
-async function insertReceipt(random: RandomSource, tryInsert: (serial: string) => Promise<boolean>): Promise<string> {
+/**
+ * The send behind a deposit, if a Settle wallet paid it (D7). Under the transaction's lock (`lockTx`), shared
+ * with the send side (`linkSendDeposit`), so whichever records second sees the other.
+ * - The send already knows this transaction (`sent`/`completed`), to this owner and address, for exactly this
+ *   amount: `linked`. The deposit points at it, its request is marked paid, and the receipt carries its serial
+ *   and the sender's name.
+ * - Otherwise, the payer is a Settle user's wallet (only a send moves money from one to another): the send has
+ *   not recorded its transaction yet. The receipt takes the sender's name, and the serial of their oldest such
+ *   send still unresolved, if any; the send links the deposit when its transaction becomes known.
+ * - Null: not from a Settle wallet. The ordinary path (intents, refunds) applies.
+ */
+async function sendBehind(
+  r: Repos,
+  x: ObservedTransfer,
+  owner: AddressOwner,
+  amount: Usd,
+): Promise<{ linked: boolean; transfer: TransferRecord | null; payerName: string | null } | null> {
+  await r.deposits.lockTx("base", x.txHash);
+  const sent = await r.transfers.sentWithHash("base", x.txHash);
+  if (
+    sent &&
+    sent.kind === "send" &&
+    sent.recipientUserId === owner.userId &&
+    normalizeAddress("base", sent.toAddress) === owner.address &&
+    sent.amountUsd === amount
+  ) {
+    return { linked: true, transfer: sent, payerName: await senderName(r, sent.userId) };
+  }
+  const [payer] = await r.deposits.ownersOf("base", [normalizeAddress("base", x.from)]);
+  if (!payer || payer.userId === owner.userId) return null;
+  const pending = await r.transfers.pendingSendTo(payer.userId, owner.userId, amount);
+  return { linked: false, transfer: pending, payerName: await senderName(r, payer.userId) };
+}
+
+/** Tries `preferred` (a send's own serial) first, then random serials. */
+async function insertReceipt(random: RandomSource, tryInsert: (serial: string) => Promise<boolean>, preferred?: string): Promise<string> {
+  if (preferred !== undefined && (await tryInsert(preferred))) return preferred;
   for (let i = 0; i < SERIAL_ATTEMPTS; i++) {
     const serial = newSerial(random);
     if (await tryInsert(serial)) return serial;

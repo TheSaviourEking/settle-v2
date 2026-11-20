@@ -2,3 +2,19 @@ export { findRecipient, recentRecipients, resolveRecipient, type Recipient, type
 export { networkBuffer, quoteSend, sendLimitRefusal, type SendDeps, type SendQuote } from "./quote.js";
 export { confirmTransfer, TRANSFER_SEND, type ConfirmedTransfer, type ConfirmTransferDeps } from "./confirm.js";
 export { getTransfer, shortAddress, transferStatus, type TransferStatus, type TransferView } from "./read.js";
+export {
+  applyTransferTransition,
+  cleanPayerName,
+  flagTransferReview,
+  linkSendDeposit,
+  PAYER_NAME_MAX,
+  transferTx,
+  type TransferAlert,
+  type TransferApplied,
+  type TransferContext,
+  type TransferJobDeps,
+  type TransferResolveDeps,
+} from "./applyTransition.js";
+export { sendTransfer, sendTransferDead, type SendTransferDeps } from "./send.js";
+export { completeTransfer, measure, type TransferResolution } from "./complete.js";
+export { resolveTransfers, resolveUnknownTransfer, SEND_UNSEEN_WATCH_MS, staleTransfer, type ResolveTransfersOptions } from "./resolve.js";

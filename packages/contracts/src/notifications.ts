@@ -16,7 +16,7 @@ const page = (heading: string, line: string): string =>
 
 type Row = [label: string, value: string];
 
-/** A cash-out email: hidden pre-text, the lede lines, labelled rows, and an optional link. */
+/** A money email (cash-outs, money from a person): hidden pre-text, the lede lines, labelled rows, and an optional link. */
 function cashoutEmail(o: { subject: string; pre: string; lines: string[]; rows?: Row[]; link?: { label: string; url: string }; small?: string }): RenderedNotification {
   const rows = o.rows ?? [];
   const text = [
@@ -101,6 +101,13 @@ export function renderNotification(template: NotifyTemplate, data: Record<string
   const payer = data["payer"]?.trim() || "Someone";
   const amount = data["amount"] ?? "";
   const serial = data["serial"];
+  if (data["via"] === "send") {
+    // The comms "Received money": money from another Settle user.
+    const note = data["note"]?.trim();
+    const pre = note ? `For ${note}. It's in your balance now.` : "It's in your balance now.";
+    const sent = cashoutEmail({ subject: `${payer} sent you ${amount}`, pre, lines: serial ? [`Receipt ${serial}.`] : [] });
+    return { ...sent, sms: `${sent.subject}. ${pre}` };
+  }
   const subject = `${payer} paid you ${amount}`;
   const line = serial ? `It's in your balance now. Receipt ${serial}.` : "It's in your balance now.";
   return { subject, text: `${subject}\n\n${line}`, html: page(subject, line), sms: `${subject}. ${line}` };

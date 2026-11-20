@@ -375,6 +375,34 @@ describe("handleDepositHint", () => {
     expect(intent?.status).toBe("open");
   });
 
+  it("a payment from another Settle user's wallet is a send: no intent, the sender's name, a send notice", async () => {
+    const intentDeps = { uow: t.uow, clock, payable: [{ chain: "base" as const, asset: "USDC" as const }] };
+    const i = await createIntent(intentDeps, { username: "ada", payerName: "Hans", amount: parseUsd("10") });
+    if (i.kind !== "ok") throw new Error("intent setup failed");
+    // Bob's send has not recorded its transaction yet (no transfer row at all here): the payer is still Bob.
+    const e = await confirmed(ADA_ADDR, parseUsd("10"), { from: BOB_ADDR });
+    expect(await handleDepositHint(deps(), hint(e.txHash))).toBe("credited");
+    expect(await balance(ADA)).toBe(parseUsd("10"));
+    const [intent] = await t.owner<{ status: string }[]>`select status from payer_intents where id = ${i.value.intentId}`;
+    expect(intent?.status).toBe("open");
+    const [r] = await t.owner<{ payer_name: string | null; intent_id: string | null }[]>`select payer_name, intent_id from receipts`;
+    expect(r).toEqual({ payer_name: "Bob", intent_id: null });
+    const [msg] = await t.owner<{ payload: Record<string, unknown> }[]>`select payload from outbox where topic = 'notify.payment_received'`;
+    expect(msg?.payload).toMatchObject({ userId: ADA, payerName: "Bob", via: "send", note: null });
+  });
+
+  it("a payment from an outside wallet still matches its intent", async () => {
+    const intentDeps = { uow: t.uow, clock, payable: [{ chain: "base" as const, asset: "USDC" as const }] };
+    const i = await createIntent(intentDeps, { username: "ada", payerName: "Hans", amount: parseUsd("10") });
+    if (i.kind !== "ok") throw new Error("intent setup failed");
+    const e = await confirmed(ADA_ADDR, parseUsd("10"), { from: STRANGER });
+    expect(await handleDepositHint(deps(), hint(e.txHash))).toBe("credited");
+    const [r] = await t.owner<{ payer_name: string | null; intent_id: string | null }[]>`select payer_name, intent_id from receipts`;
+    expect(r).toEqual({ payer_name: "Hans", intent_id: i.value.intentId });
+    const [msg] = await t.owner<{ payload: Record<string, unknown> }[]>`select payload from outbox where topic = 'notify.payment_received'`;
+    expect(msg?.payload).not.toHaveProperty("via");
+  });
+
   it("matches on the time the transfer was first seen, not the time it was credited", async () => {
     const intentDeps = { uow: t.uow, clock, payable: [{ chain: "base" as const, asset: "USDC" as const }] };
     const i = await createIntent(intentDeps, { username: "ada", payerName: "Just In Time", amount: parseUsd("10") });

@@ -3,6 +3,7 @@ import { runRetentionOnce } from "./loops/retention.js";
 import { runChainPollOnce } from "./loops/chainPoll.js";
 import { runOutboxOnce } from "./loops/outbox.js";
 import { createPayoutPoll } from "./loops/payoutPoll.js";
+import { createTransferPoll } from "./loops/transferPoll.js";
 import { HandlerTimeout, withTimeout } from "./timeout.js";
 import { errorName } from "./log.js";
 import { DEFAULTS, type WorkerDeps } from "./types.js";
@@ -36,8 +37,8 @@ export function createHeartbeat(
 
 export type Worker = {
   /**
-   * Liveness of the outbox loop (every pass), of the poll loop's last successful scan and of the payout
-   * poll's last clean pass (stale after 3x their interval plus the handler deadline): scans that keep
+   * Liveness of the outbox loop (every pass), of the poll loop's last successful scan and of the payout and
+   * transfer polls' last clean pass (stale after 3x their interval plus the handler deadline): scans that keep
    * failing make poll stale, payout passes that keep failing make payouts stale.
    */
   health: HealthTracker;
@@ -45,7 +46,7 @@ export type Worker = {
   stop(): Promise<void>;
 };
 
-/** Starts the outbox, chain poll, payout poll and retention loops immediately. Closing the database and exiting is the caller's job (main.ts). */
+/** Starts the outbox, chain poll, payout poll, transfer poll and retention loops immediately. Closing the database and exiting is the caller's job (main.ts). */
 export function createWorker(deps: WorkerDeps): Worker {
   let stopping = false;
   const wakers = new Set<() => void>();
@@ -69,6 +70,7 @@ export function createWorker(deps: WorkerDeps): Worker {
     outbox: 3 * outboxMs + handlerMs,
     poll: 3 * pollMs + handlerMs * Math.max(1, deps.chains.length),
     payouts: 3 * payoutMs + handlerMs,
+    transfers: 3 * payoutMs + handlerMs,
   });
   const writeHeartbeat = createHeartbeat(deps, deps.heartbeatWriteMs ?? DEFAULTS.heartbeatWriteMs);
   /** The in-memory tracker ticks on every call; the heartbeat row is written at most every 15 s. */
@@ -104,30 +106,34 @@ export function createWorker(deps: WorkerDeps): Worker {
     }
   };
 
-  const payoutPoll = createPayoutPoll(deps);
-  /** A pass abandoned by the timeout may still be running: no second pass starts until it settles. */
-  let payoutPass: Promise<boolean> | null = null;
-  const payoutLoop = async (): Promise<void> => {
+  /**
+   * A poll loop on the payout interval. A pass abandoned by the timeout may still be running: no second pass
+   * starts until it settles. Only a pass that finished cleanly, in time, beats.
+   */
+  const pollEvery = (name: "payouts" | "transfers", event: string, poll: () => Promise<boolean>) => async (): Promise<void> => {
+    let current: Promise<boolean> | null = null;
     while (!stopping) {
-      if (!payoutPass) {
-        const pass = payoutPoll().catch((e: unknown) => {
-          deps.log.error("payout.poll", { outcome: "error", errorName: errorName(e) }, e);
+      if (!current) {
+        const pass = poll().catch((e: unknown) => {
+          deps.log.error(event, { outcome: "error", errorName: errorName(e) }, e);
           return false;
         });
-        payoutPass = pass;
+        current = pass;
         void pass.finally(() => {
-          if (payoutPass === pass) payoutPass = null;
+          if (current === pass) current = null;
         });
         try {
-          // Only a pass that finished cleanly, in time, counts as live.
-          if (await withTimeout(pass, handlerMs)) await beat("payouts");
+          if (await withTimeout(pass, handlerMs)) await beat(name);
         } catch (e) {
-          if (e instanceof HandlerTimeout) deps.log.warn("payout.poll", { outcome: "timeout" });
+          if (e instanceof HandlerTimeout) deps.log.warn(event, { outcome: "timeout" });
         }
       }
       if (!stopping) await sleep(payoutMs);
     }
   };
+  const payoutLoop = pollEvery("payouts", "payout.poll", createPayoutPoll(deps));
+  // Sends and withdrawals: resolution and fee measurement keep running while sends are paused.
+  const transferLoop = pollEvery("transfers", "transfer.poll", createTransferPoll(deps));
 
   const retentionLoop = async (): Promise<void> => {
     while (!stopping) {
@@ -137,7 +143,7 @@ export function createWorker(deps: WorkerDeps): Worker {
     }
   };
 
-  const running = Promise.all([outboxLoop(), pollLoop(), payoutLoop(), retentionLoop()]);
+  const running = Promise.all([outboxLoop(), pollLoop(), payoutLoop(), transferLoop(), retentionLoop()]);
   return {
     health,
     async stop() {

@@ -50,6 +50,12 @@ export type PayoutFakes = {
  */
 const seededWallets = new Map<string, string>();
 
+/** Lets the fake wallet send from an account seeded straight into the database (see `seededWallets`). */
+export async function registerSeededWallet(fakes: PayoutFakes, providerAccountId: string, address: string): Promise<void> {
+  seededWallets.set(providerAccountId, address);
+  await fakes.store.put("wallet-account-base", providerAccountId, address);
+}
+
 export function payoutFakes(clock: FixedClock, opts: { offrampStore?: FakeStore } = {}): PayoutFakes {
   const store = memoryStore();
   const chain = createFakeChain({ store });

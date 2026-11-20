@@ -283,8 +283,8 @@ export interface DepositRepo {
   linkPayout(depositId: string, payoutId: string): Promise<boolean>;
   /**
    * The user's oldest credited base USDC deposit created after `after`, of at least `minAmount`, linked to
-   * no payout and not claimed by a payer's intent: a refund that landed before its payout was known to be
-   * coming back.
+   * no payout or send and not claimed by a payer's intent: a refund that landed before its payout was known
+   * to be coming back.
    */
   findUnlinkedRefund(userId: string, after: Date, minAmount: Usd): Promise<{ id: string; amount: Usd } | null>;
   /** The payout a deposit is linked to, or null (also for an unknown deposit). */
@@ -304,6 +304,12 @@ export interface DepositRepo {
    * receipt does not exist yet or already carries a name. Receipts have no repo of their own: they live here.
    */
   fillPayerName(depositId: string, name: string): Promise<boolean>;
+  /**
+   * Holds a transaction-scoped lock on `chain`/`txHash` until this transaction ends. The deposit side and the
+   * send side of one transaction take it before looking for each other, so whichever runs second sees what the
+   * first committed and a send's deposit is always linked.
+   */
+  lockTx(chain: Chain, txHash: string): Promise<void>;
   /** `status = 'matched' WHERE status = 'open'`. False if another transaction matched (or expired) it first. */
   claimIntent(intentId: string): Promise<boolean>;
   /** Marks the link paid if it is open and has a fixed amount; otherwise leaves it. */
@@ -581,6 +587,9 @@ export type TransferRecord = NewTransfer & {
   updatedAt: Date;
 };
 
+/** A position in a transfer sweep: the last row's `updatedAt` and `id`. */
+export type TransferCursor = { updatedAt: Date; id: string };
+
 /** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
 export interface TransferRepo {
   insertQuote(q: TransferQuoteRecord): Promise<void>;
@@ -606,8 +615,18 @@ export interface TransferRepo {
    * no event is written. A tx hash already on another transfer throws (unique violation).
    */
   advance(id: string, fromVersion: number, patch: TransferPatch, event: { at: Date; data: Record<string, unknown> }): Promise<boolean>;
-  /** Transfers in any of `states`, least recently updated first. */
-  listActive(states: readonly TransferState[], limit: number): Promise<TransferRecord[]>;
+  /**
+   * Transfers in any of `states`, least recently updated first; with `after`, only those strictly after that
+   * (updated_at, id), so a sweep pages through rows that never change instead of re-reading the first page.
+   */
+  listActive(states: readonly TransferState[], limit: number, after?: TransferCursor): Promise<TransferRecord[]>;
+  /** The id of the transfer whose `tx_hash` is `txHash` (normalised), in any state, or null. */
+  holderOfHash(txHash: string): Promise<string | null>;
+  /**
+   * The sender's oldest send to `recipientUserId` of exactly `amount` whose money may have moved but whose
+   * transaction is not known yet (`sending`, `send_unknown`, `send_unseen`, `needs_review` without a hash), or null.
+   */
+  pendingSendTo(senderUserId: string, recipientUserId: string, amount: Usd): Promise<TransferRecord | null>;
   /** Total of the user's transfers created at or after `since` that are not `failed`. */
   usedToday(userId: string, since: Date): Promise<Usd>;
   /**

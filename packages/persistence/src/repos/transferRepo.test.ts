@@ -354,4 +354,80 @@ describe("deposit and receipt links", () => {
     await expect(t.db.$client.unsafe(`update receipts set amount = amount`)).rejects.toThrow(/permission denied/);
     await expect(t.db.$client.unsafe(`update receipts set payer_name = payer_name`)).resolves.toBeDefined();
   });
+
+  it("a deposit that credits a send is never taken as a cash-out's refund", async () => {
+    const id = deposit().id;
+    const since = new Date(NOW.getTime() - 1000);
+    expect((await t.uow.run((r) => r.deposits.findUnlinkedRefund(BOB, since, usd(1_000_000n))))?.id).toBe(id);
+    const n = await make();
+    await t.uow.run((r) => r.deposits.linkTransfer(id, n.id));
+    expect(await t.uow.run((r) => r.deposits.findUnlinkedRefund(BOB, since, usd(1_000_000n)))).toBeNull();
+  });
+
+  it("lockTx serialises two transactions on one transaction hash, and only that hash", async () => {
+    const order: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((res) => (release = res));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((res) => (locked = res));
+    const first = t.uow.run(async (r) => {
+      await r.deposits.lockTx("base", TX);
+      locked();
+      await held;
+      order.push("first");
+    });
+    await isLocked;
+    // Another hash is not blocked.
+    await t.uow.run((r) => r.deposits.lockTx("base", `0x${"00".repeat(32)}`));
+    const second = t.uow.run(async (r) => {
+      await r.deposits.lockTx("base", TX);
+      order.push("second");
+    });
+    await new Promise((res) => setTimeout(res, 200));
+    expect(order).toEqual([]);
+    release();
+    await Promise.all([first, second]);
+    expect(order).toEqual(["first", "second"]);
+  });
+});
+
+describe("transfers: what the send worker reads", () => {
+  it("holderOfHash names the transfer holding a hash, in any state", async () => {
+    const a = await make();
+    const at = new Date(NOW.getTime() + 1000);
+    expect(await t.uow.run((r) => r.transfers.holderOfHash(TX))).toBeNull();
+    await t.uow.run((r) => r.transfers.advance(a.id, 0, { state: "needs_review", txHash: TX }, { at, data: {} }));
+    expect(await t.uow.run((r) => r.transfers.holderOfHash(TX))).toBe(a.id);
+    expect(await t.uow.run((r) => r.transfers.holderOfHash(`0x${"00".repeat(32)}`))).toBeNull();
+  });
+
+  it("listActive pages after a cursor, so rows that never change cannot starve the rest", async () => {
+    const made = [await make(), await make(), await make()];
+    for (const [i, n] of made.entries()) {
+      await t.uow.run((r) => r.transfers.advance(n.id, 0, { state: "send_unknown" }, { at: new Date(NOW.getTime() + 1000 * (i + 1)), data: {} }));
+    }
+    const first = await t.uow.run((r) => r.transfers.listActive(["send_unknown"], 2));
+    expect(first.map((x) => x.id)).toEqual([made[0]?.id, made[1]?.id]);
+    const last = first.at(-1);
+    if (!last) throw new Error("empty page");
+    const next = await t.uow.run((r) => r.transfers.listActive(["send_unknown"], 2, { updatedAt: last.updatedAt, id: last.id }));
+    expect(next.map((x) => x.id)).toEqual([made[2]?.id]);
+  });
+
+  it("pendingSendTo finds the sender's oldest unresolved send of exactly that amount to that recipient", async () => {
+    const at = new Date(NOW.getTime() + 1000);
+    const old = await make({ createdAt: new Date(NOW.getTime() - 5000) });
+    const young = await make();
+    await make({ amountUsd: usd(51_000_000n) });
+    await make({ recipientUserId: CY }, { recipientUserId: CY });
+    const find = () => t.uow.run((r) => r.transfers.pendingSendTo(ADA, BOB, usd(50_000_000n)));
+    expect(await find()).toBeNull(); // still reserved: nothing can have moved
+    await t.uow.run((r) => r.transfers.advance(young.id, 0, { state: "sending" }, { at, data: {} }));
+    expect((await find())?.id).toBe(young.id);
+    await t.uow.run((r) => r.transfers.advance(old.id, 0, { state: "send_unknown" }, { at, data: {} }));
+    expect((await find())?.id).toBe(old.id);
+    await t.uow.run((r) => r.transfers.advance(old.id, 1, { state: "sent", txHash: TX }, { at, data: {} }));
+    expect((await find())?.id).toBe(young.id); // a sent one is found by its hash instead
+    expect(await t.uow.run((r) => r.transfers.pendingSendTo(BOB, ADA, usd(50_000_000n)))).toBeNull();
+  });
 });

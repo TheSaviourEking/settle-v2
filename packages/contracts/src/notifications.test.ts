@@ -19,6 +19,20 @@ describe("renderNotification", () => {
     expect(r.subject).toBe("Someone paid you $12.00");
     expect(r.text).not.toContain("Receipt");
   });
+  it("payment_received via a send: the comms Received money subject and pre-text", () => {
+    const r = renderNotification("payment_received", { payer: "Ada Okafor", amount: "$50.00", serial: "STL-2P8V-7731", via: "send", note: "Second shooter, Saturday" });
+    expect(r.subject).toBe("Ada Okafor sent you $50.00");
+    expect(r.text).toContain("For Second shooter, Saturday. It's in your balance now.");
+    expect(r.text).toContain("Receipt STL-2P8V-7731.");
+    expect(r.html).toContain('<span style="display:none">For Second shooter, Saturday. It&#39;s in your balance now.</span>');
+    expect(r.sms).toBe("Ada Okafor sent you $50.00. For Second shooter, Saturday. It's in your balance now.");
+  });
+  it("payment_received via a send without a note or a name", () => {
+    const r = renderNotification("payment_received", { amount: "$50.00", via: "send" });
+    expect(r.subject).toBe("Someone sent you $50.00");
+    expect(r.text).toContain("It's in your balance now.");
+    expect(r.text).not.toContain("For ");
+  });
   it("escapes html in names", () => {
     const r = renderNotification("payment_received", { payer: "<b>x</b>", amount: "$1.00" });
     expect(r.html).not.toContain("<b>x</b>");
