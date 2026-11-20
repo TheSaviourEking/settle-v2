@@ -60,6 +60,10 @@ export const transfers = pgTable(
     actualFeeUsd: amount("actual_fee_usd"),
     failureReason: text("failure_reason"),
     reviewFlaggedAt: timestamp("review_flagged_at", { withTimezone: true }),
+    /** The last block the D5 evidence scan fully read (migration 0022). */
+    scanCursorBlock: amount("scan_cursor_block"),
+    /** When the transfer entered send_unseen (migration 0022). */
+    unseenAt: timestamp("unseen_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     sendingAt: timestamp("sending_at", { withTimezone: true }),
     sentAt: timestamp("sent_at", { withTimezone: true }),

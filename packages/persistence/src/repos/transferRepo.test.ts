@@ -355,6 +355,40 @@ describe("deposit and receipt links", () => {
     await expect(t.db.$client.unsafe(`update receipts set payer_name = payer_name`)).resolves.toBeDefined();
   });
 
+  it("a deposit paid from a Settle wallet is never taken as a cash-out's refund, linked or not", async () => {
+    const since = new Date(NOW.getTime() - 1000);
+    await t.owner`delete from receipts`;
+    await t.owner`update deposits set from_settle = true`;
+    expect(await t.uow.run((r) => r.deposits.findUnlinkedRefund(BOB, since, usd(1_000_000n)))).toBeNull();
+    // The app role can never change it.
+    await expect(t.db.$client.unsafe(`update deposits set from_settle = false`)).rejects.toThrow(/permission denied/);
+  });
+
+  it("lists unlinked Settle-origin deposits with no receipt, until flagged once", async () => {
+    const id = deposit().id;
+    const list = () => t.uow.run((r) => r.deposits.listUnlinkedSettleDeposits(10));
+    expect(await list()).toEqual([]); // not from a Settle wallet
+    await t.owner`update deposits set from_settle = true`;
+    expect(await list()).toEqual([{ id, chain: "base", txHash: TX, userId: BOB, toAddress: BOB_ADDR, amount: usd(50_000_000n), createdAt: NOW }]);
+    expect(await t.uow.run((r) => r.deposits.receiptOf(id))).toBeNull();
+    expect(await t.uow.run((r) => r.deposits.markDepositReviewFlagged(id, NOW))).toBe(true);
+    expect(await t.uow.run((r) => r.deposits.markDepositReviewFlagged(id, NOW))).toBe(false);
+    expect(await list()).toEqual([]);
+  });
+
+  it("a send's receipt names its send and may name the request it pays; transfer_id is set once", async () => {
+    const n = await make();
+    const link = "0192f0a0-0000-7000-8000-0000000000e1";
+    await t.owner`insert into payment_links (id, user_id, slug, amount) values (${link}, ${BOB}, 'req1abcd', 50000000)`;
+    // A link without an intent or a send is still refused.
+    expect(await dbError(t.uow.run((r) => r.deposits.insertReceipt(receipt({ linkId: link }))))).toMatch(/violates check constraint/);
+    await t.uow.run(async (r) => expect(await r.deposits.insertReceipt(receipt({ linkId: link, transferId: n.id, payerName: "Ada" }))).toBe(true));
+    expect(await t.uow.run((r) => r.deposits.receiptOf(deposit().id))).toEqual({ serial: "STL-AAAA-0001", payerName: "Ada" });
+    const other = await make();
+    await expect(t.owner`update receipts set transfer_id = ${other.id}`).rejects.toThrow(/set once/);
+    await expect(t.db.$client.unsafe(`update receipts set transfer_id = null`)).rejects.toThrow(/permission denied/);
+  });
+
   it("a deposit that credits a send is never taken as a cash-out's refund", async () => {
     const id = deposit().id;
     const since = new Date(NOW.getTime() - 1000);
@@ -379,8 +413,9 @@ describe("deposit and receipt links", () => {
     await isLocked;
     // Another hash is not blocked.
     await t.uow.run((r) => r.deposits.lockTx("base", `0x${"00".repeat(32)}`));
+    // The same hash in another casing is the same lock.
     const second = t.uow.run(async (r) => {
-      await r.deposits.lockTx("base", TX);
+      await r.deposits.lockTx("base", `0x${TX.slice(2).toUpperCase()}`);
       order.push("second");
     });
     await new Promise((res) => setTimeout(res, 200));
@@ -414,20 +449,30 @@ describe("transfers: what the send worker reads", () => {
     expect(next.map((x) => x.id)).toEqual([made[2]?.id]);
   });
 
-  it("pendingSendTo finds the sender's oldest unresolved send of exactly that amount to that recipient", async () => {
+  it("sendCouldExplain: a send to that recipient of exactly that amount still on its way", async () => {
     const at = new Date(NOW.getTime() + 1000);
-    const old = await make({ createdAt: new Date(NOW.getTime() - 5000) });
-    const young = await make();
-    await make({ amountUsd: usd(51_000_000n) });
-    await make({ recipientUserId: CY }, { recipientUserId: CY });
-    const find = () => t.uow.run((r) => r.transfers.pendingSendTo(ADA, BOB, usd(50_000_000n)));
-    expect(await find()).toBeNull(); // still reserved: nothing can have moved
-    await t.uow.run((r) => r.transfers.advance(young.id, 0, { state: "sending" }, { at, data: {} }));
-    expect((await find())?.id).toBe(young.id);
-    await t.uow.run((r) => r.transfers.advance(old.id, 0, { state: "send_unknown" }, { at, data: {} }));
-    expect((await find())?.id).toBe(old.id);
-    await t.uow.run((r) => r.transfers.advance(old.id, 1, { state: "sent", txHash: TX }, { at, data: {} }));
-    expect((await find())?.id).toBe(young.id); // a sent one is found by its hash instead
-    expect(await t.uow.run((r) => r.transfers.pendingSendTo(BOB, ADA, usd(50_000_000n)))).toBeNull();
+    const n = await make();
+    const could = (u = BOB, a = usd(50_000_000n)) => t.uow.run((r) => r.transfers.sendCouldExplain(u, a));
+    expect(await could()).toBe(false); // reserved: nothing can have moved
+    for (const [v, state] of (["sending", "send_unknown", "send_unseen", "sent"] as const).entries()) {
+      await t.uow.run((r) => r.transfers.advance(n.id, v, { state }, { at, data: {} }));
+      expect(await could()).toBe(true);
+    }
+    expect(await could(CY)).toBe(false);
+    expect(await could(BOB, usd(50_000_001n))).toBe(false);
+    await t.uow.run((r) => r.transfers.advance(n.id, 4, { state: "completed" }, { at, data: {} }));
+    expect(await could()).toBe(false);
+  });
+
+  it("setScanCursor only moves forward, without a version bump or an event", async () => {
+    const n = await make();
+    await t.uow.run((r) => r.transfers.setScanCursor(n.id, 100n));
+    await t.uow.run((r) => r.transfers.setScanCursor(n.id, 50n));
+    const x = await t.uow.run((r) => r.transfers.get(n.id));
+    expect(x?.scanCursorBlock).toBe(100n);
+    expect(x?.stateVersion).toBe(0);
+    expect(await t.owner`select 1 from transfer_events where transfer_id = ${n.id}`).toHaveLength(1);
+    await t.uow.run((r) => r.transfers.advance(n.id, 0, { state: "send_unseen", unseenAt: NOW }, { at: NOW, data: {} }));
+    expect((await t.uow.run((r) => r.transfers.get(n.id)))?.unseenAt).toEqual(NOW);
   });
 });

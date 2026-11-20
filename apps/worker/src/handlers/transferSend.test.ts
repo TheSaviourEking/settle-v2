@@ -24,6 +24,7 @@ beforeEach(async () => {
 const observerWith = (over: Partial<ChainObserver>): ChainObserver => ({
   head: (c) => fakes.chain.head(c),
   transfersInTx: (c, x) => fakes.chain.transfersInTx(c, x),
+  txReceipt: (c, x) => fakes.chain.txReceipt(c, x),
   transfersTo: (c, a, f) => fakes.chain.transfersTo(c, a, f),
   ...over,
 });

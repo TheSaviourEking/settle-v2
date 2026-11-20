@@ -1,5 +1,6 @@
-import { normalizeAddress, type TransferState } from "@settle/contracts";
+import { newId, normalizeAddress, type TransferState, type Usd } from "@settle/contracts";
 import {
+  newSerial,
   settleNetworkCosts,
   transferCompleteEntry,
   transferReleaseEntry,
@@ -9,11 +10,11 @@ import {
   type TransferEffect,
   type TransferEvent,
 } from "@settle/domain";
-import type { ChainObserver, Clock, ErrorReporter, Logger, Repos, TransferPatch, TransferRecord, UnitOfWork } from "@settle/ports";
+import type { ChainObserver, Clock, ErrorReporter, Logger, RandomSource, Repos, TransferPatch, TransferRecord, UnitOfWork } from "@settle/ports";
 import { payoutHolder, payoutWallet } from "../payouts/applyTransition.js";
 
-/** What every transfer job needs. */
-export type TransferJobDeps = { uow: UnitOfWork; clock: Clock; log: Logger; reporter: ErrorReporter };
+/** What every transfer job needs. `random` draws a receipt serial only when the send's own is taken. */
+export type TransferJobDeps = { uow: UnitOfWork; clock: Clock; log: Logger; reporter: ErrorReporter; random: RandomSource };
 /** What resolving transfers from the chain needs. */
 export type TransferResolveDeps = TransferJobDeps & { observer: ChainObserver };
 
@@ -22,6 +23,8 @@ export type TransferAlert = { transferId: string; serial: string };
 
 export type TransferContext = {
   now: Date;
+  /** For the recipient's receipt, written here when the deposit was recorded first. */
+  random: RandomSource;
   /** A first `flag_review` adds the transfer here; the caller raises the alerts after its commit. */
   alerts: TransferAlert[];
   /** Columns to store with the transition. */
@@ -38,10 +41,15 @@ export type TransferApplied = { result: "applied" | "unchanged" | "conflict" | "
 
 /** A payer name as a receipt shows it: trimmed, at most 60 characters; null when nothing is left. */
 export const PAYER_NAME_MAX = 60;
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 export function cleanPayerName(name: string | null | undefined): string | null {
   const trimmed = (name ?? "").trim();
   if (trimmed === "") return null;
-  const cut = [...trimmed].slice(0, PAYER_NAME_MAX).join("").trim();
+  // By grapheme, so a name is never cut inside an emoji or a combining sequence.
+  const cut = Array.from(GRAPHEMES.segment(trimmed), (g) => g.segment)
+    .slice(0, PAYER_NAME_MAX)
+    .join("")
+    .trim();
   return cut === "" ? null : cut;
 }
 
@@ -79,14 +87,61 @@ const eventData = (e: TransferEvent): Record<string, unknown> =>
 
 const hashOf = (e: TransferEvent): string | null => (e.t === "transfer_ok" || e.t === "chain_seen" ? e.txHash : null);
 
+/** The worker topic that tells a person they were paid (recordDeposit's PAYMENT_RECEIVED_TOPIC). */
+export const SEND_NOTICE_TOPIC = "notify.payment_received";
+const SERIAL_ATTEMPTS = 8;
+
+/**
+ * The recipient's receipt for a send (D7): the send's own serial (a random one only if it is taken), the sender's
+ * cleaned display name, the request it pays and the send itself; the fixed request is marked paid and the
+ * "sent you" notice enqueued with the note. Exactly one per deposit: the caller holds the transaction's lock
+ * (`lockTx`) and has checked that the deposit has no receipt. Returns the serial written.
+ */
+export async function writeSendReceipt(
+  r: Repos,
+  random: RandomSource,
+  d: { depositId: string; userId: string; amount: Usd; now: Date },
+  t: TransferRecord,
+): Promise<string> {
+  const payerName = await senderName(r, t.userId);
+  const tryInsert = (serial: string) =>
+    r.deposits.insertReceipt({
+      id: newId(),
+      serial,
+      depositId: d.depositId,
+      userId: d.userId,
+      linkId: t.linkId,
+      intentId: null,
+      payerName,
+      amount: d.amount,
+      transferId: t.id,
+      createdAt: d.now,
+    });
+  let serial: string | null = (await tryInsert(t.serial)) ? t.serial : null;
+  for (let i = 0; serial === null && i < SERIAL_ATTEMPTS; i++) {
+    const s = newSerial(random);
+    if (await tryInsert(s)) serial = s;
+  }
+  if (serial === null) throw new Error(`No free receipt serial after ${SERIAL_ATTEMPTS} attempts`);
+  if (t.linkId) await r.deposits.markFixedLinkPaid(t.linkId);
+  await r.outbox.enqueue({
+    topic: SEND_NOTICE_TOPIC,
+    key: `deposit:${d.depositId}`,
+    payload: { userId: d.userId, depositId: d.depositId, serial, amount: d.amount.toString(), payerName, note: t.note, via: "send" },
+    availableAt: d.now,
+  });
+  return serial;
+}
+
 /**
  * D7, the send side: the recipient's deposit of this send's transaction (to its `to_address`) points at the send
- * (set once), its receipt takes the sender's name if it has none, and the request it pays is marked paid. Never
- * credits: the deposit observation already did, once. Under the transaction's lock (`lockTx`), so a deposit being
- * recorded at the same moment is either seen here or sees this send (`recordDeposit`). False when there is no
- * such deposit yet, or it is someone else's.
+ * (set once). Recorded first (no receipt yet): its receipt is written now, with the send's serial, name and note
+ * (`writeSendReceipt`). Already receipted (by the unexplained-deposit sweep): its name is filled if it has none,
+ * and the request is marked paid. Never credits: the deposit observation already did, once. Under the
+ * transaction's lock (`lockTx`), so a deposit being recorded at the same moment is either seen here or sees
+ * this send (`recordDeposit`). False when there is no such deposit yet, or it is someone else's.
  */
-export async function linkSendDeposit(r: Repos, t: TransferRecord, txHash: string): Promise<boolean> {
+export async function linkSendDeposit(r: Repos, t: TransferRecord, txHash: string, ctx: Pick<TransferContext, "now" | "random">): Promise<boolean> {
   if (t.kind !== "send" || t.recipientUserId === null) return false;
   await r.deposits.lockTx("base", txHash);
   const d = await r.deposits.depositByTx("base", txHash, normalizeAddress("base", t.toAddress));
@@ -96,13 +151,30 @@ export async function linkSendDeposit(r: Repos, t: TransferRecord, txHash: strin
   } else if (d.transferId !== t.id) {
     return false;
   }
+  if (d.status !== "credited" || d.amount === null) return true;
+  const receipt = await r.deposits.receiptOf(d.id);
+  if (receipt === null) {
+    await writeSendReceipt(r, ctx.random, { depositId: d.id, userId: d.userId, amount: d.amount, now: ctx.now }, t);
+    return true;
+  }
   const name = await senderName(r, t.userId);
   if (name !== null) await r.deposits.fillPayerName(d.id, name);
   if (t.linkId) await r.deposits.markFixedLinkPaid(t.linkId);
   return true;
 }
 
-async function runEffect(r: Repos, t: TransferRecord, effect: TransferEffect, event: TransferEvent, txHash: string | null): Promise<void> {
+/**
+ * Raises a transfer to a person once, with no state change and no money effect (`review_flagged_at` gates it).
+ * False if it was already raised, or it moved since it was read.
+ */
+export async function flagTransferOnce(r: Repos, t: TransferRecord, alerts: TransferAlert[], at: Date, reason: string): Promise<boolean> {
+  if (t.reviewFlaggedAt !== null) return false;
+  if (!(await r.transfers.advance(t.id, t.stateVersion, { reviewFlaggedAt: at }, { at, data: { t: reason } }))) return false;
+  alerts.push({ transferId: t.id, serial: t.serial });
+  return true;
+}
+
+async function runEffect(r: Repos, t: TransferRecord, effect: TransferEffect, event: TransferEvent, txHash: string | null, ctx: TransferContext): Promise<void> {
   switch (effect) {
     case "post_release":
       await r.ledger.ensureAccount(userAvailable(t.userId), "user_available");
@@ -111,7 +183,7 @@ async function runEffect(r: Repos, t: TransferRecord, effect: TransferEffect, ev
     case "post_sent":
       // D6: the principal leaves the sender's holder. The recipient is credited by their deposit, never here.
       await r.ledger.post(transferSentEntry({ transferId: t.id, userId: t.userId, holderKey: await payoutHolder(r, t.userId), amount: t.amountUsd }));
-      if (txHash !== null) await linkSendDeposit(r, t, txHash);
+      if (txHash !== null) await linkSendDeposit(r, t, txHash, ctx);
       return;
     case "post_complete": {
       if (event.t !== "fee_measured") throw new Error(`transfer ${t.id}: post_complete without a measured fee`);
@@ -153,6 +225,7 @@ export async function applyTransferTransition(r: Repos, t: TransferRecord, event
     if (t.txHash === null && hash !== null) patch.txHash = hash;
     if (t.state === "send_unseen") patch.reviewFlaggedAt = null;
   }
+  if (next === "send_unseen" && t.state !== "send_unseen") patch.unseenAt = ctx.now;
   if (next === "completed" && t.state !== "completed") {
     if (t.completedAt === null) patch.completedAt = ctx.now;
     if (event.t === "fee_measured") patch.actualFeeUsd = event.feeUsd;
@@ -169,7 +242,7 @@ export async function applyTransferTransition(r: Repos, t: TransferRecord, event
     return { result: "conflict", next: t.state, effects: [] };
   }
   const txHash = patch.txHash ?? t.txHash;
-  for (const effect of effects) await runEffect(r, t, effect, event, txHash);
+  for (const effect of effects) await runEffect(r, t, effect, event, txHash, ctx);
   if (alert) ctx.alerts.push({ transferId: t.id, serial: t.serial });
   return { result: "applied", next, effects };
 }

@@ -36,6 +36,8 @@ const toRecord = (r: Row): TransferRecord => ({
   sendingAt: r.sendingAt,
   sentAt: r.sentAt,
   completedAt: r.completedAt,
+  scanCursorBlock: r.scanCursorBlock,
+  unseenAt: r.unseenAt,
   updatedAt: r.updatedAt,
 });
 
@@ -171,23 +173,27 @@ export function createTransferRepo(tx: Tx): TransferRepo {
       return row?.id ?? null;
     },
 
-    async pendingSendTo(senderUserId, recipientUserId, amount) {
-      const rows = await tx
-        .select()
+    async setScanCursor(id, block) {
+      await tx
+        .update(transfers)
+        .set({ scanCursorBlock: block })
+        .where(and(eq(transfers.id, id), sql`(${transfers.scanCursorBlock} is null or ${transfers.scanCursorBlock} < ${block.toString()}::numeric)`));
+    },
+
+    async sendCouldExplain(recipientUserId, amount) {
+      const [row] = await tx
+        .select({ id: transfers.id })
         .from(transfers)
         .where(
           and(
-            eq(transfers.userId, senderUserId),
             eq(transfers.kind, "send"),
             eq(transfers.recipientUserId, recipientUserId),
             eq(transfers.amountUsd, amount),
-            inArray(transfers.state, ["sending", "send_unknown", "send_unseen", "needs_review"]),
-            isNull(transfers.txHash),
+            inArray(transfers.state, ["sending", "send_unknown", "send_unseen", "sent"]),
           ),
         )
-        .orderBy(asc(transfers.createdAt), asc(transfers.id))
         .limit(1);
-      return rows[0] ? toRecord(rows[0]) : null;
+      return row !== undefined;
     },
 
     async recentRecipients(userId, limit) {

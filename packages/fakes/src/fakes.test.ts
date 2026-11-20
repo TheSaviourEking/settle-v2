@@ -54,6 +54,7 @@ function chainControls(c: () => FakeChain) {
       const e = await c().emit({ to, amount: usd(1n), tokenContract: "0x" + "ab".repeat(20) });
       return { txHash: e.txHash, logIndex: e.logIndex };
     },
+    emitReverted: () => c().emitReverted(),
     failNextLookup: () => c().failNextLookup(),
   };
 }

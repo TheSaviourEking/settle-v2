@@ -55,7 +55,7 @@ async function record(deps: SendTransferDeps, transferId: string, out: TransferA
       } else {
         event = { t: "transfer_unknown" };
       }
-      return (await applyTransferTransition(r, t, event, { now, alerts, patch })).result;
+      return (await applyTransferTransition(r, t, event, { now, alerts, patch, random: deps.random })).result;
     });
     if (result !== "conflict") return;
   }
@@ -66,8 +66,8 @@ async function record(deps: SendTransferDeps, transferId: string, out: TransferA
 /**
  * `transfer.send` (`maxAttempts: 1`, D4): the one `WalletProvider.transfer` call, never repeated.
  * 1. Paused (`sendsPaused`, D14): defer. Only this call waits; resolution goes on.
- * 2. Reads the chain head, then commits `reserved → sending` with `from_block`. A lost race, or a transfer no
- *    longer `reserved`, does nothing. No sender wallet: `precheck_failed` (nothing was sent; reserve released).
+ * 2. Reads the chain head, then commits `reserved → sending` with `from_block`. A lost race, a transfer no
+ *    longer `reserved`, or one a person owns (`review_flagged_at` set by a dead job) does nothing. No sender wallet: `precheck_failed` (nothing was sent; reserve released).
  * 3. Calls the wallet, from the sender's account to `to_address` (a send or a withdrawal alike).
  * 4. Records `transfer_ok`, `transfer_rejected` or `transfer_unknown`.
  */
@@ -75,7 +75,8 @@ export async function sendTransfer(deps: SendTransferDeps, transferId: string): 
   const now = deps.clock.now();
   const pre = await deps.uow.run(async (r) => {
     const t = await r.transfers.get(transferId);
-    if (!t || t.state !== "reserved") return null;
+    // Flagged by a dead job: a person owns it now, and it is never sent.
+    if (!t || t.state !== "reserved" || t.reviewFlaggedAt !== null) return null;
     if ((await r.config.effective("feature_flags", now)).value.sendsPaused) return "paused" as const;
     return { t, wallet: await payoutWallet(r, t.userId) };
   });
@@ -88,7 +89,7 @@ export async function sendTransfer(deps: SendTransferDeps, transferId: string): 
     const applied = await transferTx(deps, async (r, alerts) => {
       const cur = await r.transfers.get(transferId);
       if (!cur || cur.state !== "reserved") return null;
-      return applyTransferTransition(r, cur, { t: "precheck_failed", reason: "wallet_unavailable" }, { now, alerts, patch: { failureReason: "wallet_unavailable" } });
+      return applyTransferTransition(r, cur, { t: "precheck_failed", reason: "wallet_unavailable" }, { now, alerts, random: deps.random, patch: { failureReason: "wallet_unavailable" } });
     });
     return applied?.result === "conflict" ? { do: "defer", ms: CONFLICT_DEFER_MS } : DONE;
   }
@@ -102,8 +103,9 @@ export async function sendTransfer(deps: SendTransferDeps, transferId: string): 
   // D4: committed before the call. Whoever wins this advance is the only caller of `transfer`.
   const started = await transferTx(deps, async (r, alerts) => {
     const cur = await r.transfers.get(transferId);
-    if (!cur || cur.state !== "reserved") return false;
-    const a = await applyTransferTransition(r, cur, { t: "sending_started", fromBlock: head.value }, { now: deps.clock.now(), alerts, patch: { fromBlock: head.value } });
+    // Re-checked under the row's version: a dead handler may have flagged it while this run was abandoned.
+    if (!cur || cur.state !== "reserved" || cur.reviewFlaggedAt !== null) return false;
+    const a = await applyTransferTransition(r, cur, { t: "sending_started", fromBlock: head.value }, { now: deps.clock.now(), alerts, random: deps.random, patch: { fromBlock: head.value } });
     return a.result === "applied";
   });
   if (!started) {

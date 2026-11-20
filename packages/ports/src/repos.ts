@@ -220,6 +220,8 @@ export type DepositRecord = {
   status: DepositStatus;
   /** The journal entry's idempotency key; set exactly when `status` is "credited". */
   entryKey: string | null;
+  /** Paid from a Settle user's own wallet (a send). Fixed when recorded; false if omitted. */
+  fromSettle?: boolean;
   createdAt: Date;
 };
 
@@ -242,8 +244,13 @@ export type ReceiptRecord = {
   intentId: string | null;
   payerName: string | null;
   amount: Usd;
+  /** The send this receipt is for; null (or omitted) for any other payment. */
+  transferId?: string | null;
   createdAt: Date;
 };
+
+/** A Settle-origin deposit no send has linked, as the poll's sweep sees it. */
+export type UnlinkedSettleDeposit = { id: string; chain: Chain; txHash: string; userId: string; toAddress: string; amount: Usd; createdAt: Date };
 
 /** Public receipt data only: no internal ids, addresses, hashes or bank details. */
 export type PublicReceipt = {
@@ -283,7 +290,7 @@ export interface DepositRepo {
   linkPayout(depositId: string, payoutId: string): Promise<boolean>;
   /**
    * The user's oldest credited base USDC deposit created after `after`, of at least `minAmount`, linked to
-   * no payout or send and not claimed by a payer's intent: a refund that landed before its payout was known
+   * no payout or send, not paid from a Settle wallet, and not claimed by a payer's intent: a refund that landed before its payout was known
    * to be coming back.
    */
   findUnlinkedRefund(userId: string, after: Date, minAmount: Usd): Promise<{ id: string; amount: Usd } | null>;
@@ -310,6 +317,14 @@ export interface DepositRepo {
    * first committed and a send's deposit is always linked.
    */
   lockTx(chain: Chain, txHash: string): Promise<void>;
+  /** The receipt of a deposit (its serial and payer name), or null if it has none yet. */
+  receiptOf(depositId: string): Promise<{ serial: string; payerName: string | null } | null>;
+  /**
+   * Credited Settle-origin deposits with no linked send, no receipt and not yet raised to a person, oldest first.
+   */
+  listUnlinkedSettleDeposits(limit: number): Promise<UnlinkedSettleDeposit[]>;
+  /** Sets `review_flagged_at` if it is null. False if it was already set. */
+  markDepositReviewFlagged(depositId: string, now: Date): Promise<boolean>;
   /** `status = 'matched' WHERE status = 'open'`. False if another transaction matched (or expired) it first. */
   claimIntent(intentId: string): Promise<boolean>;
   /** Marks the link paid if it is open and has a fixed amount; otherwise leaves it. */
@@ -569,6 +584,7 @@ export type TransferPatch = Partial<{
   sendingAt: Date | null;
   sentAt: Date | null;
   completedAt: Date | null;
+  unseenAt: Date | null;
 }>;
 
 export type TransferRecord = NewTransfer & {
@@ -584,6 +600,10 @@ export type TransferRecord = NewTransfer & {
   sendingAt: Date | null;
   sentAt: Date | null;
   completedAt: Date | null;
+  /** The last block the D5 evidence scan fully read; null before the first scan. */
+  scanCursorBlock: bigint | null;
+  /** When it entered send_unseen; its late-evidence watch runs 7 days from here. */
+  unseenAt: Date | null;
   updatedAt: Date;
 };
 
@@ -622,11 +642,13 @@ export interface TransferRepo {
   listActive(states: readonly TransferState[], limit: number, after?: TransferCursor): Promise<TransferRecord[]>;
   /** The id of the transfer whose `tx_hash` is `txHash` (normalised), in any state, or null. */
   holderOfHash(txHash: string): Promise<string | null>;
+  /** Moves the evidence scan's cursor forward to `block` (never backwards). No version bump, no event. */
+  setScanCursor(id: string, block: bigint): Promise<void>;
   /**
-   * The sender's oldest send to `recipientUserId` of exactly `amount` whose money may have moved but whose
-   * transaction is not known yet (`sending`, `send_unknown`, `send_unseen`, `needs_review` without a hash), or null.
+   * Whether a send to `recipientUserId` of exactly `amount` is still on its way (`sending`, `send_unknown`,
+   * `send_unseen` or `sent`): it could still explain a Settle-origin deposit that no send has linked yet.
    */
-  pendingSendTo(senderUserId: string, recipientUserId: string, amount: Usd): Promise<TransferRecord | null>;
+  sendCouldExplain(recipientUserId: string, amount: Usd): Promise<boolean>;
   /** Total of the user's transfers created at or after `since` that are not `failed`. */
   usedToday(userId: string, since: Date): Promise<Usd>;
   /**

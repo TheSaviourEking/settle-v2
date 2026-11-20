@@ -110,6 +110,13 @@ export interface OfframpProvider {
   status(payoutId: string): Promise<Outcome<OfframpView>>;
 }
 
+/** A mined transaction, as `ChainObserver.txReceipt` reports it. */
+export interface TxReceipt {
+  blockNumber: bigint;
+  confirmations: number;
+  status: "success" | "reverted";
+}
+
 export interface ObservedTransfer {
   chain: Chain;
   txHash: string;
@@ -137,6 +144,12 @@ export interface ChainObserver {
   /** The chain's current head block as the node reports it (not final: it can reorg). */
   head(chain: Chain): Promise<Outcome<bigint>>;
   transfersInTx(chain: Chain, txHash: string): Promise<Outcome<ObservedTransfer[] | "not_found">>;
+  /**
+   * The mined receipt of `txHash`, whatever it carries: its block, confirmations and whether it succeeded.
+   * A reverted transaction (no Transfer logs) is found here even though `transfersInTx` has nothing to show.
+   * `not_found`: no receipt (not mined, dropped or reorged out); never proof that nothing will be mined.
+   */
+  txReceipt(chain: Chain, txHash: string): Promise<Outcome<TxReceipt | "not_found">>;
   /**
    * `scannedTo` is the last block fully scanned, never beyond the chain head, and is not final.
    * Callers must rescan with an overlap of at least the chain's required confirmations, and re-check

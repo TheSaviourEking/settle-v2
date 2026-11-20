@@ -1,22 +1,30 @@
-import { normalizeAddress, type RiskSettings, type TransferState } from "@settle/contracts";
-import { normalizeTxHash, REQUIRED_CONFIRMATIONS, type TransferEvent } from "@settle/domain";
-import type { ObservedTransfer, Repos, TransferCursor, TransferRecord } from "@settle/ports";
+import { newId, normalizeAddress, type TransferState } from "@settle/contracts";
+import { newSerial, normalizeTxHash, REQUIRED_CONFIRMATIONS, type TransferEvent } from "@settle/domain";
+import type { ObservedTransfer, Repos, TransferCursor, TransferRecord, UnlinkedSettleDeposit } from "@settle/ports";
 import { safely } from "../payouts/resolveFunding.js";
-import { applyTransferTransition, senderAddress, transferTx, type TransferResolveDeps } from "./applyTransition.js";
-import { completeTransfer, isPrincipal, type TransferResolution } from "./complete.js";
+import { applyTransferTransition, SEND_NOTICE_TOPIC, senderAddress, transferTx, type TransferResolveDeps } from "./applyTransition.js";
+import { completeTransfer, isPrincipal, riskOf, type TransferResolution } from "./complete.js";
 
 /** D5: a `send_unseen` transfer is watched for late evidence this long after it went there. */
 export const SEND_UNSEEN_WATCH_MS = 7 * 24 * 3_600_000;
-/** Bounds one transfer's chain reading (each scan covers up to the observer's block window). */
-const MAX_SCANS = 20;
+/**
+ * Bounds one transfer's chain reading per pass (each scan covers up to the observer's block window); the scan's
+ * cursor is stored as it goes, so the next pass resumes instead of starting again from `from_block`.
+ */
+const MAX_SCANS = 5;
+/** The rescan overlap below the cursor: the chain's required confirmations, so a reorg cannot hide evidence. */
+const OVERLAP = BigInt(REQUIRED_CONFIRMATIONS.base);
+/** A Settle-origin deposit no send has linked in this long gets a receipt and goes to a person. */
+export const SETTLE_DEPOSIT_WAIT_MS = 7 * 24 * 3_600_000;
 
 /**
  * What the chain says about an unknown transfer, from `from_block` to head:
- * - `seen`: confirmed D5 candidates (oldest first); the caller takes the first no other transfer holds
+ * - `seen`: confirmed D5 candidates (oldest first); the caller takes the first no other transfer holds. If every
+ *   one is claimed, that is absence only when `settled` (read to head, nothing still confirming)
  * - `absent`: the whole range was read, and nothing matching is there, confirmed or not
  * - `inconclusive`: a read failed, the range was not fully read, or a candidate is still confirming
  */
-type Evidence = { kind: "seen"; hashes: string[] } | { kind: "absent" } | { kind: "inconclusive" };
+type Evidence = { kind: "seen"; hashes: string[]; settled: boolean } | { kind: "absent" } | { kind: "inconclusive" };
 
 const confirmed = (x: ObservedTransfer): boolean => Number.isSafeInteger(x.confirmations) && x.confirmations >= REQUIRED_CONFIRMATIONS.base;
 
@@ -32,6 +40,7 @@ function cleanHash(txHash: string): string | null {
  * D5 evidence for `t`: one USDC transfer of exactly `amount`, from the sender's own Base address to `to_address`,
  * in a block at or after `from_block`, with 12 confirmations. Someone else's transfer of the same amount is not
  * evidence. The hash must also not be another transfer's (checked by the caller, in its transaction).
+ * Scans from `max(from_block, cursor - 12)` in bounded chunks, storing the cursor after each.
  */
 async function evidenceFor(deps: TransferResolveDeps, t: TransferRecord, from: string): Promise<Evidence> {
   const fromBlock = t.fromBlock;
@@ -40,27 +49,25 @@ async function evidenceFor(deps: TransferResolveDeps, t: TransferRecord, from: s
   if (head.kind !== "ok") return { kind: "inconclusive" };
   const to = normalizeAddress("base", t.toAddress);
   const candidates: ObservedTransfer[] = [];
-  let next = fromBlock;
+  const resume = t.scanCursorBlock === null ? fromBlock : t.scanCursorBlock - OVERLAP;
+  let next = resume > fromBlock ? resume : fromBlock;
   for (let n = 0; n < MAX_SCANS && next <= head.value; n++) {
     const scan = await safely(() => deps.observer.transfersTo("base", [to], next), "chain scan");
     if (scan.kind !== "ok" || scan.value.scannedTo < next) return { kind: "inconclusive" };
     candidates.push(...scan.value.transfers.filter((x) => x.blockNumber >= fromBlock && isPrincipal(x, t, from)));
-    next = scan.value.scannedTo + 1n;
+    const scannedTo = scan.value.scannedTo;
+    await deps.uow.run((r) => r.transfers.setScanCursor(t.id, scannedTo));
+    next = scannedTo + 1n;
   }
   const seen = candidates
     .filter(confirmed)
     .sort((a, b) => (a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : a.blockNumber < b.blockNumber ? -1 : 1))
     .map((x) => cleanHash(x.txHash))
     .filter((h): h is string => h !== null);
-  if (seen.length > 0) return { kind: "seen", hashes: [...new Set(seen)] };
-  if (candidates.length > 0 || next <= head.value) return { kind: "inconclusive" };
-  return { kind: "absent" };
-}
-
-async function riskOf(r: Repos, t: TransferRecord): Promise<RiskSettings> {
-  const q = await r.transfers.getQuote(t.userId, t.quoteId);
-  if (!q) throw new Error(`transfer ${t.id} has no quote`);
-  return (await r.config.atVersion("risk_settings", q.riskVersion)).value;
+  // Absence needs the whole range read to head and nothing still confirming.
+  const settled = next > head.value && !candidates.some((x) => !confirmed(x));
+  if (seen.length > 0) return { kind: "seen", hashes: [...new Set(seen)], settled };
+  return settled ? { kind: "absent" } : { kind: "inconclusive" };
 }
 
 async function apply(deps: TransferResolveDeps, t: TransferRecord, choose: (r: Repos, cur: TransferRecord) => Promise<TransferEvent | null>): Promise<TransferResolution> {
@@ -70,7 +77,7 @@ async function apply(deps: TransferResolveDeps, t: TransferRecord, choose: (r: R
     if (!cur || cur.state !== t.state) return "skipped";
     const event = await choose(r, cur);
     if (!event) return "unchanged";
-    const a = await applyTransferTransition(r, cur, event, { now, alerts });
+    const a = await applyTransferTransition(r, cur, event, { now, alerts, random: deps.random });
     return a.result === "refused" ? "skipped" : a.result;
   });
 }
@@ -95,7 +102,7 @@ export async function staleTransfer(deps: TransferResolveDeps, t: TransferRecord
 export async function resolveUnknownTransfer(deps: TransferResolveDeps, t: TransferRecord): Promise<TransferResolution> {
   if (t.state !== "send_unknown" && t.state !== "send_unseen") return "skipped";
   const now = deps.clock.now();
-  if (t.state === "send_unseen" && now.getTime() - t.updatedAt.getTime() > SEND_UNSEEN_WATCH_MS) return "skipped";
+  if (t.state === "send_unseen" && now.getTime() - (t.unseenAt ?? t.updatedAt).getTime() > SEND_UNSEEN_WATCH_MS) return "skipped";
   const { from, risk } = await deps.uow.run(async (r) => ({ from: await senderAddress(r, t.userId), risk: await riskOf(r, t) }));
   if (from === null) {
     deps.log.warn("transfer.resolve", { transferId: t.id, serial: t.serial, outcome: "no_wallet" });
@@ -109,7 +116,8 @@ export async function resolveUnknownTransfer(deps: TransferResolveDeps, t: Trans
         const holder = await r.transfers.holderOfHash(h);
         if (holder === null || holder === cur.id) return { t: "chain_seen", txHash: h };
       }
-      // Every candidate is another transfer's: no evidence for this one.
+      // Every candidate is another transfer's: no evidence for this one, and absence only once settled.
+      if (!evidence.settled) return null;
     } else if (evidence.kind === "inconclusive") {
       return null;
     }
@@ -138,6 +146,43 @@ const SWEEPS: readonly Sweep[] = [
 const errorName = (e: unknown): string => (e instanceof Error ? e.name : typeof e);
 
 /**
+ * A Settle-origin deposit no send has linked (never guessed). Once no send still on its way to that recipient for
+ * that amount could explain it, or after 7 days regardless, it gets an ordinary receipt (random serial, no payer
+ * name), the ordinary "paid you" notice, and a person is alerted once (`review_flagged_at` on the deposit). Under
+ * the transaction's lock, so a send linking it at the same moment either wins or sees the receipt. True if it
+ * was receipted now.
+ */
+export async function settleUnexplainedDeposit(deps: TransferResolveDeps, d: UnlinkedSettleDeposit): Promise<boolean> {
+  const now = deps.clock.now();
+  const done = await deps.uow.run(async (r) => {
+    await r.deposits.lockTx(d.chain, d.txHash);
+    const old = now.getTime() - d.createdAt.getTime() > SETTLE_DEPOSIT_WAIT_MS;
+    if (!old && (await r.transfers.sendCouldExplain(d.userId, d.amount))) return false;
+    const fresh = await r.deposits.depositByTx(d.chain, d.txHash, d.toAddress);
+    if (!fresh || fresh.id !== d.id || fresh.transferId !== null || (await r.deposits.receiptOf(d.id)) !== null) return false;
+    if (!(await r.deposits.markDepositReviewFlagged(d.id, now))) return false;
+    let serial: string | null = null;
+    for (let i = 0; serial === null && i < 8; i++) {
+      const s = newSerial(deps.random);
+      if (await r.deposits.insertReceipt({ id: newId(), serial: s, depositId: d.id, userId: d.userId, linkId: null, intentId: null, payerName: null, amount: d.amount, createdAt: now })) serial = s;
+    }
+    if (serial === null) throw new Error("No free receipt serial");
+    await r.outbox.enqueue({
+      topic: SEND_NOTICE_TOPIC,
+      key: `deposit:${d.id}`,
+      payload: { userId: d.userId, depositId: d.id, serial, amount: d.amount.toString(), payerName: null },
+      availableAt: now,
+    });
+    return true;
+  });
+  if (done) {
+    deps.log.error("deposit.needs_review", { depositId: d.id });
+    deps.reporter.capture(new Error("settle-origin deposit needs review"), { depositId: d.id });
+  }
+  return done;
+}
+
+/**
  * One pass of the transfer poll, whatever `sendsPaused` says: stale `sending` → `send_unknown`; unknown and
  * unseen transfers resolved from the chain; `sent` transfers completed with the measured fee. Each sweep pages
  * through its states with a cursor, so transfers that never change cannot starve the rest. One transfer's
@@ -164,6 +209,22 @@ export async function resolveTransfers(deps: TransferResolveDeps, opts: ResolveT
         ok = false;
         deps.log.error("transfer.poll", { sweep: sweep.name, transferId: t.id, serial: t.serial, outcome: "error", errorName: errorName(e) }, e);
       }
+    }
+  }
+  // Last, after every send has had its chance to link its deposit in this pass. Flagged rows leave the list.
+  let unlinked: UnlinkedSettleDeposit[] = [];
+  try {
+    unlinked = await deps.uow.run((r) => r.deposits.listUnlinkedSettleDeposits(opts.limit));
+  } catch (e) {
+    ok = false;
+    deps.log.error("transfer.poll", { sweep: "settle_deposits", outcome: "error", errorName: errorName(e) }, e);
+  }
+  for (const d of unlinked) {
+    try {
+      await settleUnexplainedDeposit(deps, d);
+    } catch (e) {
+      ok = false;
+      deps.log.error("transfer.poll", { sweep: "settle_deposits", depositId: d.id, outcome: "error", errorName: errorName(e) }, e);
     }
   }
   return ok;

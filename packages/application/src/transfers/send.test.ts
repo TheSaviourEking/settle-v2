@@ -1,5 +1,5 @@
-import { newId, parseUsd, usd, type Usd } from "@settle/contracts";
-import { depositEntry, holder, settleNetworkCosts, transferReserveEntry, userAvailable, userReserved } from "@settle/domain";
+import { newId, ngn, parseUsd, usd, type Usd } from "@settle/contracts";
+import { depositEntry, holder, payoutReserveEntry, settleNetworkCosts, transferReserveEntry, userAvailable, userReserved } from "@settle/domain";
 import { createFakeChain, createFakeNotifier, createFakeWallet, FAKE_FEE_SINK, FixedClock, memoryStore, type FakeChain, type FakeStore } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
 import type { Logger, ObservedTransfer, Repos, TransferCursor, TransferRecord, UnitOfWork, WalletProvider } from "@settle/ports";
@@ -9,6 +9,7 @@ import { handleDepositHint, type DepositDeps } from "../deposits/recordDeposit.j
 import { requestStepUp } from "../identity/stepUp.js";
 import { createIntent } from "../links/intents.js";
 import { createLink } from "../links/links.js";
+import { applyTransition } from "../payouts/applyTransition.js";
 import { cleanPayerName } from "./applyTransition.js";
 import { confirmTransfer } from "./confirm.js";
 import { quoteSend } from "./quote.js";
@@ -97,7 +98,7 @@ beforeEach(async () => {
   await config("feature_flags", 1, FLAGS);
 });
 
-const sendDeps = (over: Partial<SendTransferDeps> = {}): SendTransferDeps => ({ uow: t.uow, clock, log, reporter, wallet: wallet(), observer: chain, ...over });
+const sendDeps = (over: Partial<SendTransferDeps> = {}): SendTransferDeps => ({ uow: t.uow, clock, log, reporter, random, wallet: wallet(), observer: chain, ...over });
 const resolveDeps = (over: Partial<SendTransferDeps> = {}) => sendDeps(over);
 const depositDeps = (over: Partial<DepositDeps> = {}): DepositDeps => ({
   uow: t.uow,
@@ -140,7 +141,11 @@ const available = (u: string) => bal(userAvailable(u));
 const reserved = (u: string) => bal(userReserved(u));
 const one = async <T>(q: Promise<T[]>): Promise<T | undefined> => (await q)[0];
 const depositOf = (transferId: string) => t.owner<{ id: string; transfer_id: string | null }[]>`select id, transfer_id from deposits where user_id = ${TUNDE}`.then((rows) => ({ rows, transferId }));
-const receipts = () => t.owner<{ serial: string; payer_name: string | null; link_id: string | null; intent_id: string | null }[]>`select serial, payer_name, link_id, intent_id from receipts where user_id = ${TUNDE}`;
+const receipts = () =>
+  t.owner<{ serial: string; payer_name: string | null; link_id: string | null; intent_id: string | null; transfer_id: string | null }[]>`
+    select serial, payer_name, link_id, intent_id, transfer_id from receipts where user_id = ${TUNDE} order by created_at, serial`;
+const notices = () => t.owner<{ payload: Record<string, unknown> }[]>`select payload from outbox where topic = 'notify.payment_received' order by created_at, id`.then((rows) => rows.map((x) => x.payload));
+const sendReceipt = (tr: TransferRecord, linkId: string | null = null) => ({ serial: tr.serial, payer_name: "Ada Okafor", link_id: linkId, intent_id: null, transfer_id: tr.id });
 const tundeCredits = () => t.owner<{ n: number }[]>`select count(*)::int as n from journal_entries where kind = 'deposit' and idempotency_key not like ${`deposit:base:0x${"a".repeat(64)}%`}`;
 const sentTx = async (): Promise<string> => {
   const [row] = await t.owner<{ tx_hash: string }[]>`select tx_hash from transfers where tx_hash is not null`;
@@ -156,6 +161,14 @@ async function chainTx(amount: Usd, extra: Array<{ to: string; amount: Usd; from
   await chain.confirm(txHash, 12);
   return p;
 }
+
+/** The fake chain as a plain ChainObserver (spreading the class instance would drop its methods). */
+const observerOf = () => ({
+  head: (c: "base") => chain.head(c),
+  transfersInTx: (c: "base", h: string) => chain.transfersInTx(c, h),
+  txReceipt: (c: "base", h: string) => chain.txReceipt(c, h),
+  transfersTo: (c: "base", a: string[], f: bigint) => chain.transfersTo(c, a, f),
+});
 
 /** A wallet call that never answers: the job died mid-call (the fake has moved the money if `move`). */
 const hang = (move: boolean): WalletProvider["transfer"] => async (i) => {
@@ -202,6 +215,32 @@ describe("sendTransfer: the one wallet call", () => {
     expect(calls).toBe(1);
     const events = await t.owner<{ to_state: string }[]>`select to_state from transfer_events where transfer_id = ${tr.id}`;
     expect(events.map((e) => e.to_state).sort()).toEqual(["completed", "reserved", "send_unknown", "sending", "sent"]);
+  });
+
+  it("a transfer flagged by the dead handler is never sent", async () => {
+    const tr = await confirmSend("50");
+    await sendTransferDead(sendDeps(), tr.id);
+    expect(await sendTransfer(sendDeps(), tr.id)).toEqual({ do: "done" });
+    expect(calls).toBe(0);
+    expect((await get(tr.id)).state).toBe("reserved");
+  });
+
+  it("an abandoned job flagged by the dead handler mid-run never calls the wallet", async () => {
+    const tr = await confirmSend("50");
+    let release!: () => void;
+    const held = new Promise<void>((res) => (release = res));
+    let reading!: () => void;
+    const isReading = new Promise<void>((res) => (reading = res));
+    const slowHead = { ...observerOf(), head: async (c: "base") => (reading(), await held, chain.head(c)) };
+    const job = sendTransfer(sendDeps({ observer: slowHead }), tr.id); // timed out and abandoned, still running
+    await isReading;
+    await sendTransferDead(sendDeps(), tr.id); // the runner dead-lettered it: a person owns it now
+    release();
+    expect(await job).toEqual({ do: "done" });
+    expect(calls).toBe(0);
+    const x = await get(tr.id);
+    expect(x.state).toBe("reserved");
+    expect(alerts).toEqual([{ transferId: tr.id, serial: tr.serial }]);
   });
 
   it("two jobs for one transfer at once: exactly one calls the wallet", async () => {
@@ -419,6 +458,77 @@ describe("resolveTransfers: unknowns from the chain alone (D5)", () => {
     expect(kinds.map((k) => k.kind)).toEqual(["transfer_reserve", "transfer_sent"]);
   });
 
+  it("a reverted send tx goes to review", async () => {
+    const tr = await confirmSend("50");
+    transferImpl = async () => {
+      const r = await chain.emitReverted();
+      return { kind: "ok", value: { providerRef: "x", txHash: r.txHash, feeUsd: null } };
+    };
+    await sendTransfer(sendDeps(), tr.id);
+    expect((await get(tr.id)).state).toBe("sent");
+    await poll();
+    expect((await get(tr.id)).state).toBe("sent"); // 1 confirmation: wait
+    const head = await chain.head("base");
+    if (head.kind !== "ok") throw new Error("no head");
+    await chain.setHead(head.value + 11n);
+    await poll();
+    const x = await get(tr.id);
+    expect(x.state).toBe("needs_review");
+    expect(x.completedAt).toBeNull();
+    expect(alerts).toEqual([{ transferId: tr.id, serial: tr.serial }]);
+  });
+
+  it("a sent tx never found alerts once", async () => {
+    const tr = await confirmSend("50");
+    transferImpl = async () => ({ kind: "ok", value: { providerRef: "x", txHash: `0x${randomBytes(32).toString("hex")}`, feeUsd: null } });
+    await sendTransfer(sendDeps(), tr.id);
+    await poll();
+    clock.advance(86_399_000);
+    await poll();
+    expect(alerts).toEqual([]);
+    clock.advance(2_000);
+    await poll();
+    await poll();
+    const x = await get(tr.id);
+    expect(x.state).toBe("sent"); // no state change: a person decides
+    expect(x.reviewFlaggedAt).not.toBeNull();
+    expect(alerts).toEqual([{ transferId: tr.id, serial: tr.serial }]);
+  });
+
+  it("the evidence scan resumes from its cursor, with an overlap, and declares absence only at head", async () => {
+    const tr = await confirmSend("50.78"); // unknown, nothing moved
+    await sendTransfer(sendDeps(), tr.id);
+    const fromBlock = (await get(tr.id)).fromBlock ?? 0n;
+    await chain.setHead(fromBlock + 250_000n); // far more than one pass reads
+    const starts: bigint[] = [];
+    const windowed = {
+      head: (c: "base") => chain.head(c),
+      transfersInTx: (c: "base", h: string) => chain.transfersInTx(c, h),
+      txReceipt: (c: "base", h: string) => chain.txReceipt(c, h),
+      transfersTo: async (c: "base", a: string[], from: bigint) => {
+        starts.push(from);
+        const r = await chain.transfersTo(c, a, from);
+        if (r.kind !== "ok") return r;
+        const to = from + 9_999n < r.value.scannedTo ? from + 9_999n : r.value.scannedTo;
+        return { kind: "ok" as const, value: { transfers: r.value.transfers.filter((x) => x.blockNumber <= to), scannedTo: to } };
+      },
+    };
+    clock.advance(86_401_000); // past the window: only a scan at head may conclude absence
+    await poll({ observer: windowed });
+    const first = await get(tr.id);
+    expect(first.state).toBe("send_unknown");
+    expect(starts[0]).toBe(fromBlock);
+    const cursor = first.scanCursorBlock;
+    expect(cursor).not.toBeNull();
+    expect(cursor ?? 0n).toBeLessThan(fromBlock + 250_000n);
+    starts.length = 0;
+    await poll({ observer: windowed });
+    expect(starts[0]).toBe((cursor ?? 0n) - 12n);
+    for (let i = 0; i < 10 && (await get(tr.id)).state === "send_unknown"; i++) await poll({ observer: windowed });
+    expect((await get(tr.id)).state).toBe("send_unseen");
+    expect((await get(tr.id)).unseenAt).toEqual(clock.now());
+  });
+
   it("a fee above the buffer is absorbed by Settle", async () => {
     const tr = await confirmSend("50");
     transferImpl = async () => {
@@ -473,6 +583,10 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
       const out = await inner.transfer(i);
       if (out.kind !== "ok" || !out.value.txHash) throw new Error("fake transfer failed");
       expect(await hint(out.value.txHash)).toBe("credited");
+      // Credited, from a Settle wallet, but no receipt and no notice until the send says which send it is.
+      expect(await available(TUNDE)).toBe(parseUsd("50"));
+      expect(await receipts()).toEqual([]);
+      expect(await notices()).toEqual([]);
       return out;
     };
     await sendTransfer(sendDeps(), tr.id);
@@ -481,7 +595,8 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
     expect(await available(TUNDE)).toBe(parseUsd("50"));
     expect((await one(tundeCredits()))?.n).toBe(1);
     expect((await depositOf(tr.id)).rows).toEqual([{ id: expect.any(String), transfer_id: tr.id }]);
-    expect(await receipts()).toEqual([{ serial: tr.serial, payer_name: "Ada Okafor", link_id: null, intent_id: null }]);
+    expect(await receipts()).toEqual([sendReceipt(tr)]);
+    expect(await notices()).toEqual([expect.objectContaining({ serial: tr.serial, payerName: "Ada Okafor", via: "send" })]);
     await poll();
     expect((await get(tr.id)).state).toBe("completed");
     expect(await available(TUNDE)).toBe(parseUsd("50"));
@@ -493,9 +608,8 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
     expect(await hint(await sentTx())).toBe("credited");
     expect(await available(TUNDE)).toBe(parseUsd("50"));
     expect((await depositOf(tr.id)).rows.map((d) => d.transfer_id)).toEqual([tr.id]);
-    expect(await receipts()).toEqual([{ serial: tr.serial, payer_name: "Ada Okafor", link_id: null, intent_id: null }]);
-    const [msg] = await t.owner<{ payload: Record<string, unknown> }[]>`select payload from outbox where topic = 'notify.payment_received'`;
-    expect(msg?.payload).toMatchObject({ userId: TUNDE, serial: tr.serial, amount: "50000000", payerName: "Ada Okafor", note: "Second shooter, Saturday", via: "send" });
+    expect(await receipts()).toEqual([sendReceipt(tr)]);
+    expect(await notices()).toEqual([expect.objectContaining({ userId: TUNDE, serial: tr.serial, amount: "50000000", payerName: "Ada Okafor", note: "Second shooter, Saturday", via: "send" })]);
   });
 
   it("a deposit and its send recorded at the same moment still link exactly once", async () => {
@@ -518,7 +632,35 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
     expect(await available(TUNDE)).toBe(parseUsd("50"));
     expect((await one(tundeCredits()))?.n).toBe(1);
     expect((await depositOf(tr.id)).rows.map((d) => d.transfer_id)).toEqual([tr.id]);
-    expect((await receipts()).map((x) => [x.serial, x.payer_name])).toEqual([[tr.serial, "Ada Okafor"]]);
+    expect(await receipts()).toEqual([sendReceipt(tr)]);
+    expect(await notices()).toHaveLength(1);
+  });
+
+  it("two identical sends in flight end with each receipt carrying its own send's serial and note", async () => {
+    const a = await confirmSend("50", { note: "Deposit" });
+    const b = await confirmSend("50", { note: "Balance" });
+    // Both deposits land before either send records its answer; then each send links its own.
+    const answers: Array<() => void> = [];
+    transferImpl = async (i) => {
+      const out = await inner.transfer(i);
+      if (out.kind === "ok" && out.value.txHash) await hint(out.value.txHash);
+      await new Promise<void>((res) => answers.push(res));
+      return out;
+    };
+    const jobs = [sendTransfer(sendDeps(), a.id), sendTransfer(sendDeps(), b.id)];
+    await expect.poll(() => answers.length).toBe(2);
+    expect(await receipts()).toEqual([]);
+    for (const go of answers.reverse()) go();
+    await Promise.all(jobs);
+    const got = await receipts();
+    expect(got).toHaveLength(2);
+    expect(new Set(got.map((x) => `${x.serial}:${x.transfer_id}`))).toEqual(new Set([`${a.serial}:${a.id}`, `${b.serial}:${b.id}`]));
+    const byTransfer = new Map(
+      (await t.owner<{ transfer_id: string; id: string }[]>`select transfer_id, id from deposits where user_id = ${TUNDE}`).map((d) => [d.transfer_id, d.id]),
+    );
+    const notes = new Map((await notices()).map((n) => [n["serial"], n["note"]]));
+    expect(notes).toEqual(new Map([[a.serial, "Deposit"], [b.serial, "Balance"]]));
+    expect(byTransfer.size).toBe(2);
   });
 
   it("a send never matches a payer intent", async () => {
@@ -550,8 +692,7 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
     expect(await hint(await sentTx())).toBe("credited");
     const [l] = await t.owner<{ status: string }[]>`select status from payment_links where id = ${link.value.linkId}`;
     expect(l?.status).toBe("paid");
-    // A receipt names a link only through a payer's intent (0006): the send's receipt carries its serial instead.
-    expect(await receipts()).toEqual([{ serial: tr.serial, payer_name: "Ada Okafor", link_id: null, intent_id: null }]);
+    expect(await receipts()).toEqual([sendReceipt(tr, link.value.linkId)]);
   });
 
   it("a request paid by a send whose deposit landed first is marked paid when the send links it", async () => {
@@ -566,18 +707,94 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
     await sendTransfer(sendDeps(), tr.id);
     const [l] = await t.owner<{ status: string }[]>`select status from payment_links where id = ${link.value.linkId}`;
     expect(l?.status).toBe("paid");
+    expect(await receipts()).toEqual([sendReceipt(tr, link.value.linkId)]);
   });
 
-  it("a deposit of a send is never taken as a returning cash-out's refund", async () => {
-    // Covered at the repo (findUnlinkedRefund skips send-linked deposits) and here: the send path returns
-    // before refund linking, so the notice is the person's, not "back in your balance".
+  it("a send's deposit recorded first is never taken as a cash-out refund", async () => {
+    // Tunde has a cash-out at the provider, the same size as the send.
+    const payoutId = await seedFundedPayout(TUNDE, "acct-tunde", parseUsd("50"));
     const tr = await confirmSend("50");
-    await sendTransfer(sendDeps(), tr.id);
-    await hint(await sentTx());
-    const [d] = await t.owner<{ payout_id: string | null }[]>`select payout_id from deposits where user_id = ${TUNDE}`;
-    expect(d?.payout_id).toBeNull();
+    transferImpl = async (i) => {
+      const out = await inner.transfer(i);
+      if (out.kind === "ok" && out.value.txHash) await hint(out.value.txHash);
+      return new Promise(() => {}); // the send never records its hash: the deposit stays unlinked
+    };
+    void sendTransfer(sendDeps(), tr.id);
+    await expect.poll(async () => (await depositOf(tr.id)).rows.length).toBe(1);
+    // The cash-out fails and comes back: an earlier, unlinked deposit of its size would be taken as its refund.
+    const moved = await t.uow.run(async (r) => {
+      const p = await r.payouts.get(payoutId);
+      if (!p) throw new Error("no payout");
+      return applyTransition(r, p, { t: "status", status: "failed" }, { now: clock.now(), alerts: [] });
+    });
+    expect(moved.next).toBe("returning");
+    const [d] = await t.owner<{ payout_id: string | null; from_settle: boolean }[]>`select payout_id, from_settle from deposits where user_id = ${TUNDE}`;
+    expect(d).toEqual({ payout_id: null, from_settle: true });
+  });
+
+  it("an unexplained Settle-origin deposit gets a receipt and a review alert", async () => {
+    // Money from Ada's wallet that no send accounts for.
+    const p = await chainTx(parseUsd("7"));
+    expect(await hint(p.txHash)).toBe("credited");
+    expect(await available(TUNDE)).toBe(parseUsd("7"));
+    expect(await receipts()).toEqual([]);
+    await poll();
+    await poll();
+    const got = await receipts();
+    expect(got).toEqual([{ serial: expect.stringMatching(/^STL-/), payer_name: null, link_id: null, intent_id: null, transfer_id: null }]);
+    expect(await notices()).toEqual([expect.not.objectContaining({ via: "send" })]);
+    const [d] = await t.owner<{ id: string; review_flagged_at: Date | null }[]>`select id, review_flagged_at from deposits where user_id = ${TUNDE}`;
+    expect(d?.review_flagged_at).toEqual(NOW);
+    expect(alerts).toEqual([{ depositId: d?.id }]);
+  });
+
+  it("a Settle-origin deposit its send could explain waits, then gets a receipt and an alert after 7 days", async () => {
+    // Money from Ada's wallet lands first; then a $50 send that is stuck unknown and never sees it as its own
+    // evidence (it is before the send's from_block), so nothing ever links the deposit.
+    const p = await chainTx(parseUsd("50"));
+    expect(await hint(p.txHash)).toBe("credited");
+    const tr = await confirmSend("50.00");
+    transferImpl = hang(false);
+    void sendTransfer(sendDeps(), tr.id);
+    await expect.poll(async () => (await get(tr.id)).state).toBe("sending");
+    await poll();
+    expect(await receipts()).toEqual([]); // a send on its way could still explain it
+    clock.advance(2 * 86_400_000);
+    await poll();
+    expect((await get(tr.id)).state).toBe("send_unseen");
+    expect(await receipts()).toEqual([]);
+    alerts.length = 0;
+    clock.advance(5 * 86_400_000 + 1_000);
+    await poll();
+    expect(await receipts()).toEqual([expect.objectContaining({ payer_name: null, transfer_id: null })]);
+    expect(alerts).toEqual([{ depositId: expect.any(String) }]);
   });
 });
+
+/** A cash-out of `amount` by `userId`, at the provider since an hour before NOW, with its reserve posted. */
+async function seedFundedPayout(userId: string, acct: string, amount: Usd): Promise<string> {
+  const payoutId = newId();
+  const quoteId = newId();
+  await t.uow.run(async (r) => {
+    await r.accounts.insertBankAccount({ userId, bankCode: "058", accountNumber: "0123456789", accountName: "TUNDE", verified: true, now: NOW });
+    await r.ledger.post(depositEntry({ userId, provider: "fake", providerAccountId: acct, asset: "USDC", chain: "base", txHash: `0x${"c".repeat(64)}`, logIndex: 0, amount: parseUsd("100") }));
+  });
+  const [bank] = await t.owner<{ id: string }[]>`select id from bank_accounts where user_id = ${userId}`;
+  const v = { feeVersion: 1, riskVersion: 1, limitsVersion: 1 };
+  await t.uow.run(async (r) => {
+    await r.payouts.insertQuote({
+      id: quoteId, userId, bankAccountId: bank?.id ?? "", amountUsd: amount, feeBps: 80, feeUsd: usd(400_000n), providerRate: "1416.74", effectiveRate: "1416.74",
+      ngnGrossKobo: ngn(7_027_030n), feeNgnKobo: ngn(0n), ngnNetKobo: ngn(7_027_030n), expiresAt: NOW, providerExpiresAt: NOW, createdAt: NOW, ...v,
+    });
+    await r.payouts.insert({
+      id: payoutId, userId, serial: "STL-PAYO-0001", quoteId, bankAccountId: bank?.id ?? "", bankLabel: "GTBank ···6789", amountUsd: amount, feeUsd: usd(400_000n),
+      feeBps: 80, ngnNetKobo: ngn(7_027_030n), effectiveRate: "1416.74", fundingMode: "deposit_address", createdAt: new Date(NOW.getTime() - 3_600_000), ...v,
+    });
+    await r.ledger.post(payoutReserveEntry({ payoutId, userId, amount }));
+  });
+  await t.owner`update payouts set state = 'funded', funded_at = ${new Date(NOW.getTime() - 3_600_000)} where id = ${payoutId}`;
+  return payoutId;
+}
 
 describe("withdrawals use the same job and poll, with no recipient credit", () => {
   it("a withdrawal is sent to its address and completes; nothing is credited to anyone", async () => {
@@ -605,6 +822,9 @@ describe("cleanPayerName", () => {
     expect(cleanPayerName(`${"y".repeat(59)} z`)).toBe("y".repeat(59));
     expect(cleanPayerName("   ")).toBeNull();
     expect(cleanPayerName(null)).toBeNull();
+    // By graphemes: a family emoji is one character, never cut in half.
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    expect(cleanPayerName(family.repeat(61))).toBe(family.repeat(60));
   });
 });
 

@@ -1,4 +1,5 @@
 import { usd } from "@settle/contracts";
+import { normalizeTxHash } from "@settle/domain";
 import type { ActivityItem, DepositRepo } from "@settle/ports";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
@@ -116,8 +117,49 @@ export function createDepositRepo(tx: Tx): DepositRepo {
     },
 
     async lockTx(chain, txHash) {
-      // Transaction-scoped: released at commit or rollback. Keyed by chain and hash only.
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`tx:${chain}:${txHash}`}, 0))`);
+      // Transaction-scoped: released at commit or rollback. Keyed by chain and the normalised hash, so any
+      // casing of one hash takes the same lock.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`tx:${chain}:${normalizeTxHash(chain, txHash)}`}, 0))`);
+    },
+
+    async receiptOf(depositId) {
+      const [row] = await tx.select({ serial: receipts.serial, payerName: receipts.payerName }).from(receipts).where(eq(receipts.depositId, depositId));
+      return row ?? null;
+    },
+
+    async listUnlinkedSettleDeposits(limit) {
+      const rows = await tx
+        .select({
+          id: deposits.id,
+          chain: deposits.chain,
+          txHash: deposits.txHash,
+          userId: deposits.userId,
+          toAddress: deposits.toAddress,
+          amount: deposits.amount,
+          createdAt: deposits.createdAt,
+        })
+        .from(deposits)
+        .where(
+          and(
+            eq(deposits.fromSettle, true),
+            isNull(deposits.transferId),
+            isNull(deposits.reviewFlaggedAt),
+            eq(deposits.status, "credited"),
+            sql`not exists (select 1 from ${receipts} rc where rc.deposit_id = ${deposits.id})`,
+          ),
+        )
+        .orderBy(asc(deposits.createdAt), asc(deposits.id))
+        .limit(limit);
+      return rows.flatMap((r) => (r.amount === null ? [] : [{ ...r, amount: usd(r.amount) }]));
+    },
+
+    async markDepositReviewFlagged(depositId, now) {
+      const rows = await tx
+        .update(deposits)
+        .set({ reviewFlaggedAt: now })
+        .where(and(eq(deposits.id, depositId), isNull(deposits.reviewFlaggedAt)))
+        .returning({ id: deposits.id });
+      return rows.length === 1;
     },
 
     async findUnlinkedRefund(userId, after, minAmount) {
@@ -130,6 +172,8 @@ export function createDepositRepo(tx: Tx): DepositRepo {
             isNull(deposits.payoutId),
             // A send's credit is a payment from a person, never a cash-out coming back.
             isNull(deposits.transferId),
+            // Paid from a Settle wallet: a send whose link may not have landed yet, never a refund.
+            eq(deposits.fromSettle, false),
             eq(deposits.chain, "base"),
             eq(deposits.asset, "USDC"),
             eq(deposits.status, "credited"),
