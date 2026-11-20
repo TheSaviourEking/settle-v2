@@ -8,3 +8,12 @@ export * from "./ledger/payoutEntries.js";
 export * from "./money.js";
 export * from "./payouts/machine.js";
 export * from "./limits.js";
+export * from "./ledger/transferEntries.js";
+export {
+  transition as transferTransition,
+  type TransferConflict,
+  type TransferEffect,
+  type TransferEvent,
+  type TransferState,
+  type TransferTransition,
+} from "./transfers/machine.js";
