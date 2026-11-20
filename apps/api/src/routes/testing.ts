@@ -30,6 +30,8 @@ export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env">): Hono<AppEn
     const patch = {
       ...(body.payoutsPaused !== undefined ? { payoutsPaused: body.payoutsPaused } : {}),
       ...(body.offrampFromAccount !== undefined ? { offrampFromAccount: body.offrampFromAccount } : {}),
+      ...(body.sendsPaused !== undefined ? { sendsPaused: body.sendsPaused } : {}),
+      ...(body.withdrawalsEnabled !== undefined ? { withdrawalsEnabled: body.withdrawalsEnabled } : {}),
     };
     return c.json({ overlay: await fakes.flags.set(patch) });
   });

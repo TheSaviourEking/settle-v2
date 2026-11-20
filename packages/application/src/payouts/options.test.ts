@@ -16,8 +16,8 @@ beforeEach(async () => {
   const rows = [
     ["fee_schedule", { cashoutFeeBps: 80 }],
     ["limit_tiers", { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" } } }],
-    ["risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00" }],
-    ["feature_flags", { payoutsPaused: false, offrampFromAccount: false }],
+    ["risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 }],
+    ["feature_flags", { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false }],
   ] as const;
   for (const [kind, value] of rows) {
     await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
@@ -95,7 +95,7 @@ describe("cashoutOptions", () => {
 
   it("reports the pause, and the money-out lock only while it is in force", async () => {
     await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
-      values ('feature_flags', 2, '{"payoutsPaused": true, "offrampFromAccount": false}', '2026-11-01', 'ada', 'pause')`;
+      values ('feature_flags', 2, '{"payoutsPaused": true, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false}', '2026-11-01', 'ada', 'pause')`;
     const until = new Date(NOW.getTime() + 3_600_000);
     await t.owner`update users set money_out_locked_until = ${until} where id = ${ADA}`;
     expect(await options()).toMatchObject({ paused: true, moneyOutLockedUntil: until });

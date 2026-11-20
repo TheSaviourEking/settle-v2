@@ -41,7 +41,7 @@ export type CodeAttempt =
   | { status: "dead" }
   | { status: "attempt"; codeId: string; codeHmac: string };
 
-export type StepUpPurpose = "cash_out";
+export type StepUpPurpose = "cash_out" | "send" | "withdraw" | "add_withdraw_address";
 export type StepUpKey = { userId: string; purpose: StepUpPurpose; subjectId: string };
 
 export interface IdentityRepo {

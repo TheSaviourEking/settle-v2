@@ -11,14 +11,14 @@ describe("CONFIG_SHAPES", () => {
     expect(CONFIG_SHAPES.limit_tiers.safeParse({ tiers: { "1": tier, "2": tier, "3": tier } }).success).toBe(true);
     expect(CONFIG_SHAPES.limit_tiers.safeParse({ tiers: { "1": tier, "2": tier, "3": { ...tier, dailyUsd: "1,000" } } }).success).toBe(false);
     expect(CONFIG_SHAPES.limit_tiers.safeParse({ tiers: { "1": tier, "2": tier } }).success).toBe(false);
-    expect(CONFIG_SHAPES.feature_flags.safeParse({ payoutsPaused: "no", offrampFromAccount: false }).success).toBe(false);
+    expect(CONFIG_SHAPES.feature_flags.safeParse({ payoutsPaused: "no", offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false }).success).toBe(false);
   });
 });
 
 const t = (dailyUsd: string, perTxUsd: string) => ({ dailyUsd, perTxUsd });
 const tiers = (a: ReturnType<typeof t>, b: ReturnType<typeof t>, c: ReturnType<typeof t>) => ({ tiers: { "1": a, "2": b, "3": c } });
 const limitsOk = (v: unknown) => CONFIG_SHAPES.limit_tiers.safeParse(v).success;
-const risk = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00" };
+const risk = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 };
 
 describe("limit_tiers cross-field rules", () => {
   it("accepts the seeded v1 values", () => {
@@ -49,5 +49,29 @@ describe("risk_settings cross-field rules", () => {
     expect(limitsConflictWithRisk(limits, risk)).toBeNull();
     expect(limitsConflictWithRisk(limits, { ...risk, minCashoutUsd: "200.00" })).toBeNull();
     expect(limitsConflictWithRisk(limits, { ...risk, minCashoutUsd: "200.01" })).not.toBeNull();
+  });
+  it("risk settings without the phase 4 keys are rejected", () => {
+    const { sendFeeBufferBps, sendFeeMinUsd, minSendUsd, sendStaleSeconds, sendResolveSeconds, withdrawCoolingOffSeconds, ...v1 } = risk;
+    void [sendFeeBufferBps, sendFeeMinUsd, minSendUsd, sendStaleSeconds, sendResolveSeconds, withdrawCoolingOffSeconds];
+    expect(CONFIG_SHAPES.risk_settings.safeParse(v1).success).toBe(false);
+    expect(CONFIG_SHAPES.feature_flags.safeParse({ payoutsPaused: false, offrampFromAccount: false }).success).toBe(false);
+    expect(CONFIG_SHAPES.feature_flags.safeParse({ payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false }).success).toBe(true);
+  });
+  it("bounds the phase 4 keys", () => {
+    const bad = (patch: object) => CONFIG_SHAPES.risk_settings.safeParse({ ...risk, ...patch }).success;
+    expect(bad({ sendFeeBufferBps: 9999 })).toBe(false);
+    expect(bad({ sendFeeBufferBps: 50001 })).toBe(false);
+    expect(bad({ sendFeeBufferBps: 10000 })).toBe(true);
+    expect(bad({ sendFeeMinUsd: "0.00" })).toBe(false);
+    expect(bad({ minSendUsd: "0" })).toBe(false);
+    expect(bad({ sendResolveSeconds: 3599 })).toBe(false);
+    expect(bad({ sendResolveSeconds: 604801 })).toBe(false);
+    expect(bad({ sendStaleSeconds: 86401 })).toBe(false);
+    expect(bad({ withdrawCoolingOffSeconds: -1 })).toBe(false);
+  });
+  it("minSendUsd above tier 1 per-transaction is a conflict", () => {
+    const limits = CONFIG_SHAPES.limit_tiers.parse(tiers(t("200.00", "200.00"), t("2000.00", "2000.00"), t("10000.00", "10000.00")));
+    expect(limitsConflictWithRisk(limits, { ...risk, minSendUsd: "200.00" })).toBeNull();
+    expect(limitsConflictWithRisk(limits, { ...risk, minSendUsd: "200.01" })).toMatch(/minSendUsd/);
   });
 });

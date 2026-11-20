@@ -46,7 +46,7 @@ export const stepUpCodes = pgTable(
   {
     id: uuid("id").primaryKey(),
     userId: uuid("user_id").notNull().references(() => users.id),
-    purpose: text("purpose").$type<"cash_out">().notNull(),
+    purpose: text("purpose").$type<"cash_out" | "send" | "withdraw" | "add_withdraw_address">().notNull(),
     subjectId: text("subject_id").notNull(),
     codeHmac: text("code_hmac").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

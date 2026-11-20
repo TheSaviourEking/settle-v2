@@ -35,6 +35,14 @@ describe("POST /v1/step-up/code", () => {
     expect((await api.call("POST", "/v1/step-up/code", { cookie: ada.token, json: { ...body, purpose: "other" } })).status).toBe(400);
   });
 
+  it("step-up code accepts purpose send and rejects purpose transfer", async () => {
+    const ada = await signUpUser(api, "ada");
+    for (const purpose of ["send", "withdraw", "add_withdraw_address"]) {
+      expect((await api.call("POST", "/v1/step-up/code", { cookie: ada.token, json: { ...body, purpose } })).status).toBe(200);
+    }
+    expect((await api.call("POST", "/v1/step-up/code", { cookie: ada.token, json: { ...body, purpose: "transfer" } })).status).toBe(400);
+  });
+
   it("refuses a cookie request from a foreign origin", async () => {
     const ada = await signUpUser(api, "ada");
     const res = await api.call("POST", "/v1/step-up/code", { cookie: ada.token, json: body, origin: "https://evil.example" });

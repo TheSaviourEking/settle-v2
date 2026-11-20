@@ -23,7 +23,7 @@ export const SignupBody = z.object({
 });
 export const ResolveBankBody = z.object({ bankCode: z.string().min(1).max(16), accountNumber: z.string().min(1).max(32) });
 /** Strict: the code goes to the account's own contact, so a `contact` (or any other) field is a 400. */
-export const StepUpCodeBody = z.object({ purpose: z.literal("cash_out"), subjectId: z.string().min(1).max(128) }).strict();
+export const StepUpCodeBody = z.object({ purpose: z.enum(["cash_out", "send", "withdraw", "add_withdraw_address"]), subjectId: z.string().min(1).max(128) }).strict();
 /** `amountUsd` is whole micro-USD, like every other amount on the wire. The user comes from the session, never the body. */
 export const CashoutQuoteBody = z.object({ amountUsd: Money, bankAccountId: z.string().min(1).max(64) });
 /** Confirms a quote with the step-up code sent for it. The user comes from the session, never the body. */
@@ -60,9 +60,14 @@ export const ChainHookBody = z.object({
 export const TestEmitBody = z.object({ to: z.string().min(1).max(128), amount: Money });
 /** Fake surface only: which feature flags to override. At least one. */
 export const TestFlagsBody = z
-  .object({ payoutsPaused: z.boolean().optional(), offrampFromAccount: z.boolean().optional() })
+  .object({
+    payoutsPaused: z.boolean().optional(),
+    offrampFromAccount: z.boolean().optional(),
+    sendsPaused: z.boolean().optional(),
+    withdrawalsEnabled: z.boolean().optional(),
+  })
   .strict()
-  .refine((b) => b.payoutsPaused !== undefined || b.offrampFromAccount !== undefined, "set at least one flag");
+  .refine((b) => Object.values(b).some((v) => v !== undefined), "set at least one flag");
 export const TestConfirmBody = z.object({ txHash: z.string().min(1).max(128), n: z.number().int().min(1).max(1_000_000) });
 
 // ---- responses ------------------------------------------------------------------------------

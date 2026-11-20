@@ -13,8 +13,8 @@ async function seed() {
   const kinds = [
     ["fee_schedule", { cashoutFeeBps: 80 }],
     ["limit_tiers", { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" } } }],
-    ["risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00" }],
-    ["feature_flags", { payoutsPaused: false, offrampFromAccount: false }],
+    ["risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 }],
+    ["feature_flags", { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false }],
   ] as const;
   for (const [kind, value] of kinds) {
     await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
@@ -81,12 +81,15 @@ describe("configRepo", () => {
     const { fileURLToPath } = await import("node:url");
     const sql = readFileSync(fileURLToPath(new URL("../../migrations/0014_config.sql", import.meta.url)), "utf8");
     await t.owner.unsafe(sql.slice(sql.indexOf("INSERT INTO config_versions")));
-    const effective = <K extends ConfigKind>(k: K) => t.uow.run((r) => r.config.effective(k, NOW));
+    // Migration 0020 then adds version 2 of risk_settings and feature_flags (the phase 4 keys).
+    await t.owner.unsafe(readFileSync(fileURLToPath(new URL("../../migrations/0020_config_people.sql", import.meta.url)), "utf8").replace(/ALTER TABLE[\s\S]*$/, ""));
+    const effective = <K extends ConfigKind>(k: K) => t.uow.run((r) => r.config.effective(k, new Date(Date.now() + 1_000))); // 0020 takes effect at its run time
     expect(await effective("fee_schedule")).toEqual({ version: 1, value: { cashoutFeeBps: 80 } });
     expect((await effective("limit_tiers")).value).toEqual({
       tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" } },
     });
-    expect((await effective("risk_settings")).value).toEqual({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00" });
-    expect((await effective("feature_flags")).value).toEqual({ payoutsPaused: false, offrampFromAccount: false });
+    expect((await effective("risk_settings")).version).toBe(2);
+    expect((await effective("risk_settings")).value).toEqual({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 });
+    expect((await effective("feature_flags")).value).toEqual({ payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false });
   });
 });

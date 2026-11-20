@@ -41,7 +41,7 @@ beforeEach(async () => {
   const quoteId = newId();
   const v = { feeVersion: 1, riskVersion: 1, limitsVersion: 1 };
   await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
-    values ('risk_settings', 1, ${t.owner.json({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00" })}, '1970-01-01', 'seed', 'test')`;
+    values ('risk_settings', 1, ${t.owner.json({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 })}, '1970-01-01', 'seed', 'test')`;
   await t.uow.run(async (r) => {
     await r.payouts.insertQuote({
       id: quoteId, userId: ADA, bankAccountId: bank?.id ?? "", amountUsd: amount, feeBps: 80, feeUsd: usd(400_000n), providerRate: "1416.74", effectiveRate: "1416.74",

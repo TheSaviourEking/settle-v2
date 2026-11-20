@@ -56,15 +56,35 @@ export const riskSettingsShape = z
     fundingStaleSeconds: seconds,
     slowNoticeSeconds: seconds,
     minCashoutUsd: usdString,
+    /** The network-cost buffer reserved on a send: estimate x this / 10 000 (1.0x to 5.0x). */
+    sendFeeBufferBps: z.number().int().min(10_000).max(50_000),
+    /** The smallest network-cost buffer, whatever the estimate. */
+    sendFeeMinUsd: usdString,
+    minSendUsd: usdString,
+    /** A `sending` transfer older than this becomes `send_unknown`. */
+    sendStaleSeconds: seconds,
+    /** How long an unknown transfer is searched for on chain before it goes to review (1 hour to 7 days). */
+    sendResolveSeconds: z.number().int().min(3_600).max(604_800),
+    /** How long a newly saved withdrawal address waits before it can be used. */
+    withdrawCoolingOffSeconds: seconds,
   })
   .strict()
   .superRefine((v, ctx) => {
-    if (isUsd(v.minCashoutUsd) && !positiveUsd(v.minCashoutUsd)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["minCashoutUsd"], message: "must be greater than 0" });
+    for (const k of ["minCashoutUsd", "sendFeeMinUsd", "minSendUsd"] as const) {
+      if (isUsd(v[k]) && !positiveUsd(v[k])) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [k], message: "must be greater than 0" });
+      }
     }
   });
 export const featureFlagsShape = z
-  .object({ payoutsPaused: z.boolean(), offrampFromAccount: z.boolean() })
+  .object({
+    payoutsPaused: z.boolean(),
+    offrampFromAccount: z.boolean(),
+    /** Kill switch for new sends and withdrawals. */
+    sendsPaused: z.boolean(),
+    /** Withdrawals to an external wallet; off until a screening provider exists. */
+    withdrawalsEnabled: z.boolean(),
+  })
   .strict();
 
 export type FeeSchedule = z.infer<typeof feeScheduleShape>;
@@ -73,13 +93,14 @@ export type RiskSettings = z.infer<typeof riskSettingsShape>;
 export type FeatureFlags = z.infer<typeof featureFlagsShape>;
 
 /**
- * The one rule that spans two config kinds: the smallest cash-out must fit the lowest tier's
- * per-transaction limit, or no one on that tier could ever cash out. Returns the problem, or null.
+ * The rule that spans two config kinds: the smallest cash-out, and the smallest send, must fit the
+ * lowest tier's per-transaction limit, or no one on that tier could ever do it. Returns the problem, or null.
  */
 export function limitsConflictWithRisk(limits: LimitTiers, risk: RiskSettings): string | null {
-  return parseUsd(risk.minCashoutUsd) > parseUsd(limits.tiers["1"].perTxUsd)
-    ? "minCashoutUsd exceeds tier 1 perTxUsd"
-    : null;
+  const perTx = parseUsd(limits.tiers["1"].perTxUsd);
+  if (parseUsd(risk.minCashoutUsd) > perTx) return "minCashoutUsd exceeds tier 1 perTxUsd";
+  if (parseUsd(risk.minSendUsd) > perTx) return "minSendUsd exceeds tier 1 perTxUsd";
+  return null;
 }
 
 export type ConfigValueMap = {

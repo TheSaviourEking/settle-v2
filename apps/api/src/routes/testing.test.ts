@@ -59,6 +59,14 @@ describe("POST /v1/_test/config/flags", () => {
     }
     expect(await stored()).toEqual({ payoutsPaused: false, offrampFromAccount: false });
   });
+
+  // Last in the block: the overlay lives in the fake store and the earlier tests compare it whole.
+  it("sets the phase 4 flags in the overlay", async () => {
+    const res = await post({ sendsPaused: true, withdrawalsEnabled: true });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toMatchObject({ overlay: { sendsPaused: true, withdrawalsEnabled: true } });
+    await post({ sendsPaused: false, withdrawalsEnabled: false });
+  });
 });
 
 describe("GET /v1/_debug/ip", () => {
