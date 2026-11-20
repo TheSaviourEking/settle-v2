@@ -46,7 +46,8 @@ class Ledger {
   }
 }
 
-type Run = { state: TransferState; effects: TransferEffect[]; ledger: Ledger };
+type Step = { event: TransferEvent; state: TransferState; effects: TransferEffect[] };
+type Run = { state: TransferState; effects: TransferEffect[]; ledger: Ledger; steps: Step[] };
 
 /** The postings one effect makes, through the entry builders. */
 function entryFor(fx: TransferEffect, e: TransferEvent, p: Params): JournalDraft | null {
@@ -69,6 +70,7 @@ function run(events: TransferEvent[], p: Params): Run {
   ledger.post(transferReserveEntry({ transferId: TRANSFER, userId: USER, amount: p.amount, buffer: p.buffer }));
   let state: TransferState = "reserved";
   const effects: TransferEffect[] = [];
+  const steps: Step[] = [];
   for (const e of events) {
     const r = transition(state, e);
     if ("conflict" in r) continue; // the caller applies nothing
@@ -85,8 +87,9 @@ function run(events: TransferEvent[], p: Params): Run {
     ledger = staged;
     state = r.next;
     effects.push(...r.effects);
+    steps.push({ event: e, state, effects: r.effects });
   }
-  return { state, effects, ledger };
+  return { state, effects, ledger, steps };
 }
 
 const paramsArb: fc.Arbitrary<Params> = fc.record({
@@ -121,6 +124,8 @@ const unknown: TransferEvent = { t: "transfer_unknown" };
 const stale: TransferEvent = { t: "stale" };
 const seen: TransferEvent = { t: "chain_seen", txHash: H };
 const absent: TransferEvent = { t: "chain_absent_past_window" };
+const rejected: TransferEvent = { t: "transfer_rejected", code: "X" };
+const missing: TransferEvent = { t: "principal_missing" };
 
 function histories(fee: Usd): History[] {
   const measured: TransferEvent = { t: "fee_measured", feeUsd: fee };
@@ -133,8 +138,12 @@ function histories(fee: Usd): History[] {
     { head: [started], race: [unknown, stale, seen], tail: [measured] },
     { head: [started], race: [stale, seen], tail: [measured] },
     { head: [started], race: [unknown, stale], tail: [absent] },
+    { head: [started], race: [unknown, stale], tail: [rejected] },
     { head: [started], race: [unknown], tail: [absent, seen, measured] },
-    { head: [started], race: [ok], tail: [{ t: "principal_missing" }] },
+    { head: [started], race: [ok], tail: [missing] },
+    // Redelivered chain evidence and fee after a missing principal must not complete it (Review Focus 4).
+    { head: [started], race: [ok, seen], tail: [missing, seen, measured] },
+    { head: [started], race: [ok], tail: [missing, ok, seen, measured, seen] },
   ];
 }
 
@@ -157,13 +166,21 @@ function perturb(h: History, order: number[], dupes: Array<[number, number]>): T
 
 const count = (fx: TransferEffect[], x: TransferEffect): number => fx.filter((e) => e === x).length;
 
+/** Arbitrary sequences, half of them starting from a send whose wallet call answered ok. */
+const anySequence: fc.Arbitrary<TransferEvent[]> = fc
+  .tuple(fc.boolean(), fc.array(anyEvent, { maxLength: 30 }))
+  .map(([fromSent, rest]) => (fromSent ? [started, ok, ...rest] : rest));
+
 describe("transfer machine properties", () => {
+  // Runs over the curated histories above, not arbitrary sequences: only events that genuinely race are permuted.
+  // Some orders are different histories by design (D5): a stale sweep before a rejection means the refusal came
+  // after Unknown and is not believed (send_unseen, reserve held), while a rejection before it releases.
   it("any shuffled, duplicated event sequence ends in the same ledger as its canonical order", () => {
     fc.assert(
       fc.property(
         paramsArb,
         feeArb,
-        fc.nat({ max: 9 }),
+        fc.nat({ max: 12 }),
         fc.array(fc.nat(), { minLength: 4, maxLength: 4 }),
         fc.array(fc.tuple(fc.nat(), fc.nat()), { maxLength: 6 }),
         (p, fee, which, order, dupes) => {
@@ -187,12 +204,26 @@ describe("transfer machine properties", () => {
   it("the canonical histories reach the expected ends", () => {
     const p = { amount: usd(50_000_000n), buffer: usd(100_000n) };
     const ends = histories(usd(60_000n)).map((h) => run(canonical(h), p).state);
-    expect(ends).toEqual(["failed", "failed", "completed", "completed", "completed", "completed", "completed", "needs_review", "completed", "needs_review"]);
+    expect(ends).toEqual([
+      "failed",
+      "failed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "send_unseen",
+      "send_unseen",
+      "completed",
+      "needs_review",
+      "needs_review",
+      "needs_review",
+    ]);
   });
 
   it("reserve then release returns available to the start", () => {
     fc.assert(
-      fc.property(paramsArb, fc.array(anyEvent, { maxLength: 30 }), (p, events) => {
+      fc.property(paramsArb, anySequence, (p, events) => {
         const r = run(events, p);
         if (count(r.effects, "post_release") > 0) {
           expect(-r.ledger.bal(userAvailable(USER))).toBe(START);
@@ -206,7 +237,7 @@ describe("transfer machine properties", () => {
 
   it("no sequence releases after post_sent", () => {
     fc.assert(
-      fc.property(paramsArb, fc.array(anyEvent, { maxLength: 30 }), (p, events) => {
+      fc.property(paramsArb, anySequence, (p, events) => {
         const { effects } = run(events, p);
         const sent = effects.indexOf("post_sent");
         if (sent >= 0) expect(effects.slice(sent)).not.toContain("post_release");
@@ -221,7 +252,7 @@ describe("transfer machine properties", () => {
 
   it("across any sequence the reserve never goes negative and the user never pays more than amount + buffer", () => {
     fc.assert(
-      fc.property(paramsArb, fc.array(anyEvent, { maxLength: 30 }), (p, events) => {
+      fc.property(paramsArb, anySequence, (p, events) => {
         const { ledger } = run(events, p);
         const reserved = -ledger.bal(userReserved(USER));
         const paid = START + ledger.bal(userAvailable(USER));
@@ -232,6 +263,42 @@ describe("transfer machine properties", () => {
       }),
       { numRuns: 1000 },
     );
+  });
+
+  it("once principal_missing or needs_review is reached, no later post_sent or post_complete is emitted", () => {
+    fc.assert(
+      fc.property(paramsArb, anySequence, (p, events) => {
+        const { steps } = run(events, p);
+        const from = steps.findIndex((s) => s.event.t === "principal_missing" || s.state === "needs_review");
+        if (from < 0) return;
+        for (const s of steps.slice(from + 1)) {
+          expect(s.effects).not.toContain("post_sent");
+          expect(s.effects).not.toContain("post_complete");
+        }
+        if (steps[from]?.state === "needs_review") {
+          for (const s of steps.slice(from)) expect(s.state).toBe("needs_review");
+        }
+      }),
+      { numRuns: 2000 },
+    );
+  });
+
+  it("completed never follows principal_missing", () => {
+    fc.assert(
+      fc.property(paramsArb, anySequence, (p, events) => {
+        const { steps } = run(events, p);
+        const from = steps.findIndex((s) => s.event.t === "principal_missing");
+        if (from < 0) return;
+        for (const s of steps.slice(from)) expect(s.state).not.toBe("completed");
+      }),
+      { numRuns: 2000 },
+    );
+  });
+
+  it("the arbitrary generator reaches principal_missing after sent, then redelivered evidence (coverage)", () => {
+    const r = run([started, ok, missing, seen, { t: "fee_measured", feeUsd: usd(1n) }, seen], { amount: usd(10n), buffer: usd(5n) });
+    expect(r.state).toBe("needs_review");
+    expect(r.effects).toEqual(["post_sent", "flag_review", "flag_review", "flag_review", "flag_review"]);
   });
 
   it("a completed transfer leaves reserved empty and charges the user at most the buffer", () => {
