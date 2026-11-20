@@ -66,6 +66,9 @@ export function createFakeWallet(opts: { db?: Db; store?: FakeStore; chain?: Fak
     },
     async transfer({ providerAccountId, to, amount }) {
       if (!/^0x[0-9a-fA-F]{40}$/.test(to)) return rejected("INVALID_ADDRESS", "recipient is not a valid base address");
+      // An unknown account is refused before any chain write, so nothing has moved.
+      const own = await store.get<string | null>("wallet-account-base", providerAccountId);
+      if (!own) return rejected("UNKNOWN_ACCOUNT", "no such wallet account");
       const cents = centsOf(amount);
       if (cents === 78) return unknown("fake transfer outcome unknown (money not moved)");
       const n = await store.incr("wallet", "transfer-counter");
@@ -74,9 +77,7 @@ export function createFakeWallet(opts: { db?: Db; store?: FakeStore; chain?: Fak
       const record: FakeTransferRecord = { providerAccountId, amount: String(amount), txHash };
       await store.put(FAKE_TRANSFER_NS, recipient, record);
       if (opts.chain) {
-        // From the sender's own Base address when the account is known; an unknown id falls back to the chain's random sender.
-        const own = await store.get<string | null>("wallet-account-base", providerAccountId);
-        const from = own ? { from: own } : {};
+        const from = { from: own };
         const principal = await opts.chain.emit({ to: recipient, amount, txHash, ...from });
         // The network fee rides in the same tx and block, right after the principal.
         await opts.chain.emit({ to: FAKE_FEE_SINK, amount: FAKE_NETWORK_FEE, txHash, logIndex: 1, blockNumber: principal.blockNumber, ...from });

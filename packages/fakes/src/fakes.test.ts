@@ -159,6 +159,15 @@ for (const mode of ["memory", "postgres"] as const) {
         expect(scan.value.transfers).toHaveLength(0);
       });
 
+      it("a fake transfer from an unknown account is rejected and nothing is emitted", async () => {
+        const { c, wallet } = await setup();
+        const r = await wallet.transfer({ providerAccountId: "fake-acct-nope", to, asset: "base:usdc", amount: usd(5_000_000n) });
+        expect(r).toMatchObject({ kind: "rejected", code: "UNKNOWN_ACCOUNT" });
+        const scan = await c.transfersTo("base", [to, FAKE_FEE_SINK], 0n);
+        if (scan.kind !== "ok") throw new Error("expected ok");
+        expect(scan.value.transfers).toHaveLength(0);
+      });
+
       it("no fake wallet owns the fee sink", async () => {
         const { own } = await setup();
         expect(own).not.toBe(FAKE_FEE_SINK);
@@ -281,7 +290,9 @@ for (const mode of ["memory", "postgres"] as const) {
         const amount = usd(10_660_000n);
         const init = await offramp.initiate(input("p5", amount));
         if (init.kind !== "ok" || !init.value.deposit) throw new Error("expected deposit");
-        await wallet.transfer({ providerAccountId: "a", to: init.value.deposit.address, asset: "base:usdc", amount });
+        const acct = await wallet.createAccount({ userId: "u-a", label: "main" });
+        if (acct.kind !== "ok") throw new Error("expected ok");
+        await wallet.transfer({ providerAccountId: acct.value.providerAccountId, to: init.value.deposit.address, asset: "base:usdc", amount });
         expect(await offramp.status("p5")).toMatchObject({ kind: "ok", value: { status: "failed" } });
       });
 
@@ -356,7 +367,9 @@ for (const mode of ["memory", "postgres"] as const) {
         const amount = usd(10_660_000n);
         const init = await offramp.initiate(input("p12", amount));
         if (init.kind !== "ok" || !init.value.deposit) throw new Error("expected deposit");
-        await wallet.transfer({ providerAccountId: "a", to: init.value.deposit.address, asset: "base:usdc", amount });
+        const acct = await wallet.createAccount({ userId: "u-a", label: "main" });
+        if (acct.kind !== "ok") throw new Error("expected ok");
+        await wallet.transfer({ providerAccountId: acct.value.providerAccountId, to: init.value.deposit.address, asset: "base:usdc", amount });
         await expect(offramp.status("p12")).rejects.toThrow("emit down");
         boom = false;
         expect(await offramp.status("p12")).toMatchObject({ kind: "ok", value: { status: "failed" } });

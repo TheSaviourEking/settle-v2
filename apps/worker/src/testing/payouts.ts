@@ -44,6 +44,12 @@ export type PayoutFakes = {
   afterTransfer: ((outcome: Awaited<ReturnType<WalletProvider["transfer"]>>) => Promise<Awaited<ReturnType<WalletProvider["transfer"]>>>) | null;
 };
 
+/**
+ * Wallets `seedPayout` inserted straight into the database, by provider account id. The fake wallet
+ * refuses a transfer from an account it never created, so `payoutFakes` registers these on first use.
+ */
+const seededWallets = new Map<string, string>();
+
 export function payoutFakes(clock: FixedClock, opts: { offrampStore?: FakeStore } = {}): PayoutFakes {
   const store = memoryStore();
   const chain = createFakeChain({ store });
@@ -58,6 +64,8 @@ export function payoutFakes(clock: FixedClock, opts: { offrampStore?: FakeStore 
       ...inner,
       async transfer(i) {
         fakes.transfers.push({ to: i.to, amount: i.amount });
+        const seeded = seededWallets.get(i.providerAccountId);
+        if (seeded !== undefined) await store.put("wallet-account-base", i.providerAccountId, seeded);
         const out = await inner.transfer(i);
         return fakes.afterTransfer ? fakes.afterTransfer(out) : out;
       },
@@ -93,6 +101,7 @@ export async function seedPayout(
   const quoteId = newId();
   const serial = `STL-${randomBytes(4).toString("hex").toUpperCase()}`;
   const email = `ada.${randomBytes(4).toString("hex")}@example.com`;
+  seededWallets.set(providerAccountId, address);
   const deps = h.deps({ clock });
   await deps.uow.run(async (r) => {
     await r.accounts.insertUser({ id: userId, username: `u${randomBytes(4).toString("hex")}`, displayName: "Ada Okonkwo", now });

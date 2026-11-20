@@ -77,6 +77,20 @@ export function describeWalletProviderConformance(
       expect(r.kind).toBe("rejected");
     });
 
+    it("estimateFee answers ok with a positive Usd, or unknown; never throws", async () => {
+      const w = await makeWallet();
+      const c = await w.createAccount({ userId: `u-${Math.random()}`, label: "main" });
+      if (c.kind !== "ok") throw new Error("expected ok");
+      const r = await w.estimateFee({
+        providerAccountId: c.value.providerAccountId,
+        to: `0x${"cd".repeat(20)}`,
+        asset: "base:usdc",
+        amount: usd(5_000_000n),
+      });
+      expect(["ok", "unknown"]).toContain(r.kind);
+      if (r.kind === "ok") expect(r.value > 0n).toBe(true);
+    });
+
     it("the manifest never claims transfers are retry-safe", async () => {
       expect((await makeWallet()).manifest.transferRetrySafe).toBe(false);
     });
