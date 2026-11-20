@@ -18,3 +18,20 @@ export {
 export { sendTransfer, sendTransferDead, type SendTransferDeps } from "./send.js";
 export { completeTransfer, measure, type TransferResolution } from "./complete.js";
 export { resolveTransfers, resolveUnknownTransfer, SEND_UNSEEN_WATCH_MS, staleTransfer, type ResolveTransfersOptions } from "./resolve.js";
+export { priceAndStore, senderState, type QuoteDestination, type SenderState } from "./quote.js";
+export { quoteWithdraw, type WithdrawQuote } from "./quoteWithdraw.js";
+export {
+  addWithdrawAddress,
+  checkWithdrawAddress,
+  LABEL_MAX,
+  listWithdrawAddresses,
+  NOTIFY_SECURITY,
+  PENDING_ADDRESS_TTL_MS,
+  removeWithdrawAddress,
+  screenRefusal,
+  usableAddress,
+  withdrawAddressNotice,
+  withdrawalsAllowed,
+  type WithdrawAddressDeps,
+  type WithdrawAddressView,
+} from "./withdrawAddresses.js";

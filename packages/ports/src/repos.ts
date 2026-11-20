@@ -125,6 +125,8 @@ export interface AccountRepo {
   getPublicProfile(username: string): Promise<{ username: string; displayName: string; createdAt: Date } | null>;
   /** Where to reach the user: their email if they have one, else their phone. Null if they have no contact. */
   contactOf(userId: string): Promise<ContactRef | null>;
+  /** Every way to reach the user, at most one per kind: email first, then phone. For security notices. */
+  contactsOf(userId: string): Promise<ContactRef[]>;
   getWalletTarget(userId: string): Promise<{ username: string; walletStatus: WalletStatus; hasWallet: boolean } | null>;
   /** Never changes a `ready` wallet: a late writer cannot downgrade it. */
   setWalletStatus(userId: string, status: WalletStatus): Promise<void>;
@@ -660,7 +662,50 @@ export interface TransferRepo {
   recentRecipients(userId: string, limit: number): Promise<{ userId: string; lastSentAt: Date }[]>;
 }
 
+export type WithdrawAddressState = "pending" | "active" | "removed";
+
+/** A saved withdrawal destination. `address` is lowercased; only its owner ever sees it whole. */
+export type WithdrawAddressRecord = {
+  id: string;
+  userId: string;
+  chain: "base";
+  address: string;
+  label: string | null;
+  state: WithdrawAddressState;
+  /** Set when it becomes active: added + the cooling-off period. Nothing can be sent to it before then. */
+  usableFrom: Date | null;
+  /** When it was last screened clear. */
+  screenedAt: Date;
+  createdAt: Date;
+  activatedAt: Date | null;
+  removedAt: Date | null;
+};
+
+/** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
+export interface WithdrawAddressRepo {
+  /** Inserts a `pending` row. False if the user already has a live (not removed) row for this address. */
+  insertPending(a: { id: string; userId: string; chain: "base"; address: string; label: string | null; screenedAt: Date; createdAt: Date }): Promise<boolean>;
+  /** The user's own row, in any state. Null if unknown or another user's. */
+  get(userId: string, id: string): Promise<WithdrawAddressRecord | null>;
+  /**
+   * The same as `get`, but holds the row (`FOR SHARE`) for the rest of the transaction: a concurrent remove
+   * waits for it, and a remove that committed first is seen.
+   */
+  getForUse(userId: string, id: string): Promise<WithdrawAddressRecord | null>;
+  /** The user's live (pending or active) row for `address` (lowercased), or null. */
+  findLive(userId: string, chain: "base", address: string): Promise<WithdrawAddressRecord | null>;
+  /** `pending → active` with `usable_from`. False unless the row is the user's and still pending. */
+  activate(userId: string, id: string, at: Date, usableFrom: Date): Promise<boolean>;
+  /** `pending | active → removed`. False if unknown, another user's or already removed. */
+  remove(userId: string, id: string, at: Date): Promise<boolean>;
+  /** The user's active addresses, oldest first. */
+  listActive(userId: string): Promise<WithdrawAddressRecord[]>;
+  /** Whether any Settle wallet holds `address`, on any chain, compared case-insensitively. */
+  isSettleAddress(address: string): Promise<boolean>;
+}
+
 export interface Repos {
+  withdrawAddresses: WithdrawAddressRepo;
   transfers: TransferRepo;
   payouts: PayoutRepo;
   config: ConfigRepo;

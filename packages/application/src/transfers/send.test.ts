@@ -1,6 +1,6 @@
 import { newId, ngn, parseUsd, usd, type Usd } from "@settle/contracts";
-import { depositEntry, holder, payoutReserveEntry, settleNetworkCosts, transferReserveEntry, userAvailable, userReserved } from "@settle/domain";
-import { createFakeChain, createFakeNotifier, createFakeWallet, FAKE_FEE_SINK, FixedClock, memoryStore, type FakeChain, type FakeStore } from "@settle/fakes";
+import { depositEntry, holder, payoutReserveEntry, settleNetworkCosts, userAvailable, userReserved } from "@settle/domain";
+import { createFakeChain, createFakeNotifier, createFakeScreening, createFakeWallet, FAKE_FEE_SINK, FixedClock, memoryStore, type FakeChain, type FakeStore } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
 import type { Logger, ObservedTransfer, Repos, TransferCursor, TransferRecord, UnitOfWork, WalletProvider } from "@settle/ports";
 import { randomBytes, randomInt } from "node:crypto";
@@ -13,8 +13,10 @@ import { applyTransition } from "../payouts/applyTransition.js";
 import { cleanPayerName } from "./applyTransition.js";
 import { confirmTransfer } from "./confirm.js";
 import { quoteSend } from "./quote.js";
+import { quoteWithdraw } from "./quoteWithdraw.js";
 import { resolveTransfers } from "./resolve.js";
 import { sendTransfer, sendTransferDead, type SendTransferDeps } from "./send.js";
+import { addWithdrawAddress, checkWithdrawAddress } from "./withdrawAddresses.js";
 
 const t = useTestDb();
 const ADA = "0192f0a0-0000-7000-8000-000000000001";
@@ -113,8 +115,8 @@ const depositDeps = (over: Partial<DepositDeps> = {}): DepositDeps => ({
 const poll = (over: Partial<SendTransferDeps> = {}, cursors = new Map<string, TransferCursor>()) => resolveTransfers(resolveDeps(over), { limit: 10, cursors });
 const hint = (txHash: string) => handleDepositHint(depositDeps(), { chain: "base", txHash, firstSeenAt: clock.now() });
 
-async function codeFor(subjectId: string): Promise<string> {
-  const sent = await requestStepUp({ uow: t.uow, clock, notifier, pepper: "test-pepper", random }, { userId: ADA, purpose: "send", subjectId });
+async function codeFor(subjectId: string, purpose: "send" | "withdraw" | "add_withdraw_address" = "send"): Promise<string> {
+  const sent = await requestStepUp({ uow: t.uow, clock, notifier, pepper: "test-pepper", random }, { userId: ADA, purpose, subjectId });
   if (sent.kind !== "ok") throw new Error("step-up request failed");
   const code = await notifier.lastCode("ada@example.com");
   if (!code) throw new Error("no code");
@@ -123,7 +125,7 @@ async function codeFor(subjectId: string): Promise<string> {
 
 /** Quote and confirm a send from Ada to Tunde, as the app does. */
 async function confirmSend(amount: string, i: { note?: string; linkId?: string } = {}): Promise<TransferRecord> {
-  const d = { uow: t.uow, clock, wallet: inner, pepper: "test-pepper", random };
+  const d = { uow: t.uow, clock, wallet: inner, pepper: "test-pepper", random, screening: createFakeScreening({ store }) };
   const q = await quoteSend(d, ADA, { username: "tunde", amount: parseUsd(amount), ...i });
   if (q.kind !== "ok") throw new Error(`quote failed: ${JSON.stringify(q)}`);
   const c = await confirmTransfer(d, ADA, { quoteId: q.value.quoteId, code: await codeFor(q.value.quoteId) });
@@ -797,21 +799,44 @@ async function seedFundedPayout(userId: string, acct: string, amount: Usd): Prom
 }
 
 describe("withdrawals use the same job and poll, with no recipient credit", () => {
-  it("a withdrawal is sent to its address and completes; nothing is credited to anyone", async () => {
+  it("a withdrawal completes with the measured fee and no recipient credit", async () => {
     const dest = "0x7777777777777777777777777777777777777777";
-    const id = newId();
-    const quoteId = newId();
-    await t.uow.run(async (r) => {
-      const common = { userId: ADA, kind: "withdraw" as const, recipientUserId: null, withdrawAddressId: newId(), toAddress: dest, amountUsd: parseUsd("20"), bufferUsd: BUFFER, linkId: null, note: null };
-      await r.transfers.insertQuote({ ...common, id: quoteId, estimateUsd: usd(50_000n), riskVersion: 1, limitsVersion: 1, flagsVersion: 1, expiresAt: NOW, createdAt: NOW });
-      await r.transfers.insert({ ...common, id, serial: "STL-WDRW-0001", quoteId, createdAt: NOW });
-      await r.ledger.post(transferReserveEntry({ transferId: id, userId: ADA, amount: parseUsd("20"), buffer: BUFFER }));
-    });
-    await sendTransfer(sendDeps(), id);
+    await t.owner`update users set tier = 2 where id = ${ADA}`;
+    await config("feature_flags", 2, { ...FLAGS, withdrawalsEnabled: true });
+    const d = { uow: t.uow, clock, wallet: inner, pepper: "test-pepper", random, screening: createFakeScreening({ store }) };
+    // Settings: check, code, add. Then wait out the cooling-off.
+    const checked = await checkWithdrawAddress(d, ADA, { address: dest, label: "Cold" });
+    if (checked.kind !== "ok") throw new Error(JSON.stringify(checked));
+    const added = await addWithdrawAddress(d, ADA, { pendingId: checked.value.pendingId, code: await codeFor(checked.value.pendingId, "add_withdraw_address") });
+    if (added.kind !== "ok") throw new Error(JSON.stringify(added));
+    clock.advance(86_400_000);
+    const q = await quoteWithdraw(d, ADA, { addressId: added.value.id, amount: parseUsd("20") });
+    if (q.kind !== "ok") throw new Error(JSON.stringify(q));
+    const c = await confirmTransfer(d, ADA, { quoteId: q.value.quoteId, code: await codeFor(q.value.quoteId, "withdraw") });
+    if (c.kind !== "ok") throw new Error(JSON.stringify(c));
+    const id = c.value.transferId;
+
+    expect(await sendTransfer(sendDeps(), id)).toEqual({ do: "done" });
+    const sent = await get(id);
+    expect(sent).toMatchObject({ kind: "withdraw", state: "sent", toAddress: dest });
+    const moved = await chain.transfersInTx("base", sent.txHash ?? "");
+    if (moved.kind !== "ok" || moved.value === "not_found") throw new Error("no chain tx");
+    expect(moved.value.find((x) => x.amount === parseUsd("20"))).toMatchObject({ from: ADA_ADDR, to: dest });
+
     await poll();
-    expect((await get(id)).state).toBe("completed");
+    const done = await get(id);
+    expect(done.state).toBe("completed");
+    expect(done.actualFeeUsd).toBe(FEE);
+    // Charged min(0.06, 0.10); the rest of the buffer is back.
     expect(await available(ADA)).toBe(parseUsd("500") - parseUsd("20") - FEE);
+    expect(await reserved(ADA)).toBe(0n);
+    // Nobody on Settle was credited: no deposit, no receipt, no payment notice.
     expect(await t.owner`select 1 from deposits`).toHaveLength(0);
+    expect(await t.owner`select 1 from receipts`).toHaveLength(0);
+    expect(await notices()).toEqual([]);
+    expect(await available(TUNDE)).toBe(0n);
+    // No log line carries the full address.
+    expect(JSON.stringify(logs)).not.toContain(dest);
   });
 });
 

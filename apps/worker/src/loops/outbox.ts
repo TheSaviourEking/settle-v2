@@ -3,6 +3,7 @@ import { addressWatch, ADDRESS_WATCH_MAX_ATTEMPTS } from "../handlers/addressWat
 import { depositHint, DEPOSIT_HINT_MAX_ATTEMPTS } from "../handlers/depositHint.js";
 import { notifyCashout } from "../handlers/notifyCashout.js";
 import { notifyPaymentReceived, NOTIFY_MAX_ATTEMPTS } from "../handlers/notifyPaymentReceived.js";
+import { notifySecurity } from "../handlers/notifySecurity.js";
 import { payoutFund, payoutFundDead, PAYOUT_FUND_MAX_ATTEMPTS } from "../handlers/payoutFund.js";
 import { payoutInitiate, payoutInitiateDead, PAYOUT_INITIATE_MAX_ATTEMPTS } from "../handlers/payoutInitiate.js";
 import { payoutTrack, PAYOUT_TRACK_MAX_ATTEMPTS } from "../handlers/payoutTrack.js";
@@ -30,6 +31,8 @@ const ROUTES: Record<string, Route> = {
   "payout.fund": { handle: payoutFund, maxAttempts: PAYOUT_FUND_MAX_ATTEMPTS, onDead: payoutFundDead },
   "payout.track": { handle: payoutTrack, maxAttempts: PAYOUT_TRACK_MAX_ATTEMPTS },
   "notify.cashout": { handle: notifyCashout, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+  // Security notices (a withdrawal address was added): one message per channel, email and SMS.
+  "notify.security": { handle: notifySecurity, maxAttempts: NOTIFY_MAX_ATTEMPTS },
   // Never retried (P4 D4): a dead send still `reserved` alerts a person once; `sending` is left to the stale sweep.
   "transfer.send": { handle: transferSend, maxAttempts: TRANSFER_SEND_MAX_ATTEMPTS, onDead: transferSendDead },
 };

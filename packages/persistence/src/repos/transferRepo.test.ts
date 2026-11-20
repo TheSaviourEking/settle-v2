@@ -112,7 +112,11 @@ describe("migration 0021 shape", () => {
     ]) {
       expect(await dbError(t.uow.run((r) => r.transfers.insertQuote(bad)))).toMatch(/violates check constraint/);
     }
-    await t.uow.run((r) => r.transfers.insertQuote(quote({ kind: "withdraw", recipientUserId: null, withdrawAddressId: newId() })));
+    const addressId = newId();
+    await t.uow.run(async (r) => {
+      await r.withdrawAddresses.insertPending({ id: addressId, userId: ADA, chain: "base", address: BOB_ADDR, label: null, screenedAt: NOW, createdAt: NOW });
+      await r.transfers.insertQuote(quote({ kind: "withdraw", recipientUserId: null, withdrawAddressId: addressId }));
+    });
   });
 
   it("a quote below $1 or with a note over 80 characters is refused", async () => {

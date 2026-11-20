@@ -1,5 +1,13 @@
 /** Template ids and the exact copy for each. Vendor-neutral: adapters send what this renders. */
-export type NotifyTemplate = "sign_in_code" | "step_up_code" | "payment_received" | "cashout_done" | "cashout_slow" | "cashout_returned";
+export type NotifyTemplate =
+  | "sign_in_code"
+  | "step_up_code"
+  | "payment_received"
+  | "cashout_done"
+  | "cashout_slow"
+  | "cashout_returned"
+  /** Security: a withdrawal address was added. Email and SMS. */
+  | "withdraw_address_added";
 
 export interface RenderedNotification {
   subject: string;
@@ -83,6 +91,33 @@ function renderCashout(template: "cashout_done" | "cashout_slow" | "cashout_retu
   });
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** An instant as Lagos reads it (UTC+1, no daylight saving): "10:05 on 21 Nov 2026". Empty for a bad input. */
+export function lagosTime(iso: string): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  const d = new Date(t + 3_600_000);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${hh}:${mm} on ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()] ?? ""} ${d.getUTCFullYear()}`;
+}
+
+/**
+ * The security notice for a new withdrawal address. Names it by its label and a shortened address only
+ * (`0x12…ab34`): the full address is never in a message. Sent by email and SMS.
+ */
+function renderWithdrawAddressAdded(data: Record<string, string>): RenderedNotification {
+  const label = data["label"]?.trim() ?? "";
+  const address = data["address"] ?? "";
+  const named = label ? `${label} ${address}` : address;
+  const subject = "A new address was added to your Settle account";
+  const when = `It can receive money from you from ${lagosTime(data["usableFrom"] ?? "")}, Lagos time.`;
+  const act = "If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.";
+  const mail = cashoutEmail({ subject, pre: named, lines: [when, act], rows: [...(label ? [["Name", label] as Row] : []), ["Address", address]] });
+  return { ...mail, sms: `${subject}: ${named}. ${when} If this wasn't you, remove it in Settings now.` };
+}
+
 export function renderNotification(template: NotifyTemplate, data: Record<string, string>): RenderedNotification {
   // A step-up code reads exactly like a sign-in code: it is the same kind of message to the person.
   if (template === "sign_in_code" || template === "step_up_code") {
@@ -98,6 +133,7 @@ export function renderNotification(template: NotifyTemplate, data: Record<string
     };
   }
   if (template === "cashout_done" || template === "cashout_slow" || template === "cashout_returned") return renderCashout(template, data);
+  if (template === "withdraw_address_added") return renderWithdrawAddressAdded(data);
   const payer = data["payer"]?.trim() || "Someone";
   const amount = data["amount"] ?? "";
   const serial = data["serial"];

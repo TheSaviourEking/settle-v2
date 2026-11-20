@@ -8,6 +8,7 @@ const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["POST", "/v1/_test/config/flags"],
   ["POST", "/v1/_test/screening/block"],
   ["POST", "/v1/_test/users/tier"],
+  ["POST", "/v1/_test/withdraw-addresses/ripen"],
   ["GET", "/v1/_debug/ip"],
 ];
 
@@ -91,12 +92,32 @@ describe("POST /v1/_test/screening/block and /v1/_test/users/tier", () => {
   });
 });
 
+describe("POST /v1/_test/withdraw-addresses/ripen", () => {
+  const api = useApi();
+  const USER = "0192f0a0-0000-7000-8000-0000000000ab";
+  const ID = "0192f0a0-0000-7000-8000-0000000000ac";
+  const address = `0x${"cd".repeat(20)}`;
+  it("ends a saved address's cooling-off now, by username and address in any case; unknown is 404", async () => {
+    await api.t.owner`insert into users (id, username, display_name, tier) values (${USER}, 'ripe', 'Rip', 2)`;
+    await api.t.owner`insert into withdraw_addresses (id, user_id, chain, address, label, state, usable_from, screened_at, created_at, activated_at)
+      values (${ID}, ${USER}, 'base', ${address}, null, 'active', now() + interval '1 day', now(), now(), now())`;
+    const res = await api.call("POST", "/v1/_test/withdraw-addresses/ripen", { json: { username: "ripe", address: address.toUpperCase().replace("0X", "0x") } });
+    expect(res.status).toBe(200);
+    const [row] = await api.t.owner<{ ripe: boolean }[]>`select usable_from <= now() as ripe from withdraw_addresses where id = ${ID}`;
+    expect(row?.ripe).toBe(true);
+    expect((await api.call("POST", "/v1/_test/withdraw-addresses/ripen", { json: { username: "nobody", address } })).status).toBe(404);
+    expect((await api.call("POST", "/v1/_test/withdraw-addresses/ripen", { json: { username: "ripe", address: `0x${"ef".repeat(20)}` } })).status).toBe(404);
+    expect((await api.call("POST", "/v1/_test/withdraw-addresses/ripen", { json: { username: "ripe" } })).status).toBe(400);
+  });
+});
+
 describe("staging screening and tier routes need the test key", () => {
   const KEY = "k".repeat(32);
   const api = useApi({ SETTLE_ENV: "staging", TEST_ROUTES_KEY: KEY });
   it("404 without the key", async () => {
     expect((await api.call("POST", "/v1/_test/screening/block", { json: { address: `0x${"ab".repeat(20)}` } })).status).toBe(404);
     expect((await api.call("POST", "/v1/_test/users/tier", { json: { username: "x", tier: 2 } })).status).toBe(404);
+    expect((await api.call("POST", "/v1/_test/withdraw-addresses/ripen", { json: { username: "x", address: `0x${"ab".repeat(20)}` } })).status).toBe(404);
   });
 });
 

@@ -17,6 +17,7 @@
     "viem": "2.57.16"
   },
   "devDependencies": {
+    "@settle/domain": "workspace:*",
     "@settle/fakes": "workspace:*"
   }
 }

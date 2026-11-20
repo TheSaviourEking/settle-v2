@@ -27,6 +27,10 @@ async function transfer(
   const addressId = kind === "withdraw" ? newId() : null;
   const to = kind === "send" ? BOB_ADDR : EXT_ADDR;
   await t.uow.run(async (r) => {
+    if (addressId) {
+      await r.withdrawAddresses.insertPending({ id: addressId, userId: ADA, chain: "base", address: EXT_ADDR, label: "Cold store", screenedAt: NOW, createdAt: NOW });
+      await r.withdrawAddresses.activate(ADA, addressId, NOW, NOW);
+    }
     await r.transfers.insertQuote({
       id: quoteId, userId: ADA, kind, recipientUserId: recipient, withdrawAddressId: addressId, toAddress: to, amountUsd: usd(50_000_000n),
       bufferUsd: usd(100_000n), estimateUsd: usd(50_000n), linkId: null, note: over.note ?? null, riskVersion: 1, limitsVersion: 1, flagsVersion: 1,
@@ -110,7 +114,7 @@ describe("getTransfer", () => {
     const r = await getTransfer({ uow: t.uow }, ADA, x.id);
     if (r.kind !== "ok") throw new Error(JSON.stringify(r));
     expect(r.value.kind).toBe("withdraw");
-    expect(r.value.recipient).toEqual({ address: "0x12…ab34", label: null });
+    expect(r.value.recipient).toEqual({ address: "0x12…ab34", label: "Cold store" });
   });
 
   it("never returns the full address, tx hash, provider ref or failure detail", async () => {

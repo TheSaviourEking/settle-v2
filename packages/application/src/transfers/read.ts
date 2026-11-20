@@ -64,10 +64,12 @@ export async function getTransfer(deps: { uow: UnitOfWork }, userId: string, idO
     const x = await r.transfers.getForUser(userId, isId(key) ? key : serial);
     if (!x) return null;
     const person = x.kind === "send" && x.recipientUserId ? await r.accounts.getProfile(x.recipientUserId) : null;
-    return { x, person };
+    // The owner's own saved address, for its label (read in any state: a removed address keeps its history).
+    const saved = x.kind === "withdraw" && x.withdrawAddressId ? await r.withdrawAddresses.get(userId, x.withdrawAddressId) : null;
+    return { x, person, saved };
   });
   if (!found) return refuse("NOT_FOUND", "Not found");
-  const { x, person } = found;
+  const { x, person, saved } = found;
   const charged = chargedOf(x);
   return ok({
     id: x.id,
@@ -81,8 +83,7 @@ export async function getTransfer(deps: { uow: UnitOfWork }, userId: string, idO
     recipient:
       x.kind === "send"
         ? { username: person?.username ?? "", displayName: person?.displayName ?? "" }
-        : // TODO(Task 8): the saved address's label, once withdraw_addresses exists.
-          { address: shortAddress(x.toAddress), label: null },
+        : { address: shortAddress(x.toAddress), label: saved?.label ?? null },
     note: x.note,
     createdAt: x.createdAt,
     completedAt: x.completedAt,

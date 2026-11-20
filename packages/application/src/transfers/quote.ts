@@ -1,7 +1,7 @@
 import { formatUsd, newId, ok, parseUsd, usd, type Outcome, type Usd } from "@settle/contracts";
 import { checkLimits, userAvailable, type LimitCheck } from "@settle/domain";
-import type { Clock, Repos, UnitOfWork, WalletProvider } from "@settle/ports";
-import { resolveConfig } from "../config/resolve.js";
+import type { CashoutProfile, Clock, Repos, UnitOfWork, WalletProvider } from "@settle/ports";
+import { resolveConfig, type ResolvedConfig } from "../config/resolve.js";
 import { CENT, cleanNote, isId, NOTE_MAX } from "../links/links.js";
 import { payoutWallet } from "../payouts/applyTransition.js";
 import { moneyOutToday } from "../payouts/options.js";
@@ -73,6 +73,88 @@ async function requestPayable(r: Repos, recipientId: string, linkId: string, amo
   return link.expiresAt === null || link.expiresAt.getTime() > now.getTime();
 }
 
+/** What a quote needs to know about the sender, read in one transaction. */
+export type SenderState = { profile: CashoutProfile; sender: { providerAccountId: string } | null; used: Usd; available: Usd };
+
+export async function senderState(r: Repos, userId: string, now: Date): Promise<Outcome<SenderState>> {
+  const profile = await r.accounts.getCashoutProfile(userId);
+  if (!profile) return refuse("NOT_FOUND", "Not found");
+  return ok({
+    profile,
+    sender: await payoutWallet(r, userId),
+    used: await moneyOutToday(r, userId, now),
+    available: usd(await r.ledger.balance(userAvailable(userId))),
+  });
+}
+
+/** Where a quoted transfer goes: a Settle user (a send) or a saved address (a withdrawal). */
+export type QuoteDestination =
+  | { kind: "send"; recipientUserId: string; withdrawAddressId: null; toAddress: string; linkId: string | null }
+  | { kind: "withdraw"; recipientUserId: null; withdrawAddressId: string; toAddress: string; linkId: null };
+
+/**
+ * The part of a quote that sends and withdrawals share: the amount (whole cents), the note, the money-out
+ * lock, a ready wallet, a limits preview (daily limit shared with cash-outs, D12), the network fee estimate
+ * to `dest.toAddress` buffered per D2, the balance covering `amount + buffer`, then `beforeStore` (any last
+ * destination check) and the stored quote, pinned to the config versions it was decided under.
+ */
+export async function priceAndStore(
+  deps: SendDeps,
+  userId: string,
+  now: Date,
+  config: ResolvedConfig,
+  state: SenderState,
+  dest: QuoteDestination,
+  i: { amount: Usd; note?: string | undefined },
+  beforeStore?: () => Promise<Outcome<never> | null>,
+): Promise<Outcome<{ quoteId: string; buffer: Usd; expiresAt: Date }>> {
+  const { profile, sender } = state;
+  if (i.amount % CENT !== 0n) return refuse("VALIDATION", "Amounts are in whole cents.");
+  const n = cleanNote(i.note);
+  if (!n) return refuse("VALIDATION", `Note must be at most ${NOTE_MAX} characters, with no control or invisible characters.`);
+  const lockedUntil = profile.moneyOutLockedUntil;
+  if (lockedUntil && lockedUntil.getTime() > now.getTime()) {
+    return refuse("MONEY_OUT_LOCKED", `Sending is on hold for your account until ${lockedUntil.toISOString()}.`, { unlockAt: lockedUntil.toISOString() });
+  }
+  if (profile.walletStatus !== "ready" || !sender) return refuse("WALLET_NOT_READY", "Your wallet is still being set up.");
+
+  const risk = config.risk.value;
+  const minUsd = parseUsd(risk.minSendUsd);
+  const limitInput = { amount: i.amount, tier: profile.tier, limits: config.limits.value, usedToday: state.used, minUsd };
+  const preview = checkLimits({ ...limitInput, available: state.available });
+  if (!preview.ok) return sendLimitRefusal(preview, minUsd, perTxOf(config.limits.value, profile.tier));
+
+  const estimate = await deps.wallet.estimateFee({ providerAccountId: sender.providerAccountId, to: dest.toAddress, asset: "base:usdc", amount: i.amount });
+  if (estimate.kind !== "ok") return refuse("FEE_UNAVAILABLE", "We couldn't get the network cost right now. Nothing was sent. Try again shortly.");
+  const buffer = networkBuffer(estimate.value, risk.sendFeeBufferBps, parseUsd(risk.sendFeeMinUsd));
+  // The balance must cover what confirm will set aside: the amount and the network cost.
+  const covered = checkLimits({ ...limitInput, available: usd(state.available - buffer) });
+  if (!covered.ok) return sendLimitRefusal(covered, minUsd, perTxOf(config.limits.value, profile.tier));
+
+  const last = beforeStore ? await beforeStore() : null;
+  if (last) return last;
+
+  const quoteId = newId();
+  const expiresAt = new Date(now.getTime() + risk.quoteTtlSeconds * 1000);
+  await deps.uow.run((r) =>
+    r.transfers.insertQuote({
+      id: quoteId,
+      userId,
+      ...dest,
+      amountUsd: i.amount,
+      bufferUsd: buffer,
+      estimateUsd: estimate.value,
+      note: n.note,
+      riskVersion: config.risk.version,
+      limitsVersion: config.limits.version,
+      flagsVersion: config.flags.version,
+      expiresAt,
+      createdAt: now,
+    }),
+  );
+  return ok({ quoteId, buffer, expiresAt });
+}
+
 /**
  * Quotes a send of `amount` to the Settle user `username`: checks the kill switch, the recipient, the amount
  * (whole cents, at least `minSendUsd`) and a limits preview; asks the wallet for a network fee estimate from
@@ -92,74 +174,34 @@ export async function quoteSend(
   const state = await deps.uow.run(async (r) => {
     const recipient = await resolveRecipient(r, userId, i.username);
     if (recipient.kind !== "ok") return recipient;
-    const profile = await r.accounts.getCashoutProfile(userId);
-    if (!profile) return refuse("NOT_FOUND", "Not found");
-    return ok({
-      recipient: recipient.value,
-      profile,
-      sender: await payoutWallet(r, userId),
-      used: await moneyOutToday(r, userId, now),
-      available: usd(await r.ledger.balance(userAvailable(userId))),
-    });
+    const sender = await senderState(r, userId, now);
+    if (sender.kind !== "ok") return sender;
+    return ok({ recipient: recipient.value, sender: sender.value });
   });
   if (state.kind !== "ok") return state;
-  const { recipient, profile, sender } = state.value;
+  const { recipient } = state.value;
 
-  if (i.amount % CENT !== 0n) return refuse("VALIDATION", "Amounts are in whole cents.");
-  const n = cleanNote(i.note);
-  if (!n) return refuse("VALIDATION", `Note must be at most ${NOTE_MAX} characters, with no control or invisible characters.`);
-  const lockedUntil = profile.moneyOutLockedUntil;
-  if (lockedUntil && lockedUntil.getTime() > now.getTime()) {
-    return refuse("MONEY_OUT_LOCKED", `Sending is on hold for your account until ${lockedUntil.toISOString()}.`, { unlockAt: lockedUntil.toISOString() });
-  }
-  if (profile.walletStatus !== "ready" || !sender) return refuse("WALLET_NOT_READY", "Your wallet is still being set up.");
-
-  const risk = config.risk.value;
-  const minUsd = parseUsd(risk.minSendUsd);
-  const limitInput = { amount: i.amount, tier: profile.tier, limits: config.limits.value, usedToday: state.value.used, minUsd };
-  const preview = checkLimits({ ...limitInput, available: state.value.available });
-  if (!preview.ok) return sendLimitRefusal(preview, minUsd, perTxOf(config.limits.value, profile.tier));
-
-  const estimate = await deps.wallet.estimateFee({ providerAccountId: sender.providerAccountId, to: recipient.baseAddress, asset: "base:usdc", amount: i.amount });
-  if (estimate.kind !== "ok") return refuse("FEE_UNAVAILABLE", "We couldn't get the network cost right now. Nothing was sent. Try again shortly.");
-  const buffer = networkBuffer(estimate.value, risk.sendFeeBufferBps, parseUsd(risk.sendFeeMinUsd));
-  // The balance must cover what confirm will set aside: the amount and the network cost.
-  const covered = checkLimits({ ...limitInput, available: usd(state.value.available - buffer) });
-  if (!covered.ok) return sendLimitRefusal(covered, minUsd, perTxOf(config.limits.value, profile.tier));
-
-  if (i.linkId !== undefined) {
-    const payable = await deps.uow.run((r) => requestPayable(r, recipient.userId, i.linkId ?? "", i.amount, now));
-    if (!payable) return refuse("REQUEST_NOT_FOUND", "That request was not found, or is no longer open.");
-  }
-
-  const quoteId = newId();
-  const expiresAt = new Date(now.getTime() + risk.quoteTtlSeconds * 1000);
-  await deps.uow.run((r) =>
-    r.transfers.insertQuote({
-      id: quoteId,
-      userId,
-      kind: "send",
-      recipientUserId: recipient.userId,
-      withdrawAddressId: null,
-      toAddress: recipient.baseAddress,
-      amountUsd: i.amount,
-      bufferUsd: buffer,
-      estimateUsd: estimate.value,
-      linkId: i.linkId ?? null,
-      note: n.note,
-      riskVersion: config.risk.version,
-      limitsVersion: config.limits.version,
-      flagsVersion: config.flags.version,
-      expiresAt,
-      createdAt: now,
-    }),
+  const priced = await priceAndStore(
+    deps,
+    userId,
+    now,
+    config,
+    state.value.sender,
+    { kind: "send", recipientUserId: recipient.userId, withdrawAddressId: null, toAddress: recipient.baseAddress, linkId: i.linkId ?? null },
+    { amount: i.amount, note: i.note },
+    async () => {
+      if (i.linkId === undefined) return null;
+      const payable = await deps.uow.run((r) => requestPayable(r, recipient.userId, i.linkId ?? "", i.amount, now));
+      return payable ? null : refuse("REQUEST_NOT_FOUND", "That request was not found, or is no longer open.");
+    },
   );
+  if (priced.kind !== "ok") return priced;
   return ok({
-    quoteId,
+    quoteId: priced.value.quoteId,
     amount: i.amount,
-    networkCost: buffer,
-    total: usd(i.amount + buffer),
+    networkCost: priced.value.buffer,
+    total: usd(i.amount + priced.value.buffer),
     recipient: { username: recipient.username, displayName: recipient.displayName },
-    expiresAt,
+    expiresAt: priced.value.expiresAt,
   });
 }

@@ -1,8 +1,8 @@
-import { parseUsd, usd, type Usd } from "@settle/contracts";
+import { newId, parseUsd, usd, type Usd } from "@settle/contracts";
 import { depositEntry, holder, payoutReserveEntry, userAvailable, userReserved } from "@settle/domain";
-import { createFakeBanks, createFakeNotifier, createFakeOfframp, createFakeWallet, FixedClock, memoryStore } from "@settle/fakes";
+import { createFakeBanks, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeWallet, FixedClock, memoryStore, type FakeScreening } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
-import type { Repos, StepUpPurpose, UnitOfWork } from "@settle/ports";
+import type { Repos, ScreeningProvider, StepUpPurpose, UnitOfWork } from "@settle/ports";
 import { randomBytes, randomInt } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { requestStepUp } from "../identity/stepUp.js";
@@ -11,6 +11,7 @@ import { createQuote } from "../payouts/quote.js";
 import { detailOf } from "../payouts/refusal.js";
 import { confirmTransfer, TRANSFER_SEND, type ConfirmTransferDeps } from "./confirm.js";
 import { quoteSend } from "./quote.js";
+import { quoteWithdraw } from "./quoteWithdraw.js";
 
 const t = useTestDb();
 const ADA = "0192f0a0-0000-7000-8000-000000000001";
@@ -24,6 +25,8 @@ const FLAGS = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: fa
 
 let clock: FixedClock;
 let notifier: ReturnType<typeof createFakeNotifier>;
+let screening: FakeScreening;
+let screened: string[];
 let adaBank = "";
 
 async function config(kind: string, version: number, value: unknown, from = "1970-01-01") {
@@ -44,6 +47,8 @@ async function credit(userId: string, amount: Usd) {
 beforeEach(async () => {
   clock = new FixedClock(NOW);
   notifier = createFakeNotifier();
+  screening = createFakeScreening({ store: memoryStore() });
+  screened = [];
   await t.owner`insert into users (id, username, display_name, wallet_status) values (${ADA}, 'ada', 'Ada', 'ready'), (${BOB}, 'bob', 'Bob', 'ready')`;
   await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@example.com', ${ADA}), ('email', 'bob@example.com', ${BOB})`;
   await t.uow.run(async (r) => {
@@ -68,6 +73,7 @@ const deps = (over: Partial<ConfirmTransferDeps> = {}): ConfirmTransferDeps => (
   wallet: createFakeWallet(),
   pepper: "test-pepper",
   random,
+  screening: { manifest: screening.manifest, screenAddress: (i) => (screened.push(i.address), screening.screenAddress(i)) },
   ...over,
 });
 const cashoutDeps = (uow: UnitOfWork = t.uow) => ({
@@ -369,13 +375,115 @@ describe("confirmTransfer", () => {
     // The code was not consumed either: a retry succeeds.
     expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId, code }))).toBe("ok");
   });
+});
 
-  it("a withdraw quote is refused until withdrawals are built (Task 8 re-screens at confirm)", async () => {
-    await credit(ADA, parseUsd("100"));
-    const id = "0192f0a0-0000-7000-8000-00000000aaaa";
-    await t.owner`insert into transfer_quotes (id, user_id, kind, withdraw_address_id, to_address, amount_usd, buffer_usd, estimate_usd, risk_version, limits_version, flags_version, expires_at, created_at)
-      values (${id}, ${ADA}, 'withdraw', ${"0192f0a0-0000-7000-8000-00000000bbbb"}, ${BOB_ADDR}, 5000000, 100000, 50000, 1, 1, 1, ${new Date(NOW.getTime() + 60_000)}, ${NOW})`;
-    expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId: id, code: await codeFor(id, "withdraw") }))).toBe("WITHDRAWALS_OFF");
+const LEDGER = "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed";
+const DAY = 86_400_000;
+
+describe("confirmTransfer: withdrawals", () => {
+  beforeEach(async () => {
+    await t.owner`update users set tier = 2`;
+    await config("feature_flags", 2, { ...FLAGS, withdrawalsEnabled: true });
+  });
+
+  /** An address saved a day ago, past its cooling-off. */
+  async function saved(address = LEDGER): Promise<string> {
+    const id = newId();
+    const then = new Date(NOW.getTime() - DAY);
+    await t.uow.run(async (r) => {
+      await r.withdrawAddresses.insertPending({ id, userId: ADA, chain: "base", address, label: "Cold", screenedAt: then, createdAt: then });
+      await r.withdrawAddresses.activate(ADA, id, then, NOW);
+    });
+    return id;
+  }
+  async function withdrawQuote(addressId: string, amount = "20"): Promise<string> {
+    const q = await quoteWithdraw(deps(), ADA, { addressId, amount: parseUsd(amount) });
+    if (q.kind !== "ok") throw new Error(`quote failed: ${JSON.stringify(q)}`);
+    return q.value.quoteId;
+  }
+  const unusedCodes = async () => (await t.owner<{ n: number }[]>`select count(*)::int as n from step_up_codes where used_at is null`)[0]?.n;
+  const nothingMoved = async (quoteId: string) => {
     expect(await count("transfers")).toBe(0);
+    expect(await count("outbox")).toBe(0);
+    expect(await quoteUsed(quoteId)).toBeNull();
+    expect(await balances()).toEqual({ available: parseUsd("100"), reserved: 0n });
+  };
+
+  it("re-screens the address and reserves amount + buffer for a withdraw transfer to it", async () => {
+    await credit(ADA, parseUsd("100"));
+    const addressId = await saved();
+    const quoteId = await withdrawQuote(addressId);
+    const r = await confirmTransfer(deps(), ADA, { quoteId, code: await codeFor(quoteId, "withdraw") });
+    if (r.kind !== "ok") throw new Error(JSON.stringify(r));
+    expect(screened).toEqual([LEDGER]);
+    const [x] = await t.owner<Record<string, unknown>[]>`select * from transfers where id = ${r.value.transferId}`;
+    expect(x).toMatchObject({ kind: "withdraw", recipient_user_id: null, withdraw_address_id: addressId, to_address: LEDGER, amount_usd: "20000000", state: "reserved" });
+    expect(await balances()).toEqual({ available: parseUsd("79.90"), reserved: parseUsd("20.10") });
+    // A repeat confirm returns the same transfer without screening again.
+    expect(await confirmTransfer(deps(), ADA, { quoteId, code: "000000" })).toEqual(r);
+    expect(screened).toEqual([LEDGER]);
+  });
+
+  it("an address blocked after it was saved is refused at confirm: nothing is reserved", async () => {
+    await credit(ADA, parseUsd("100"));
+    const addressId = await saved();
+    const quoteId = await withdrawQuote(addressId);
+    const code = await codeFor(quoteId, "withdraw");
+    await screening.block(LEDGER);
+    expect(await confirmTransfer(deps(), ADA, { quoteId, code })).toMatchObject({ kind: "rejected", code: "ADDRESS_BLOCKED" });
+    await nothingMoved(quoteId);
+    // Refused before the code was tried: it is unused and has no attempt against it.
+    expect(await unusedCodes()).toBe(1);
+    expect(await t.owner`select 1 from step_up_codes where attempts = 0`).toHaveLength(1);
+  });
+
+  it("screening unavailable at confirm refuses with SCREENING_UNAVAILABLE and reserves nothing", async () => {
+    await credit(ADA, parseUsd("100"));
+    const quoteId = await withdrawQuote(await saved());
+    const code = await codeFor(quoteId, "withdraw");
+    const down: ScreeningProvider = { manifest: { provider: "x", chains: [] }, screenAddress: async () => ({ kind: "unknown", evidence: "timeout" }) };
+    const said = await confirmTransfer(deps({ screening: down }), ADA, { quoteId, code });
+    expect(said).toMatchObject({ kind: "rejected", code: "SCREENING_UNAVAILABLE", message: expect.stringMatching(/couldn't check this address right now.*balance is unchanged/i) });
+    await nothingMoved(quoteId);
+    expect(await unusedCodes()).toBe(1);
+  });
+
+  it("re-checks the address at confirm: removed, back in cooling-off, or now a Settle user's", async () => {
+    await credit(ADA, parseUsd("100"));
+    const cases: Array<[string, (id: string) => Promise<unknown>]> = [
+      ["ADDRESS_INVALID", (id) => t.uow.run((r) => r.withdrawAddresses.remove(ADA, id, NOW))],
+      ["ADDRESS_COOLING_OFF", (id) => t.owner`update withdraw_addresses set usable_from = ${new Date(NOW.getTime() + 1000)} where id = ${id}`],
+      ["ADDRESS_IS_SETTLE_USER", () => t.owner`insert into wallet_addresses (chain, address, user_id, provider_account_id) values ('ethereum', ${LEDGER.toUpperCase().replace("0X", "0x")}, ${BOB}, 'acct-bob')`],
+    ];
+    for (const [want, change] of cases) {
+      const addressId = await saved();
+      const quoteId = await withdrawQuote(addressId);
+      const code = await codeFor(quoteId, "withdraw");
+      await change(addressId);
+      expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId, code })), want).toBe(want);
+      await nothingMoved(quoteId);
+      await t.owner`update withdraw_addresses set state = 'removed', removed_at = now() where state <> 'removed'`;
+      await t.owner`delete from step_up_codes`;
+    }
+  });
+
+  it("needs Tier 2 and withdrawals switched on at confirm too", async () => {
+    await credit(ADA, parseUsd("100"));
+    const quoteId = await withdrawQuote(await saved());
+    const code = await codeFor(quoteId, "withdraw");
+    await t.owner`update users set tier = 1 where id = ${ADA}`;
+    expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId, code }))).toBe("TIER_REQUIRED");
+    await t.owner`update users set tier = 2 where id = ${ADA}`;
+    await config("feature_flags", 3, { ...FLAGS, withdrawalsEnabled: false }, NOW.toISOString());
+    expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId, code }))).toBe("WITHDRAWALS_OFF");
+    await nothingMoved(quoteId);
+    expect(screened).toEqual([]);
+  });
+
+  it("a send code does not confirm a withdrawal", async () => {
+    await credit(ADA, parseUsd("100"));
+    const quoteId = await withdrawQuote(await saved());
+    expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId, code: await codeFor(quoteId, "send") }))).toBe("CODE_INVALID");
+    await nothingMoved(quoteId);
   });
 });

@@ -1,13 +1,15 @@
 import { newId, ok, parseUsd, usd, type Outcome, type TransferState } from "@settle/contracts";
 import { checkLimits, newSerial, transferReserveEntry, userAvailable, userReserved, type SerialRandom } from "@settle/domain";
-import type { CashoutProfile, Repos, StepUpKey, TransferQuoteRecord, TransferRecord } from "@settle/ports";
+import type { CashoutProfile, Repos, ScreeningProvider, StepUpKey, TransferQuoteRecord, TransferRecord } from "@settle/ports";
 import { consumeStepUp, verifyStepUpCode } from "../identity/stepUp.js";
 import { isId } from "../links/links.js";
 import { moneyOutToday } from "../payouts/options.js";
 import { refuse } from "../payouts/refusal.js";
 import { perTxOf, sendLimitRefusal, type SendDeps } from "./quote.js";
+import { screenRefusal, usableAddress, withdrawalsAllowed } from "./withdrawAddresses.js";
 
-export type ConfirmTransferDeps = SendDeps & { pepper: string; random: SerialRandom };
+/** `screening` re-checks a withdrawal's address at every confirm (P4 D10). */
+export type ConfirmTransferDeps = SendDeps & { pepper: string; random: SerialRandom; screening: ScreeningProvider };
 export type ConfirmedTransfer = { transferId: string; serial: string; state: TransferState };
 
 /** The worker topic that makes the one, never-retried `WalletProvider.transfer` call (P4 D4). */
@@ -29,18 +31,27 @@ type Quote = TransferQuoteRecord & { usedAt: Date | null };
 
 /**
  * Everything that does not need the code: the quote is the user's (another user's id is simply not found),
- * unused and unexpired; sends are not paused; the account is not locked; the sender's wallet is ready.
+ * unused and unexpired; sends are not paused; the account is not locked; the sender's wallet is ready. A
+ * withdrawal also needs withdrawals on, Tier 2, and its saved address still the user's, active, past its
+ * cooling-off and not a Settle wallet; `lock` holds that address row (under the user lock) so a concurrent
+ * remove waits for this confirm or is seen by it.
  */
-async function gates(r: Repos, userId: string, quoteId: string, profile: CashoutProfile, now: Date): Promise<Outcome<never> | { quote: Quote }> {
+async function gates(r: Repos, userId: string, quoteId: string, profile: CashoutProfile, now: Date, lock = false): Promise<Outcome<never> | { quote: Quote }> {
   const quote = await r.transfers.getQuote(userId, quoteId);
   if (!quote) return refuse("NOT_FOUND", QUOTE_NOT_FOUND);
   if (quote.usedAt || quote.expiresAt.getTime() <= now.getTime()) {
     return refuse("QUOTE_EXPIRED", "That quote has expired. Get a new one to see today's network cost.");
   }
-  // TODO(Task 8): a withdrawal re-screens its address before the reserve. Until that exists, fail closed.
-  if (quote.kind !== "send") return refuse("WITHDRAWALS_OFF", "Sending to a crypto wallet is not available yet. Your balance is unchanged.");
   const flags = (await r.config.effective("feature_flags", now)).value;
   if (flags.sendsPaused) return refuse("SENDS_PAUSED", "Sending is paused right now. Your balance is unchanged.");
+  if (quote.kind === "withdraw") {
+    const allowed = withdrawalsAllowed(flags, profile);
+    if (allowed) return allowed;
+    const address = await usableAddress(r, userId, quote.withdrawAddressId ?? "", now, lock);
+    if (address.kind !== "ok") return address.kind === "rejected" && address.code === "NOT_FOUND" ? refuse("ADDRESS_INVALID", "That address is no longer saved. Your balance is unchanged.") : address;
+    // The quote carries its destination; it must still be the saved address (both lowercased).
+    if (address.value.address !== quote.toAddress) throw new Error(`transfer quote ${quote.id} does not match its saved address`);
+  }
   const lockedUntil = profile.moneyOutLockedUntil;
   if (lockedUntil && lockedUntil.getTime() > now.getTime()) {
     return refuse("MONEY_OUT_LOCKED", `Sending is on hold for your account until ${lockedUntil.toISOString()}.`, { unlockAt: lockedUntil.toISOString() });
@@ -52,12 +63,16 @@ async function gates(r: Repos, userId: string, quoteId: string, profile: Cashout
 const isRefusal = (g: Awaited<ReturnType<typeof gates>>): g is Outcome<never> => "kind" in g;
 
 /**
- * Confirms a send quote: the moment money is set aside. Modelled on `confirmCashout` and sharing its
+ * Confirms a send or withdraw quote: the moment money is set aside. Modelled on `confirmCashout` and sharing its
  * per-user mutex (the users row `FOR UPDATE`), so a send and a cash-out confirmed together are serialised
  * and can never overspend. In one transaction, under that lock: consume the step-up code (bound to this
  * quote's kind and id), check limits (the quote's limits version; today's payouts + transfers) and that
  * available covers `amount + buffer`, insert the transfer, post the reserve, mark the quote used and enqueue
  * `transfer.send`. Any refusal or failure leaves none of it. A quote that already has a transfer returns it.
+ *
+ * A withdrawal re-screens its address on every confirm (an address can be listed after it was saved). The call
+ * is made after the pre-flight and before the code is tried, outside any transaction; anything but `clear`
+ * refuses (ADDRESS_BLOCKED, or SCREENING_UNAVAILABLE for `unknown`) with the code unspent and nothing reserved.
  */
 export async function confirmTransfer(deps: ConfirmTransferDeps, userId: string, i: { quoteId: string; code: string }): Promise<Outcome<ConfirmedTransfer>> {
   if (!isId(i.quoteId)) return refuse("NOT_FOUND", QUOTE_NOT_FOUND);
@@ -73,6 +88,15 @@ export async function confirmTransfer(deps: ConfirmTransferDeps, userId: string,
     return gates(r, userId, i.quoteId, profile, now);
   });
   if ("kind" in pre) return pre;
+
+  // Screening never runs inside a transaction (a slow provider must not hold the user lock). Its verdict is
+  // carried into the locked section, which refuses to reserve for a withdrawal without a `clear` one.
+  let verdict: "clear" | null = null;
+  if (pre.quote.kind === "withdraw") {
+    const screened = await screenRefusal(deps.screening, pre.quote.toAddress, "Nothing was sent and your balance is unchanged.");
+    if (screened) return screened;
+    verdict = "clear";
+  }
 
   // The code is bound to what it authorises: this quote's kind and id. A code for any other subject fails.
   const key: StepUpKey = { userId, purpose: pre.quote.kind, subjectId: pre.quote.id };
@@ -91,9 +115,10 @@ export async function confirmTransfer(deps: ConfirmTransferDeps, userId: string,
       const at = deps.clock.now();
       const existing = await r.transfers.findByQuote(userId, i.quoteId);
       if (existing) return ok(confirmed(existing));
-      const g = await gates(r, userId, i.quoteId, profile, at);
+      const g = await gates(r, userId, i.quoteId, profile, at, true);
       if (isRefusal(g)) throw new Refused(g);
       const { quote } = g;
+      if (quote.kind === "withdraw" && verdict !== "clear") throw new Error(`withdraw quote ${quote.id} reached the reserve without a clear screening`);
 
       const consumed = await consumeStepUp(r, proof.value, key, at);
       if (consumed.kind !== "ok") throw new Refused(consumed);

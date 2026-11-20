@@ -70,6 +70,7 @@ export const TestFlagsBody = z
   .refine((b) => Object.values(b).some((v) => v !== undefined), "set at least one flag");
 export const TestScreeningBlockBody = z.object({ address: z.string().min(1).max(128) }).strict();
 export const TestTierBody = z.object({ username: z.string().min(1).max(64), tier: z.number().int().min(1).max(3) }).strict();
+export const TestRipenBody = z.object({ username: z.string().min(1).max(64), address: z.string().min(1).max(128) }).strict();
 export const TestConfirmBody = z.object({ txHash: z.string().min(1).max(128), n: z.number().int().min(1).max(1_000_000) });
 
 // ---- responses ------------------------------------------------------------------------------

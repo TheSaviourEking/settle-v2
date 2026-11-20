@@ -70,4 +70,25 @@ describe("renderNotification", () => {
       expect(r.html).not.toContain("<b>");
     }
   });
+  it("withdraw_address_added: the security subject, the Lagos time it becomes usable, the label and a shortened address", () => {
+    const r = renderNotification("withdraw_address_added", { label: "My Ledger", address: "0x12…ab34", usableFrom: "2026-11-21T09:05:00.000Z" });
+    expect(r.subject).toBe("A new address was added to your Settle account");
+    expect(r.text).toContain("It can receive money from you from 10:05 on 21 Nov 2026, Lagos time.");
+    expect(r.text).toContain("If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.");
+    expect(r.text).toContain("My Ledger");
+    expect(r.text).toContain("0x12…ab34");
+    expect(r.html).toContain("If this wasn&#39;t you, remove it in Settings now.");
+    // A security message goes by SMS too.
+    expect(r.sms).toContain("A new address was added to your Settle account");
+    expect(r.sms).toContain("My Ledger 0x12…ab34");
+    expect(r.sms).toContain("10:05 on 21 Nov 2026, Lagos time");
+    expect(r.sms).toContain("If this wasn't you, remove it in Settings now.");
+  });
+  it("withdraw_address_added without a label shows the shortened address alone, and escapes the label", () => {
+    const plain = renderNotification("withdraw_address_added", { address: "0x12…ab34", usableFrom: "2026-12-31T23:30:00.000Z" });
+    expect(plain.text).toContain("It can receive money from you from 00:30 on 1 Jan 2027, Lagos time.");
+    expect(plain.sms).toContain("account: 0x12…ab34.");
+    const odd = renderNotification("withdraw_address_added", { label: "<b>x</b>", address: "0x12…ab34", usableFrom: "2026-11-21T09:05:00.000Z" });
+    expect(odd.html).not.toContain("<b>x</b>");
+  });
 });

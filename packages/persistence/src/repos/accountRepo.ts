@@ -150,6 +150,17 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
       return best ? { kind: best.kind, value: best.value } : null;
     },
 
+    async contactsOf(userId) {
+      const rows = await tx.select({ kind: contacts.kind, value: contacts.value }).from(contacts).where(eq(contacts.userId, userId)).orderBy(contacts.value);
+      // At most one per kind, email first: a security notice goes to each way the person can be reached.
+      const out: Array<{ kind: "email" | "phone"; value: string }> = [];
+      for (const kind of ["email", "phone"] as const) {
+        const c = rows.find((x) => x.kind === kind);
+        if (c) out.push({ kind, value: c.value });
+      }
+      return out;
+    },
+
     async getWalletTarget(userId) {
       const [row] = await tx
         .select({ username: users.username, walletStatus: users.walletStatus })

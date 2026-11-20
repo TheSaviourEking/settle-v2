@@ -256,6 +256,9 @@ importers:
         specifier: 2.57.16
         version: 2.57.16(typescript@5.9.3)(zod@3.25.76)
     devDependencies:
+      '@settle/domain':
+        specifier: workspace:*
+        version: link:../domain
       '@settle/fakes':
         specifier: workspace:*
         version: link:../fakes
