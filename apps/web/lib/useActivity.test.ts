@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { balancesAfter, OPEN_WATCH_MS, reconcileOpen, retryDelay, type OpenWatch } from "./useActivity";
+import { balancesAfter, hasHadFirstPayment, OPEN_WATCH_MS, reconcileOpen, retryDelay, type ActivityItem, type OpenWatch } from "./useActivity";
 
 describe("retryDelay", () => {
   it("backs off 1 s, 2 s, 4 s and stops growing at 30 s", () => {
@@ -51,5 +51,15 @@ describe("reconcileOpen", () => {
     const open = watch("A");
     expect(reconcileOpen(open, [item("A", "arrived")], OPEN_WATCH_MS)).toEqual([]);
     expect(open.size).toBe(0);
+  });
+});
+
+describe("hasHadFirstPayment", () => {
+  const item = (kind: "received" | "cash_out" | "sent"): ActivityItem => ({ kind, serial: "STL-AAAA-0001", amount: "1000000", createdAt: "2026-11-20T10:00:00Z" });
+  it("is false for a new account and true once money has come in", () => {
+    expect(hasHadFirstPayment([], "0")).toBe(false);
+    expect(hasHadFirstPayment([item("received")], "1000000")).toBe(true);
+    expect(hasHadFirstPayment([item("sent")], "0")).toBe(false);
+    expect(hasHadFirstPayment([item("cash_out")], "5000000")).toBe(true);
   });
 });

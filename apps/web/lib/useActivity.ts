@@ -29,6 +29,9 @@ export interface ActivityItem {
 /** Money leaving the balance: a cash-out, a send or a withdrawal. None of these is an arrival. */
 export const isMoneyOut = (i: ActivityItem): boolean => i.kind === "cash_out" || i.kind === "sent" || i.kind === "withdrawal";
 
+/** Whether money has ever come in: any item that is not money out, or a balance above zero. Cash out and Send open after that. */
+export const hasHadFirstPayment = (items: ActivityItem[], balance: string): boolean => items.some((i) => !isMoneyOut(i)) || BigInt(balance) > 0n;
+
 /** A cash-out that has not settled yet: its row (and the balance) can still change. */
 export const isOpenMoneyOut = (i: ActivityItem): boolean =>
   isMoneyOut(i) && (i.status === "on_its_way" || i.status === "delayed" || i.status === "coming_back" || i.status === "checking");

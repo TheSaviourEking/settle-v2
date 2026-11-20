@@ -37,5 +37,9 @@ export const SEND = {
   arrived: (first: string): string => `${first} has it now.`,
   sameMark: (first: string): string => `${first}'s receipt carries the same mark.`,
   checking: "We're confirming this send. Your money is held until we know, and nothing is lost.",
+  backNothingLost: (first: string): string => `${first} wasn't sent anything, and the network cost came back too. Nothing is lost.`,
+  backSmall: "You can try again now. If it happens again, we'll look into it and message you.",
+  checkingSmall: (first: string): string =>
+    `Most checks finish within a few minutes. When it's done, either ${first} has it, or it's all back in your balance. You don't need to do anything.`,
   backInBalance: (total: string): string => `This send didn't go through. ${total} is back in your balance.`,
 } as const;

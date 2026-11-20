@@ -68,3 +68,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const postJson = <T>(path: string, body: unknown, headers?: Record<string, string>): Promise<T> =>
   api<T>(path, { method: "POST", body: JSON.stringify(body), ...(headers ? { headers } : {}) });
+
+export type StepUpPurpose = "cash_out" | "send" | "withdraw" | "add_withdraw_address";
+
+/** Asks for a step-up code, bound to (purpose, subjectId), sent to the account's own contact. */
+export const requestStepUpCode = (purpose: StepUpPurpose, subjectId: string): Promise<unknown> => postJson("/step-up/code", { purpose, subjectId });

@@ -12,7 +12,7 @@ import { api } from "../../../lib/api";
 import { cashoutLine, unlockTime, type CashoutOptions } from "../../../lib/cashout";
 import { sentLine } from "../../../lib/send";
 import { toUsd } from "../../../lib/money";
-import type { ActivityItem } from "../../../lib/useActivity";
+import { hasHadFirstPayment, type ActivityItem } from "../../../lib/useActivity";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -106,6 +106,7 @@ function useCashoutState(): Pick<CashoutOptions, "paused" | "moneyOutLockedUntil
 export default function Home() {
   const { me, items, error, retry } = useAppActivity();
   const cashout = useCashoutState();
+  const opened = me && items ? hasHadFirstPayment(items, me.balance) : false;
   const [canShare, setCanShare] = useState(false);
   useEffect(() => setCanShare(typeof navigator.share === "function"), []);
 
@@ -162,13 +163,27 @@ export default function Home() {
           </div>
           <p className="home-sub">Your dollars</p>
           <div className="btns co-acts">
-            <Link href="/cash-out" className="stl-btn stl-btn-line">
-              Cash out
-            </Link>
-            <Link href="/send" className="stl-btn stl-btn-line">
-              Send
-            </Link>
+            {opened ? (
+              <>
+                <Link href="/cash-out" className="stl-btn stl-btn-line">
+                  Cash out
+                </Link>
+                <Link href="/send" className="stl-btn stl-btn-line">
+                  Send
+                </Link>
+              </>
+            ) : (
+              <>
+                <button type="button" className="stl-btn stl-btn-line" disabled>
+                  Cash out
+                </button>
+                <button type="button" className="stl-btn stl-btn-line" disabled>
+                  Send
+                </button>
+              </>
+            )}
           </div>
+          {opened ? null : <p className="small">Cash out and Send open after your first payment.</p>}
           {walletNotice(me.walletStatus) ? (
             <p className="small" data-testid="wallet-notice" aria-live="polite">
               {walletNotice(me.walletStatus)}

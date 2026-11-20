@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { TopBar } from "../../../components/TopBar";
-import { api, ApiError, LOCAL_COPY, postJson } from "../../../lib/api";
+import { StepUpCode } from "../../../components/StepUpCode";
+import { api, ApiError, LOCAL_COPY, postJson, requestStepUpCode } from "../../../lib/api";
 import { feeLabel, holdClock, holdExpired, ngnText, rateText, unlockTime, usdText, type CashoutOptions, type CashoutQuote } from "../../../lib/cashout";
 import { centsToMicros } from "../../../lib/money";
 
@@ -24,7 +25,6 @@ export default function CashOut() {
   const [bankId, setBankId] = useState<string>();
   const [amount, setAmount] = useState("");
   const [quote, setQuote] = useState<CashoutQuote>();
-  const [code, setCode] = useState("");
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -110,7 +110,6 @@ export default function CashOut() {
     setBusy(false);
     if (q) {
       setQuote(q);
-      setCode("");
       setStep("review"); // a code is bound to its quote, so a new quote asks for a new one
       setNotice(CHANGED);
     } else {
@@ -129,7 +128,7 @@ export default function CashOut() {
     setBusy(true);
     setError(undefined);
     try {
-      await postJson("/step-up/code", { purpose: "cash_out", subjectId: quote.id });
+      await requestStepUpCode("cash_out", quote.id);
       setNotice(undefined);
       setStep("code");
     } catch (e) {
@@ -139,40 +138,30 @@ export default function CashOut() {
     }
   }
 
-  async function resend() {
-    if (busy || !quote) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      await postJson("/step-up/code", { purpose: "cash_out", subjectId: quote.id });
-      setNotice("Sent again.");
-    } catch (e) {
-      fail(e);
-    } finally {
-      setBusy(false);
+  /** The code step's submit. Returns the message to show, or nothing when the flow moved on. */
+  async function confirm(code: string): Promise<string | undefined> {
+    if (confirming.current || requoting.current || busy || !quote) return undefined;
+    if (holdExpired(quote.expiresAt, Date.now())) {
+      void requote();
+      return undefined;
     }
-  }
-
-  async function confirm(e: FormEvent) {
-    e.preventDefault();
-    if (confirming.current || requoting.current || busy || !quote) return;
-    if (holdExpired(quote.expiresAt, Date.now())) return void requote();
-    if (code.length !== 6) return setError("Enter the 6 digits we sent you.");
     confirming.current = true;
     setBusy(true);
-    setError(undefined);
     let expired = false;
+    let message: string | undefined;
     try {
       const p = await postJson<{ serial: string }>("/cashouts", { quoteId: quote.id, code });
       router.replace(`/activity/${p.serial}`);
-      return; // stays "in flight" while the page changes: a second tap does nothing
+      return undefined; // stays "in flight" while the page changes: a second tap does nothing
     } catch (err) {
       if (err instanceof ApiError && err.code === "QUOTE_EXPIRED") expired = true;
-      else fail(err); // the code stays in the field
+      else if (err instanceof ApiError && err.code === "UNAUTHENTICATED") router.replace("/signin");
+      else message = fallback(err); // the code stays in the field
     }
     confirming.current = false;
     setBusy(false);
     if (expired) void requote();
+    return message;
   }
 
   const locked = options?.moneyOutLockedUntil ? unlockTime(options.moneyOutLockedUntil) : undefined;
@@ -282,43 +271,12 @@ export default function CashOut() {
     return (
       <Screen className="app-col">
         <TopBar />
-        <form className="app-viewin" key="code" onSubmit={(e) => void confirm(e)} noValidate>
-          <div className="flowhead">
-            <h1>Confirm it's you</h1>
-            <button type="button" className="stl-btn stl-btn-quiet" onClick={() => setStep("review")}>
-              Back
-            </button>
-          </div>
-          <p className="lede">Enter the 6-digit code we just sent you.</p>
-          <Field
-            className="app-code"
-            label="6-digit code"
-            name="code"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={6}
-            placeholder="······"
-            autoFocus
-            value={code}
-            onChange={(e) => {
-              setCode(e.target.value.replace(/\D/g, ""));
-              setError(undefined);
-            }}
-            {...(error ? { error } : notice ? { hint: notice } : {})}
-          />
+        <StepUpCode purpose="cash_out" subjectId={quote.id} submitLabel="Confirm cash out" onSubmit={confirm} onBack={() => setStep("review")}>
           <div className="holdline">
             <span>This rate is held for you</span>
             <span>{holdClock(quote.expiresAt, now)}</span>
           </div>
-          <div className="su-foot">
-            <Button type="submit" block disabled={busy}>
-              Confirm cash out
-            </Button>
-            <Button variant="quiet" disabled={busy} onClick={() => void resend()}>
-              Send a new code
-            </Button>
-          </div>
-        </form>
+        </StepUpCode>
       </Screen>
     );
   }

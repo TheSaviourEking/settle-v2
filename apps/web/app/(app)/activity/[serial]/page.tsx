@@ -9,7 +9,7 @@ import { api, ApiError } from "../../../../lib/api";
 import { arrivedLine, ngnText, rateText, SETTLED, statusNote, usdText, type Payout } from "../../../../lib/cashout";
 import { SEND } from "../../../../lib/copy";
 import { toUsd } from "../../../../lib/money";
-import { firstName, SEND_SETTLED, sendStatusNote, type Transfer } from "../../../../lib/send";
+import { firstName, SEND_SETTLED, sendStatusNote, totalMicros, type Transfer } from "../../../../lib/send";
 
 const POLL_MS = 2_000;
 const GIVE_UP_MS = 5 * 60_000;
@@ -23,8 +23,8 @@ function SendStatusScreen({ transfer: t, left, paused, error, again }: { transfe
   const back = t.status === "back_in_balance";
   const checking = t.status === "checking";
   // A failed send totals 0; the attempted amount plus its cost is what came back.
-  const attempted = (BigInt(t.amount) + BigInt(t.networkCost)).toString();
-  const note = sendStatusNote(t.status, attempted);
+  const attempted = totalMicros(t.amount, t.networkCost);
+  const note = back ? SEND.backNothingLost(first) : sendStatusNote(t.status, attempted);
   return (
     <Screen className="app-col">
       <TopBar back="/home" />
@@ -115,6 +115,8 @@ function SendStatusScreen({ transfer: t, left, paused, error, again }: { transfe
             </div>
           ) : null}
         </dl>
+        {back ? <p className="small">{SEND.backSmall}</p> : null}
+        {checking ? <p className="small">{SEND.checkingSmall(first)}</p> : null}
         <div className="btns">
           {back && to ? (
             <Link href={`/send?to=${encodeURIComponent(to.username)}`} className="stl-btn stl-btn-line">

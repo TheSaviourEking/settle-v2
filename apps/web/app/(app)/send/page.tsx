@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { TopBar } from "../../../components/TopBar";
-import { api, ApiError, postJson } from "../../../lib/api";
+import { StepUpCode } from "../../../components/StepUpCode";
+import { api, ApiError, postJson, requestStepUpCode } from "../../../lib/api";
 import { unlockTime, usdText, type CashoutOptions } from "../../../lib/cashout";
 import { SEND } from "../../../lib/copy";
 import { centsToMicros } from "../../../lib/money";
@@ -42,9 +43,7 @@ function SendFlow() {
   const [amount, setAmount] = useState(prefill.current.amount);
   const [note, setNote] = useState(prefill.current.note);
   const [quote, setQuote] = useState<SendQuote>();
-  const [code, setCode] = useState("");
   const [error, setError] = useState<string>();
-  const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const confirming = useRef(false);
   const lookupSeq = useRef(0);
@@ -144,7 +143,6 @@ function SendFlow() {
         ...(prefill.current.request ? { linkId: prefill.current.request } : {}),
       });
       setQuote(q);
-      setCode("");
       setStep("confirm");
     } catch (err) {
       fail(err);
@@ -158,8 +156,7 @@ function SendFlow() {
     setBusy(true);
     setError(undefined);
     try {
-      await postJson("/step-up/code", { purpose: "send", subjectId: quote.quoteId });
-      setNotice(undefined);
+      await requestStepUpCode("send", quote.quoteId);
       setStep("code");
     } catch (e) {
       fail(e);
@@ -168,41 +165,31 @@ function SendFlow() {
     }
   }
 
-  async function resend() {
-    if (busy || !quote) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      await postJson("/step-up/code", { purpose: "send", subjectId: quote.quoteId });
-      setNotice("Sent again.");
-    } catch (e) {
-      fail(e);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function send(e: FormEvent) {
-    e.preventDefault();
-    if (confirming.current || busy || !quote) return;
-    if (code.length !== 6) return setError("Enter the 6 digits we sent you.");
+  /** The code step's submit. Returns the message to show, or nothing when the flow moved on. */
+  async function send(code: string): Promise<string | undefined> {
+    if (confirming.current || busy || !quote) return undefined;
     confirming.current = true;
     setBusy(true);
-    setError(undefined);
     try {
       const t = await postJson<{ serial: string }>("/sends", { quoteId: quote.quoteId, code });
       router.replace(`/activity/${t.serial}`);
-      return; // stays "in flight" while the page changes: a second tap does nothing
+      return undefined; // stays "in flight" while the page changes: a second tap does nothing
     } catch (err) {
+      confirming.current = false;
+      setBusy(false);
       if (err instanceof ApiError && err.code === "QUOTE_EXPIRED") {
         // The network cost is looked at again: back to the amount for a fresh quote.
         setQuote(undefined);
         setStep("amount");
         setError("The network cost may have changed. Check the amount and continue for a new one.");
-      } else fail(err); // the code stays in the field
+        return undefined;
+      }
+      if (err instanceof ApiError && err.code === "UNAUTHENTICATED") {
+        router.replace("/signin");
+        return undefined;
+      }
+      return err instanceof ApiError ? sendErrorMessage(err.code, err.detail, err.message) : "Something went wrong. Try again."; // the code stays in the field
     }
-    confirming.current = false;
-    setBusy(false);
   }
 
   const sendLabel = quote ? `Send ${usdText(quote.amount)}` : "Send";
@@ -211,39 +198,7 @@ function SendFlow() {
     return (
       <Screen className="app-col">
         <TopBar />
-        <form className="app-viewin" key="code" onSubmit={(e) => void send(e)} noValidate>
-          <div className="flowhead">
-            <h1>Confirm it's you</h1>
-            <button type="button" className="stl-btn stl-btn-quiet" onClick={() => setStep("confirm")}>
-              Back
-            </button>
-          </div>
-          <p className="lede">Enter the 6-digit code we just sent you.</p>
-          <Field
-            className="app-code"
-            label="6-digit code"
-            name="code"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={6}
-            placeholder="······"
-            autoFocus
-            value={code}
-            onChange={(e) => {
-              setCode(e.target.value.replace(/\D/g, ""));
-              setError(undefined);
-            }}
-            {...(error ? { error } : notice ? { hint: notice } : {})}
-          />
-          <div className="su-foot">
-            <Button type="submit" block disabled={busy}>
-              {sendLabel}
-            </Button>
-            <Button variant="quiet" disabled={busy} onClick={() => void resend()}>
-              Send a new code
-            </Button>
-          </div>
-        </form>
+        <StepUpCode purpose="send" subjectId={quote.quoteId} submitLabel={sendLabel} onSubmit={send} onBack={() => setStep("confirm")} />
       </Screen>
     );
   }
