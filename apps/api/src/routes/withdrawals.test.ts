@@ -151,6 +151,32 @@ describe("withdrawal routes", () => {
     expect(await json(await api.call("GET", "/v1/withdraw-addresses", { cookie: ada.token }))).toEqual({ addresses: [] });
   });
 
+  it("each confirm and read route takes only its own kind: a send is not a withdrawal and vice versa", async () => {
+    await on();
+    const addressId = await saveAddress();
+    const bob = await signUpUser(api, "bob");
+    await giveWallet(api, bob.userId);
+    // A withdrawal quote confirmed through /sends: not found, nothing reserved, its code still good for /withdrawals.
+    const wq = WithdrawQuoteResponse.parse(await json(await api.call("POST", "/v1/withdrawals/quotes", { cookie: ada.token, json: { addressId, amount: "20000000" } })));
+    const wcode = await stepUpCode(api, ada, "withdraw", wq.quoteId);
+    const wrong = await api.call("POST", "/v1/sends", { cookie: ada.token, json: { quoteId: wq.quoteId, code: wcode } });
+    expect([wrong.status, await errorCode(wrong)]).toEqual([404, "NOT_FOUND"]);
+    expect(await api.t.owner`select 1 from transfers`).toHaveLength(0);
+    const w = TransferConfirmResponse.parse(await json(await api.call("POST", "/v1/withdrawals", { cookie: ada.token, json: { quoteId: wq.quoteId, code: wcode } })));
+    expect((await api.call("GET", `/v1/sends/${w.serial}`, { cookie: ada.token })).status).toBe(404);
+    expect((await api.call("GET", `/v1/sends/${w.transferId}`, { cookie: ada.token })).status).toBe(404);
+    expect((await api.call("GET", `/v1/withdrawals/${w.serial}`, { cookie: ada.token })).status).toBe(200);
+    // A send quote confirmed through /withdrawals: the same.
+    const sq = await json(await api.call("POST", "/v1/sends/quotes", { cookie: ada.token, json: { username: "bob", amount: "5000000" } }));
+    const squoteId = String(sq["quoteId"]);
+    const scode = await stepUpCode(api, ada, "send", squoteId);
+    const wrong2 = await api.call("POST", "/v1/withdrawals", { cookie: ada.token, json: { quoteId: squoteId, code: scode } });
+    expect([wrong2.status, await errorCode(wrong2)]).toEqual([404, "NOT_FOUND"]);
+    const s = TransferConfirmResponse.parse(await json(await api.call("POST", "/v1/sends", { cookie: ada.token, json: { quoteId: squoteId, code: scode } })));
+    expect((await api.call("GET", `/v1/withdrawals/${s.serial}`, { cookie: ada.token })).status).toBe(404);
+    expect((await api.call("GET", `/v1/sends/${s.serial}`, { cookie: ada.token })).status).toBe(200);
+  });
+
   it("DELETE needs the web origin for a cookie session", async () => {
     const res = await api.call("DELETE", "/v1/withdraw-addresses/x", { cookie: ada.token, origin: "https://evil.example" });
     expect(res.status).toBe(403);

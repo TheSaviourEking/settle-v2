@@ -1,6 +1,6 @@
 import { newId, ok, parseUsd, usd, type Outcome, type TransferState } from "@settle/contracts";
 import { checkLimits, newSerial, transferReserveEntry, userAvailable, userReserved, type SerialRandom } from "@settle/domain";
-import type { CashoutProfile, NewTransfer, Repos, ScreeningProvider, StepUpKey, TransferQuoteRecord, TransferRecord } from "@settle/ports";
+import type { CashoutProfile, NewTransfer, Repos, ScreeningProvider, StepUpKey, TransferKind, TransferQuoteRecord, TransferRecord } from "@settle/ports";
 import { consumeStepUp, verifyStepUpCode } from "../identity/stepUp.js";
 import { isId } from "../links/links.js";
 import { moneyOutToday } from "../payouts/options.js";
@@ -61,9 +61,10 @@ type Quote = TransferQuoteRecord & { usedAt: Date | null };
  * cooling-off and not a Settle wallet; `lock` holds that address row (under the user lock) so a concurrent
  * remove waits for this confirm or is seen by it.
  */
-async function gates(r: Repos, userId: string, quoteId: string, profile: CashoutProfile, now: Date, lock = false): Promise<Outcome<never> | { quote: Quote }> {
+async function gates(r: Repos, userId: string, quoteId: string, kind: TransferKind | undefined, profile: CashoutProfile, now: Date, lock = false): Promise<Outcome<never> | { quote: Quote }> {
   const quote = await r.transfers.getQuote(userId, quoteId);
-  if (!quote) return refuse("NOT_FOUND", QUOTE_NOT_FOUND);
+  // A route confirms only its own kind: a withdraw quote is not found through /sends, nor a send through /withdrawals.
+  if (!quote || (kind !== undefined && quote.kind !== kind)) return refuse("NOT_FOUND", QUOTE_NOT_FOUND);
   if (quote.usedAt || quote.expiresAt.getTime() <= now.getTime()) {
     return refuse("QUOTE_EXPIRED", "That quote has expired. Get a new one to see today's network cost.");
   }
@@ -107,9 +108,15 @@ const isRefusal = (g: Awaited<ReturnType<typeof gates>>): g is Outcome<never> =>
  * is made after the pre-flight and before the code is tried, outside any transaction; anything but `clear`
  * refuses (ADDRESS_BLOCKED, or SCREENING_UNAVAILABLE for `unknown`) with the code unspent and nothing reserved.
  */
-export async function confirmTransfer(deps: ConfirmTransferDeps, userId: string, i: { quoteId: string; code: string }): Promise<Outcome<ConfirmedTransfer>> {
+export async function confirmTransfer(
+  deps: ConfirmTransferDeps,
+  userId: string,
+  i: { quoteId: string; code: string; kind?: TransferKind },
+): Promise<Outcome<ConfirmedTransfer>> {
   if (!isId(i.quoteId)) return refuse("NOT_FOUND", QUOTE_NOT_FOUND);
   const now = deps.clock.now();
+  /** A transfer this confirm may answer with: the asked kind only (any, when no kind is given). */
+  const answer = (x: TransferRecord): Outcome<ConfirmedTransfer> => (i.kind === undefined || x.kind === i.kind ? ok(confirmed(x)) : refuse("NOT_FOUND", QUOTE_NOT_FOUND));
 
   // Pre-flight, without the lock: refuse before the code is tried (and an attempt spent), and answer a
   // repeat confirm without needing a code that is already used. Re-checked under the lock below.
@@ -117,8 +124,8 @@ export async function confirmTransfer(deps: ConfirmTransferDeps, userId: string,
     const profile = await r.accounts.getCashoutProfile(userId);
     if (!profile) return refuse("NOT_FOUND", QUOTE_NOT_FOUND);
     const existing = await r.transfers.findByQuote(userId, i.quoteId);
-    if (existing) return ok(confirmed(existing));
-    return gates(r, userId, i.quoteId, profile, now);
+    if (existing) return answer(existing);
+    return gates(r, userId, i.quoteId, i.kind, profile, now);
   });
   if ("kind" in pre) return pre;
 
@@ -137,7 +144,7 @@ export async function confirmTransfer(deps: ConfirmTransferDeps, userId: string,
   if (proof.kind !== "ok") {
     // A double tap whose twin committed first has used the code: the answer is the twin's transfer.
     const existing = await deps.uow.run((r) => r.transfers.findByQuote(userId, i.quoteId));
-    return existing ? ok(confirmed(existing)) : proof;
+    return existing ? answer(existing) : proof;
   }
 
   try {
@@ -147,8 +154,8 @@ export async function confirmTransfer(deps: ConfirmTransferDeps, userId: string,
       if (!profile) throw new Refused(refuse("NOT_FOUND", QUOTE_NOT_FOUND));
       const at = deps.clock.now();
       const existing = await r.transfers.findByQuote(userId, i.quoteId);
-      if (existing) return ok(confirmed(existing));
-      const g = await gates(r, userId, i.quoteId, profile, at, true);
+      if (existing) return answer(existing);
+      const g = await gates(r, userId, i.quoteId, i.kind, profile, at, true);
       if (isRefusal(g)) throw new Refused(g);
       const { quote } = g;
       if (quote.kind === "withdraw" && verdict !== "clear") throw new Error(`withdraw quote ${quote.id} reached the reserve without a clear screening`);

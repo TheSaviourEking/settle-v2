@@ -68,13 +68,14 @@ export function transferTotal(x: Charge): Usd {
  * One of the user's own transfers, by id or serial (any case). Exactly the person's view, picked field by
  * field: no full address, tx hash, provider reference, block or failure detail.
  */
-export async function getTransfer(deps: { uow: UnitOfWork }, userId: string, idOrSerial: string): Promise<Outcome<TransferView>> {
+export async function getTransfer(deps: { uow: UnitOfWork }, userId: string, idOrSerial: string, kind?: TransferKind): Promise<Outcome<TransferView>> {
   const key = idOrSerial.trim();
   const serial = key.toUpperCase();
   if (!isId(key) && !isSerial(serial)) return refuse("NOT_FOUND", "Not found");
   const found = await deps.uow.run(async (r) => {
     const x = await r.transfers.getForUser(userId, isId(key) ? key : serial);
-    if (!x) return null;
+    // Asked for one kind (a route's own), a transfer of the other kind is not found.
+    if (!x || (kind !== undefined && x.kind !== kind)) return null;
     const person = x.kind === "send" && x.recipientUserId ? await r.accounts.getProfile(x.recipientUserId) : null;
     // The owner's own saved address, for its label (read in any state: a removed address keeps its history).
     const saved = x.kind === "withdraw" && x.withdrawAddressId ? await r.withdrawAddresses.get(userId, x.withdrawAddressId) : null;

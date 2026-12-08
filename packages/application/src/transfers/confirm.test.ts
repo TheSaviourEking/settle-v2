@@ -656,4 +656,17 @@ describe("confirmTransfer: withdrawals", () => {
     expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId, code: await codeFor(quoteId, "send") }))).toBe("CODE_INVALID");
     await nothingMoved(quoteId);
   });
+
+  it("a confirm for one kind never takes a quote of the other kind: NOT_FOUND, the code unspent", async () => {
+    await credit(ADA, parseUsd("100"));
+    const quoteId = await withdrawQuote(await saved());
+    const code = await codeFor(quoteId, "withdraw");
+    expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId, code, kind: "send" }))).toBe("NOT_FOUND");
+    await nothingMoved(quoteId);
+    expect(await usedCodes()).toBe(1);
+    const ok = await confirmTransfer(deps(), ADA, { quoteId, code, kind: "withdraw" });
+    expect(ok.kind).toBe("ok");
+    // Once confirmed, a repeat through the other kind still finds nothing.
+    expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId, code, kind: "send" }))).toBe("NOT_FOUND");
+  });
 });

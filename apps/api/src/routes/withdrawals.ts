@@ -73,11 +73,11 @@ export function withdrawalRoutes(deps: AppDeps): Hono<AppEnv> {
 
   app.post("/withdrawals", session, limitByUser(deps, RATE.send), async (c) => {
     const body = await parseJson(c, TransferConfirmBody);
-    const t = unwrap(await confirmTransfer(deps, c.get("userId"), { quoteId: body.quoteId, code: body.code }));
+    const t = unwrap(await confirmTransfer(deps, c.get("userId"), { quoteId: body.quoteId, code: body.code, kind: "withdraw" }));
     return c.json({ transferId: t.transferId, serial: t.serial, status: transferStatus(t.state) }, 201);
   });
 
-  app.get("/withdrawals/:idOrSerial", session, async (c) => c.json(transferJson(unwrap(await getTransfer(deps, c.get("userId"), c.req.param("idOrSerial"))))));
+  app.get("/withdrawals/:idOrSerial", session, async (c) => c.json(transferJson(unwrap(await getTransfer(deps, c.get("userId"), c.req.param("idOrSerial"), "withdraw")))));
 
   return app;
 }

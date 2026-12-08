@@ -117,6 +117,16 @@ describe("getTransfer", () => {
     expect(r.value.recipient).toEqual({ address: "0x12…ab34", label: "Cold store" });
   });
 
+  it("asked for one kind, a transfer of the other kind is NOT_FOUND", async () => {
+    const w = await transfer("sent", { kind: "withdraw" });
+    expect(await getTransfer({ uow: t.uow }, ADA, w.id, "send")).toMatchObject({ kind: "rejected", code: "NOT_FOUND" });
+    expect(await getTransfer({ uow: t.uow }, ADA, w.serial, "send")).toMatchObject({ kind: "rejected", code: "NOT_FOUND" });
+    expect((await getTransfer({ uow: t.uow }, ADA, w.id, "withdraw")).kind).toBe("ok");
+    const s = await transfer("sent", { kind: "send" });
+    expect(await getTransfer({ uow: t.uow }, ADA, s.id, "withdraw")).toMatchObject({ kind: "rejected", code: "NOT_FOUND" });
+    expect((await getTransfer({ uow: t.uow }, ADA, s.serial, "send")).kind).toBe("ok");
+  });
+
   it("never returns the full address, tx hash, provider ref or failure detail", async () => {
     for (const kind of ["send", "withdraw"] as const) {
       const x = await transfer("completed", { kind, actualFee: 60_000n, completedAt: NOW });
