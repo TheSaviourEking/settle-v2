@@ -227,6 +227,107 @@ describe("pollDocuments", () => {
   it.todo("a recovery document approved before the contact step leaves the attempt at contact");
 });
 
+describe("pollDocuments: recovery documents", () => {
+  const BOB = "0192f0a0-0000-7000-8000-0000000000b2";
+
+  beforeEach(async () => {
+    await t.owner`insert into users (id, username, display_name, wallet_status, tier) values (${BOB}, 'bob', 'Bob', 'ready', 2)`;
+  });
+
+  const accountId = async (userId: string, accountNumber: string) =>
+    (await t.owner<{ id: string }[]>`select id from bank_accounts where user_id = ${userId} and account_number_last4 = ${accountNumber.slice(-4)}`)[0]?.id;
+
+  /** A recovery attempt that submitted a document, as `recoveryDocument` leaves it (step `contact`). */
+  async function recoveryDocument(o: { attemptUser?: string; bankAccountId?: string; step?: "contact" | "dead"; identityPassedAt?: Date } = {}) {
+    const doc = await pendingDocument({ purpose: "recovery" });
+    const attemptId = newId();
+    const bankAccountId = o.bankAccountId ?? (await accountId(ADA, "0123456789"));
+    if (!bankAccountId) throw new Error("no account");
+    await t.uow.run(async (r) => {
+      await r.recovery.insertAttempt({ id: attemptId, tokenSha256: attemptId.replace(/-/g, "").padEnd(64, "0"), expiresAt: new Date(NOW.getTime() + 3_600_000), createdAt: NOW });
+      const patch = { userId: o.attemptUser ?? ADA, bankAccountId, step: o.step ?? "contact", documentCheckId: doc.id };
+      if (!(await r.recovery.advanceAttempt(attemptId, "bank", o.identityPassedAt ? { ...patch, identityPassedAt: o.identityPassedAt } : patch))) throw new Error("not advanced");
+    });
+    return { ...doc, attemptId };
+  }
+  const attempt = async (id: string) =>
+    (await t.owner<{ step: string; identity_passed_at: Date | null }[]>`select step, identity_passed_at from recovery_attempts where id = ${id}`)[0];
+
+  async function rejectedUnasked(doc: { id: string; ref: string }) {
+    await kyc.setDocumentResult(doc.ref, "approved", ADA_NAME);
+    let asked = 0;
+    const counting: KycProvider = { ...kyc, documentResult: (ref) => (asked++, kyc.documentResult(ref)) };
+    const completed: string[] = [];
+    expect(await pollDocuments(deps({ kyc: counting, completeRecovery: async (id) => void completed.push(id) }))).toBe(true);
+    expect(asked).toBe(0);
+    expect(completed).toEqual([]);
+    expect(await statusOf(doc.id)).toBe("rejected");
+    expect(await t.owner`select 1 from compliance_cases`).toEqual([]);
+    expect(await outbox()).toEqual([]);
+  }
+
+  it("(a) an attempt resolved to another user than the check's is rejected without asking the provider", async () => {
+    await rejectedUnasked(await recoveryDocument({ attemptUser: BOB }));
+  });
+
+  it("(b) a dead attempt is rejected without asking the provider", async () => {
+    const doc = await recoveryDocument({ step: "dead" });
+    await rejectedUnasked(doc);
+    expect((await attempt(doc.attemptId))?.identity_passed_at).toBeNull();
+  });
+
+  it("(c) a step-1 account that is unverified, or someone else's, is rejected without asking the provider", async () => {
+    await t.uow.run((r) => r.accounts.insertBankAccount({ userId: ADA, bankCode: "044", accountNumber: "0987654321", accountName: "OKAFOR ADA CHIOMA", verified: false, now: NOW }));
+    await t.uow.run((r) => r.accounts.insertBankAccount({ userId: BOB, bankCode: "033", accountNumber: "0555555555", accountName: "OKAFOR ADA CHIOMA", verified: true, now: NOW }));
+    const unverified = await accountId(ADA, "0987654321");
+    const bobs = await accountId(BOB, "0555555555");
+    if (!unverified || !bobs) throw new Error("no account");
+    await rejectedUnasked(await recoveryDocument({ bankAccountId: unverified }));
+    await rejectedUnasked(await recoveryDocument({ bankAccountId: bobs }));
+  });
+
+  it("(d) a name that matches another verified account of the user, but not the step-1 account, is held for a person, silently", async () => {
+    await t.uow.run((r) => r.accounts.insertBankAccount({ userId: ADA, bankCode: "044", accountNumber: "0987654321", accountName: "EZE CHIDI", verified: true, now: NOW }));
+    const doc = await recoveryDocument();
+    await kyc.setDocumentResult(doc.ref, "approved", { first: "Chidi", middle: null, last: "Eze" });
+    const completed: string[] = [];
+    expect(await pollDocuments(deps({ completeRecovery: async (id) => void completed.push(id) }))).toBe(true);
+    expect(await statusOf(doc.id)).toBe("review");
+    expect(await cases()).toEqual([{ kind: "document_review", subject_id: doc.id, status: "open", closed_by: null }]);
+    expect(await outbox()).toEqual([]);
+    expect(completed).toEqual([]);
+    expect((await attempt(doc.attemptId))?.identity_passed_at).toBeNull();
+  });
+
+  it("(e) an approved recovery document records identity_passed_at once and completes the attempt once", async () => {
+    const doc = await recoveryDocument();
+    await kyc.setDocumentResult(doc.ref, "approved", ADA_NAME);
+    const completed: string[] = [];
+    const spy = async (id: string) => void completed.push(id);
+    expect(await pollDocuments(deps({ completeRecovery: spy }))).toBe(true);
+    expect(await statusOf(doc.id)).toBe("approved");
+    expect(await attempt(doc.attemptId)).toEqual({ step: "contact", identity_passed_at: NOW });
+    expect(completed).toEqual([doc.attemptId]);
+    expect(await outbox()).toEqual([]);
+    // A later pass finds nothing pending: no second completion, nothing overwritten.
+    const later = new FixedClock(new Date(NOW.getTime() + 60_000));
+    expect(await pollDocuments(deps({ clock: later, completeRecovery: spy }))).toBe(true);
+    expect(completed).toEqual([doc.attemptId]);
+    expect((await attempt(doc.attemptId))?.identity_passed_at).toEqual(NOW);
+  });
+
+  it("(e) a second approval does not overwrite an identity_passed_at already recorded", async () => {
+    const earlier = new Date(NOW.getTime() - 3_600_000);
+    const doc = await recoveryDocument({ identityPassedAt: earlier });
+    await kyc.setDocumentResult(doc.ref, "approved", ADA_NAME);
+    const completed: string[] = [];
+    expect(await pollDocuments(deps({ completeRecovery: async (id) => void completed.push(id) }))).toBe(true);
+    expect(await statusOf(doc.id)).toBe("approved");
+    expect((await attempt(doc.attemptId))?.identity_passed_at).toEqual(earlier);
+    expect(completed).toEqual([doc.attemptId]);
+  });
+});
+
 describe("settleCheck (kyc:decide)", () => {
   /** Ada's BVN held for a person by a flagged screen: a `screen_review` check and an open `person_screen` case. */
   async function screenReview(): Promise<string> {
