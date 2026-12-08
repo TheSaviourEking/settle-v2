@@ -1,5 +1,5 @@
 import { newId, parseUsd, usd, type FeatureFlags, type LimitsView, type LimitTiers, type Outcome, type Usd } from "@settle/contracts";
-import { lagosDayStart, moneyOutBlock, receiveCrossesThreshold, tiersOpenAbove } from "@settle/domain";
+import { lagosDayStart, moneyOutBlock, moneyOutStatus, receiveCrossesThreshold, tiersOpenAbove } from "@settle/domain";
 import type { CashoutProfile, Clock, ErrorReporter, Logger, UnitOfWork } from "@settle/ports";
 import { resolveConfig } from "../config/resolve.js";
 import { moneyOutToday } from "../payouts/options.js";
@@ -99,8 +99,8 @@ export async function noteReceived(
 
 /**
  * Settings > Limits: the money-out limits of the person's tier as they stand today, every tier's daily limit
- * with what it asks for, the next tier they could verify for, and whether money can leave. Amounts are micro-USD
- * strings; `resetsAt` is the next Lagos midnight.
+ * with what it asks for, the next tier they could verify for, and whether money can leave (`moneyOutStatus`, the
+ * gates' own rule). Amounts are micro-USD strings; `resetsAt` is the next Lagos midnight.
  */
 export async function limitsView(deps: { uow: UnitOfWork; clock: Clock }, userId: string): Promise<Outcome<LimitsView>> {
   const now = deps.clock.now();
@@ -116,7 +116,7 @@ export async function limitsView(deps: { uow: UnitOfWork; clock: Clock }, userId
   if (!own) throw new RangeError(`No limits are configured for tier ${profile.tier}`);
   const daily = parseUsd(own.dailyUsd);
   const next = tiersOpenAbove(profile.tier, config.flags.value)[0];
-  const until = profile.moneyOutLockedUntil;
+  const status = moneyOutStatus(profile, now);
   return {
     kind: "ok",
     value: {
@@ -130,10 +130,7 @@ export async function limitsView(deps: { uow: UnitOfWork; clock: Clock }, userId
       },
       tiers: ([1, 2, 3] as const).map((t) => ({ tier: t, dailyUsd: parseUsd(tierLimits(limits, t).dailyUsd).toString(), label: TIER_LABELS[t] })),
       next: next === undefined ? null : { tier: next, dailyUsd: parseUsd(tierLimits(limits, next).dailyUsd).toString() },
-      moneyOut: {
-        frozen: profile.frozenAt !== null,
-        lockedUntil: until !== null && until.getTime() > now.getTime() ? until.toISOString() : null,
-      },
+      moneyOut: { frozen: status.frozen, locked: status.locked, lockedUntil: status.lockedUntil?.toISOString() ?? null },
     },
   };
 }

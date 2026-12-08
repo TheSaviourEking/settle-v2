@@ -98,9 +98,9 @@ describe("cashoutOptions", () => {
       values ('feature_flags', 2, '{"payoutsPaused": true, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false, "tier2Enabled": true, "tier3Enabled": false, "recoveryEnabled": true}', '2026-11-01', 'ada', 'pause')`;
     const until = new Date(NOW.getTime() + 3_600_000);
     await t.owner`update users set money_out_locked_until = ${until} where id = ${ADA}`;
-    expect(await options()).toMatchObject({ paused: true, moneyOutLockedUntil: until });
+    expect(await options()).toMatchObject({ paused: true, locked: true, moneyOutLockedUntil: until });
     await t.owner`update users set money_out_locked_until = ${new Date(NOW.getTime() - 1)} where id = ${ADA}`;
-    expect((await options()).moneyOutLockedUntil).toBeNull();
+    expect(await options()).toMatchObject({ locked: false, moneyOutLockedUntil: null });
   });
 
   it("uses the user's tier", async () => {

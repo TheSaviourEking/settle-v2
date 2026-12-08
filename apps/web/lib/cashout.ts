@@ -13,9 +13,11 @@ export interface CashoutOptions {
   minUsd: string;
   feeBps: number;
   paused: boolean;
+  /** Null while locked means a lock with no valid end: still locked. */
   moneyOutLockedUntil: string | null;
-  /** Nothing can leave until the account is unfrozen; getting paid still works. */
+  /** Nothing can leave until the account is unfrozen; getting paid still works. A freeze wins over a lock. */
   frozen: boolean;
+  locked: boolean;
 }
 
 export interface CashoutQuote {

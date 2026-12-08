@@ -297,11 +297,18 @@ describe("limits across directions", () => {
     await t.owner`update users set money_out_locked_until = 'infinity' where id = ${ADA}`;
     const profile = await t.uow.run((r) => r.accounts.getCashoutProfile(ADA));
     expect(Number.isNaN(profile?.moneyOutLockedUntil?.getTime())).toBe(true);
-    for (const said of [await confirmCash(cash), await confirmSend(send)]) {
+    const quotes = [
+      await createQuote(cashDeps(), ADA, { amountUsd: parseUsd("50"), bankAccountId: adaBank }),
+      await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd("20") }),
+    ];
+    for (const said of [await confirmCash(cash), await confirmSend(send), ...quotes]) {
       expect(said).toMatchObject({ kind: "rejected", code: "MONEY_OUT_LOCKED", message: "Money can't leave your account right now. Your balance is safe." });
       expect(detailOf(said)).toBeUndefined();
     }
     expect(await moved()).toBe(0);
+    // The views say what the gates do: locked, with no time to show.
+    expect(must(await limitsView({ uow: t.uow, clock }, ADA)).moneyOut).toEqual({ frozen: false, locked: true, lockedUntil: null });
+    expect(must(await cashoutOptions(cashDeps(), ADA))).toMatchObject({ frozen: false, locked: true, moneyOutLockedUntil: null });
   });
 
   it("reaching the daily limit sends one limit_reached a day", async () => {
@@ -341,17 +348,22 @@ describe("limits across directions", () => {
         { tier: 3, dailyUsd: "10000000000", label: "ID document" },
       ],
       next: { tier: 2, dailyUsd: "2000000000" },
-      moneyOut: { frozen: false, lockedUntil: null },
+      moneyOut: { frozen: false, locked: false, lockedUntil: null },
     });
     const until = new Date(NOW.getTime() + DAY);
     await t.uow.run((r) => r.accounts.extendMoneyOutLock(ADA, until));
-    await t.owner`update users set tier = 2, frozen_at = ${NOW} where id = ${ADA}`;
+    await t.owner`update users set tier = 2 where id = ${ADA}`;
     expect(must(await limitsView({ uow: t.uow, clock }, ADA))).toMatchObject({
       tier: 2,
       out: { dailyUsd: "2000000000", remainingUsd: "1850000000" },
       next: null,
-      moneyOut: { frozen: true, lockedUntil: until.toISOString() },
+      moneyOut: { frozen: false, locked: true, lockedUntil: until.toISOString() },
     });
+    expect(must(await cashoutOptions(cashDeps(), ADA))).toMatchObject({ frozen: false, locked: true, moneyOutLockedUntil: until });
+    // A freeze wins over the lock, as at the gates.
+    await t.owner`update users set frozen_at = ${NOW} where id = ${ADA}`;
+    expect(must(await limitsView({ uow: t.uow, clock }, ADA)).moneyOut).toEqual({ frozen: true, locked: false, lockedUntil: null });
+    expect(must(await cashoutOptions(cashDeps(), ADA))).toMatchObject({ frozen: true, locked: false, moneyOutLockedUntil: null });
     expect(codeOf(await limitsView({ uow: t.uow, clock }, BOB.replace(/2$/, "9")))).toBe("NOT_FOUND");
   });
 });

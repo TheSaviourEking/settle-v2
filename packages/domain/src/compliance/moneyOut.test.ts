@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { moneyOutBlock } from "./moneyOut.js";
+import { moneyOutBlock, moneyOutStatus } from "./moneyOut.js";
 
 const now = new Date("2026-12-08T12:00:00Z");
 const t0 = new Date("2026-12-01T00:00:00Z");
@@ -29,5 +29,16 @@ describe("moneyOutBlock", () => {
     const bad = new Date("not a date");
     expect(moneyOutBlock({ frozenAt: null, moneyOutLockedUntil: bad }, now)).toEqual({ code: "MONEY_OUT_LOCKED", unlockAt: null });
     expect(moneyOutBlock({ frozenAt: null, moneyOutLockedUntil: bad }, bad)).toEqual({ code: "MONEY_OUT_LOCKED", unlockAt: null });
+  });
+});
+
+describe("moneyOutStatus", () => {
+  it("shows what the block decides", () => {
+    const bad = new Date("not a date");
+    expect(moneyOutStatus({ frozenAt: null, moneyOutLockedUntil: null }, now)).toEqual({ frozen: false, locked: false, lockedUntil: null });
+    expect(moneyOutStatus({ frozenAt: null, moneyOutLockedUntil: earlier }, now)).toEqual({ frozen: false, locked: false, lockedUntil: null });
+    expect(moneyOutStatus({ frozenAt: null, moneyOutLockedUntil: later }, now)).toEqual({ frozen: false, locked: true, lockedUntil: later });
+    expect(moneyOutStatus({ frozenAt: null, moneyOutLockedUntil: bad }, now)).toEqual({ frozen: false, locked: true, lockedUntil: null });
+    expect(moneyOutStatus({ frozenAt: t0, moneyOutLockedUntil: later }, now)).toEqual({ frozen: true, locked: false, lockedUntil: null });
   });
 });

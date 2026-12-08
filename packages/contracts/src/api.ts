@@ -31,7 +31,8 @@ export type LimitsView = {
   out: { dailyUsd: string; perTxUsd: string; usedTodayUsd: string; remainingUsd: string; resetsAt: string };
   tiers: Array<{ tier: number; dailyUsd: string; label: string }>;
   next: { tier: number; dailyUsd: string } | null;
-  moneyOut: { frozen: boolean; lockedUntil: string | null };
+  /** As the money-out gates decide it: a freeze wins; `locked` with a null `lockedUntil` is a lock with no valid end. */
+  moneyOut: { frozen: boolean; locked: boolean; lockedUntil: string | null };
 };
 
 /** Settings > Verify. `idKinds` come from the country config, never hard-coded in the web. */
