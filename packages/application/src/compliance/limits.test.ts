@@ -174,6 +174,12 @@ describe("verifyHint", () => {
 
   it("names the lowest enabled higher tier that holds the amount and the day's total", () => {
     expect(hint(1, "150", "100")).toEqual({ verifyTier: "2", verifyDailyUsd: "2000000000" });
+    // At the edges: the day's total exactly at tier 2's daily limit, and the amount exactly at its per-transaction limit.
+    expect(hint(1, "1900", "100")).toEqual({ verifyTier: "2", verifyDailyUsd: "2000000000" });
+    expect(hint(1, "0", "2000")).toEqual({ verifyTier: "2", verifyDailyUsd: "2000000000" });
+    // One micro-USD over either, with tier 3 off: nothing.
+    expect(hint(1, "1900.000001", "100")).toEqual({});
+    expect(hint(1, "0", "2000.000001")).toEqual({});
     expect(hint(1, "150", "1900", { tier3Enabled: true })).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000" });
     expect(hint(2, "1950", "100", { tier3Enabled: true })).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000" });
   });
@@ -199,14 +205,17 @@ describe("limits across directions", () => {
     const send = await confirmSend(await sendQuote("50"));
     expect(cash.kind).toBe("ok");
     expect(send.kind).toBe("ok");
-    expect(detailOf(cash)?.verifyDailyUsd).toBeUndefined();
-    expect(detailOf(send)?.verifyDailyUsd).toBeUndefined();
     expect(await moved()).toBe(2);
+    // Past the limit, no ID on file is no obstacle to being told how to raise it.
+    const over = await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd("100") });
+    expect(detailOf(over)).toEqual({ remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000" });
+    expect(await t.owner`select 1 from users_kyc`).toHaveLength(0);
   });
 
   it("a limit refusal carries the next tier as a verify hint", async () => {
     await credit(ADA, parseUsd("1000"));
     const late = await sendQuote("100");
+    const lateCash = await cashQuote("100");
     must(await confirmCash(await cashQuote("150")));
     const want = { remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000" };
     // Quotes, both directions.
@@ -216,10 +225,11 @@ describe("limits across directions", () => {
     const sendQuoted = await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd("100") });
     expect(sendQuoted).toMatchObject({ kind: "rejected", code: "LIMIT_EXCEEDED", message: expect.stringMatching(LIMIT_TAIL) });
     expect(detailOf(sendQuoted)).toEqual(want);
-    // And the confirm of a quote taken before the cash-out.
-    const confirmed = await confirmSend(late);
-    expect(confirmed).toMatchObject({ kind: "rejected", code: "LIMIT_EXCEEDED", message: expect.stringMatching(LIMIT_TAIL) });
-    expect(detailOf(confirmed)).toEqual(want);
+    // And the confirms of quotes taken before the cash-out, both directions.
+    for (const confirmed of [await confirmSend(late), await confirmCash(lateCash)]) {
+      expect(confirmed).toMatchObject({ kind: "rejected", code: "LIMIT_EXCEEDED", message: expect.stringMatching(LIMIT_TAIL) });
+      expect(detailOf(confirmed)).toEqual(want);
+    }
   });
 
   it("the hint skips a tier whose daily limit the day's total would still exceed", async () => {
@@ -260,6 +270,19 @@ describe("limits across directions", () => {
     expect(detailOf(checked)).toEqual(want);
     await flags({ tier2Enabled: false });
     expect(detailOf(await quoteWithdraw(sendDeps(), ADA, { addressId: newId(), amount: parseUsd("20") }))).toBeUndefined();
+  });
+
+  it("a Tier 2 withdrawal over its limit is hinted Tier 3 when Tier 3 is open", async () => {
+    await t.owner`update users set tier = 2 where id = ${ADA}`;
+    await credit(ADA, parseUsd("100"));
+    const addressId = await savedAddress();
+    const over = () => quoteWithdraw(sendDeps(), ADA, { addressId, amount: parseUsd("2500") });
+    expect(codeOf(await over())).toBe("AMOUNT_TOO_LARGE");
+    expect(detailOf(await over())).toBeUndefined();
+    await flags({ tier3Enabled: true });
+    const said = await over();
+    expect(said).toMatchObject({ kind: "rejected", code: "AMOUNT_TOO_LARGE", message: expect.stringMatching(LIMIT_TAIL) });
+    expect(detailOf(said)).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000" });
   });
 
   describe("a frozen account cannot cash out, send or withdraw", () => {
