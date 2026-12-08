@@ -226,8 +226,12 @@ describe("requests addressed to a user", () => {
 
   it("forYou excludes expired, paid and dismissed requests, and sent shows each status", async () => {
     await addUsers();
+    // One a day, the last today: three requests to one person a Lagos day is the cap.
+    let daysAgo = 5;
     const mk = async (over: { expiresAt?: Date; note?: string } = {}) => {
-      const r = await createLink(deps(), U1, { amount: parseUsd("10"), requestFrom: "bob", ...over });
+      daysAgo -= 1;
+      const on = deps({ clock: new FixedClock(new Date(NOW.getTime() - daysAgo * 86_400_000)) });
+      const r = await createLink(on, U1, { amount: parseUsd("10"), requestFrom: "bob", ...over });
       if (r.kind !== "ok") throw new Error(JSON.stringify(r));
       return r.value.linkId;
     };
