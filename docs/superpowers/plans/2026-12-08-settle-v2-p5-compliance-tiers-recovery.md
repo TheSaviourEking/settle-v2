@@ -51,24 +51,24 @@ People are screened at every tier raise, and every outside check fails closed.
 
 | # | Decision | Why | Cost if wrong |
 |---|---|---|---|
-| D1 | **`KycProvider`** (in `packages/ports/src/providers.ts`):<br>• `lookupId({ kind: "bvn" \| "nin", number }) → Outcome<{ name: PersonName; dob: string \| null }>`<br>• `submitDocument({ ref, front, back?, selfie }) → Outcome<{ providerRef }>`<br>• `documentResult(providerRef) → Outcome<{ status: "pending" \| "approved" \| "rejected" \| "review"; name: PersonName \| null }>`<br><br>`PersonName = { first: string; middle: string \| null; last: string }`. `rejected("NOT_FOUND")` means the number does not exist. A document check is asynchronous: the worker polls it. | Spec §5.2 names `verifyBvn`/`verifyNin`/`verifyDocument`. Those are the same operations, split so that the provider only returns facts and **the name match is ours** (domain, testable, vendor-independent). | Renaming is mechanical. |
+| D1 | **`KycProvider`** (in `packages/ports/src/providers.ts`):<br>• `lookupId({ kind: "bvn" \| "nin", number }) → Outcome<{ name: PersonName; dob: string \| null }>`<br>• `submitDocument({ ref, front, back?, selfie }) → Outcome<{ providerRef }>`<br>• `documentResult(providerRef) → Outcome<{ status: "pending" \| "approved" \| "rejected" \| "review"; name: PersonName \| null }>`<br><br>`PersonName = { first: string; middle: string \| null; last: string }` (defined in `contracts/src/api.ts`; ports and domain import it from there). `rejected("NOT_FOUND")` means the number does not exist. A document check is asynchronous: the worker polls it.<br>• `ref` is our pre-generated `identity_checks.id`; the check row is inserted only after an `ok` (pre-flight C15). | Spec §5.2 names `verifyBvn`/`verifyNin`/`verifyDocument`. Those are the same operations, split so that the provider only returns facts and **the name match is ours** (domain, testable, vendor-independent). | Renaming is mechanical. |
 | D2 | **`ScreeningProvider.screenPerson({ name: PersonName; dob: string \| null; country: "NG" }) → Outcome<{ result: "clear" \| "review" \| "blocked" }>`**, added next to Phase 4's `screenAddress`. The unconfigured adapter answers `unknown`. The fake reads a list from the fake store. | Spec §5.2. Extend the existing port; don't duplicate it. | — |
 | D3 | **Name match is a domain rule.** `namesMatch(id: PersonName, bankName: string) → "match" \| "mismatch"`:<br>• Normalise: case, diacritics and punctuation removed; tokens split on spaces and hyphens.<br>• It is a **match** when the ID's first and last names both appear among the bank name's tokens, in any order.<br>• Anything else, including a bank name of one token, is a **mismatch**. | Nigerian bank names are often "SURNAME FIRST MIDDLE". Order-free token matching handles that without fuzzy scoring we can't explain. | A mismatch sends people to the document route, which ends with a person. |
-| D4 | **Tier rules.**<br>• Tier 2 = a matched BVN or NIN, **and** person screening `clear`.<br>• Tier 3 = Tier 2, **and** an approved document whose name matches the bank name, **and** an address on file.<br>• Screening `review` or `blocked` never raises the tier. It opens a `compliance_case` and shows "We need a little longer to check. We'll email you within a day."<br>• `unknown` from any provider raises nothing, records nothing, and says "We couldn't check right now. Try again in a few minutes." | Vision tiers. Every outside check fails closed (as Phase 4 D10). | — |
+| D4 | **Tier rules.**<br>• Tier 2 = a matched BVN or NIN, **and** person screening `clear`.<br>• Tier 3 = Tier 2, **and** an approved document whose name matches the bank name, **and** an address on file.<br>• Screening `review` or `blocked` never raises the tier. It opens a `compliance_case` and shows "We need a little longer to check. We'll email you within a day."<br>• Ops clears a person-screen review with `ops kyc:decide <checkId> approve` (D14), which applies Tier 2 in one audited transaction. While the user has an open `person_screen` or `document_review` case, a new lookup is refused with `VERIFICATION_IN_REVIEW` (409) and spends nothing (pre-flight C9).<br>• The tier is always computed by the domain rule `tierFor` (Task 3), never hard-coded at call sites (pre-flight C21).<br>• `unknown` from any provider raises nothing, records nothing, and says "We couldn't check right now. Try again in a few minutes." | Vision tiers. Every outside check fails closed (as Phase 4 D10). | — |
 | D5 | **One ID, one account.**<br>• `verified_ids(kind, number_bidx)` is the primary key, with `user_id`.<br>• A BVN or NIN already verified for another user is refused with `ID_IN_USE`: "This number is already verified on another Settle account."<br>• Numbers are stored sealed with a blind index (ADR 0009), never in logs. The provider's returned name and date of birth are **not stored**: they are used for the match and the screen, then dropped. We store that it matched, and the number. | Design `settings.verify`: "What we keep: the number, encrypted, and that it matched." It also stops one identity from lifting many accounts. | A real shared-ID case (rare) goes to support. |
-| D6 | **Lookups cost money, so they are rate-limited**: 3 ID lookups per user per Lagos day across Tier 2 and recovery, and 20 per IP per hour. Document submissions are limited to 3 per user per day. Beyond that the answer is `RATE_LIMITED`, **except inside recovery**: a recovery attempt whose resolved user has hit the daily cap answers `RECOVERY_NO_MATCH` and runs no lookup, exactly like a non-match, so the cap never reveals that an account exists (controller ruling, 2026-12-08). The per-IP limit still answers `RATE_LIMITED` (it reveals nothing about the account).<br><br>**Mechanism:** the per-user daily counts are row counts of `identity_checks` since `lagosDayStart(now)` (the pattern of the requests cap, `countRequestsTo` in `links.ts`). An `unknown` answer writes no row, so it spends nothing by construction. The per-IP limits use `consumeRate` buckets (`route:kyc:ip:{ip}`), as `limitByIp` does. | Cost and enumeration. | Config later if needed. |
+| D6 | **Lookups cost money, so they are rate-limited**: 3 ID lookups per user per Lagos day across Tier 2 and recovery, and 20 per IP per hour. Document submissions are limited to 3 per user per day. Beyond that the answer is `RATE_LIMITED`, **except inside recovery**: a recovery attempt whose resolved user has hit the daily cap answers `RECOVERY_NO_MATCH` and runs no lookup, exactly like a non-match, so the cap never reveals that an account exists (controller ruling, 2026-12-08). The per-IP limit still answers `RATE_LIMITED` (it reveals nothing about the account).<br>• Inside recovery, apart from that cap, **`lookupId` runs on every identity try before any user-dependent branch**, null user and already-verified users included, so `VERIFICATION_UNAVAILABLE` during an outage never depends on whether the account exists. Cost is bounded by 3 tries per attempt and the per-IP cap. A recovery document submission by a user at the daily document cap answers the same "sent" answer and submits nothing (pre-flight C8).<br>• The ID lookup count is `kind in (bvn, nin)` across purposes `tier2` and `recovery`; the document count is `kind = document` (pre-flight C23).<br><br>**Mechanism:** the per-user daily counts are row counts of `identity_checks` since `lagosDayStart(now)` (the pattern of the requests cap, `countRequestsTo` in `links.ts`). An `unknown` answer writes no row, so it spends nothing by construction. The per-IP limits use `consumeRate` buckets (`route:kyc:ip:{ip}`), as `limitByIp` does. | Cost and enumeration. | Config later if needed. |
 | D7 | **Tier 3 address** is declared, not proven:<br>• `{ line1, line2?, city, state, country: "NG" }`, stored sealed as one JSON value (`users_kyc.address_sealed`).<br>• No proof-of-address document at launch (founder decision, 2026-12-08). | Vision says "ID document and address". Proof-of-address checks are a vendor and ops burden with no launch requirement behind them. | Add a document kind later. Tier 3 users would be asked once. |
 | D8 | **Limits across directions.**<br>• **Money out** (cash-out, send and withdraw together) keeps the Phase 3/4 rules unchanged: per transaction and per Lagos day.<br>• **Money in is never refused** (design: "Getting paid is never paused by a limit"). Each tier gains `inDailyUsd`, a **review threshold**. When a user's received total for the Lagos day first exceeds it, a `compliance_case` of kind `receive_over_threshold` opens, once per user per day. Nothing else happens.<br>• Seeded in a new `limit_tiers` version: `inDailyUsd` T1 `"1000.00"`, T2 `"10000.00"`, T3 `"50000.00"` (founder approved, 2026-12-08). The existing out values are copied unchanged. | Spec §10 says "per direction". On-chain receipts cannot be refused, so the in direction is a monitor, not a gate. | Values are config. |
 | D9 | **Frozen accounts.**<br>• `users.frozen_at timestamptz NULL`.<br>• `CashoutProfile` gains `frozenAt`.<br>• A new domain function, `moneyOutBlock(profile, now) → null \| { code: "ACCOUNT_FROZEN" } \| { code: "MONEY_OUT_LOCKED"; unlockAt }`, **replaces** the inline lock checks in `payouts/confirm.ts` and `transfers/confirm.ts`, and in both quote/options reads. Frozen wins.<br>• Receiving, signing in and reading still work.<br>• Only the ops CLI `pnpm ops:unfreeze` clears a freeze until the Phase 6 console. | Design `recover.notme`: "Nothing can leave." One shared check means the next money-out flow can't forget it. | — |
 | D10 | **Recovery attempt** (`recovery_attempts`):<br>• Started by an unauthenticated person. Held in an httpOnly cookie `settle_recovery` holding an opaque token (stored as sha256). It lasts 30 minutes.<br>• Steps:<br>&nbsp;&nbsp;1. **bank**: bank code and account number. The bank is re-resolved with `BankDirectory` and the name kept.<br>&nbsp;&nbsp;2. **identity**: BVN/NIN, **or** a document.<br>&nbsp;&nbsp;3. **contact**: a new contact plus a code sent to it.<br>• **The bank step never says whether the account is on Settle.** The attempt resolves the user silently. Every failure up to the identity step answers the same: "We couldn't match these details to a Settle account." (`RECOVERY_NO_MATCH`).<br>• Bank accounts shared by more than one user count as no match.<br>• An attempt allows 3 identity tries, then dies. | Spec §9. Revealing at step 1 would let anyone holding an account number learn that its owner uses Settle. **The prototype's step-1 refusal moves to step 2** (Task 11). | Someone who mistypes the account number learns it one step later. |
-| D11 | **Identity in recovery.**<br>• If the user already has a verified ID of that kind, the number's blind index **must equal** it.<br>• Otherwise the looked-up name must `namesMatch` the bank name of the account given in step 1. That account must be `verified` and belong to the user.<br>• Recovery never raises a tier. A document route leaves the attempt `awaiting_review` until the document result is approved; then the worker completes it. | Spec §9: "Re-verify the bank account plus an identity check." | — |
-| D12 | **Completing recovery** is one transaction:<br>1. Insert a `contact_changes` row (old contacts as a snapshot, the new contact, `not_me_token_sha256`, `hold_until`).<br>2. Replace the user's contact of that kind; the other kind is untouched.<br>3. Set `money_out_locked_until = max(existing, now + recoveryHoldSeconds)`.<br>4. Revoke **every** session.<br>5. Enqueue `contact_changed` to each **old** contact, and `recovery_complete` to the new one.<br><br>Then:<br>• Immediate route: the person is signed in on a fresh session.<br>• Document route: they get the `recovery_complete` message and sign in themselves. | Spec §9 and the `recover.held` design. | — |
-| D13 | **"It wasn't me."**<br>• The link is `https://settleme.cash/not-me?t={token}`. **The token is derived, not stored:** `token = base64url(HMAC-SHA256(NOT_ME_TOKEN_SECRET, contact_change_id))` (a 32-byte server secret in env, never logged). The outbox payload carries only the contact change id, as every payload does; the mail handler derives the token when it sends. The row stores `not_me_token_sha256` for lookup (controller ruling, 2026-12-08: keeps tokens out of the outbox table). It is valid for `notMeTokenTtlSeconds` (default 30 days), single-use and idempotent.<br>• `POST /v1/not-me {token}` does all of this in one transaction:<br>&nbsp;&nbsp;– restore the snapshot contacts and remove the new one<br>&nbsp;&nbsp;– revoke every session<br>&nbsp;&nbsp;– set `frozen_at`<br>&nbsp;&nbsp;– open a `compliance_case` of kind `not_me`<br>&nbsp;&nbsp;– enqueue `account_frozen` to the restored contacts<br>• A used or expired token shows the "already handled" state. | Design `recover.notme`. 30 days because the old owner may only notice weeks later. Freezing is still useful after the hold has ended. | A stale link freezes an account that the real owner has to unfreeze through support. |
-| D14 | **Compliance cases** (`compliance_cases`):<br>• id, user_id, kind (`person_screen` \| `document_review` \| `receive_over_threshold` \| `not_me`), status (`open` \| `closed`), opened_at, closed_at, closed_by, note, and `subject_id` (the identity check or contact change).<br>• Phase 6 shows them in admin. Until then, `pnpm ops:cases` lists them, and `pnpm ops:case:close <id> --note` closes one.<br>• `pnpm ops:kyc:decide <checkId> approve\|reject --note` settles a `document_review`.<br>• There is **no audit table yet** (only `config_versions` carries an actor and a reason). Task 4 adds an insert-only `ops_audit` table. Every ops command writes one row with actor `ops-cli:{OS user}`, the action, the subject id (a case, check or user id) and the note. | Spec §9: an audit log of every admin action. Case opens also alert (Task 4), as Phase 4's `needs_review` does. | Phase 6 replaces the CLI with console screens. |
+| D11 | **Identity in recovery.**<br>• If the user already has a verified ID of that kind, the number's blind index **must equal** it.<br>• Otherwise the looked-up name must `namesMatch` the bank name of the account given in step 1. That account must be `verified` and belong to the user.<br>• Recovery never raises a tier. A document route leaves the attempt `awaiting_review` until the document result is approved; then the worker completes it.<br>• A recovery document's name is matched only against the step-1 account's name. If the attempt has no user, or its account is not one verified account of that user, the poll rejects the check automatically, and it never completes (pre-flight C7). | Spec §9: "Re-verify the bank account plus an identity check." | — |
+| D12 | **Completing recovery** is one transaction:<br>1. Insert a `contact_changes` row (old contacts as a sealed snapshot, the new contact sealed and by blind index, `not_me_token_sha256`, `hold_until`).<br>2. Replace the user's contact of that kind; the other kind is untouched.<br>3. Set `money_out_locked_until = max(existing, now + recoveryHoldSeconds)`.<br>4. Revoke **every** session.<br>5. Enqueue `contact_changed` to each **old** contact, and `recovery_complete` to the new one.<br><br>Then:<br>• Immediate route: the person is signed in on a fresh session.<br>• Document route: they get the `recovery_complete` message and sign in themselves.<br>• `completeRecovery` advances only from step `awaiting_review` (or from `verify` on the immediate route), via `advanceAttempt(id, fromStep, ...)`. A document approved while the attempt is still at `contact` only marks the check approved; `recoveryVerify` then completes at once (pre-flight C6). | Spec §9 and the `recover.held` design. | — |
+| D13 | **"It wasn't me."**<br>• The link is `https://settleme.cash/not-me?t={token}`. **The token is derived, not stored:** `token = base64url(HMAC-SHA256(NOT_ME_TOKEN_SECRET, contact_change_id))` (a 32-byte server secret in env, never logged). The outbox payload carries only the contact change id, as every payload does; the mail handler derives the token when it sends. The row stores `not_me_token_sha256` for lookup (controller ruling, 2026-12-08: keeps tokens out of the outbox table). It is valid for `notMeTokenTtlSeconds` (default 30 days), single-use and idempotent.<br>• `POST /v1/not-me {token}` does all of this in one transaction:<br>&nbsp;&nbsp;– restore the snapshot contacts and remove the new one<br>&nbsp;&nbsp;– revoke every session<br>&nbsp;&nbsp;– set `frozen_at`<br>&nbsp;&nbsp;– open a `compliance_case` of kind `not_me`<br>&nbsp;&nbsp;– enqueue `account_frozen` to the `old_contacts_sealed` snapshot of the change whose token was pressed (the person who pressed it; on the latest change these are the restored contacts) (pre-flight C4)<br>• `POST /v1/not-me` answers `{ frozen: true }` only and never returns a contact (pre-flight C18).<br>• `NOT_ME_TOKEN_SECRET` is a required env key for api and worker in production (at least 32 bytes, never logged). Without it, recovery is off (`RECOVERY_OFF`) (pre-flight C2).<br>• A used token shows "already handled". An expired or unknown token shows the expired view. `POST` with either answers `NOT_ME_USED` (410), with `detail.state` `"used"` or `"expired"` (pre-flight C17). | Design `recover.notme`. 30 days because the old owner may only notice weeks later. Freezing is still useful after the hold has ended. | A stale link freezes an account that the real owner has to unfreeze through support. |
+| D14 | **Compliance cases** (`compliance_cases`):<br>• id, user_id, kind (`person_screen` \| `document_review` \| `receive_over_threshold` \| `not_me`), status (`open` \| `closed`), opened_at, closed_at, closed_by, note, and `subject_id text NOT NULL` (the identity check id, the contact change id, or the Lagos day for `receive_over_threshold`) (pre-flight C10).<br>• Phase 6 shows them in admin. Until then, `pnpm ops:cases` lists them, and `pnpm ops:case:close <id> --note` closes one.<br>• `pnpm ops:kyc:decide <checkId> approve\|reject --note` settles a `document_review`, or a `screen_review` ID check from a `person_screen` case (approve claims the ID, stores it and applies Tier 2 in one transaction) (pre-flight C9).<br>• There is **no audit table yet** (only `config_versions` carries an actor and a reason). Task 4 adds an insert-only `ops_audit` table. Every ops command writes one row with actor `ops-cli:{OS user}`, the action, the subject id (a case, check or user id) and the note. The ops tool connects as the owner, which grants don't bind, so `ops_audit` is made append-only by triggers that raise on `UPDATE`, `DELETE` and `TRUNCATE` (pre-flight C11). | Spec §9: an audit log of every admin action. Case opens also alert (Task 4), as Phase 4's `needs_review` does. | Phase 6 replaces the CLI with console screens. |
 | D15 | **Config, seeded in one migration as new versions** that copy the latest and add keys (the Phase 4 D3 pattern):<br>• `risk_settings`: `recoveryHoldSeconds: 86400`, `recoveryAttemptSeconds: 1800`, `notMeTokenTtlSeconds: 2592000`. (`seconds` is capped at 86 400, so this field gets its own bound of 3 600 to 7 776 000.)<br>• `feature_flags`: `tier2Enabled: true`, `tier3Enabled: false`, `recoveryEnabled: true`.<br>• `limit_tiers`: `inDailyUsd` per tier (D8).<br><br>`tier3Enabled` stays off until a document vendor is wired. | Admin-controlled config (vision). | `config:set`. |
 | D16 | **Uploads.**<br>• `POST` multipart, fields `front`, `back` (optional) and `selfie`. JPEG or PNG only, checked by magic bytes, at most 5 MB each.<br>• They are passed straight to `KycProvider.submitDocument` as `Uint8Array`, and **never written to the database, disk or logs**.<br>• The request log already never records bodies or query strings (it logs method, route pattern, status and time only), so these routes need no change; Task 10 pins it with a test. | PII minimisation, spec §9. The vendor holds the images. | — |
-| D17 | **Notifications** (templates in `contracts/notifications.ts`; Security templates go by email **and** SMS, the others by email only):<br>• `identity_verified`: copy from the comms `verified` email.<br>• `limit_reached`: copy from the comms `limit` email. Sent once per user per Lagos day, when a money-out confirm makes `usedToday` reach the daily limit, or on the first `LIMIT_EXCEEDED` refusal of the day.<br>• `verification_review`: from Task 11.<br>• `contact_changed` (Security): copy from the `recover.held` simulation. The SMS is "Settle: your sign-in details changed at {time}. Money can't leave your account until {time tomorrow}. Not you? Open settleme.cash/not-me".<br>• `recovery_complete` (Security): from Task 11.<br>• `account_frozen` (Security): from Task 11. | The designs exist for three. Task 11 draws the rest. | Copy only. |
-| D18 | **Public profile.** `GET /public/:username` adds `identityVerified: boolean` (tier ≥ 2). The pay page shows "Identity verified" (comms `verified`: "payers now see Identity verified on your link"). It is not hideable, like `verifiedBank`. | Design. | — |
+| D17 | **Notifications** (templates in `contracts/notifications.ts`; Security templates go by email **and** SMS, the others by email only):<br>• `identity_verified`: copy from the comms `verified` email.<br>• `limit_reached`: copy from the comms `limit` email. Sent once per user per Lagos day, when a money-out confirm makes `usedToday` reach the daily limit, or on the first `LIMIT_EXCEEDED` refusal of the day.<br>• `verification_review`: from Task 11.<br>• `contact_changed` (Security): copy from the `recover.held` simulation. The SMS is "Settle: your sign-in details changed at {time}. Money can't leave your account until {time tomorrow}. Not you? Open settleme.cash/not-me?t={token}", with the token derived by the handler as in D13 (pre-flight C5).<br>• `recovery_complete` (Security): from Task 11.<br>• `account_frozen` (Security): from Task 11. | The designs exist for three. Task 11 draws the rest. | Copy only. |
+| D18 | **Public profile.** `GET /public/:username` adds `identityVerified: boolean` (tier ≥ 2). The pay page shows "Identity verified" (comms `verified`: "payers now see Identity verified on your link"). It is not hideable, like `verifiedBank`.<br>• It is a boolean only, never the tier number. It extends spec §9's `public_profile` field list, so ADR 0013 records it as a spec amendment (pre-flight C22). | Design. | — |
 | D19 | **Vendors.**<br>• **KYC and person screening: Dojah, a founder decision (2026-12-08).** Task 15 builds `packages/adapter-dojah`.<br>• **Address screening: Chainalysis's free sanctions screening API** is a founder decision (2026-12-08). Task 15 builds it, and its live check unblocks Phase 4 crypto withdrawals. | One account and one key cover `KycProvider` and `screenPerson`. A free sanctions list would unblock Phase 4 withdrawals. | Each is one adapter package behind its port. Swapping a vendor changes nothing else. |
 | D20 | **No ID needed up to the Tier 1 limits** (founder decision, 2026-12-08).<br>• **Tier 1** is sign-up with the bank-name check and nothing else: no BVN, NIN or document. Its money-out limits are whatever `limit_tiers` tier 1 holds in admin config.<br>• **Identity is asked for in the flow, only when:**<br>&nbsp;&nbsp;(a) a cash-out, send or withdrawal is refused with `LIMIT_EXCEEDED` or `AMOUNT_TOO_LARGE` and a higher tier would allow it, or<br>&nbsp;&nbsp;(b) a Tier 2-only feature is opened (crypto withdrawal, `TIER_REQUIRED`).<br>• **How it is asked:** those refusals carry `detail.verifyTier` and `detail.verifyDailyUsd` (strings: error `detail` is `Record<string, string>`, so it cannot hold a nested object). The web shows "Verify your BVN or NIN to raise it to $X a day" inline, linking to `/settings/verify?return={flow}`, and returns to the flow afterwards.<br>• **Never asked:** at sign-up, as a Home banner or gate, or on any receive path. The Settings › Verify row stays available but is never pushed. The `limit_reached` email (D17) is sent only after a real refusal or after reaching the limit, so it is "at that moment".<br>• **Receiving is never blocked, held or delayed by missing KYC.** Spec §10 asks for limits "per direction". Vision and design say "Getting paid is never paused by a limit". On-chain money can't be refused anyway. **The rule: incoming money is always credited in full and immediately spendable within the out limits. Above `inDailyUsd` it is only flagged (D8 case for ops). It is never held**, because the spec defines no inbound hold, and a hold would be a ledger state we have not designed. | V1 had no KYC. Friction below the line loses users, and the money-out limits already bound the risk. | If a regulator later requires holds on large inbound amounts, the flag case is where the hold would start. That would be a new ledger state, planned separately. |
 
@@ -81,7 +81,7 @@ People are screened at every tier raise, and every outside check fails closed.
 - Every adapter call returns `Outcome` (`ok`, `rejected`, `unknown`) with a 10 s deadline. Provider message text never crosses the port. **`unknown` never raises a tier, completes a recovery or clears a screen.**
 - No user id is ever accepted from a request body. Signed-in routes take it from `requireSession`. Recovery routes take the attempt from the `settle_recovery` cookie.
 - **PII:**
-  - BVN, NIN, addresses and document references are stored only sealed (`FieldCipher.seal`, with `field` labels `users_kyc.bvn`, `users_kyc.nin`, `users_kyc.address`, `identity_checks.number`), with a blind index where lookups need one.
+  - BVN, NIN, addresses, contacts in recovery and document references are stored only sealed (`FieldCipher.seal`, with `field` labels `users_kyc.bvn`, `users_kyc.nin`, `users_kyc.address`, `identity_checks.number`, `contact_changes.old_contacts`, `contact_changes.new_contact`, `recovery_attempts.new_contact`), with a blind index where lookups need one.
   - Names and dates of birth returned by a provider are never stored.
   - No number, name, date of birth, contact, token or image is ever logged. Logs carry the check id, attempt id or case id only.
 - No test or tool calls a live provider.
@@ -99,7 +99,7 @@ People are screened at every tier raise, and every outside check fails closed.
 1. **A recovery for an account whose bank number is also on another user's account** (a shared business account). Treat it as no match, never pick one (Task 8, test `a bank account on two users is no match`).
 2. **"It wasn't me" pressed twice, or after a second recovery on the same account.** The first press freezes; the second shows "already handled". A token from an older change never undoes a newer one; it only freezes (Task 9, test `an older change's token freezes but restores nothing newer`).
 3. **A user starts a cash-out, then recovery completes on another device before they confirm.** The confirm is refused, because the lock and the revoked session are checked inside the confirm transaction (Task 7, test `a confirm after recovery is refused`).
-4. **A BVN whose name matches the bank name but whose screening answers `review`.** The tier stays the same, a case opens, the number is not recorded in `verified_ids`, and a retry later can still succeed after the case closes (Task 5, test `screening review holds the tier and records nothing`).
+4. **A BVN whose name matches the bank name but whose screening answers `review`.** The tier stays the same, a case opens, and the number is not recorded in `verified_ids`. A retry while the case is open is `VERIFICATION_IN_REVIEW`, and `kyc:decide approve` on the check raises the tier (Task 5, test `screening review holds the tier and records nothing`; Task 6, test `kyc:decide approve on a screen review raises to tier 2`).
 5. **The provider times out during a Tier 2 lookup.** `unknown` spends none of the user's 3 daily lookups and records nothing (Task 5, test `an unknown lookup spends no attempt`).
 
 ---
@@ -130,26 +130,31 @@ People are screened at every tier raise, and every outside check fails closed.
   | `ID_IN_USE` | 409 |
   | `ID_NOT_FOUND` | 422 |
   | `VERIFICATION_UNAVAILABLE` | 503 |
-  | `VERIFICATION_IN_REVIEW` | 202-style body, status 409 |
+  | `VERIFICATION_IN_REVIEW` | 409 (returned by Task 5 while the user has an open `person_screen` or `document_review` case) |
   | `TIER_OFF` | 403 |
   | `ACCOUNT_FROZEN` | 423 |
   | `RECOVERY_NO_MATCH` | 422 |
   | `RECOVERY_EXPIRED` | 410 |
   | `RECOVERY_OFF` | 403 |
   | `CONTACT_IN_USE` | 409 |
-  | `NOT_ME_USED` | 410 |
+  | `NOT_ME_USED` | 410 (used, expired or unknown token; `detail.state` is `"used"` or `"expired"`) |
   | `UPLOAD_INVALID` | 422 |
 - **`NotifyTemplate`** gains `identity_verified`, `limit_reached`, `verification_review`, `contact_changed`, `recovery_complete` and `account_frozen`.
   - Render functions with the D17 copy. The copy for `verification_review`, `recovery_complete` and `account_frozen` is a placeholder line marked `// COPY: Task 11`.
-  - SMS is filled only for the three Security templates.
-- **`contracts/src/api.ts`:** `PersonName`, `LimitsView` (Task 7), `VerificationView`, `RecoveryStep`, and `identityVerified` on `PublicProfileResponse`.
+  - SMS is filled only for the three Security templates. The `contact_changed` SMS ends "Not you? Open settleme.cash/not-me?t={token}": the render function takes the derived token as an input (D13, D17).
+- **`contracts/src/api.ts`:**
+  - `PersonName = { first: string; middle: string | null; last: string }` (ports and domain import it from here).
+  - `LimitsView`, copied from Task 7: `{ tier; out: { dailyUsd; perTxUsd; usedTodayUsd; remainingUsd; resetsAt }; tiers: Array<{ tier; dailyUsd; label }>; next: { tier; dailyUsd } | null; moneyOut: { frozen: boolean; lockedUntil: string | null } }`.
+  - `VerificationView`, copied from Task 10: `{ tier; pending: { checkId; since } | null; inReview: boolean; idKinds: string[]; tier3Enabled: boolean }`.
+  - `RecoveryStep = "identity" | "contact" | "verify" | "awaiting_review" | "done" | "dead"`. Every recovery response is `{ step: RecoveryStep }` (pre-flight C24).
+  - `identityVerified: boolean` on `PublicProfileResponse`.
 - The status table is `STATUS` in `apps/api/src/middleware/errors.ts` (a `Record<string, ...>`, so a missing code is not a type error: the `every new error code maps to its status` test is what catches it).
 
 - [ ] **Step 1: Write failing tests:**
   - `limit tiers need inDailyUsd and keep it ascending`
   - `notMeTokenTtlSeconds accepts 30 days`
   - `the migration copies owner-set values and adds the new keys`. This is a persistence test against the real database, in the style of `packages/persistence/src/migration0020.test.ts` (new file `migration0026.test.ts`).
-  - `contact_changed renders the not-me link in email and SMS`
+  - `contact_changed renders the not-me link in email and SMS`: both contain `not-me?t=` followed by the given token
   - `limit_reached renders the next tier as the strong row`
   - `every new error code maps to its status`
 - [ ] **Step 2:** Run `pnpm turbo test --filter=@settle/contracts --filter=@settle/persistence --filter=@settle/api`. Expected: the new tests FAIL.
@@ -165,28 +170,31 @@ People are screened at every tier raise, and every outside check fails closed.
   - `packages/fakes/src/index.ts`
   - `packages/fakes/src/conformance/index.ts`
   - `packages/application/src/screening/unconfigured.ts`
-  - `apps/api/src/routes/testing.ts`, `apps/api/src/types.ts` (the `Fakes` type) and `apps/api/src/compose.ts` (fake wiring)
+  - `apps/api/src/routes/testing.ts`, `apps/api/src/types.ts` (the `Fakes` type and the `kyc` dep) and `apps/api/src/compose.ts` (wiring)
+  - `packages/contracts/src/api.ts` (the `Test*Body` schemas for the routes below)
 - Create:
   - `packages/fakes/src/fakeKyc.ts`
   - `packages/fakes/src/conformance/kyc.ts`
-  - `packages/fakes/src/conformance/screening.ts`
+  - `packages/fakes/src/conformance/screening.ts` (two suites: `screenPersonConformance` and `screenAddressConformance`)
   - `packages/application/src/compliance/unconfiguredKyc.ts` (+ tests)
 
 **Interfaces:**
 - **`KycProvider` and `screenPerson`** as D1 and D2, plus `KycManifest { provider: string; idKinds: Array<"bvn" | "nin">; documents: boolean }`.
 - **`createFakeKyc({ db?, store? })`**, using the fake store namespace `kyc`. Test hooks:
   - `setIdentity(kind, number, name: PersonName)`: `lookupId` returns it. An unset number is `rejected("NOT_FOUND")`. A number ending `99` is `unknown`.
-  - `submitDocument` returns `providerRef = "doc_" + id`, and the result starts as `pending`.
+  - `submitDocument({ ref, ... })` returns `providerRef = "doc_" + ref`, where `ref` is the caller's pre-generated `identity_checks.id` (pre-flight C15). The result starts as `pending`. A test can therefore derive the `providerRef` from the check id.
   - `setDocumentResult(providerRef, status, name)`: what the next `documentResult` returns.
 - **`createFakeScreening`** gains `flagPerson(lastName, result: "review" | "blocked")` and `unflagPerson(lastName)`. Everyone else is `clear`. The fake store is shared across tests (commit `09ce243` made every test undo its fake flag overlay and blocked address), so every test that sets an identity, a document result or a flagged person must undo it in `afterEach`: `createFakeKyc` gains `clearIdentity(kind, number)` for the same reason.
 - **`createUnconfiguredKyc()`** answers `unknown` to everything, with manifest `{ provider: "unconfigured", idKinds: [], documents: false }`. `createUnconfiguredScreening().screenPerson` answers `unknown`.
-- **Conformance suites** `kycConformance(make)` and `screeningConformance(make)`:
+- **Conformance suites** `kycConformance(make)`, `screenPersonConformance(make)` and `screenAddressConformance(make)`, one per operation group, so an adapter that implements only one screening operation can pass its own suite (pre-flight C16):
   - The result is always a well-formed `Outcome`.
   - `documentResult` on an unknown ref is `rejected` or `unknown`, and never throws.
+- **Wiring (pre-flight C1):** `apps/api/src/compose.ts` wires `kyc` and `screening.screenPerson` now, so every later task's routes and e2e run against them: `PROVIDERS=fake` → `createFakeKyc` and the fake screening; `PROVIDERS=real` → `createUnconfiguredKyc` and `createUnconfiguredScreening`. Task 6 wires the worker. Task 14 only adds the composition test.
 - **Test routes,** following the existing `POST /v1/_test/screening/block`: they live in `apps/api/src/routes/testing.ts`, are registered only when `PROVIDERS=fake` and `SETTLE_ENV !== "production"` (behind `testRoutesKeyGate` on staging), parse a `Test*Body` from `packages/contracts/src/api.ts`, and act through the `Fakes` handle in `apps/api/src/types.ts`. `POST /v1/_test/users/tier` already exists and stays for tests that need a Tier 2 user without verifying. All new routes are fake-only:
   - `POST /v1/_test/kyc/identity`
   - `POST /v1/_test/kyc/document-result`
   - `POST /v1/_test/screening/person`
+  - Two more fake-only routes follow the same rules but land with the functions they call (pre-flight C14): `POST /v1/_test/kyc/decide` in Task 6 and `POST /v1/_test/users/frozen` in Task 9.
 
 - [ ] **Step 1: Write failing tests:**
   - `fake lookup returns the set identity`
@@ -194,7 +202,9 @@ People are screened at every tier raise, and every outside check fails closed.
   - `an unset number is NOT_FOUND`
   - `a flagged surname screens as review`
   - `unconfigured kyc and screenPerson answer unknown`
-  - Both conformance suites run against the fakes and the unconfigured adapters.
+  - `a submitted document's providerRef is doc_ plus the ref`
+  - `the fake api wires kyc and the real api wires unconfigured kyc`
+  - All three conformance suites run against the fakes and the unconfigured adapters.
 - [ ] **Step 2:** Run them. Expected: FAIL.
 - [ ] **Step 3:** Implement. Run the full pipeline. Expected: pass.
 - [ ] **Step 4:** Commit `feat(ports): KycProvider and person screening, with fakes`.
@@ -208,11 +218,11 @@ People are screened at every tier raise, and every outside check fails closed.
   - `packages/domain/src/compliance/moneyOut.ts` (+ tests)
 - Modify:
   - `packages/domain/src/index.ts`
-  - `packages/domain/src/limits.ts` (+ test)
+  - `packages/domain/src/limits.ts` (+ test): the domain's `LimitTiers` tier type gains `inDailyUsd` (from Task 1's shape), read by `receiveCrossesThreshold` (pre-flight C21)
 
 **Interfaces:**
 - `namesMatch(id: PersonName, bankName: string): "match" | "mismatch"` (D3).
-- `tierFor(f: { tier2Check: boolean; documentApproved: boolean; hasAddress: boolean }): 1 | 2 | 3`.
+- `tierFor(f: { tier2Check: boolean; documentApproved: boolean; hasAddress: boolean }): 1 | 2 | 3`. It is the single source of the tier: Task 5, Task 6 and the ops `kyc:decide` compute the tier with it before `setTier` (pre-flight C21).
 - `moneyOutBlock(p: { frozenAt: Date | null; moneyOutLockedUntil: Date | null }, now: Date): null | { code: "ACCOUNT_FROZEN" } | { code: "MONEY_OUT_LOCKED"; unlockAt: Date }`.
 - `receiveCrossesThreshold(i: { tier: number; limits: LimitTiers; receivedBefore: Usd; amount: Usd }): boolean`. It is true only when this deposit takes the day's total from at or below `inDailyUsd` to above it.
 
@@ -227,6 +237,9 @@ expect(namesMatch({ first: "Ada", middle: null, last: "Okafor" }, "OKAFOR")).toB
 expect(tierFor({ tier2Check: true, documentApproved: true, hasAddress: false })).toBe(2);
 expect(moneyOutBlock({ frozenAt: t0, moneyOutLockedUntil: later }, now)).toEqual({ code: "ACCOUNT_FROZEN" });
 expect(moneyOutBlock({ frozenAt: null, moneyOutLockedUntil: earlier }, now)).toBeNull();
+expect(moneyOutBlock({ frozenAt: null, moneyOutLockedUntil: later }, now)).toEqual({ code: "MONEY_OUT_LOCKED", unlockAt: later });
+expect(tierFor({ tier2Check: false, documentApproved: true, hasAddress: true })).toBe(1);
+expect(tierFor({ tier2Check: true, documentApproved: true, hasAddress: true })).toBe(3);
 expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(900_000_000n), amount: usd(200_000_000n) })).toBe(true);
 expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_000n), amount: usd(1n) })).toBe(false);
 ```
@@ -252,7 +265,13 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
 **Interfaces:**
 - **Tables** (grants follow the app role's pattern in 0021–0024: `GRANT SELECT, INSERT`, plus column-level `UPDATE (...)` for the few mutable columns).
   - **Existing grants to change in this migration:** `settle_app` has only `SELECT, INSERT` on `contacts` (0003), so `replaceContact` and `restoreContacts` need `GRANT DELETE ON contacts TO settle_app`. `users` and `sessions` already have table-level `UPDATE`, so `frozen_at`, `recovery_checked_at`, `tier` and session revocation need no new grant.
-  - **`ops_audit`** (insert-only for the ops connection, no `UPDATE` or `DELETE` for anyone): `id`, `at`, `actor`, `action`, `subject_id`, `note`. There is no audit table today (see D14).
+  - **`ops_audit`** (append-only): `id`, `at`, `actor`, `action`, `subject_id`, `note`. There is no audit table today (see D14). The ops tool connects as the owner, which grants don't bind, so the migration adds a `BEFORE UPDATE OR DELETE` row trigger and a `BEFORE TRUNCATE` statement trigger that raise (pre-flight C11).
+  - **Column-level `UPDATE` grants to `settle_app`** (pre-flight C26):
+    - `users_kyc (bvn_sealed, bvn_bidx, nin_sealed, nin_bidx, address_sealed, updated_at)`
+    - `compliance_cases (status, closed_at, closed_by, note)`
+    - `recovery_attempts (user_id, bank_account_id, step, identity_tries, document_check_id, new_contact_kind, new_contact_value_sealed, code_hmac, code_expires_at, code_attempts)`
+    - `contact_changes (undone_at)`
+    - `verified_ids` and `ops_audit` get none.
   - **`users`**: gains `frozen_at`, `recovery_checked_at`.
   - **`users_kyc`**:
     - columns: `user_id` pk, `bvn_sealed`, `bvn_bidx`, `nin_sealed`, `nin_bidx`, `address_sealed`, `updated_at`
@@ -260,7 +279,7 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   - **`verified_ids`**: `(kind, number_bidx)` pk, `user_id`, `verified_at`.
   - **`identity_checks`**:
     - columns:
-      - `id`, `user_id`
+      - `id` (generated by the caller before the provider call, D1), `user_id` **nullable** (a recovery document check whose attempt resolved no user has none, pre-flight C7)
       - `purpose` (`tier2` | `tier3` | `recovery`)
       - `kind` (`bvn` | `nin` | `document`)
       - `number_sealed` (null for a document), `number_bidx` (null for a document)
@@ -268,22 +287,22 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
       - `status` (`pending` | `matched` | `mismatch` | `not_found` | `screen_review` | `approved` | `rejected` | `review`)
       - `created_at`, `decided_at`
     - `UPDATE (status, decided_at, provider_ref)` only
-  - **`compliance_cases`** as D14, with a unique `(user_id, kind, subject_id)` where `status = 'open'`.
+  - **`compliance_cases`** as D14: `subject_id text NOT NULL` (a check id, a contact change id, or a Lagos day as `YYYY-MM-DD`, pre-flight C10), with a unique `(user_id, kind, subject_id)` where `status = 'open'`.
   - **`recovery_attempts`**:
     - columns:
       - `id`, `token_sha256` unique, `user_id` (null until resolved; never returned to the client)
       - `bank_account_id`
-      - `step` (`bank` | `identity` | `contact` | `awaiting_review` | `done` | `dead`)
+      - `step` (`bank` | `identity` | `contact` | `verify` | `awaiting_review` | `done` | `dead`; every step but `bank` is a `RecoveryStep`, Task 1)
       - `identity_tries`, `document_check_id`
-      - `new_contact_kind`, `new_contact_value_sealed`
+      - `new_contact_kind`, `new_contact_value_sealed` (field label `recovery_attempts.new_contact`)
       - `code_hmac`, `code_expires_at`, `code_attempts`
       - `expires_at`, `created_at`
     - retention: purged 30 days after `expires_at` by the existing retention loop: add `"recovery_attempts"` to `RetentionKind` (`packages/ports/src/repos.ts`, currently `rate_events | sign_in_codes | step_up_codes | sessions`) and its `purgeBatch` case in persistence
   - **`contact_changes`**:
     - columns:
       - `id`, `user_id`, `attempt_id`
-      - `old_contacts_sealed`, as JSON `ContactRef[]`
-      - `new_contact_kind`, `new_contact_bidx`
+      - `old_contacts_sealed`, as JSON `ContactRef[]` (field label `contact_changes.old_contacts`)
+      - `new_contact_kind`, `new_contact_sealed` (field label `contact_changes.new_contact`; the `recovery_complete` handler reads its recipient from here, pre-flight C3), `new_contact_bidx`
       - `not_me_token_sha256` unique, `not_me_expires_at`
       - `hold_until`, `created_at`, `undone_at`
   - **`limit_notices`**: `(user_id, lagos_day date)` pk, `kind`.
@@ -296,10 +315,17 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
     - `openCase(c): Promise<boolean>` (false if one is already open), `listCases(status)`, `closeCase(id, by, note, at)`, `audit(row)`
     - Opening a case **always raises an alert**, like Phase 4's `needs_review` (`log.error("compliance.case_opened", { caseId, kind })`, ids only), because until Phase 6 nobody reads a case list unprompted. It alerts on the call that opened the case, not on a duplicate that returned false.
     - `markLimitNotice(userId, day, kind): Promise<boolean>`, `markReceiveNotice(userId, day): Promise<boolean>`
+    - Reads consumed by later tasks (pre-flight C13):
+      - `countChecksSince(userId, kinds: Array<"bvn" | "nin" | "document">, since: Date): Promise<number>` (D6 caps; Task 5, Task 6, Task 8)
+      - `receivedSince(userId, since: Date): Promise<Usd>`: deposits credited to the user, excluding Settle-origin transfer credits (Task 7)
+      - `pendingCheckOf(userId): Promise<{ checkId; since: Date } | null>` and `openCasesOf(userId): Promise<Array<{ id; kind }>>` (Task 5 `VERIFICATION_IN_REVIEW`; Task 10 `VerificationView`)
+      - `checkById(id)`, including the sealed number (Task 6 `kyc:decide` on a `screen_review` check)
   - **`RecoveryRepo`**:
     - `insertAttempt`, `attemptByToken(sha, now)` (null when expired or dead), `advanceAttempt(id, fromStep, patch): Promise<boolean>`
     - `bankAccountOwners(bankCode, bidx): Promise<Array<{ userId: string; bankAccountId: string; accountName: string; verified: boolean }>>`
     - `insertContactChange`, `contactChangeByToken(sha)`, `markUndone(id, at): Promise<boolean>`
+    - `contactChangeById(id)` (the security mail handler, Task 5) and `latestContactChange(userId)` (Task 9's "is this the latest change") (pre-flight C13)
+    - `attemptById(id)` (the worker's `completeRecovery`, which runs after the cookie's 30 minutes)
   - **`AccountRepo`** gains:
     - `replaceContact(userId, kind, value)`
     - `restoreContacts(userId, contacts)`
@@ -317,7 +343,12 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   - `extendMoneyOutLock never shortens a lock`
   - `revokeAllSessions revokes every session`
   - `the app role cannot update a check's number`
-  - `sealed columns never hold plaintext`: insert a known number and grep the row.
+  - `sealed columns never hold plaintext`: insert a known number and a known contact, then grep the `identity_checks`, `users_kyc` and `contact_changes` rows.
+  - `ops_audit refuses update, delete and truncate, even for the owner`
+  - `countChecksSince counts only the given kinds since the Lagos day start`
+  - `receivedSince excludes Settle transfer credits`
+  - `latestContactChange returns the newest change`
+  - `a check can be stored with no user`
 - [ ] **Step 2:** Run `pnpm turbo test --filter=@settle/persistence`. Expected: FAIL.
 - [ ] **Step 3:** Implement. Run the full pipeline. Expected: pass.
 - [ ] **Step 4:** Commit `feat(persistence): identity checks, cases, recovery attempts and freezing`.
@@ -326,22 +357,34 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
 
 **Files:**
 - Create: `packages/application/src/compliance/verifyId.ts`, `packages/application/src/compliance/screenPerson.ts` (+ tests)
-- Modify: `packages/application/src/index.ts`, `apps/worker/src/loops/outbox.ts` (the topic table)
+- Modify:
+  - `packages/application/src/index.ts`, `apps/worker/src/loops/outbox.ts` (the topic table)
+  - `apps/worker/src/handlers/notifySecurity.ts` (+ test) and `packages/application/src/transfers/withdrawAddresses.ts` (`NOTIFY_SECURITY` payload type), keeping `withdraw_address_added` working unchanged (pre-flight C23)
+  - `packages/config/src/env.ts` (+ test): `NOT_ME_TOKEN_SECRET`, required for api and worker when `SETTLE_ENV=production`, at least 32 bytes, never logged; absent outside production means recovery is off (Task 8 answers `RECOVERY_OFF`) (pre-flight C2). It lands here because this handler derives the not-me token; Task 8 hashes it.
 - Create: `apps/worker/src/handlers/notifyCompliance.ts` (+ test), topic `notify.compliance`, for `identity_verified`, `limit_reached` and `verification_review` (email only, to the user's current email contact).
-- **`notifySecurity` today** (`apps/worker/src/handlers/notifySecurity.ts`, topic `notify.security`, `NOTIFY_SECURITY` in `transfers/withdrawAddresses.ts`) accepts only the template `withdraw_address_added` with payload `{ template, userId, addressId, channel }` and reads the user's **current** contacts. Generalise it for `contact_changed`, `recovery_complete` and `account_frozen`: one message per channel; payloads carry ids only (`changeId` and `channel`), never a contact, name or token; and **recipients come from the contact change's sealed snapshot** (`old_contacts_sealed` for `contact_changed`, the restored contacts for `account_frozen`, the new contact for `recovery_complete`), because after recovery `contactsOf(userId)` returns only the new contact.
+- **`notifySecurity` today** (`apps/worker/src/handlers/notifySecurity.ts`, topic `notify.security`, `NOTIFY_SECURITY` in `transfers/withdrawAddresses.ts`) accepts only the template `withdraw_address_added` with payload `{ template, userId, addressId, channel }` and reads the user's **current** contacts. Generalise it for `contact_changed`, `recovery_complete` and `account_frozen`:
+  - one message per channel; payloads carry ids only (`changeId` and `channel`), never a contact, name or token
+  - the change is read with `RecoveryRepo.contactChangeById` (Task 4)
+  - **recipients come from the contact change's sealed columns**, because after recovery `contactsOf(userId)` returns only the new contact (pre-flight C3, C4):
+    - `contact_changed` → `old_contacts_sealed`
+    - `account_frozen` → `old_contacts_sealed` of the change whose token was pressed (Task 9 enqueues that change's id)
+    - `recovery_complete` → `new_contact_sealed`
+  - for `contact_changed`, the handler derives `token = base64url(HMAC-SHA256(NOT_ME_TOKEN_SECRET, changeId))` and passes it to the render, so both email and SMS carry `settleme.cash/not-me?t={token}` (D13, pre-flight C5)
 
 **Interfaces:**
-- `verifyTier2(deps, userId, { kind: "bvn" | "nin", number }): Promise<Outcome<{ tier: 2 } | { review: true }>>`
+- `verifyTier2(deps, userId, { kind: "bvn" | "nin", number }): Promise<Outcome<{ tier: 2 | 3 } | { review: true }>>` (pre-flight C23)
   1. `tier2Enabled` (`TIER_OFF`); the user is at tier 1 (a no-op `ok({ tier })` if already ≥ 2); the number is 11 digits (`VALIDATION`).
-  2. Rate limit (D6): count this user's `identity_checks` since `lagosDayStart`. An `unknown` answer writes no check, so it spends nothing.
-  3. `kyc.lookupId`:
+  2. An open `person_screen` or `document_review` case for the user (`openCasesOf`) → `VERIFICATION_IN_REVIEW`, with no lookup and nothing written (pre-flight C9).
+  3. Rate limit (D6): `countChecksSince(userId, ["bvn", "nin"], lagosDayStart(now))`, which counts purposes `tier2` and `recovery` and never `document` checks. An `unknown` answer writes no check, so it spends nothing.
+  4. `kyc.lookupId`:
      - `rejected NOT_FOUND` → check `not_found`, `ID_NOT_FOUND`
      - `unknown` → `VERIFICATION_UNAVAILABLE`, nothing written
-  4. `namesMatch` against the user's verified bank account name; any of their verified accounts may match. A mismatch → check `mismatch`, `ID_MISMATCH`.
-  5. `screening.screenPerson`:
+  5. `namesMatch` against the user's verified bank account name; any of their verified accounts may match. A mismatch → check `mismatch`, `ID_MISMATCH`.
+  6. `screening.screenPerson`:
      - `unknown` → `VERIFICATION_UNAVAILABLE`, nothing written
-     - `review` or `blocked` → check `screen_review`, open case `person_screen`, enqueue `verification_review`, return `ok({ review: true })`
-  6. In one transaction: `claimVerifiedId` (`taken` → `ID_IN_USE`, and the check is `mismatch`), `setIdNumber`, the check `matched`, `setTier(2)`, enqueue `identity_verified`.
+     - `review` or `blocked` → check `screen_review` (with the number sealed, so ops can approve it later), open case `person_screen` with `subject_id` = the check id, enqueue `verification_review`, return `ok({ review: true })`
+  7. In one transaction: `claimVerifiedId` (`taken` → `ID_IN_USE`, and the check is `mismatch`), `setIdNumber`, the check `matched`, `setTier(tierFor({ tier2Check: true, documentApproved, hasAddress }))` (pre-flight C21), enqueue `identity_verified`.
+- The Tier 2 apply step (7) is exported as `applyTier2(deps, checkId)`, idempotent, so the ops `kyc:decide approve` on a `screen_review` check (Task 6) runs the same code (pre-flight C9).
 - The confirm path holds the user row lock (`lockCashoutProfile`), so two concurrent verifications serialise.
 
 - [ ] **Step 1: Write failing tests:**
@@ -350,8 +393,14 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   - `a mismatched name is ID_MISMATCH and the tier stays 1`
   - `a number verified on another account is ID_IN_USE`
   - `an unknown lookup spends no attempt` (Review Focus 5)
-  - `screening review holds the tier and records nothing` (Review Focus 4): no `verified_ids` row, a case is open, and after `closeCase` a retry succeeds
+  - `screening review holds the tier and records nothing` (Review Focus 4): no `verified_ids` row, the tier is 1, one `person_screen` case is open, and a retry is `VERIFICATION_IN_REVIEW` with no lookup made (the fake records zero new `lookupId` calls)
+  - `applyTier2 on a screen_review check raises the tier once`: called twice, one `verified_ids` row and one `identity_verified`
   - `a fourth lookup in one Lagos day is RATE_LIMITED`
+  - `document checks do not count toward the lookup cap`
+  - `a tier 3 user verifying again gets ok with tier 3`
+  - `contact_changed reaches the old contacts with a token link in email and SMS`, `recovery_complete reaches the new contact` and `account_frozen reaches the pressed change's old contacts` (handler tests, with a seeded contact change)
+  - `withdraw_address_added still sends as before`
+  - `production config without NOT_ME_TOKEN_SECRET fails to load`
   - `tier2Enabled off is TIER_OFF`
   - `the number never appears in logs`: capture the logger
 - [ ] **Step 2:** Run `pnpm turbo test --filter=@settle/application`. Expected: FAIL.
@@ -366,27 +415,33 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   - `packages/application/src/compliance/documentPoll.ts`
   - `apps/worker/src/loops/kycPoll.ts`
   - `tools/ops/` (package `@settle/tool-ops`: `cases`, `case:close`, `kyc:decide`, `unfreeze`; root scripts `ops:*`), all with tests
-- Modify: `apps/worker/src/worker.ts`, `apps/worker/src/health.ts` (add `"kyc"` to `HealthLoop`), `apps/worker/src/types.ts` (`kycPollIntervalMs`, default 60 000), `package.json` (root scripts `ops:*` and the `depcruise` path list, which names `tools/escrow tools/config` explicitly), `pnpm-workspace.yaml` (lists each tool: add `tools/ops`)
+- Modify: `apps/worker/src/worker.ts`, `apps/worker/src/compose.ts` (wire `kyc` and `screening.screenPerson`: fake for `PROVIDERS=fake`, unconfigured for `real`; pre-flight C1), `apps/api/src/routes/testing.ts` and `packages/contracts/src/api.ts` (`POST /v1/_test/kyc/decide`, below), `apps/worker/src/health.ts` (add `"kyc"` to `HealthLoop`), `apps/worker/src/types.ts` (`kycPollIntervalMs`, default 60 000, and the `kyc` dep), `package.json` (root scripts `ops:*` and the `depcruise` path list, which names `tools/escrow tools/config` explicitly), `pnpm-workspace.yaml` (lists each tool: add `tools/ops`)
 
 **Interfaces:**
 - `submitTier3(deps, userId, { address, front, back?, selfie }): Promise<Outcome<{ checkId: string }>>`
   - Requires `tier3Enabled` (`TIER_OFF`) and tier 2 (`TIER_REQUIRED`).
   - Validates the address shape and the images (D16; `UPLOAD_INVALID`).
-  - Rate limit (D6): at most 3 `document` checks per user since `lagosDayStart`.
-  - `submitDocument`: `unknown` → `VERIFICATION_UNAVAILABLE`, and nothing stored.
-  - Then store the address sealed and insert a `pending` `document` check with the `providerRef`.
+  - An open `person_screen` or `document_review` case → `VERIFICATION_IN_REVIEW` (pre-flight C9).
+  - Rate limit (D6): `countChecksSince(userId, ["document"], lagosDayStart(now)) < 3`.
+  - Pre-generate the check id and call `submitDocument({ ref: checkId, ... })` (pre-flight C15): `unknown` → `VERIFICATION_UNAVAILABLE`, and nothing stored.
+  - Then store the address sealed and insert the `pending` `document` check with that id and the `providerRef`.
 - `pollDocuments(deps): Promise<boolean>` runs from the worker loop `kycPoll` every 60 s, for at most 50 checks per tick. **It follows the Phase 4 poll contract** (`pollEvery` in `worker.ts`, `resolveTransfers` in `transfers/resolve.ts`): it returns `false` if any check threw or any `documentResult` came back `unknown`, and only a clean pass beats the heartbeat, so a vendor outage shows as a stale `kyc` loop rather than a silent one. One check's failure is logged (ids only) and the pass goes on. The loop is registered as `pollEvery("kyc", "kyc.poll", createKycPoll(deps))` beside `payouts` and `transfers`. For each pending check, `documentResult`:
-  - `approved` + `namesMatch` (against the bank name) + `screenPerson` `clear` → the check is `approved`, and the result is applied:
-    - purpose `tier3`: `setTier(3)` and enqueue `identity_verified`
-    - purpose `recovery`: hand to `completeRecovery` (Task 8)
+  - The name is matched against (pre-flight C7):
+    - purpose `tier3`: any of the user's verified bank account names
+    - purpose `recovery`: only the attempt's step-1 account name. If the check has no user, or the attempt's `bank_account_id` is not one verified account of that user, the check is `rejected` automatically, with no case and no notification, and it never completes.
+  - `approved` + `namesMatch` + `screenPerson` `clear` → the check is `approved`, and the result is applied:
+    - purpose `tier3`: `setTier(tierFor({ tier2Check: true, documentApproved: true, hasAddress }))` (pre-flight C21) and enqueue `identity_verified`
+    - purpose `recovery`: call `completeRecovery` (Task 8), which advances only an attempt at `awaiting_review`. If the attempt is still at `contact` or `verify`, the check stays `approved` and `recoveryVerify` completes it when the code is verified (pre-flight C6).
   - `approved` with a mismatch, or `review`, or a screen `review`/`blocked` → the check is `review`, a case `document_review` opens, and `verification_review` is enqueued.
   - `rejected` → the check is `rejected`, and `verification_review` is enqueued with the refusal variant.
   - `pending` or `unknown` → leave it. After 72 h pending, open a `document_review` case once.
 - **The ops tool** (`tools/ops`, package `@settle/tool-ops`) follows `tools/config`: root scripts run `turbo build --filter=@settle/tool-ops` and then `node tools/ops/dist/<name>-cli.js`, and it connects with the owner `DATABASE_URL` (as `config:set` does), not the app role.
-- `ops kyc:decide <checkId> approve|reject --note`:
-  - **approve** applies the same effect as an automatic approval, idempotently.
+- `ops kyc:decide <checkId> approve|reject --note` calls the application function `settleCheck(deps, checkId, decision, { actor, note })` in `compliance/documentPoll.ts`:
+  - It accepts a `document` check in `review` or `pending`, or a `screen_review` ID check (pre-flight C9).
+  - **approve** applies the same effect as an automatic approval, idempotently. For a `screen_review` ID check that is `applyTier2` (Task 5): claim the ID, store it and apply the tier in one transaction. `ID_IN_USE` still refuses.
   - **reject** marks the check `rejected` and notifies.
   - Both close the case and write an audit row.
+- **Test route** (fake-only, the rules of Task 2's test routes; pre-flight C14): `POST /v1/_test/kyc/decide {checkId, decision: "approve" | "reject"}` calls the same `settleCheck` with actor `test`.
 - `ops unfreeze <username> --note` clears `frozen_at` and closes the `not_me` case.
 - `ops cases [--open]` lists cases, ids only, with no PII.
 
@@ -396,9 +451,15 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   - `the images are never stored`: assert no column or table received the bytes, and the fake received them once
   - `an approved document raises to tier 3`
   - `a name mismatch on the document opens a review case`
+  - `kyc:decide approve on a screen review raises to tier 2` (Review Focus 4)
   - `kyc:decide approve completes a pending recovery`: written with Task 8's fixture, and marked `it.todo` until Task 8 lands
+  - `an approved recovery document with no user is rejected and never completes`: marked `it.todo` until Task 8 lands
+  - `a recovery document approved before the contact step leaves the attempt at contact`: marked `it.todo` until Task 8 lands
+  - `the providerRef is doc_ plus the check id`
   - `a document pending 72 hours opens one case`
   - `unfreeze clears the freeze and audits it`
+  - `the worker composes kyc for fake and real providers`
+  - `the kyc decide test route is absent when PROVIDERS=real`
 - [ ] **Step 2:** Run them. Expected: FAIL.
 - [ ] **Step 3:** Implement. Run the full pipeline. Expected: pass.
 - [ ] **Step 4:** Commit `feat(compliance): Tier 3 documents, a polling worker and ops commands`.
@@ -411,6 +472,8 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   - `packages/application/src/payouts/quote.ts`, `packages/application/src/payouts/confirm.ts`, `packages/application/src/payouts/options.ts`
   - `packages/application/src/transfers/quote.ts` (its `priceAndStore` holds the one lock check for both sends and withdrawals; `transfers/quoteWithdraw.ts` has no check of its own and is covered through it), `packages/application/src/transfers/confirm.ts` (`gates`)
   - `packages/application/src/deposits/recordDeposit.ts` (+ tests)
+  - `packages/application/src/transfers/withdrawAddresses.ts` (`withdrawalsAllowed`: the verify hint on `TIER_REQUIRED`)
+  - `packages/contracts/src/api.ts` (`CashoutOptions` gains `frozen`, pre-flight C26)
 
 **Interfaces:**
 - Every inline `moneyOutLockedUntil` check is replaced by `moneyOutBlock` (D9): `payouts/quote.ts`, `payouts/confirm.ts`, `transfers/quote.ts` (`priceAndStore`) and `transfers/confirm.ts` (`gates`). `payouts/options.ts` reads the lock for display: `CashoutOptions` gains `frozen: boolean` there, and the Home banner reads it (Task 12). `ACCOUNT_FROZEN` carries no detail; `MONEY_OUT_LOCKED` keeps `{ unlockAt }`.
@@ -418,20 +481,24 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   - `LimitsView = { tier; out: { dailyUsd; perTxUsd; usedTodayUsd; remainingUsd; resetsAt }; tiers: Array<{ tier; dailyUsd; label }>; next: { tier; dailyUsd } | null; moneyOut: { frozen: boolean; lockedUntil: string | null } }`
   - Amounts are micro-USD strings, as in the Phase 3 options.
   - `label` comes from the country config: T1 "Bank name verified", T2 "BVN or NIN", T3 "ID document".
-- After a confirm (cash-out or transfer) commits, if `usedToday ≥ daily`, `markLimitNotice(day, "reached")` and enqueue `limit_reached`. A `LIMIT_EXCEEDED` refusal does the same; the notice is marked once per day.
-- `recordDeposit`, after crediting a user (not a Settle-origin transfer credit): if `receiveCrossesThreshold` and `markReceiveNotice`, open the case `receive_over_threshold` with `subject_id = lagos_day`. It **never** affects the credit, its timing or its availability (D20).
+- After a confirm (cash-out or transfer) commits, if `usedToday ≥ daily`, then in **one transaction of its own** `markLimitNotice(userId, day, "reached")` and, only if it returned true, enqueue `limit_reached` (the outbox rule, spec §8; pre-flight C25). A `LIMIT_EXCEEDED` refusal does the same in its own transaction (the refused confirm's transaction has rolled back). The notice is marked once per user per day.
+- `recordDeposit`, after crediting a user (not a Settle-origin transfer credit): `receivedBefore = receivedSince(userId, lagosDayStart(now))` minus this credit (Task 4, which already excludes transfer credits). If `receiveCrossesThreshold` and `markReceiveNotice`, open the case `receive_over_threshold` with `subject_id` = the Lagos day as `YYYY-MM-DD` (a text column, pre-flight C10). It **never** affects the credit, its timing or its availability (D20).
 - **D20 verify hint:** `LIMIT_EXCEEDED` and `AMOUNT_TOO_LARGE` refusals from cash-out, send and withdraw quotes and confirms, and the withdraw `TIER_REQUIRED`, gain `detail.verifyTier` and `detail.verifyDailyUsd` (strings, as `detail` is `Record<string, string>`).
-  - It is omitted when no higher tier would allow the amount, or when `tier2Enabled` is off (or `tier3Enabled`, for a Tier 2 user).
-  - It is built by one helper, `verifyHint(tier, limits, flags, amount): Record<string, string>` (empty when omitted), in `compliance/limits.ts`, and merged into the refusals' detail where `LIMIT_EXCEEDED` and `AMOUNT_TOO_LARGE` are built: the `refusalOf`-style switches in `payouts/quote.ts` (line ~28) and `transfers/quote.ts` (line ~44), and the withdraw `TIER_REQUIRED` in `transfers/withdrawAddresses.ts` (`withdrawalsAllowed`).
+  - It names the lowest enabled higher tier whose `perTxUsd ≥ amount` and `dailyUsd ≥ usedToday + amount`. It is omitted when no such tier exists, or when `tier2Enabled` is off (or `tier3Enabled`, for a Tier 2 user). For `TIER_REQUIRED`, `amount` and `usedToday` are 0 (pre-flight C12).
+  - The existing `LIMIT_EXCEEDED` `detail.remainingUsd` stays, so the web can say "You can move ${remaining} more today".
+  - It is built by one helper, `verifyHint(i: { tier: number; limits: LimitTiers; flags: FeatureFlags; amount: Usd; usedToday: Usd }): Record<string, string>` (empty when omitted), in `compliance/limits.ts`, and merged into the refusals' detail where `LIMIT_EXCEEDED` and `AMOUNT_TOO_LARGE` are built: the `refusalOf`-style switches in `payouts/quote.ts` (line ~28) and `transfers/quote.ts` (line ~44), and the withdraw `TIER_REQUIRED` in `transfers/withdrawAddresses.ts` (`withdrawalsAllowed`).
 
 - [ ] **Step 1: Write failing tests:**
   - `a tier 1 user with no identity on file can cash out and send within limits` (Review Focus 0): no `users_kyc` row; both confirms succeed, and no refusal carries `verifyDailyUsd`
-  - `a limit refusal carries the next tier as a verify hint`
-  - `no verify hint when no tier would allow the amount`
+  - `a limit refusal carries the next tier as a verify hint`: tier 1, usedToday $150, amount $100 → `verifyTier` "2", `verifyDailyUsd` "2000000000", `remainingUsd` "50000000"
+  - `no verify hint when no tier would allow the amount`: usedToday + amount above tier 3's daily limit → no `verifyTier`
+  - `the hint skips a tier whose daily limit the day's total would still exceed`: tier 1, usedToday $150, amount $1,900 → `AMOUNT_TOO_LARGE` with `verifyTier` "3" (tier 2's $2,000 a day can't hold $2,050)
+  - `no verify hint when tier2Enabled is off`
   - `a tier 1 receive over inDailyUsd is credited in full and immediately available`
   - `a frozen account cannot cash out, send or withdraw`: three tests, one per confirm
   - `a confirm after recovery is refused` (Review Focus 3): quote, then extend the lock in another transaction, then confirm → `MONEY_OUT_LOCKED`
-  - `reaching the daily limit sends one limit_reached a day`
+  - `reaching the daily limit sends one limit_reached a day`: two confirms that reach it and one refusal → one `limit_notices` row and one outbox row
+  - `a refused confirm still records the limit notice`
   - `limitsView shows remaining and the next tier`
   - `crossing the receive threshold opens one case and still credits`
   - `a send credit does not count toward the receive threshold`
@@ -443,30 +510,36 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
 
 **Files:**
 - Create: `packages/application/src/recovery/attempt.ts`, `packages/application/src/recovery/complete.ts` (+ tests)
-- Modify: `packages/application/src/index.ts`
+- Modify: `packages/application/src/index.ts`, and the Task 6 tests in `packages/application/src/compliance/documentPoll.test.ts` and `tools/ops` whose `it.todo`s this task turns into tests
 
-**Interfaces:** all return `Outcome`, and every failure before identity is `RECOVERY_NO_MATCH`.
-- `startRecovery(deps, { ip }): Promise<Outcome<{ token: string }>>`. Requires `recoveryEnabled` (`RECOVERY_OFF`). Rate limit: 10 per IP per hour.
+**Interfaces:** all return `Outcome`, and every failure before identity is `RECOVERY_NO_MATCH`. Every success is `{ step: RecoveryStep }` (Task 1: `"identity" | "contact" | "verify" | "awaiting_review" | "done" | "dead"`), plus `session` on `done` (pre-flight C24).
+- `startRecovery(deps): Promise<Outcome<{ token: string }>>`. The attempt starts at the internal step `bank`, which is never returned: the client always shows the bank form after start, and `recoveryBank` answers `{ step: "identity" }`. Requires `recoveryEnabled` **and** a configured `NOT_ME_TOKEN_SECRET` (Task 5), else `RECOVERY_OFF` (pre-flight C2). The 10-per-IP-per-hour limit is only the Task 10 `RATE` rule, so it takes no `ip` (pre-flight C19).
+- When `completeRecovery` inserts the `contact_changes` row, it pre-generates the change id and stores `not_me_token_sha256 = sha256(base64url(HMAC-SHA256(NOT_ME_TOKEN_SECRET, changeId)))`, `new_contact_sealed` and `new_contact_bidx` (D13, pre-flight C3).
 - `recoveryBank(deps, token, { bankCode, accountNumber })`:
   - Resolve with `BankDirectory`.
   - Look up `bankAccountOwners` by blind index. Exactly one owner with a `verified` account is required; anything else silently sets `user_id` null.
   - Always advance to `identity`.
   - An unresolvable bank → `BANK_ACCOUNT_UNRESOLVED`. That is not about Settle, so it may say so.
 - `recoveryIdentity(deps, token, { kind, number })`:
-  - D11 rules and the D6 limits. A null user, a mismatch or a different number → `identity_tries + 1` and `RECOVERY_NO_MATCH`; the third failure sets `dead`.
-  - `unknown` → `VERIFICATION_UNAVAILABLE`, and no try is spent.
+  - D11 rules and the D6 limits. A resolved user at the daily lookup cap → `identity_tries + 1` and `RECOVERY_NO_MATCH`, with no lookup (D6 controller ruling).
+  - Otherwise `kyc.lookupId` runs **first, on every try**, before any user-dependent branch: for a null user, and for a user who already has a verified ID of that kind, too (pre-flight C8).
+  - `unknown` → `VERIFICATION_UNAVAILABLE`, and no try is spent, whatever the user.
+  - A null user, a not-found number, a mismatch or a different number → `identity_tries + 1` and `RECOVERY_NO_MATCH`; the third failure sets `dead`.
   - A pass → step `contact`.
 - `recoveryDocument(deps, token, { front, back?, selfie })`:
-  - Sets `document_check_id`, purpose `recovery`, and step `contact`.
-  - A null user still "succeeds" here: the check is stored against no user and is later rejected by ops. That keeps the answer uniform.
+  - Pre-generates the check id and submits with `ref` = that id (D1). Sets `document_check_id`, purpose `recovery`, and step `contact`.
+  - A null user still "succeeds" here: the check is stored with `user_id` null, and the poll (Task 6) rejects it automatically. That keeps the answer uniform (pre-flight C7).
+  - A resolved user at the daily document cap gets the same `{ step: "contact" }`, and nothing is submitted or stored (pre-flight C8).
+  - `unknown` from `submitDocument` → `VERIFICATION_UNAVAILABLE`, and nothing is stored.
 - `recoveryContact(deps, token, { kind, value })`:
   - Normalise the contact.
   - A contact belonging to any user other than the attempt's → `CONTACT_IN_USE`, worded "This email or phone can't be used. Try another."
-  - Send a 6-digit code (the sign-in code rules: 10 minutes, 3 tries).
+  - Send a 6-digit code (the sign-in code rules: 10 minutes, 3 tries) and move to step `verify`.
+  - The response never echoes the contact, masked or not; the web shows what the person typed (pre-flight C18).
 - `recoveryVerify(deps, token, { code, userAgent })`:
-  - If identity passed, `completeRecovery` returns `{ session }`.
-  - If a document is pending, set step `awaiting_review` and return `{ awaitingReview: true }`.
-- `completeRecovery(deps, attemptId)` is D12, idempotent per attempt.
+  - If identity passed, or the document check is already `approved`, `completeRecovery` runs at once and returns `{ step: "done", session }` (pre-flight C6).
+  - If a document is still pending, set step `awaiting_review` and return `{ step: "awaiting_review" }`.
+- `completeRecovery(deps, attemptId)` is D12, idempotent per attempt. It reads the attempt with `attemptById` (it may run after the cookie's 30 minutes). It advances only with `advanceAttempt(id, "awaiting_review" | "verify", { step: "done" })`, so a call while the attempt is at `contact` changes nothing (pre-flight C6).
 - `recoveryCheckup(deps, userId)` sets `recovery_checked_at` (the `settings.recovery` "They're all still mine").
 
 - [ ] **Step 1: Write failing tests:**
@@ -478,7 +551,13 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   - `a user with a verified NIN must give the same NIN`
   - `three failed identity tries end the attempt`
   - `an expired attempt is RECOVERY_EXPIRED`
-  - `a document recovery waits for approval, then completes from the worker`: this enables Task 6's todo
+  - `a document recovery waits for approval, then completes from the worker`: this enables Task 6's todos (`kyc:decide approve completes a pending recovery`, `an approved recovery document with no user is rejected and never completes`, `a recovery document approved before the contact step leaves the attempt at contact`)
+  - `a document approved before the code is verified completes on verify`
+  - `completeRecovery on an attempt at contact changes nothing`
+  - `an outage answers VERIFICATION_UNAVAILABLE for a null user too`: the fake's `99` number with an unknown bank account and with a real one → the same code, and no try spent
+  - `a user at the document cap gets the same answer and nothing is submitted`
+  - `recovery is off without a not-me secret`
+  - `the contact change stores the new contact sealed and the token's hash`
   - `a contact on another account is CONTACT_IN_USE`
   - `recovery never raises a tier`
 - [ ] **Step 2:** Run them. Expected: FAIL.
@@ -489,19 +568,26 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
 
 **Files:**
 - Create: `packages/application/src/recovery/notMe.ts` (+ test)
+- Modify: `packages/application/src/index.ts` (exports); `apps/api/src/routes/testing.ts` and `packages/contracts/src/api.ts` (the freeze test route below)
 
 **Interfaces:**
-- `notMe(deps, { token }): Promise<Outcome<{ frozen: true; restored: ContactRef[] }>>` (D13), one transaction.
-  - It restores contacts **only if** this change is the user's latest and not undone. A token from an older change freezes and opens the case, but restores nothing.
-  - A second use → `NOT_ME_USED`, with nothing changed.
-- `notMeStatus(deps, token): Promise<"live" | "used" | "expired">` (for the page's first paint; it changes nothing).
+- `notMe(deps, { token }): Promise<Outcome<{ frozen: true }>>` (D13), one transaction. It returns no contact (pre-flight C18).
+  - It restores contacts **only if** this change is the user's latest (`latestContactChange`) and not undone. A token from an older change freezes, opens the case and marks that change undone, but restores nothing.
+  - It enqueues `account_frozen` with the pressed change's id, so the handler sends to that change's `old_contacts_sealed` (pre-flight C4).
+  - A second use → `NOT_ME_USED` with `detail.state: "used"`, with nothing changed. An expired or unknown token → `NOT_ME_USED` with `detail.state: "expired"`, with nothing changed (pre-flight C17).
+- `notMeStatus(deps, token): Promise<"live" | "used" | "expired">` (for the page's first paint; it changes nothing). An unknown token is `"expired"`.
+- **Test route** (fake-only, the rules of Task 2's test routes; pre-flight C14): `POST /v1/_test/users/frozen {username, frozen: boolean}` sets or clears `frozen_at` through `AccountRepo.setFrozen`. Tests that freeze unfreeze in `afterEach`.
 
 - [ ] **Step 1: Write failing tests:**
   - `not me restores the old contacts, signs out everywhere and freezes`
-  - `pressing it twice is NOT_ME_USED`
+  - `pressing it twice is NOT_ME_USED` with `detail.state` "used"
   - `an older change's token freezes but restores nothing newer` (Review Focus 2)
-  - `an expired token is refused`
+  - `an older change's token sends account_frozen to that change's old contacts`
+  - `an expired token is NOT_ME_USED with state expired and changes nothing`
+  - `an unknown token's status is expired`
   - `account_frozen goes to the restored contacts`
+  - `the not-me answer carries no contact`
+  - `the freeze test route is absent when PROVIDERS=real`
   - `the frozen account still receives a deposit`
 - [ ] **Step 2:** Run it. Expected: FAIL.
 - [ ] **Step 3:** Implement. Run the full pipeline. Expected: pass.
@@ -519,25 +605,26 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   - `apps/api/src/app.ts`
   - `apps/api/src/routes/public.ts` (+ test)
   - `apps/api/src/routes/me.ts`
-  - `apps/api/src/middleware/rateLimit.ts` (new `RATE` rules; the recovery start limit of 10 per IP per hour and the verify routes' per-IP and per-user rules)
-  - `packages/application/src/profile/profile.ts` (`Me` gains `frozen` and `moneyOutLockedUntil`; `PublicProfile` gains `identityVerified`), `packages/ports/src/repos.ts` and `packages/persistence/src/repos/accountRepo.ts` (`getPublicProfile` also selects `users.tier`), `packages/contracts/src/api.ts` (`PublicProfileResponse`)
+  - `apps/api/src/middleware/rateLimit.ts` (new `RATE` rules; the recovery start limit of 10 per IP per hour, which is the only place that limit lives (pre-flight C19), and the verify routes' per-IP rule `route:kyc:ip:{ip}`, 20 per hour)
+  - `packages/application/src/profile/profile.ts` (`Me` gains `frozen`, `moneyOutLockedUntil` and `paused`; `PublicProfile` gains `identityVerified`), `packages/ports/src/repos.ts` and `packages/persistence/src/repos/accountRepo.ts` (`getPublicProfile` also selects `users.tier`), `packages/contracts/src/api.ts` (`PublicProfileResponse` and the `Me` response, pre-flight C26)
+  - `packages/application/src/compliance/` (a `verificationView(deps, userId)` read, using Task 4's `pendingCheckOf` and `openCasesOf`)
   - `apps/api/src/types.ts`
 
 **Interfaces:**
 - **Signed in:**
   - `POST /v1/verify/id {kind, number}`
   - `POST /v1/verify/document` (multipart, plus an `address` JSON field)
-  - `GET /v1/verify` → `VerificationView { tier; pending: { checkId; since } | null; inReview: boolean; idKinds: string[]; tier3Enabled: boolean }`
+  - `GET /v1/verify` → `VerificationView { tier; pending: { checkId; since } | null; inReview: boolean; idKinds: string[]; tier3Enabled: boolean }` (`pending` from `pendingCheckOf`, `inReview` = an open `person_screen` or `document_review` case from `openCasesOf`)
   - `GET /v1/limits` → `LimitsView`
   - `POST /v1/me/recovery-checkup`
 - **Unauthenticated:** the cookie is set on start and cleared on done or dead. `SameSite=Strict`, `Path=/v1/recovery`.
-  - `POST /v1/recovery/start`
-  - `/bank`, `/identity`, `/document`, `/contact`, `/verify`
-  - The response always carries `{ step }` and never a user id, name or masked contact.
-  - `GET /v1/not-me/status?t=`
-  - `POST /v1/not-me {token}`
+  - `POST /v1/recovery/start` → `{}` and the cookie (the client shows the bank form next)
+  - `/bank`, `/identity`, `/document`, `/contact`, `/verify` → `{ step: RecoveryStep }` (Task 1). On `done`, `/verify` also sets the session cookie; the session token is never in the body (pre-flight C24).
+  - No response carries a user id, name or contact, masked or not (pre-flight C18).
+  - `GET /v1/not-me/status?t=` → `{ status: "live" | "used" | "expired" }`
+  - `POST /v1/not-me {token}` → `{ frozen: true }` only; `NOT_ME_USED` (410) with `detail.state` for a used, expired or unknown token (pre-flight C17, C18)
 - **`GET /v1/me`** already returns `tier`; it gains `frozen`, `moneyOutLockedUntil`, and **`paused: { sends: boolean; payouts: boolean }`** read from the resolved `feature_flags` (`sendsPaused`, `payoutsPaused`) for the paused banner (founder request, 2026-12-08). Route test: `me reports paused sends and payouts`.
-- **`GET /public/:username`** gains `identityVerified` (`tier >= 2`). There is no `public_profiles` view: the profile is built in `profile.ts` from `AccountRepo.getPublicProfile`.
+- **`GET /public/:username`** gains `identityVerified` (`tier >= 2`), a boolean only; the tier number is never exposed (D18, pre-flight C22). There is no `public_profiles` view: the profile is built in `profile.ts` from `AccountRepo.getPublicProfile`.
 - **`requestLog`** needs no change: it already logs only method, route pattern, status and time (never body, query or raw path). The test below pins that for the new routes.
 
 - [ ] **Step 1: Write failing route tests:**
@@ -545,9 +632,13 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   - `a recovery response never contains a name or contact`: scan the JSON of every step
   - `the recovery cookie is httpOnly, Strict and path-scoped`
   - `not-me status does not change anything`
-  - `public profile shows identityVerified for tier 2`
+  - `public profile shows identityVerified for tier 2`, and the JSON has no `tier` key
   - `verify, recovery and not-me bodies are never logged`
-  - `ACCOUNT_FROZEN is 423`
+  - `me reports paused sends and payouts` (pre-flight C20)
+  - `every recovery step answers only { step }`
+  - `the recovery start limit answers RATE_LIMITED on the eleventh start in an hour`
+  - `verify shows inReview while a person screen case is open`
+  - `not-me answers only { frozen: true }`
 - [ ] **Step 2:** Run `pnpm turbo test --filter=@settle/api`. Expected: FAIL.
 - [ ] **Step 3:** Implement. Run the full pipeline. Expected: pass.
 - [ ] **Step 4:** Commit `feat(api): verification, limits, recovery and not-me routes`.
@@ -566,19 +657,19 @@ Every screen or state that Tasks 12 and 13 build is drawn first in the design ca
 - **`recover.bank`:** remove the "isn't on Settle" refusal (D10). The step always continues.
 - **`recover.id`:** add the refusal "We couldn't match these details to a Settle account. Check the bank account and number, or use a photo of your ID." with tries left, plus the dead state: "For your safety, this attempt has ended. Start again in a few minutes."
 - **`recover.photo`:** a real capture step: front, optional back, then selfie, each with retake. Then "Sent for checking."
-- **`recover.waiting`** (new): after the contact is verified on the photo route: "We're checking your ID. Most are done within an hour, always within a day. We'll message {masked new contact} when you're back in."
+- **`recover.waiting`** (new): after the contact is verified on the photo route: "We're checking your ID. Most are done within an hour, always within a day. We'll message {masked new contact} when you're back in." The masked contact comes from what the person typed in this flow, never from the API (pre-flight C18).
 - **`recover.notme.used`** (new): "This was already handled. Your money is safe."
-- **`recover.notme.expired`** (new): "This link has expired. If something looks wrong, contact us." The support address is `support@settleme.cash` (founder, 2026-12-08); put it in config/copy once, as a mailto link.
+- **`recover.notme.expired`** (new): "This link has expired. If something looks wrong, contact us." It is shown for an expired or unknown token (pre-flight C17). The support address is `support@settleme.cash` (founder, 2026-12-08); put it in config/copy once, as a mailto link.
 - **`settings.verify`:**
   - refusal states: mismatch (offers the document route when `tier3Enabled`, else "contact us"), in use, couldn't check, too many tries today
-  - the in-review state, with the D4 copy
+  - the in-review state, with the D4 copy; it is also the answer to `VERIFICATION_IN_REVIEW` (a retry while a case is open, pre-flight C9)
 - **`settings.tier3`** (new), in three steps: address, then the document and selfie capture (shared with `recover.photo`), then pending. The done state reuses `settings.verified` with the Tier 3 numbers.
 - **The D20 in-flow verify prompt** in `cashout.amount`, `send.amount` and `crypto.amount` as a refusal state: "You can move ${remaining} more today. Verify your BVN or NIN to raise it to ${next} a day." with a quiet "Verify" link. Plus the `TIER_REQUIRED` state on the crypto disclosure, and `settings.verified` with "Back to {flow}". **No** prompt in `signup.*`, `home.*` or `pay.*`.
 - **`home.paused`** (founder request, 2026-12-08): a quiet banner when an admin kill switch is on. Sends paused: "Sending is paused right now. Your dollars are safe." Cash-outs paused: "Cash-outs are paused right now. Your dollars are safe." Both: one line covering both. The affected button(s) are disabled with the same line; receiving and the balance are unchanged. Draw it next to `home.frozen` and `home.held` so the three read as one family; if more than one applies, frozen wins, then held, then paused.
 - **`home.frozen`** (new Home state): a quiet banner, "Money can't leave your account while we check something. Your balance is safe. We'll email you." Cash out and Send are disabled.
 - **`home.held`** already exists (Phase 4: the Home banner at `settle-app.html` line ~2353 and `locked-banner` in `apps/web/app/(app)/home/page.tsx`, fed by `/cashout/options`). Check it still reads right next to `home.frozen`; no new state.
 - **The pay page trust list** gains "Identity verified" for Tier 2+.
-- **`settle-comms.html`:** emails for `verification_review` (in review, and refused), `recovery_complete`, `account_frozen` and `contact_changed`. Their copy becomes the D17 copy: replace the `// COPY: Task 11` placeholders from Task 1 in the same commit.
+- **`settle-comms.html`:** emails for `verification_review` (in review, and refused), `recovery_complete`, `account_frozen` and `contact_changed`. Their copy becomes the D17 copy: replace the `// COPY: Task 11` placeholders from Task 1 in the same commit. The `contact_changed` SMS and email both carry the full `settleme.cash/not-me?t={token}` link (pre-flight C5).
 
 Every new view works in Paper and Dark, fits 400px with no sideways scroll, and has an entry in the screen's sub-nav and the states gallery.
 
@@ -611,7 +702,7 @@ Every new view works in Paper and Dark, fits 400px with no sideways scroll, and 
 - ID names come from `idKinds` in the API, never from literals in components.
 - **Phase 4's `moneyOutFailure(e, phase, words)`** (`apps/web/lib/send.ts`) returns a string and treats any answer with a real server code as a refusal that keeps its own words (so `ACCOUNT_FROZEN`, `MONEY_OUT_LOCKED` and the verify line are refusals, never "unclear"). The inline verify link therefore cannot come from that string: add `verifyPromptOf(e: unknown): { text: string; href: string } | null` in `apps/web/lib/verify.ts`, which reads `ApiError.detail.verifyDailyUsd`, and have the three money-out pages render it beside the error.
 - **The D20 in-flow prompt:**
-  - Cash-out, Send and the crypto withdraw flow (Phase 3/4 pages) show the inline line "Verify your BVN or NIN to raise it to ${nextDailyUsd} a day" whenever a refusal carries `detail.verifyDailyUsd`.
+  - Cash-out, Send and the crypto withdraw flow (Phase 3/4 pages) show the inline line "Verify your BVN or NIN to raise it to ${nextDailyUsd} a day" whenever a refusal carries `detail.verifyDailyUsd`. "BVN or NIN" comes from the country config in `copy.ts`, never a literal in a component. On `LIMIT_EXCEEDED` the line is preceded by "You can move ${remaining} more today." from the existing `detail.remainingUsd`.
   - It links to `/settings/verify?return=/cash-out` (or `/send`, or `/settings/crypto`).
   - After verifying, `settings.verified` has a "Back to {flow}" button that returns there. The `return` value is validated against an allowlist of the three paths: `/cash-out`, `/send` and `/settings/crypto` (the withdraw flow lives on the crypto settings page).
   - Sign-up, Home and every receive or pay page never render a verify prompt.
@@ -625,7 +716,8 @@ Every new view works in Paper and Dark, fits 400px with no sideways scroll, and 
     - `a mismatched BVN shows the mismatch state`
     - `a flagged surname shows the review state`
     - `limits page shows used and remaining`
-    - `a frozen user sees the banner and cannot open cash out`
+    - `a frozen user sees the banner and cannot open cash out`: frozen with `POST /v1/_test/users/frozen` (Task 9), unfrozen in `finally` (pre-flight C14)
+    - `a verify retry while in review shows the review state`
 - [ ] **Step 2:** Run `pnpm --filter @settle/web test` and `pnpm --filter @settle/web e2e`. Expected: FAIL.
 - [ ] **Step 3:** Implement. Run both again, then the full pipeline. Expected: pass.
 - [ ] **Step 4:** Commit `feat(web): verification, Tier 3, limits and recovery check-up`.
@@ -641,18 +733,27 @@ Every new view works in Paper and Dark, fits 400px with no sideways scroll, and 
 - Modify: `apps/web/app/signin/page.tsx` ("Lost your phone or email?" and "Can't get your code?" link to `/recover`)
 
 **Interfaces:**
-- The `/recover` steps mirror `recover.start` → `bank` → `id` or `photo` → `contact` → `held` or `waiting`.
+- The `/recover` steps mirror `recover.start` → `bank` → `id` or `photo` → `contact` → `held` or `waiting`. They are driven by the API's `{ step: RecoveryStep }` (Task 1, pre-flight C24):
+  - after start → the bank form
+  - `identity` → `recover.id` or `recover.photo`
+  - `contact` → the contact form
+  - `verify` → the code form
+  - `done` → `held`
+  - `awaiting_review` → `waiting`
+  - `dead` → the dead state
 - The `held` view shows the unlock time from `GET /v1/me` after the new session is set.
-- `/not-me?t=` calls `GET /v1/not-me/status` first. A live token shows one button, "Stop it", which calls `POST /v1/not-me`. Then it shows `recover.notme`; otherwise the used or expired view.
+- The `waiting` view masks the contact the person typed in this flow; no response carries it (pre-flight C18).
+- `/not-me?t=` calls `GET /v1/not-me/status` first. A live token shows one button, "Stop it", which calls `POST /v1/not-me`. Then it shows `recover.notme`; `used` shows the used view, and `expired` (also an unknown token) the expired view. A `NOT_ME_USED` answer to the press shows the view named by `detail.state` (pre-flight C17).
 - The flow lives on the main app origin, so the API cookie path rules hold.
 - The recovery code step cannot reuse the `StepUpCode` component (`apps/web/components/StepUpCode.tsx`): it is bound to a signed-in `StepUpPurpose` and subject and calls `requestStepUpCode`. Copy its look (heading, 6-digit field, "Send a new code") and the field behaviour of `apps/web/app/signin/page.tsx` instead.
 
 - [ ] **Step 1: Write failing e2e tests:**
   - `a user recovers with bank and BVN, lands on the held screen and cannot cash out`
   - `a wrong BVN three times ends the attempt`
-  - `photo recovery waits, then the user can sign in with the new email after kyc:decide approve`: use the test route equivalent of the ops command
+  - `photo recovery waits, then the user can sign in with the new email after kyc:decide approve`: the check id comes from the fake (`providerRef` = `"doc_" + checkId`); approve with `POST /v1/_test/kyc/decide` (Task 6, pre-flight C14)
   - `the old email's not-me link freezes the account and signs out the new session`
   - `opening the not-me link twice shows already handled`
+  - `an expired not-me link shows the expired view`
 - [ ] **Step 2:** Run `pnpm --filter @settle/web e2e`. Expected: FAIL.
 - [ ] **Step 3:** Implement. Run it again, then the full pipeline. Expected: pass.
 - [ ] **Step 4:** Commit `feat(web): account recovery and it wasn't me`.
@@ -660,20 +761,22 @@ Every new view works in Paper and Dark, fits 400px with no sideways scroll, and 
 ### Task 14: Composition, ADR, runbook and roadmap
 
 **Files:**
-- Modify: `apps/api/src/compose.ts`, `apps/worker/src/compose.ts`, `docs/superpowers/plans/2026-11-16-settle-v2-roadmap.md`
+- Modify: `docs/superpowers/plans/2026-11-16-settle-v2-roadmap.md`, plus the composition test file in `apps/api` (the compose files themselves were wired in Tasks 2 and 6)
 - Create:
   - `docs/adr/0013-identity-checks-and-recovery.md` (0012 is `0012-outgoing-transfers.md`)
   - `docs/runbooks/compliance.md` (it must include: a KYC vendor outage turns worker `/healthz` red after about 3 minutes, by design, matching Phase 4's poll contract; what to check and that no money is affected — controller ruling, 2026-12-08)
 
 **Interfaces:**
-- **Wiring:**
-  - `PROVIDERS=fake` → `createFakeKyc` and the fake screening.
-  - `PROVIDERS=real` → `createUnconfiguredKyc` and `createUnconfiguredScreening`. Task 15 swaps in Dojah when its env keys are present, and keeps unconfigured when they are absent.
-  - Both apps get `kyc`. The worker registers `kycPoll` through `pollEvery`, with its heartbeat and a health limit of `3 * kycPollIntervalMs + handlerMs` (about 3 minutes). Like `payouts` and `transfers`, it is worker health only (`/healthz`); the api's `/readyz` does not require it.
+- **Wiring is already done** (pre-flight C1): Task 2 wired the api (`PROVIDERS=fake` → `createFakeKyc` and the fake screening; `PROVIDERS=real` → `createUnconfiguredKyc` and `createUnconfiguredScreening`), and Task 6 wired the worker and registered `kycPoll`. This task only checks it:
+  - the composition test below
+  - the worker's `kyc` health limit is `3 * kycPollIntervalMs + handlerMs` (about 3 minutes). Like `payouts` and `transfers`, it is worker health only (`/healthz`); the api's `/readyz` does not require it.
+  - Task 15 swaps in Dojah when its env keys are present, and keeps unconfigured when they are absent.
 - **The ADR** records:
   - D1–D5: the port split, our name match, one ID per account, storing no returned PII
   - D10–D13: silent account resolution, the hold, the not-me token's lifetime
   - fail-closed `unknown`
+  - D18 as a spec amendment: `identityVerified` (a boolean, never the tier) joins spec §9's `public_profile` fields (pre-flight C22)
+  - `ops_audit` is append-only by trigger, because the ops tool runs as the owner (pre-flight C11)
 - **The runbook** covers:
   - reading and closing cases
   - `kyc:decide`
@@ -701,14 +804,15 @@ Every new view works in Paper and Dark, fits 400px with no sideways scroll, and 
 - Modify: both `compose.ts` files, `packages/config/src/env.ts` (env keys `KYC_API_KEY`, `KYC_APP_ID`, `ADDRESS_SCREENING_API_KEY`), and `tools/providerNames.test.ts`
 
 **Interfaces:**
-- Each adapter passes `kycConformance` or `screeningConformance` (Task 2).
+- Dojah passes `kycConformance` and `screenPersonConformance`; Chainalysis passes `screenAddressConformance` (Task 2's per-operation suites, pre-flight C16).
+- **Composition:** both `compose.ts` files build one `ScreeningProvider` from two halves: `screenPerson` from Dojah when `KYC_API_KEY` and `KYC_APP_ID` are present, and `screenAddress` from Chainalysis when `ADDRESS_SCREENING_API_KEY` is present. A half without its keys stays unconfigured and answers `unknown` (fail closed).
 - **Status mapping:**
   - only an explicit "no record" is `rejected("NOT_FOUND")`
   - timeouts, 5xx and unknown statuses are `unknown`
   - a sanctions hit is `blocked`, and any "possible match" is `review`
 - Names are parsed into `PersonName`. A provider that returns only a full name is split as last token = last name and first token = first name; the rest is middle.
 
-- [ ] **Step 1:** Write failing contract tests against the fixtures, including `a timeout is unknown` and `a possible match is review`.
+- [ ] **Step 1:** Write failing contract tests against the fixtures, including `a timeout is unknown` and `a possible match is review`, plus the composition tests `with only the address key, screenPerson answers unknown` and `with only the kyc keys, screenAddress answers unknown`.
 - [ ] **Step 2:** Implement and wire. Run the full pipeline. Expected: pass.
 - [ ] **Step 3:** Commit `feat(adapters): Dojah identity and person screening` and `feat(adapters): Chainalysis address screening`.
 - [ ] **Step 4 (founder, on staging):** one real BVN check of the founder's own number, and one address screen of a known-clean address. Then flip `tier3Enabled` only after a real document check passes.
