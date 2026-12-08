@@ -56,6 +56,18 @@ async function recentChangeHolds(r: Repos, userId: string, attemptId: string, no
   return live !== null && live.attemptId !== attemptId && live.holdUntil.getTime() > now.getTime();
 }
 
+/**
+ * Whether "It wasn't me" was pressed on the user within `ttlSeconds` (`notMeTokenTtlSeconds`): then no recovery
+ * completes self-service (the owner contacts support), unless ops released this attempt while unfreezing.
+ */
+async function pressedRecently(r: Repos, userId: string, a: { releasedAt: Date | null }, now: Date, ttlSeconds: number): Promise<boolean> {
+  if (a.releasedAt !== null) return false;
+  const undone = await r.recovery.lastUndoneAt(userId);
+  return undone !== null && now.getTime() - undone.getTime() < ttlSeconds * 1000;
+}
+
+const HELD_EVENT = { frozen: "recovery.held_frozen", recent_change: "recovery.held_recent_change", after_not_me: "recovery.held_after_not_me" } as const;
+
 /** An attempt waiting longer than this (from its start) is never completed: the sweep moves it to `dead`. */
 export const RECOVERY_AWAITING_MAX_MS = 7 * 86_400_000;
 
@@ -69,10 +81,16 @@ export const RECOVERY_AWAITING_MAX_MS = 7 * 86_400_000;
  *  0. the user-row lock first, then the step (`advanceAttempt` to `done`), then the attempt read again under
  *     that row lock: a contact replaced meanwhile (a new code pending, or with `expectContact` any contact but
  *     the one whose code was entered) rolls it all back. A held attempt moves to `awaiting_review` and nothing
- *     else changes: a frozen user's (logged `recovery.held_frozen`; ops unfreeze ends it, or with
- *     `--release-recoveries` leaves it for the sweep), or one while the user's last live change is still in its
- *     hold period (logged `recovery.held_recent_change`; the sweep completes it once the hold has ended). One
- *     already at `awaiting_review` stays there with nothing written or logged. The age bound still applies;
+ *     else changes, logged once by attempt id when it is moved there from `verify`:
+ *      - a frozen user's (`recovery.held_frozen`): ops unfreeze ends it, or with `--release-recoveries` leaves it
+ *        for the sweep;
+ *      - while the user's last live change is still in its hold period (`recovery.held_recent_change`): the sweep
+ *        completes it once the hold has ended;
+ *      - within `notMeTokenTtlSeconds` of a press of "It wasn't me" (`recovery.held_after_not_me`), unless ops
+ *        released it (`releasedAt`, `ops unfreeze --release-recoveries`): in practice the 7-day bound ends it.
+ *     One already at `awaiting_review` stays there with nothing written or logged, so a document-route attempt
+ *     (at `awaiting_review` since verify, its document approved later) is held without ever being logged as
+ *     held; the sweep's own logs count its passes. The age bound still applies;
  *  1. the old-contacts snapshot (`contactsOf`), and the `contact_changes` row with the new contact sealed, its
  *     blind index, `hold_until` and `not_me_token_sha256` (the change id is generated first; D13). False: the
  *     attempt already has a change, so the move to `done` commits (logged `already_changed`) and nothing else;
@@ -120,7 +138,13 @@ export async function finishRecovery(
       // Held, changing nothing: a frozen account (someone pressed "It wasn't me", or ops froze it), until ops
       // unfreezes (which ends held attempts unless told to release them); or an account whose last recovery
       // change is still in its hold period (one change per hold, so the owner's not-me link stays the latest).
-      const hold = frozen ? "frozen" : (await recentChangeHolds(r, userId, before.id, now)) ? "recent_change" : null;
+      const hold = frozen
+        ? "frozen"
+        : (await recentChangeHolds(r, userId, before.id, now))
+          ? "recent_change"
+          : (await pressedRecently(r, userId, before, now, risk.notMeTokenTtlSeconds))
+            ? "after_not_me"
+            : null;
       // Already held: nothing is written or logged again on later passes.
       if (hold !== null && before.step === "awaiting_review") return ok({ step: "awaiting_review" as const });
       if (!(await r.recovery.advanceAttempt(before.id, fromSteps, { step: hold !== null ? "awaiting_review" : "done" }))) {
@@ -133,7 +157,7 @@ export async function finishRecovery(
       }
       if (hold !== null) {
         // Nothing changes: no contact, no session revoked, no hold. Identity is proved, so the answer reveals nothing new.
-        deps.log.info(hold === "frozen" ? "recovery.held_frozen" : "recovery.held_recent_change", { attemptId: a.id });
+        deps.log.info(HELD_EVENT[hold], { attemptId: a.id });
         return ok({ step: "awaiting_review" as const });
       }
       const newContact = a.newContact;

@@ -57,7 +57,7 @@ describe("recovery attempts", () => {
     const a = await attempt();
     const expected = {
       id: a.id, userId: null, bankAccountId: null, bankKey: null, step: "bank", identityTries: 0, identityPassedAt: null, documentCheckId: null, newContact: null,
-      codeHmac: null, codeExpiresAt: null, codeAttempts: 0, expiresAt: at(30 * MIN), createdAt: NOW,
+      codeHmac: null, codeExpiresAt: null, codeAttempts: 0, expiresAt: at(30 * MIN), createdAt: NOW, releasedAt: null,
     };
     expect(await t.uow.run((r) => r.recovery.attemptByToken(a.sha, NOW))).toEqual(expected);
     expect(await t.uow.run((r) => r.recovery.attemptByTokenForUpdate(a.sha, NOW))).toEqual(expected);
@@ -229,6 +229,20 @@ describe("recovery attempts", () => {
     expect(await t.uow.run((r) => r.recovery.endAttemptsOf(ADA, ["awaiting_review"]))).toBe(0);
   });
 
+  it("releaseAttemptsOf is the owner's only: the app role cannot set released_at", async () => {
+    const a = await attempt();
+    expect(await t.uow.run((r) => r.recovery.advanceAttempt(a.id, "bank", { userId: ADA, step: "awaiting_review" }))).toBe(true);
+    await expect(t.uow.run((r) => r.recovery.releaseAttemptsOf(ADA, ["awaiting_review"], NOW))).rejects.toThrow();
+    await expect(t.db.$client`update recovery_attempts set released_at = now() where id = ${a.id}`).rejects.toThrow(/permission denied/);
+    await t.owner`update recovery_attempts set released_at = ${NOW.toISOString()} where id = ${a.id}`;
+    expect((await t.uow.run((r) => r.recovery.attemptById(a.id)))?.releasedAt).toEqual(NOW);
+  });
+
+  it("the open-attempts-by-user index exists", async () => {
+    const [row] = await t.owner<{ def: string }[]>`select indexdef as def from pg_indexes where indexname = 'recovery_attempts_open_by_user_idx'`;
+    expect(row?.def).toMatch(/\(user_id\) WHERE/);
+  });
+
   it("the step-1 bank key is the bank code and the number's blind index, set once, never the number", async () => {
     const a = await attempt();
     const b = await attempt();
@@ -309,6 +323,23 @@ describe("contact changes", () => {
       await r.recovery.insertContactChange(bobs);
     });
     expect((await t.uow.run((r) => r.recovery.latestContactChange(ADA)))?.id).toBe(second.id);
+  });
+
+  it("lastUndoneAt is when the user's most recently undone change was undone", async () => {
+    expect(await t.uow.run((r) => r.recovery.lastUndoneAt(ADA))).toBeNull();
+    const a = change();
+    const b = change();
+    const bobs = change({ userId: BOB });
+    await t.uow.run(async (r) => {
+      for (const c of [a, b, bobs]) await r.recovery.insertContactChange(c);
+    });
+    expect(await t.uow.run((r) => r.recovery.lastUndoneAt(ADA))).toBeNull();
+    await t.uow.run(async (r) => {
+      await r.recovery.markUndone(b.id, at(5 * MIN));
+      await r.recovery.markUndone(a.id, at(2 * MIN));
+      await r.recovery.markUndone(bobs.id, at(9 * MIN));
+    });
+    expect(await t.uow.run((r) => r.recovery.lastUndoneAt(ADA))).toEqual(at(5 * MIN));
   });
 
   it("latestContactChange is newest by id, and with live skips undone changes", async () => {

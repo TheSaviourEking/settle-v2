@@ -161,6 +161,17 @@ describe("ops unfreeze", () => {
       });
       return attemptId;
     }
+    /** What a press of "It wasn't me" leaves: a contact change undone at NOW (the account is frozen by `frozenWithHeld`). */
+    async function pressed(): Promise<void> {
+      const id = newId();
+      await uow.run(async (r) => {
+        await r.recovery.insertContactChange({
+          id, userId: ADA, attemptId: newId(), oldContacts: [{ kind: "email", value: "ada@example.com" }], newContact: { kind: "email", value: "thief@new.example" },
+          notMeTokenSha256: `nm-${id}`, notMeExpiresAt: new Date(NOW.getTime() + 2_592_000_000), holdUntil: new Date(NOW.getTime() - 1), createdAt: new Date(NOW.getTime() - 3_600_000),
+        });
+        await r.recovery.markUndone(id, NOW);
+      });
+    }
     const stepOf = async (id: string) => (await t.owner<{ step: string }[]>`select step from recovery_attempts where id = ${id}`)[0]?.step;
     const sweep = () =>
       completeAwaitingRecoveries({ uow, log: quiet, completeRecovery: (id) => completeRecovery({ uow, clock: new FixedClock(NOW), log: quiet, notMeTokenSecret: SECRET }, id) });
@@ -202,6 +213,27 @@ describe("ops unfreeze", () => {
         { kind: "email", value: "ada@example.com" },
         { kind: "phone", value: NEW_PHONE },
       ]);
+    });
+
+    it("after a press, --release-recoveries marks the held attempt released, and the sweep completes it despite the 30-day hold", async () => {
+      await pressed();
+      const held = await frozenWithHeld();
+      expect(await runUnfreeze(["ada", "--note", "the owner started this recovery", "--release-recoveries", "--yes"], io())).toBe(0);
+      const [row] = await t.owner<{ released_at: Date | null }[]>`select released_at from recovery_attempts where id = ${held}`;
+      expect(row?.released_at).toEqual(NOW);
+      expect(await sweep()).toBe(true);
+      expect(await stepOf(held)).toBe("done");
+      // The app role can never release an attempt itself.
+      await expect(t.db.$client`update recovery_attempts set released_at = now() where id = ${held}`).rejects.toThrow(/permission denied/);
+    });
+
+    it("after a press, an attempt held without a release stays held once unfrozen by other means", async () => {
+      await pressed();
+      const held = await frozenWithHeld();
+      await t.owner`update users set frozen_at = null where id = ${ADA}`;
+      expect(await sweep()).toBe(true);
+      expect(await stepOf(held)).toBe("awaiting_review");
+      expect(await t.owner`select 1 from contact_changes where undone_at is null`).toEqual([]);
     });
   });
 

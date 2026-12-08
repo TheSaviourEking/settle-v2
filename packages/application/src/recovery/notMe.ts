@@ -62,7 +62,9 @@ export async function notMeStatus(deps: Pick<NotMeDeps, "uow" | "clock">, token:
  *     of the user still under way (`identity` to `awaiting_review`) is ended (`dead`);
  *  6. the account is frozen (a freeze already in place keeps its time), and a `not_me` case is opened for ops;
  *  7. `account_frozen` is queued to each channel of the pressed change's old contacts (pre-flight C4), except a
- *     contact the restore skipped (it is someone else's now).
+ *     contact another user holds now: one the restore skipped or, on an older change's path, one a plain
+ *     (non-locking) read finds held by someone else.
+ * For `notMeTokenTtlSeconds` after a press, no recovery of the user completes self-service (`finishRecovery`).
  * The answer is `{ frozen: true }` only, never a contact (pre-flight C18). An unknown or expired token is
  * NOT_ME_USED `expired`, a pressed one NOT_ME_USED `used`, with nothing changed (pre-flight C17). It never calls
  * `findUserIdByContact`, whose FOR SHARE lock would deadlock with the user-row lock taken here. Logs ids only.
@@ -87,6 +89,8 @@ export async function notMe(deps: NotMeDeps, i: { token: string }): Promise<Outc
       const isLatest = latest?.id === change.id;
       const skipped = isLatest ? await r.accounts.restoreContacts(userId, change.oldContacts) : [];
       const restored = !isLatest ? "none" : skipped.length === 0 ? "all" : "partial";
+      // Nothing is restored on an older change's path: still, an old contact someone else holds now is never written to.
+      const notTheirs = isLatest ? skipped : await r.accounts.kindsHeldByOthers(userId, change.oldContacts);
       const revoked = await r.accounts.revokeAllSessions(userId, now);
       if (!(await r.recovery.markUndone(change.id, now))) throw new Stop(alreadyUsed());
       // Any recovery in progress is suspect now: it is never completed.
@@ -95,8 +99,8 @@ export async function notMe(deps: NotMeDeps, i: { token: string }): Promise<Outc
       const caseId = newId();
       // False is fine: a case for this change is already open.
       const opened = await r.compliance.openCase({ id: caseId, userId, kind: "not_me", subjectId: change.id, openedAt: now });
-      // Never to a snapshot contact the restore skipped: another user holds it now.
-      const recipients = change.oldContacts.filter((c) => !skipped.includes(c.kind));
+      // Never to a snapshot contact another user holds now (the restore skipped it, or it was taken since).
+      const recipients = change.oldContacts.filter((c) => !notTheirs.includes(c.kind));
       for (const channel of new Set(recipients.map(channelOf))) {
         const payload: SecurityPayload = { template: "account_frozen", changeId: change.id, channel };
         await r.outbox.enqueue({ topic: NOTIFY_SECURITY, key: `account_frozen:${change.id}:${channel}`, payload, availableAt: now });

@@ -176,6 +176,11 @@ export interface AccountRepo {
    */
   replaceContact(userId: string, kind: ContactRef["kind"], value: string): Promise<boolean>;
   /**
+   * The kinds of `contacts` that a user other than `userId` holds now. A plain read: it takes no lock (unlike
+   * `IdentityRepo.findUserIdByContact`), so it is safe under the user-row lock.
+   */
+  kindsHeldByOthers(userId: string, contacts: ContactRef[]): Promise<Array<ContactRef["kind"]>>;
+  /**
    * Makes `contacts` the user's contacts: every other contact of the user is removed. A contact another user
    * holds by now is skipped. Answers the kinds of the contacts it skipped (empty: every one was restored), so a
    * caller never writes to a contact that is someone else's now.
@@ -1045,6 +1050,11 @@ export type RecoveryAttempt = {
   codeAttempts: number;
   expiresAt: Date;
   createdAt: Date;
+  /**
+   * When ops released it while unfreezing (`ops unfreeze --release-recoveries`), else null: the hold after "It
+   * wasn't me" no longer applies to it. Only the owner sets it.
+   */
+  releasedAt: Date | null;
 };
 
 /** What may move on an attempt (the columns the app role may update). `newContact` is sealed by persistence. */
@@ -1114,6 +1124,11 @@ export interface RecoveryRepo {
   attemptSummariesOf(userId: string, steps: readonly RecoveryAttemptStep[]): Promise<RecoveryAttemptSummary[]>;
   /** Moves the user's attempts at one of `steps` to `dead` (they are never completed). Returns how many. */
   endAttemptsOf(userId: string, steps: readonly RecoveryAttemptStep[]): Promise<number>;
+  /**
+   * Marks the user's attempts at one of `steps` released at `at` (see `RecoveryAttempt.releasedAt`). Returns how
+   * many. Owner connection only (ops): the app role has no grant on the column, so it throws there.
+   */
+  releaseAttemptsOf(userId: string, steps: readonly RecoveryAttemptStep[], at: Date): Promise<number>;
   /** Applies `patch` only if the attempt is at `fromStep` (or one of them). False otherwise: nothing changes. */
   advanceAttempt(id: string, fromStep: RecoveryAttemptStep | readonly RecoveryAttemptStep[], patch: RecoveryAttemptPatch): Promise<boolean>;
   /** Every user with an account of `bankCode` and `accountNumber` (looked up by blind index), verified or not. */
@@ -1130,6 +1145,8 @@ export interface RecoveryRepo {
   latestContactChange(userId: string, opts?: { live?: boolean }): Promise<ContactChange | null>;
   /** Sets `undone_at` once. False if unknown or already undone. */
   markUndone(id: string, at: Date): Promise<boolean>;
+  /** When the user's most recently undone change was undone ("It wasn't me"), or null if none ever was. */
+  lastUndoneAt(userId: string): Promise<Date | null>;
 }
 
 export interface Repos {

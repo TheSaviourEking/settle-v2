@@ -33,6 +33,7 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
     codeAttempts: r.codeAttempts,
     expiresAt: r.expiresAt,
     createdAt: r.createdAt,
+    releasedAt: r.releasedAt,
   });
 
   const toChange = (r: typeof contactChanges.$inferSelect): ContactChange => ({
@@ -115,6 +116,16 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
       return rows.length;
     },
 
+    async releaseAttemptsOf(userId, steps, at) {
+      if (!UUID.test(userId) || steps.length === 0) return 0;
+      const rows = await tx
+        .update(recoveryAttempts)
+        .set({ releasedAt: at })
+        .where(and(eq(recoveryAttempts.userId, userId), inArray(recoveryAttempts.step, [...steps])))
+        .returning({ id: recoveryAttempts.id });
+      return rows.length;
+    },
+
     async advanceAttempt(id, fromStep, patch: RecoveryAttemptPatch) {
       if (!UUID.test(id)) return false;
       const { newContact, bank, ...rest } = patch;
@@ -190,6 +201,15 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
         .orderBy(desc(contactChanges.id))
         .limit(1);
       return row ? toChange(row) : null;
+    },
+
+    async lastUndoneAt(userId) {
+      if (!UUID.test(userId)) return null;
+      const [row] = await tx
+        .select({ at: sql<Date | null>`max(${contactChanges.undoneAt})`.mapWith(contactChanges.undoneAt) })
+        .from(contactChanges)
+        .where(eq(contactChanges.userId, userId));
+      return row?.at ?? null;
     },
 
     async markUndone(id, at) {

@@ -261,6 +261,13 @@ describe("recovery and freezing", () => {
     expect(await contacts(BOB)).toEqual([{ kind: "email", value: "bob@example.com" }]);
   });
 
+  it("kindsHeldByOthers names the kinds of the given contacts another user holds now", async () => {
+    await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@new.example', ${ADA}), ('phone', '+2348011111111', ${BOB})`;
+    const list = [{ kind: "email" as const, value: "ada@new.example" }, { kind: "phone" as const, value: "+2348011111111" }, { kind: "email" as const, value: "nobody@example.com" }];
+    expect(await t.uow.run((r) => r.accounts.kindsHeldByOthers(ADA, list))).toEqual(["phone"]);
+    expect(await t.uow.run((r) => r.accounts.kindsHeldByOthers(BOB, list))).toEqual(["email"]);
+  });
+
   it("restoreContacts puts back the snapshot and removes the rest, skipping (and naming the kind of) a contact another user now holds", async () => {
     await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@new.example', ${ADA}), ('phone', '+2348011111111', ${ADA})`;
     const phone = { kind: "phone" as const, value: "+2348011111111" };

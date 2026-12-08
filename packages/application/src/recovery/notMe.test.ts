@@ -383,6 +383,44 @@ describe("one recovery change per hold period", () => {
   });
 });
 
+describe("after a press, no self-service recovery for 30 days", () => {
+  // Only the owner (ops unfreeze, by default ending held attempts) clears a freeze.
+  const unfreeze = () => t.owner`update users set frozen_at = null where id = ${ADA}`;
+
+  it("press, then unfreeze: a new recovery proves identity and is held, with contacts unchanged", async () => {
+    const { token } = await recover(NEW_EMAIL);
+    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    await unfreeze();
+    clock.advance(PAST_HOLD_MS);
+    const again = await toVerify(NEW_PHONE);
+    logs.length = 0;
+    expect(await recoveryVerify(recoveryDeps(), again.attempt, { code: again.code, userAgent: "thief" })).toEqual(ok({ step: "awaiting_review" }));
+    expect(logs.filter((l) => l.event.startsWith("recovery.held"))).toEqual([{ event: "recovery.held_after_not_me", attemptId: expect.any(String) }]);
+    expect(await attemptStep(again.attempt)).toBe("awaiting_review");
+    expect(await contacts()).toEqual([ADA_EMAIL, ADA_PHONE]);
+    expect(await t.owner`select 1 from contact_changes where undone_at is null`).toEqual([]);
+    // The sweep keeps it held, quietly, until the 7-day bound ends it.
+    logs.length = 0;
+    expect(await sweep()).toBe(true);
+    expect(logs).toEqual([]);
+    expect(await attemptStep(again.attempt)).toBe("awaiting_review");
+    clock.advance(7 * 86_400_000 + 1_000);
+    expect(await sweep()).toBe(true);
+    expect(await attemptStep(again.attempt)).toBe("dead");
+    expect(await contacts()).toEqual([ADA_EMAIL, ADA_PHONE]);
+  });
+
+  it("30 days and one minute after the press, a fresh recovery completes normally", async () => {
+    const { token } = await recover(NEW_EMAIL);
+    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    await unfreeze();
+    clock.advance(TTL_MS + 60_000);
+    const fresh = await recover(NEW_PHONE);
+    expect(await contacts()).toEqual([ADA_EMAIL, NEW_PHONE]);
+    expect(await undoneAt(fresh.changeId)).toBeNull();
+  });
+});
+
 describe("account_frozen goes only to contacts that were put back", () => {
   it("a snapshot contact another user now holds is skipped, unchanged, and gets no account_frozen", async () => {
     const { changeId, token } = await recover(NEW_PHONE); // replaces Ada's phone: the snapshot holds it
@@ -394,6 +432,17 @@ describe("account_frozen goes only to contacts that were put back", () => {
     expect(await contacts(BOB)).toEqual([{ kind: "email", value: "bob@example.com" }, ADA_PHONE]);
     expect((await frozenNotices()).map((n) => n.key)).toEqual([`account_frozen:${changeId}:email`]);
     expect(logs).toContainEqual(expect.objectContaining({ event: "recovery.not_me", changeId, restored: "partial" }));
+  });
+
+  it("an older token's account_frozen skips an old contact another user has since taken; the other channel still gets one", async () => {
+    const first = await recover(NEW_EMAIL); // old contacts: ada@example.com and Ada's phone
+    clock.advance(PAST_HOLD_MS);
+    await recover(NEW_PHONE); // Ada's phone leaves the account
+    await t.owner`insert into contacts (kind, value, user_id) values ('phone', ${ADA_PHONE.value}, ${BOB})`;
+    expect(await notMe(deps(), { token: first.token })).toEqual(ok({ frozen: true }));
+    expect(await contacts()).toEqual([NEW_EMAIL, NEW_PHONE]);
+    expect(await contacts(BOB)).toEqual([{ kind: "email", value: "bob@example.com" }, ADA_PHONE]);
+    expect((await frozenNotices()).map((n) => n.key)).toEqual([`account_frozen:${first.changeId}:email`]);
   });
 });
 

@@ -291,6 +291,15 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
       return true;
     },
 
+    async kindsHeldByOthers(userId, list) {
+      const kinds: Array<(typeof list)[number]["kind"]> = [];
+      for (const c of list) {
+        const [held] = await tx.select({ userId: contacts.userId }).from(contacts).where(and(eq(contacts.kind, c.kind), eq(contacts.value, c.value)));
+        if (held !== undefined && held.userId !== userId) kinds.push(c.kind);
+      }
+      return kinds;
+    },
+
     async restoreContacts(userId, list) {
       await lockUser(userId);
       await tx.delete(contacts).where(eq(contacts.userId, userId));

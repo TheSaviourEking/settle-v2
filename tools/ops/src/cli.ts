@@ -321,7 +321,8 @@ function printHeld(io: CliIo, held: RecoveryAttemptSummary[]): void {
  * open `not_me` cases and ends (moves to `dead`) the user's recoveries held at `awaiting_review`, with one audit
  * row, in one transaction. A recovery held while the account was frozen may be the very attacker the freeze
  * stopped, so by default it is never completed; `--release-recoveries` leaves them for the worker's sweep to
- * complete (only when the owner confirmed they started it). Before asking for `--yes` it lists the held
+ * complete (only when the owner confirmed they started it) and marks them released (`released_at`), which lifts
+ * the 30-day hold after "It wasn't me" for those attempts only. Before asking for `--yes` it lists the held
  * recoveries (id, start, route). Only the owner connection can: the app role is refused by a trigger.
  */
 export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
@@ -360,7 +361,8 @@ export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
       for (const c of await r.compliance.openCasesOf(userId)) {
         if (c.kind === "not_me" && (await r.compliance.closeCase(c.id, actor, n.note, at))) closed++;
       }
-      const ended = release ? 0 : await r.recovery.endAttemptsOf(userId, HELD);
+      // Released attempts are marked (`released_at`), so the hold after "It wasn't me" no longer applies to them.
+      const ended = release ? (await r.recovery.releaseAttemptsOf(userId, HELD, at), 0) : await r.recovery.endAttemptsOf(userId, HELD);
       await r.compliance.audit({ at, actor, action: release ? "unfreeze:release-recoveries" : "unfreeze", subjectId: userId, note: n.note });
       return { closed, held: held.length, ended };
     });

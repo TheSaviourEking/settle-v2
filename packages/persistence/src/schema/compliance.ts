@@ -83,6 +83,8 @@ export const recoveryAttempts = pgTable("recovery_attempts", {
   step: text("step").$type<RecoveryAttemptStep>().notNull(),
   identityTries: integer("identity_tries").notNull().default(0),
   identityPassedAt: timestamp("identity_passed_at", { withTimezone: true }),
+  /** When ops released a held attempt (`ops unfreeze --release-recoveries`); owner-only (migration 0031). */
+  releasedAt: timestamp("released_at", { withTimezone: true }),
   documentCheckId: uuid("document_check_id").references(() => identityChecks.id),
   newContactKind: text("new_contact_kind").$type<ContactKind>(),
   newContactValueSealed: text("new_contact_value_sealed"),
