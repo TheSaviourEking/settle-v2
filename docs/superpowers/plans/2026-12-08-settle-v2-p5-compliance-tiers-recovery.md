@@ -365,7 +365,7 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   6. `screening.screenPerson`:
      - `unknown` → `VERIFICATION_UNAVAILABLE`, nothing written
      - `review` or `blocked` → check `screen_review` (inserted with the number, which the repo seals, so ops can approve it later via `checkById`), open case `person_screen` with `subject_id` = the check id, enqueue `verification_review`, return `ok({ review: true })`
-  7. In one transaction: `claimVerifiedId` (`taken` → `ID_IN_USE`, and the check is `mismatch`; `already_set` is not expected for a tier-1 user, so refuse and roll back rather than throw), `setIdNumber` (its `"already_set"` answer is handled the same way), the check `matched`, `setTier(tierFor({ tier2Check: true, documentApproved, hasAddress }))` (pre-flight C21), enqueue `identity_verified`.
+  7. In one transaction: `claimVerifiedId` (`taken` → `ID_IN_USE`, and the check is `mismatch`; `already_set` is not expected for a tier-1 user, so roll back and answer `ID_MISMATCH` rather than throw: the user already holds a different number of that kind), `setIdNumber` (its `"already_set"` answer is handled the same way: roll back, `ID_MISMATCH`), the check `matched`, `setTier(tierFor({ tier2Check: true, documentApproved, hasAddress }))` (pre-flight C21), enqueue `identity_verified`.
 - The Tier 2 apply step (7) is exported as `applyTier2(deps, checkId)`, idempotent, so the ops `kyc:decide approve` on a `screen_review` check (Task 6) runs the same code (pre-flight C9).
 - The confirm path holds the user row lock (`lockCashoutProfile`), so two concurrent verifications serialise.
 - **Locking note:** `IdentityRepo.findUserIdByContact` holds the found user's row `FOR SHARE` until the transaction ends. A transaction must not, after calling it, take `FOR UPDATE` on (or update) the same user (`lockCashoutProfile`, `replaceContact`, `restoreContacts`, `setTier` and so on), or it can deadlock with a concurrent one doing the same. Call it in a transaction of its own, or only for a different user.
@@ -572,7 +572,7 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   - It enqueues `account_frozen` with the pressed change's id, so the handler sends to that change's `old_contacts_sealed` (pre-flight C4).
   - A second use → `NOT_ME_USED` with `detail.state: "used"`, with nothing changed. An expired or unknown token → `NOT_ME_USED` with `detail.state: "expired"`, with nothing changed (pre-flight C17).
 - `notMeStatus(deps, token): Promise<"live" | "used" | "expired">` (for the page's first paint; it changes nothing). An unknown token is `"expired"`.
-- **Test route** (fake-only, the rules of Task 2's test routes; pre-flight C14): `POST /v1/_test/users/frozen {username, frozen: boolean}` sets or clears `frozen_at`. Freezing goes through `AccountRepo.setFrozen(userId, at)`. **Clearing cannot:** the app role cannot set `frozen_at` back to NULL (`users_money_out_guard`, `setFrozen(userId, null)` throws), only the owner can, so the route's unfreeze needs an owner-role path that this plan has not designed (see the report to the controller). Tests that freeze unfreeze in `afterEach`.
+- **Test route** (fake-only, the rules of Task 2's test routes; pre-flight C14): `POST /v1/_test/users/frozen {username}` freezes only: it calls `AccountRepo.setFrozen(userId, now)` and answers 204. There is no unfreeze route: the app role cannot set `frozen_at` back to NULL (`users_money_out_guard`), and a test route must not get an owner-role path. Tests that freeze use a fresh user made for that test and leave it frozen; nothing unfreezes in `afterEach` or `finally`.
 
 - [ ] **Step 1: Write failing tests:**
   - `not me restores the old contacts, signs out everywhere and freezes`
@@ -712,7 +712,7 @@ Every new view works in Paper and Dark, fits 400px with no sideways scroll, and 
     - `a mismatched BVN shows the mismatch state`
     - `a flagged surname shows the review state`
     - `limits page shows used and remaining`
-    - `a frozen user sees the banner and cannot open cash out`: frozen with `POST /v1/_test/users/frozen` (Task 9), unfrozen in `finally` (pre-flight C14; the unfreeze needs Task 9's owner-role path, because the app role cannot clear `frozen_at`)
+    - `a frozen user sees the banner and cannot open cash out`: a fresh user made for this test, frozen with `POST /v1/_test/users/frozen` (Task 9) and left frozen (there is no unfreeze route; the app role cannot clear `frozen_at`)
     - `a verify retry while in review shows the review state`
 - [ ] **Step 2:** Run `pnpm --filter @settle/web test` and `pnpm --filter @settle/web e2e`. Expected: FAIL.
 - [ ] **Step 3:** Implement. Run both again, then the full pipeline. Expected: pass.
