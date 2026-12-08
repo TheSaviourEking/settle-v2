@@ -34,7 +34,7 @@ async function documentCheck(status: "pending" | "review" | "rejected"): Promise
   const id = newId();
   await t.uow.run((r) => r.compliance.insertCheck({
     id, userId: null, purpose: "recovery", kind: "document", number: null, providerRef: `doc_${id}`, status, createdAt: NOW,
-    decidedAt: status === "rejected" ? NOW : null,
+    decidedAt: status === "rejected" ? NOW : null, pairCheckId: null, confirmVerdict: null,
   }));
   return id;
 }

@@ -1,7 +1,7 @@
 import { userInfo } from "node:os";
 import { main, runKycDecide } from "./cli.js";
 
-// `pnpm ops:kyc:decide <checkId> approve|reject --note <text>`
+// `pnpm ops:kyc:decide <checkId> approve|reject --note <text>`: for one row of a NIN and BVN pair, it first prints the BVN's verdict and the open case kinds
 process.exitCode = await main(runKycDecide, process.argv.slice(2), {
   out: (l) => process.stdout.write(`${l}\n`),
   err: (l) => process.stderr.write(`${l}\n`),

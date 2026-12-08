@@ -43,6 +43,8 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
     status: r.status,
     createdAt: r.createdAt,
     decidedAt: r.decidedAt,
+    pairCheckId: r.pairCheckId,
+    confirmVerdict: r.confirmVerdict,
   });
 
   const storedBidx = async (userId: string, kind: IdKind): Promise<string | null> => {
@@ -133,6 +135,8 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
         status: c.status,
         createdAt: c.createdAt,
         decidedAt: c.decidedAt,
+        pairCheckId: c.pairCheckId,
+        confirmVerdict: c.confirmVerdict,
       });
     },
 
@@ -169,13 +173,29 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
       return row ? toCheck(row) : null;
     },
 
+    async pairOf(checkId) {
+      if (!UUID.test(checkId)) return null;
+      const [row] = await tx.select().from(identityChecks).where(eq(identityChecks.pairCheckId, checkId));
+      return row ? toCheck(row) : null;
+    },
+
     async countChecksSince(userId, kinds, since) {
       if (kinds.length === 0) return 0;
       const [row] = await tx
         .select({ n: sql<number>`count(*)::int` })
         .from(identityChecks)
-        .where(and(eq(identityChecks.userId, userId), inArray(identityChecks.kind, kinds), gte(identityChecks.createdAt, since)));
+        // A paired BVN row is part of its NIN row's try (D6): tries, not calls.
+        .where(and(eq(identityChecks.userId, userId), inArray(identityChecks.kind, kinds), gte(identityChecks.createdAt, since), isNull(identityChecks.pairCheckId)));
       return row?.n ?? 0;
+    },
+
+    async hasApprovedTier3Document(userId) {
+      const rows = await tx
+        .select({ id: identityChecks.id })
+        .from(identityChecks)
+        .where(and(eq(identityChecks.userId, userId), eq(identityChecks.kind, "document"), eq(identityChecks.purpose, "tier3"), eq(identityChecks.status, "approved")))
+        .limit(1);
+      return rows.length === 1;
     },
 
     async pendingCheckOf(userId) {

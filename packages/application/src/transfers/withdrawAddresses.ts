@@ -41,7 +41,8 @@ export const withdrawalsOff = <T = never>(): Outcome<T> => refuse("WITHDRAWALS_O
 export function withdrawalsAllowed(flags: FeatureFlags, profile: Pick<CashoutProfile, "tier">, limits: LimitTiers): Outcome<never> | null {
   if (!flags.withdrawalsEnabled) return withdrawalsOff();
   if (profile.tier < 2) {
-    const hint = verifyHint({ tier: profile.tier, limits, flags, amount: usd(0n), usedToday: usd(0n) });
+    // Below Tier 2: the hint asks for the Tier 2 IDs from the flag, so there is nothing to read here.
+    const hint = verifyHint({ tier: profile.tier, limits, flags, amount: usd(0n), usedToday: usd(0n), missingIds: [] });
     return refuse("TIER_REQUIRED", `Sending to a crypto wallet needs Tier 2. ${LIMIT_REFUSAL_TAIL}`, Object.keys(hint).length > 0 ? hint : undefined);
   }
   return null;

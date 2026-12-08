@@ -43,12 +43,14 @@ describe("migration 0026", () => {
     const risk = await latest("risk_settings");
     expect(risk).toMatchObject({ version: 3, actor: "migration" });
     expect(risk?.value).toMatchObject({ driftToleranceBps: 75, withdrawCoolingOffSeconds: 3600, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000 });
-    expect(CONFIG_SHAPES.risk_settings.safeParse(risk?.value).success).toBe(true);
+    // bvnMinConfidence arrives with migration 0028.
+    expect(CONFIG_SHAPES.risk_settings.safeParse({ ...risk?.value, bvnMinConfidence: 90 }).success).toBe(true);
 
     const flags = await latest("feature_flags");
     expect(flags).toMatchObject({ version: 3, actor: "migration" });
     expect(flags?.value).toMatchObject({ payoutsPaused: true, withdrawalsEnabled: true, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true });
-    expect(CONFIG_SHAPES.feature_flags.safeParse(flags?.value).success).toBe(true);
+    // tier2RequiresBvn arrives with migration 0028.
+    expect(CONFIG_SHAPES.feature_flags.safeParse({ ...flags?.value, tier2RequiresBvn: true }).success).toBe(true);
 
     const limits = await latest("limit_tiers");
     expect(limits).toMatchObject({ version: 3, actor: "migration" });

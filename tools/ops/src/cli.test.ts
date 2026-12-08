@@ -16,7 +16,8 @@ const NIN = "12345678902";
 const KEY = Buffer.alloc(32, 5);
 const quiet: Logger = { info: () => {}, warn: () => {}, error: () => {}, child: () => quiet };
 const LIMITS = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } };
-const FLAGS = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: true, tier2Enabled: true, tier3Enabled: true, recoveryEnabled: true };
+const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90 };
+const FLAGS = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: true, tier2Enabled: true, tier3Enabled: true, recoveryEnabled: true, tier2RequiresBvn: true };
 
 let out: string[];
 let err: string[];
@@ -46,6 +47,7 @@ beforeEach(async () => {
   await uow.run((r) => r.accounts.insertBankAccount({ userId: ADA, bankCode: "058", accountNumber: "0123456789", accountName: "OKAFOR ADA CHIOMA", verified: true, now: NOW }));
   await config("limit_tiers", LIMITS);
   await config("feature_flags", FLAGS);
+  await config("risk_settings", RISK);
 });
 
 /** What a mutating command names before it runs: host and database, never the credentials. */
@@ -159,13 +161,13 @@ describe("ops id:release", () => {
       await r.compliance.setAddress(BOB, { line1: "1 Marina", city: "Lagos", state: "Lagos", country: "NG" }, NOW);
     });
     await t.owner`update users set tier = 3 where id = ${BOB}`;
-    expect(await runIdRelease(["bob", "bvn", "--note", "ID_IN_USE dispute, owner proved it"], io())).toBe(1);
+    expect(await runIdRelease(["bob", "--kind", "bvn", "--note", "ID_IN_USE dispute, owner proved it"], io())).toBe(1);
     expect(err.join("\n")).toMatch(/--yes/);
     expect(out).toEqual([`database: ${target()}`]);
     expect(await t.owner`select kind from verified_ids order by kind`).toEqual([{ kind: "bvn" }, { kind: "nin" }]);
     out = [];
     err = [];
-    expect(await runIdRelease(["bob", "bvn", "--note", "ID_IN_USE dispute, owner proved it", "--yes"], io())).toBe(0);
+    expect(await runIdRelease(["bob", "--kind", "bvn", "--note", "ID_IN_USE dispute, owner proved it", "--yes"], io())).toBe(0);
 
     expect(await t.owner`select kind, user_id from verified_ids order by kind`).toEqual([{ kind: "nin", user_id: BOB }]);
     expect(await uow.run((r) => r.compliance.kycStatus(BOB))).toEqual({ hasBvn: false, hasNin: true, hasAddress: true });
@@ -188,7 +190,7 @@ describe("ops id:release", () => {
       await r.compliance.claimVerifiedId("bvn", BVN, BOB, NOW);
       await r.compliance.setIdNumber(BOB, "bvn", BVN, NOW);
     });
-    expect(await runIdRelease(["bob", "bvn", "--note", "ID_IN_USE dispute", "--yes"], io())).toBe(0);
+    expect(await runIdRelease(["bob", "--kind", "bvn", "--note", "ID_IN_USE dispute", "--yes"], io())).toBe(0);
     expect(await t.owner`select 1 from users_kyc where user_id = ${BOB}`).toEqual([]);
     expect(await uow.run((r) => r.compliance.kycStatus(BOB))).toEqual({ hasBvn: false, hasNin: false, hasAddress: false });
     expect(await t.owner`select 1 from verified_ids`).toEqual([]);
@@ -201,17 +203,63 @@ describe("ops id:release", () => {
       await r.compliance.claimVerifiedId("nin", NIN, BOB, NOW);
       await r.compliance.setIdNumber(BOB, "nin", NIN, NOW);
     });
-    expect(await runIdRelease(["bob", "nin", "--note", "ID_IN_USE dispute", "--yes"], io())).toBe(0);
+    expect(await runIdRelease(["bob", "--kind", "nin", "--note", "ID_IN_USE dispute", "--yes"], io())).toBe(0);
     expect(await uow.run((r) => r.compliance.idNumberMatches(BOB, "bvn", BVN))).toBe("match");
     expect(await uow.run((r) => r.compliance.kycStatus(BOB))).toEqual({ hasBvn: true, hasNin: false, hasAddress: false });
     expect(await t.owner`select kind, user_id from verified_ids`).toEqual([{ kind: "bvn", user_id: BOB }]);
     expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "id:release:nin", subject_id: BOB, note: "ID_IN_USE dispute" }]);
   });
 
-  it("refuses a user without that verified kind, a bad kind, or an unknown user, and writes nothing", async () => {
+  it("id:release with no kind frees both NIN and BVN", async () => {
+    await uow.run(async (r) => {
+      for (const [kind, number] of [["nin", NIN], ["bvn", BVN]] as const) {
+        await r.compliance.claimVerifiedId(kind, number, BOB, NOW);
+        await r.compliance.setIdNumber(BOB, kind, number, NOW);
+      }
+      await r.compliance.setAddress(BOB, { line1: "1 Marina", city: "Lagos", state: "Lagos", country: "NG" }, NOW);
+    });
+    await t.owner`update users set tier = 3 where id = ${BOB}`;
+    expect(await runIdRelease(["bob", "--note", "ID_IN_USE dispute, a stolen pair", "--yes"], io())).toBe(0);
+    expect(await t.owner`select 1 from verified_ids`).toEqual([]);
+    expect(await uow.run((r) => r.compliance.kycStatus(BOB))).toEqual({ hasBvn: false, hasNin: false, hasAddress: true });
+    expect((await uow.run((r) => r.compliance.getKyc(BOB)))?.address).toEqual({ line1: "1 Marina", city: "Lagos", state: "Lagos", country: "NG" });
+    const bob = await userRow(BOB);
+    expect(bob?.tier).toBe(1);
+    expect(bob?.frozen_at).toEqual(NOW);
+    expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "id:release:nin+bvn", subject_id: BOB, note: "ID_IN_USE dispute, a stolen pair" }]);
+    expect(JSON.stringify([out, err, await audits()])).not.toMatch(new RegExp(`${NIN}|${BVN}`));
+    // Both numbers can now be claimed by their owner.
+    expect(await uow.run((r) => r.compliance.claimVerifiedId("nin", NIN, ADA, NOW))).toBe("claimed");
+    expect(await uow.run((r) => r.compliance.claimVerifiedId("bvn", BVN, ADA, NOW))).toBe("claimed");
+  });
+
+  it("id:release with no kind frees the one ID a user holds", async () => {
+    await uow.run(async (r) => {
+      await r.compliance.claimVerifiedId("bvn", BVN, BOB, NOW);
+      await r.compliance.setIdNumber(BOB, "bvn", BVN, NOW);
+    });
+    expect(await runIdRelease(["bob", "--note", "ID_IN_USE dispute", "--yes"], io())).toBe(0);
+    expect(await t.owner`select 1 from verified_ids`).toEqual([]);
+    expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "id:release:bvn", subject_id: BOB, note: "ID_IN_USE dispute" }]);
+  });
+
+  it("id:release takes no positional kind", async () => {
+    await uow.run(async (r) => {
+      await r.compliance.claimVerifiedId("bvn", BVN, BOB, NOW);
+      await r.compliance.setIdNumber(BOB, "bvn", BVN, NOW);
+    });
     expect(await runIdRelease(["bob", "bvn", "--note", "x", "--yes"], io())).toBe(1);
-    expect(await runIdRelease(["bob", "passport", "--note", "x", "--yes"], io())).toBe(1);
-    expect(await runIdRelease(["nobody", "nin", "--note", "x", "--yes"], io())).toBe(1);
+    expect(err).toContain("usage: pnpm ops:id:release <username> [--kind bvn|nin] --note <text> --yes");
+    expect(await t.owner`select kind from verified_ids`).toEqual([{ kind: "bvn" }]);
+    expect((await userRow(BOB))?.frozen_at).toBeNull();
+    expect(await audits()).toEqual([]);
+  });
+
+  it("refuses a user without that verified kind, a bad kind, or an unknown user, and writes nothing", async () => {
+    expect(await runIdRelease(["bob", "--kind", "bvn", "--note", "x", "--yes"], io())).toBe(1);
+    expect(await runIdRelease(["bob", "--note", "x", "--yes"], io())).toBe(1);
+    expect(await runIdRelease(["bob", "--kind", "passport", "--note", "x", "--yes"], io())).toBe(1);
+    expect(await runIdRelease(["nobody", "--kind", "nin", "--note", "x", "--yes"], io())).toBe(1);
     expect((await userRow(BOB))?.frozen_at).toBeNull();
     expect(await audits()).toEqual([]);
   });
@@ -221,14 +269,16 @@ describe("ops kyc:decide", () => {
   it("approve on a screen review raises the tier, closes the case and audits, through the app's settleCheck", async () => {
     const kyc = createFakeKyc({ store: memoryStore() });
     const screening = createFakeScreening({ store: memoryStore() });
+    // One person behind both IDs (the same name and the fake's default date of birth), with a flagged surname.
+    await kyc.setIdentity("nin", NIN, { first: "Ada", middle: "Chioma", last: "Okafor" });
     await kyc.setIdentity("bvn", BVN, { first: "Ada", middle: "Chioma", last: "Okafor" });
     await screening.flagPerson("Okafor", "review");
-    expect(await verifyTier2({ uow, clock: new FixedClock(NOW), kyc, screening, log: quiet }, ADA, { kind: "bvn", number: BVN })).toEqual({ kind: "ok", value: { review: true } });
-    const [check] = await t.owner<{ id: string }[]>`select id from identity_checks where user_id = ${ADA}`;
+    expect(await verifyTier2({ uow, clock: new FixedClock(NOW), kyc, screening, log: quiet }, ADA, { nin: NIN, bvn: BVN })).toEqual({ kind: "ok", value: { review: true } });
+    const [check] = await t.owner<{ id: string }[]>`select id from identity_checks where user_id = ${ADA} and kind = 'nin'`;
     if (!check) throw new Error("no check");
 
     expect(await runKycDecide([check.id, "approve", "--note", "a namesake, not the listed person"], io())).toBe(0);
-    expect(out).toEqual([`database: ${target()}`, `check ${check.id} matched`]);
+    expect(out).toEqual([`database: ${target()}`, `pair ${check.id}: BVN match; open cases: person_screen`, `check ${check.id} matched`]);
     expect((await userRow(ADA))?.tier).toBe(2);
     expect(await t.owner`select status, closed_by from compliance_cases where user_id = ${ADA}`).toEqual([{ status: "closed", closed_by: "ops-cli:tester" }]);
     expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "kyc:decide:approve", subject_id: check.id, note: "a namesake, not the listed person" }]);
@@ -253,7 +303,7 @@ describe("ops kyc:decide", () => {
       expect(await runCases([], io({ env })), url).toBe(1);
       expect(await runCaseClose([id, "--note", "x"], io({ env })), url).toBe(1);
       expect(await runUnfreeze(["ada", "--note", "x", "--yes"], io({ env })), url).toBe(1);
-      expect(await runIdRelease(["bob", "bvn", "--note", "x", "--yes"], io({ env })), url).toBe(1);
+      expect(await runIdRelease(["bob", "--kind", "bvn", "--note", "x", "--yes"], io({ env })), url).toBe(1);
       expect(await runKycDecide([id, "approve", "--note", "x"], io({ env })), url).toBe(1);
     }
     expect(err.length).toBeGreaterThan(0);
@@ -300,7 +350,7 @@ describe("ops kyc:decide", () => {
     // No URL at all: no target line, and no talk of one.
     out = [];
     err = [];
-    expect(await runIdRelease(["bob", "bvn", "--note", "x"], io({ env: {} }))).toBe(1);
+    expect(await runIdRelease(["bob", "--kind", "bvn", "--note", "x"], io({ env: {} }))).toBe(1);
     expect(out).toEqual([]);
     expect(err.join("\n")).not.toMatch(/database above/);
   });

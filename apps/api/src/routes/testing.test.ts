@@ -128,7 +128,11 @@ describe("fake kyc and person screening routes", () => {
     const lookup = () => api.composed.services.kyc.lookupId({ kind: "bvn", number: "22222222203" });
     expect(await lookup()).toMatchObject({ kind: "rejected", code: "NOT_FOUND" });
     expect((await api.call("POST", "/v1/_test/kyc/identity", { json: { kind: "bvn", number: "22222222203", name: ada } })).status).toBe(200);
-    expect(await lookup()).toEqual({ kind: "ok", value: { name: ada, dob: null } });
+    // Without a dob, the fake's default one.
+    expect(await lookup()).toEqual({ kind: "ok", value: { name: ada, dob: "1990-01-01" } });
+    expect((await api.call("POST", "/v1/_test/kyc/identity", { json: { kind: "bvn", number: "22222222203", name: ada, dob: "1985-05-05" } })).status).toBe(200);
+    expect(await lookup()).toEqual({ kind: "ok", value: { name: ada, dob: "1985-05-05" } });
+    expect((await api.call("POST", "/v1/_test/kyc/identity", { json: { kind: "bvn", number: "22222222203", name: ada, dob: "5 May 1985" } })).status).toBe(400);
     expect((await api.call("POST", "/v1/_test/kyc/identity", { json: { kind: "passport", number: "1", name: ada } })).status).toBe(400);
     expect((await api.call("POST", "/v1/_test/kyc/identity", { json: { kind: "bvn", number: "1", name: ada, extra: 1 } })).status).toBe(400);
   });

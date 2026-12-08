@@ -1,7 +1,7 @@
 import { userInfo } from "node:os";
 import { main, runIdRelease } from "./cli.js";
 
-// `pnpm ops:id:release <username> <bvn|nin> --note <text> --yes`
+// `pnpm ops:id:release <username> [--kind bvn|nin] --note <text> --yes`: with no --kind, every Tier 2 ID the user holds
 process.exitCode = await main(runIdRelease, process.argv.slice(2), {
   out: (l) => process.stdout.write(`${l}\n`),
   err: (l) => process.stderr.write(`${l}\n`),

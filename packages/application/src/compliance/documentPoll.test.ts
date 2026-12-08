@@ -11,9 +11,11 @@ const t = useTestDb();
 const ADA = "0192f0a0-0000-7000-8000-0000000000a1";
 const NOW = new Date("2026-12-08T10:00:00Z");
 const BVN = "22345678901";
+const NIN = "12345678902";
 const ADA_NAME = { first: "Ada", middle: "Chioma", last: "Okafor" };
 const LIMITS = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } };
-const FLAGS = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: true, tier2Enabled: true, tier3Enabled: true, recoveryEnabled: true };
+const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90 };
+const FLAGS = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: true, tier2Enabled: true, tier3Enabled: true, recoveryEnabled: true, tier2RequiresBvn: true };
 const ADDRESS = { line1: "12 Admiralty Way", city: "Lekki", state: "Lagos", country: "NG" as const };
 const BY = { actor: "ops-cli:tester", note: "looked at it" };
 
@@ -35,7 +37,28 @@ beforeEach(async () => {
   await t.uow.run((r) => r.accounts.insertBankAccount({ userId: ADA, bankCode: "058", accountNumber: "0123456789", accountName: "OKAFOR ADA CHIOMA", verified: true, now: NOW }));
   await config("limit_tiers", 1, LIMITS);
   await config("feature_flags", 1, FLAGS);
+  await config("risk_settings", 1, RISK);
+  // Ada holds Tier 2 with both IDs the flag asks for.
+  await t.uow.run(async (r) => {
+    for (const [kind, number] of [["nin", NIN], ["bvn", BVN]] as const) {
+      await r.compliance.claimVerifiedId(kind, number, ADA, NOW);
+      await r.compliance.setIdNumber(ADA, kind, number, NOW);
+    }
+  });
 });
+
+/**
+ * Takes IDs away from Ada, as `id:release` would (without the freeze): numbers are set once, so her `users_kyc`
+ * row goes and the IDs she keeps are stored again. Call it before anything stores her address.
+ */
+async function dropIds(kinds: Array<"nin" | "bvn">) {
+  await t.owner`delete from users_kyc where user_id = ${ADA}`;
+  await t.owner`delete from verified_ids where user_id = ${ADA} and kind in ${t.owner(kinds)}`;
+  const kept = ([["nin", NIN], ["bvn", BVN]] as const).filter(([k]) => !kinds.includes(k));
+  await t.uow.run(async (r) => {
+    for (const [kind, number] of kept) await r.compliance.setIdNumber(ADA, kind, number, NOW);
+  });
+}
 
 const logs: Array<{ event: string } & Record<string, unknown>> = [];
 const log: Logger = {
@@ -55,7 +78,7 @@ async function pendingDocument(o: { userId?: string | null; purpose?: "tier3" | 
   const userId = o.userId === undefined ? ADA : o.userId;
   await t.uow.run(async (r) => {
     if (userId && (o.purpose ?? "tier3") === "tier3") await r.compliance.setAddress(userId, ADDRESS, NOW);
-    await r.compliance.insertCheck({ id, userId, purpose: o.purpose ?? "tier3", kind: "document", number: null, providerRef: ref, status: "pending", createdAt: o.createdAt ?? NOW, decidedAt: null });
+    await r.compliance.insertCheck({ id, userId, purpose: o.purpose ?? "tier3", kind: "document", number: null, providerRef: ref, status: "pending", createdAt: o.createdAt ?? NOW, decidedAt: null, pairCheckId: null, confirmVerdict: null });
   });
   return { id, ref };
 }
@@ -136,7 +159,7 @@ describe("pollDocuments", () => {
     expect(await pollDocuments(deps())).toBe(true);
     expect(await statusOf(doc.id)).toBe("rejected");
     expect(await cases()).toEqual([]);
-    expect(await outbox()).toEqual([{ key: `verification_review:${doc.id}:refused`, payload: { template: "verification_review", userId: ADA, checkId: doc.id, refused: true } }]);
+    expect(await outbox()).toEqual([{ key: `verification_review:${doc.id}:refused`, payload: { template: "verification_review", userId: ADA, checkId: doc.id, refused: true, refusedKind: "document" } }]);
   });
 
   it("a pending result changes nothing; an unknown result or a throw makes the pass unclean, and the other checks still run", async () => {
@@ -236,6 +259,28 @@ describe("pollDocuments", () => {
     expect(await pollDocuments(deps({ kyc: racing }))).toBe(true);
     expect(await statusOf(doc.id)).toBe("rejected");
     expect(await cases()).toEqual([]);
+  });
+
+  it("a document approved while the BVN is missing is recorded and leaves tier 2", async () => {
+    await dropIds(["bvn"]);
+    await config("feature_flags", 2, { ...FLAGS, tier2RequiresBvn: false });
+    const doc = await pendingDocument();
+    // The flag is turned on while the document is with the provider.
+    await config("feature_flags", 3, FLAGS);
+    await kyc.setDocumentResult(doc.ref, "approved", ADA_NAME);
+    expect(await pollDocuments(deps())).toBe(true);
+    expect(await statusOf(doc.id)).toBe("approved");
+    expect((await cases()).filter((c) => c.status === "open")).toEqual([]);
+    expect(await tierOf()).toBe(2);
+    expect(await outbox()).toEqual([]);
+    expect(await t.uow.run((r) => r.compliance.hasApprovedTier3Document(ADA))).toBe(true);
+  });
+
+  it("a rejected document's refusal is the document variant", async () => {
+    const doc = await pendingDocument();
+    await kyc.setDocumentResult(doc.ref, "rejected");
+    await pollDocuments(deps());
+    expect((await outbox()).map((m) => m.payload["refusedKind"])).toEqual(["document"]);
   });
 
   it.todo("an approved recovery document with no user is rejected and never completes");
@@ -344,23 +389,33 @@ describe("pollDocuments: recovery documents", () => {
 });
 
 describe("settleCheck (kyc:decide)", () => {
-  /** Ada's BVN held for a person by a flagged screen: a `screen_review` check and an open `person_screen` case. */
-  async function screenReview(): Promise<string> {
+  /**
+   * Ada's NIN and BVN, a Tier 1 user holding neither, held for a person: by a flagged screen (`screen_review` rows
+   * and an open `person_screen` case) or, with `partial`, by a BVN that only partly matches (`review` rows and an
+   * open `id_review` case). Answers the try's NIN row id (the anchor) and its BVN row id.
+   */
+  async function heldTry(o: { partial?: boolean } = {}): Promise<{ nin: string; bvn: string }> {
     await t.owner`update users set tier = 1 where id = ${ADA}`;
-    await kyc.setIdentity("bvn", BVN, ADA_NAME);
-    await screening.flagPerson("Okafor", "review");
-    expect(await verifyTier2({ uow: t.uow, clock, kyc, screening, log }, ADA, { kind: "bvn", number: BVN })).toEqual({ kind: "ok", value: { review: true } });
-    const [c] = await t.owner<{ id: string }[]>`select id from identity_checks where user_id = ${ADA} and status = 'screen_review'`;
-    if (!c) throw new Error("no screen_review check");
-    return c.id;
+    await dropIds(["nin", "bvn"]);
+    await kyc.setIdentity("nin", NIN, ADA_NAME);
+    await kyc.setIdentity("bvn", BVN, o.partial ? { ...ADA_NAME, first: "Adaeze" } : ADA_NAME);
+    if (!o.partial) await screening.flagPerson("Okafor", "review");
+    expect(await verifyTier2({ uow: t.uow, clock, kyc, screening, log }, ADA, { nin: NIN, bvn: BVN })).toEqual({ kind: "ok", value: { review: true } });
+    const rows = await t.owner<{ id: string; kind: string }[]>`select id, kind from identity_checks where user_id = ${ADA} and kind in ('nin', 'bvn')`;
+    const nin = rows.find((c) => c.kind === "nin")?.id;
+    const bvn = rows.find((c) => c.kind === "bvn")?.id;
+    if (!nin || !bvn) throw new Error("no held try");
+    return { nin, bvn };
   }
+  /** The anchor of a try held by the person screen. */
+  const screenReview = async () => (await heldTry()).nin;
 
   it("kyc:decide approve on a screen review raises to tier 2", async () => {
     const checkId = await screenReview();
     expect(await settleCheck(deps(), checkId, "approve", BY)).toEqual({ kind: "ok", value: { status: "matched" } });
     expect(await tierOf()).toBe(2);
     expect(await statusOf(checkId)).toBe("matched");
-    expect(await t.owner`select kind from verified_ids where user_id = ${ADA}`).toEqual([{ kind: "bvn" }]);
+    expect(await t.owner`select kind from verified_ids where user_id = ${ADA} order by kind`).toEqual([{ kind: "bvn" }, { kind: "nin" }]);
     expect(await cases()).toEqual([{ kind: "person_screen", subject_id: checkId, status: "closed", closed_by: BY.actor }]);
     expect(await audits()).toEqual([{ actor: BY.actor, action: "kyc:decide:approve", subject_id: checkId, note: BY.note }]);
     expect((await outbox()).map((m) => m.payload["template"])).toEqual(["verification_review", "identity_verified"]);
@@ -422,7 +477,7 @@ describe("settleCheck (kyc:decide)", () => {
     expect((await cases()).map((c) => [c.status, c.closed_by])).toEqual([["closed", BY.actor]]);
     expect(await audits()).toEqual([{ actor: BY.actor, action: "kyc:decide:approve:id_in_use", subject_id: checkId, note: BY.note }]);
     // The same refusal notice as a reject.
-    expect((await outbox()).at(-1)).toEqual({ key: `verification_review:${checkId}:refused`, payload: { template: "verification_review", userId: ADA, checkId, refused: true } });
+    expect((await outbox()).at(-1)).toEqual({ key: `verification_review:${checkId}:refused`, payload: { template: "verification_review", userId: ADA, checkId, refused: true, refusedKind: "id" } });
     // Again: the check is final and settled; nothing more is written.
     expect(codeOf(await settleCheck(deps(), checkId, "approve", BY))).toBe("CONFLICT");
     expect(await audits()).toHaveLength(1);
@@ -461,7 +516,7 @@ describe("settleCheck (kyc:decide)", () => {
     expect(await t.owner`select 1 from verified_ids`).toEqual([]);
     expect((await cases()).map((c) => [c.status, c.closed_by])).toEqual([["closed", BY.actor]]);
     expect(await audits()).toEqual([{ actor: BY.actor, action: "kyc:decide:reject", subject_id: checkId, note: BY.note }]);
-    expect((await outbox()).at(-1)).toEqual({ key: `verification_review:${checkId}:refused`, payload: { template: "verification_review", userId: ADA, checkId, refused: true } });
+    expect((await outbox()).at(-1)).toEqual({ key: `verification_review:${checkId}:refused`, payload: { template: "verification_review", userId: ADA, checkId, refused: true, refusedKind: "id" } });
     // Idempotent; the other decision is refused.
     expect(await settleCheck(deps(), checkId, "reject", BY)).toEqual({ kind: "ok", value: { status: "rejected" } });
     expect(codeOf(await settleCheck(deps(), checkId, "approve", BY))).toBe("CONFLICT");
@@ -493,7 +548,7 @@ describe("settleCheck (kyc:decide)", () => {
     expect(codeOf(await settleCheck(deps(), newId(), "approve", BY))).toBe("NOT_FOUND");
     expect(codeOf(await settleCheck(deps(), "nope", "approve", BY))).toBe("NOT_FOUND");
     const matched = newId();
-    await t.uow.run((r) => r.compliance.insertCheck({ id: matched, userId: ADA, purpose: "tier2", kind: "bvn", number: BVN, providerRef: null, status: "matched", createdAt: NOW, decidedAt: NOW }));
+    await t.uow.run((r) => r.compliance.insertCheck({ id: matched, userId: ADA, purpose: "tier2", kind: "bvn", number: BVN, providerRef: null, status: "matched", createdAt: NOW, decidedAt: NOW, pairCheckId: null, confirmVerdict: null }));
     expect(codeOf(await settleCheck(deps(), matched, "approve", BY))).toBe("CONFLICT");
     expect(codeOf(await settleCheck(deps(), matched, "reject", BY))).toBe("CONFLICT");
     expect(await audits()).toEqual([]);
@@ -505,6 +560,73 @@ describe("settleCheck (kyc:decide)", () => {
     expect(await statusOf(doc.id)).toBe("rejected");
     expect(await outbox()).toEqual([]);
     expect(await audits()).toEqual([{ actor: BY.actor, action: "kyc:decide:approve:rejected_no_target", subject_id: doc.id, note: BY.note }]);
+  });
+
+  it("kyc:decide approve on an id_review case raises to tier 2", async () => {
+    const { nin, bvn } = await heldTry({ partial: true });
+    expect(await settleCheck(deps(), nin, "approve", BY)).toEqual({ kind: "ok", value: { status: "matched" } });
+    expect(await tierOf()).toBe(2);
+    expect([await statusOf(nin), await statusOf(bvn)]).toEqual(["matched", "matched"]);
+    expect(await t.owner`select kind from verified_ids where user_id = ${ADA} order by kind`).toEqual([{ kind: "bvn" }, { kind: "nin" }]);
+    expect(await cases()).toEqual([{ kind: "id_review", subject_id: nin, status: "closed", closed_by: BY.actor }]);
+    expect(await audits()).toEqual([{ actor: BY.actor, action: "kyc:decide:approve", subject_id: nin, note: BY.note }]);
+    expect((await outbox()).filter((m) => m.payload["template"] === "identity_verified").map((m) => m.payload["kind"])).toEqual(["nin_bvn"]);
+  });
+
+  it("kyc:decide reject on an id_review pair rejects both checks and closes the case", async () => {
+    const { nin, bvn } = await heldTry({ partial: true });
+    expect(await settleCheck(deps(), nin, "reject", BY)).toEqual({ kind: "ok", value: { status: "rejected" } });
+    expect([await statusOf(nin), await statusOf(bvn)]).toEqual(["rejected", "rejected"]);
+    expect(await tierOf()).toBe(1);
+    expect(await t.owner`select 1 from verified_ids`).toEqual([]);
+    expect(await cases()).toEqual([{ kind: "id_review", subject_id: nin, status: "closed", closed_by: BY.actor }]);
+    expect(await audits()).toEqual([{ actor: BY.actor, action: "kyc:decide:reject", subject_id: nin, note: BY.note }]);
+  });
+
+  it("kyc:decide by the BVN id then the NIN id is one decision", async () => {
+    const approved = await heldTry({ partial: true });
+    expect(await settleCheck(deps(), approved.bvn, "approve", BY)).toEqual({ kind: "ok", value: { status: "matched" } });
+    expect((await cases()).map((c) => [c.kind, c.subject_id, c.status])).toEqual([["id_review", approved.nin, "closed"]]);
+    expect(await audits()).toEqual([{ actor: BY.actor, action: "kyc:decide:approve", subject_id: approved.nin, note: BY.note }]);
+    const sent = (await outbox()).length;
+    expect(await settleCheck(deps(), approved.nin, "approve", BY)).toEqual({ kind: "ok", value: { status: "matched" } });
+    expect(await audits()).toHaveLength(1);
+    expect(await outbox()).toHaveLength(sent);
+  });
+
+  it("kyc:decide reject by the BVN id then the NIN id is one decision", async () => {
+    const { nin, bvn } = await heldTry({ partial: true });
+    expect(await settleCheck(deps(), bvn, "reject", BY)).toEqual({ kind: "ok", value: { status: "rejected" } });
+    expect((await cases()).map((c) => c.status)).toEqual(["closed"]);
+    expect(await settleCheck(deps(), nin, "reject", BY)).toEqual({ kind: "ok", value: { status: "rejected" } });
+    expect(await audits()).toEqual([{ actor: BY.actor, action: "kyc:decide:reject", subject_id: nin, note: BY.note }]);
+    expect((await outbox()).filter((m) => m.payload["refused"] === true).map((m) => m.key)).toEqual([`verification_review:${nin}:refused`]);
+  });
+
+  it("a rejected screen-review ID check's refusal is the ID variant", async () => {
+    const checkId = await screenReview();
+    await settleCheck(deps(), checkId, "reject", BY);
+    expect((await outbox()).filter((m) => m.payload["refused"] === true).map((m) => m.payload["refusedKind"])).toEqual(["id"]);
+  });
+
+  it("a rejected id_review pair's refusal is the pair variant", async () => {
+    const { nin } = await heldTry({ partial: true });
+    await settleCheck(deps(), nin, "reject", BY);
+    expect((await outbox()).filter((m) => m.payload["refused"] === true)).toEqual([
+      { key: `verification_review:${nin}:refused`, payload: { template: "verification_review", userId: ADA, checkId: nin, refused: true, refusedKind: "id_pair" } },
+    ]);
+  });
+
+  it("kyc:decide approve on a tier3 document for a user missing the BVN leaves tier 2", async () => {
+    await dropIds(["bvn"]);
+    const doc = await pendingDocument();
+    await kyc.setDocumentResult(doc.ref, "review");
+    await pollDocuments(deps());
+    expect(await settleCheck(deps(), doc.id, "approve", BY)).toEqual({ kind: "ok", value: { status: "approved" } });
+    expect(await statusOf(doc.id)).toBe("approved");
+    expect(await tierOf()).toBe(2);
+    expect(await audits()).toEqual([{ actor: BY.actor, action: "kyc:decide:approve", subject_id: doc.id, note: BY.note }]);
+    expect((await outbox()).filter((m) => m.payload["template"] === "identity_verified")).toEqual([]);
   });
 
   // "kyc:decide approve completes a pending recovery" is in tools/ops (it.todo until Task 8).

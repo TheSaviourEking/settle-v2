@@ -1,10 +1,10 @@
 import { newId, parseUsd, usd, type FeatureFlags, type LimitsView, type LimitTiers, type Outcome, type Usd } from "@settle/contracts";
-import { lagosDayStart, moneyOutBlock, moneyOutStatus, receiveCrossesThreshold, tiersOpenAbove } from "@settle/domain";
-import type { CashoutProfile, Clock, ErrorReporter, Logger, UnitOfWork } from "@settle/ports";
+import { lagosDayStart, missingTier2Ids, moneyOutBlock, moneyOutStatus, receiveCrossesThreshold, tiersOpenAbove } from "@settle/domain";
+import type { CashoutProfile, Clock, ErrorReporter, IdKind, Logger, Repos, UnitOfWork } from "@settle/ports";
 import { resolveConfig } from "../config/resolve.js";
 import { moneyOutToday } from "../payouts/options.js";
 import { refuse } from "../payouts/refusal.js";
-import { TIER_LABELS } from "./country.js";
+import { tierLabels } from "./country.js";
 import { lagosDay, NOTIFY_COMPLIANCE, type CompliancePayload } from "./notices.js";
 
 /** How every money-out limit refusal ends: nothing moved, and money in is never limited. */
@@ -19,14 +19,29 @@ const tierLimits = (limits: LimitTiers, tier: number) => limits.tiers[String(tie
  * `AMOUNT_TOO_LARGE` or `TIER_REQUIRED` refusal. The lowest enabled tier above `tier` whose per-transaction limit
  * holds `amount` and whose daily limit holds `usedToday + amount`, as `{ verifyTier, verifyDailyUsd }` (micro-USD);
  * empty when no tier would, or none is open (`tiersOpenAbove`).
+ *  - A Tier 1 user also gets `verifyIds`: the Tier 2 IDs to verify first, whichever tier the hint names ("nin,bvn",
+ *    or "nin" with `tier2RequiresBvn` off).
+ *  - `missingIds` (`missingIdsFor`): the Tier 2 IDs a user at Tier 2 or above still lacks. Any at all means no
+ *    hint: Tier 3 waits for the ID, and a money flow never asks for it (D20). Ignored below Tier 2.
  */
-export function verifyHint(i: { tier: number; limits: LimitTiers; flags: FeatureFlags; amount: Usd; usedToday: Usd }): Record<string, string> {
+export function verifyHint(i: { tier: number; limits: LimitTiers; flags: FeatureFlags; amount: Usd; usedToday: Usd; missingIds: IdKind[] }): Record<string, string> {
+  if (i.tier >= 2 && i.missingIds.length > 0) return {};
   for (const t of tiersOpenAbove(i.tier, i.flags)) {
     const l = tierLimits(i.limits, t);
     const daily = parseUsd(l.dailyUsd);
-    if (parseUsd(l.perTxUsd) >= i.amount && daily >= i.usedToday + i.amount) return { verifyTier: String(t), verifyDailyUsd: daily.toString() };
+    if (parseUsd(l.perTxUsd) >= i.amount && daily >= i.usedToday + i.amount) {
+      return { verifyTier: String(t), verifyDailyUsd: daily.toString(), ...(i.tier < 2 ? { verifyIds: i.flags.tier2RequiresBvn ? "nin,bvn" : "nin" } : {}) };
+    }
   }
   return {};
+}
+
+/**
+ * `verifyHint`'s `missingIds`: the Tier 2 IDs a user at Tier 2 or above lacks under `flags`, read in the caller's
+ * transaction. Below Tier 2 the hint does not use it, so nothing is read. Call it only to build a refusal.
+ */
+export async function missingIdsFor(r: Repos, userId: string, tier: number, flags: FeatureFlags): Promise<IdKind[]> {
+  return tier >= 2 ? missingTier2Ids(await r.compliance.kycStatus(userId), flags.tier2RequiresBvn) : [];
 }
 
 /**
@@ -139,6 +154,7 @@ export async function limitsView(deps: { uow: UnitOfWork; clock: Clock }, userId
   const daily = parseUsd(own.dailyUsd);
   const next = tiersOpenAbove(profile.tier, config.flags.value)[0];
   const status = moneyOutStatus(profile, now);
+  const labels = tierLabels(config.flags.value.tier2RequiresBvn);
   return {
     kind: "ok",
     value: {
@@ -150,7 +166,7 @@ export async function limitsView(deps: { uow: UnitOfWork; clock: Clock }, userId
         remainingUsd: (daily > used ? daily - used : 0n).toString(),
         resetsAt: new Date(lagosDayStart(now).getTime() + DAY_MS).toISOString(),
       },
-      tiers: ([1, 2, 3] as const).map((t) => ({ tier: t, dailyUsd: parseUsd(tierLimits(limits, t).dailyUsd).toString(), label: TIER_LABELS[t] })),
+      tiers: ([1, 2, 3] as const).map((t) => ({ tier: t, dailyUsd: parseUsd(tierLimits(limits, t).dailyUsd).toString(), label: labels[t] })),
       next: next === undefined ? null : { tier: next, dailyUsd: parseUsd(tierLimits(limits, next).dailyUsd).toString() },
       moneyOut: { frozen: status.frozen, locked: status.locked, lockedUntil: status.lockedUntil?.toISOString() ?? null },
     },

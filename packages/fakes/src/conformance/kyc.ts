@@ -11,7 +11,11 @@ export interface KycControls {
   setLookupTimeout?(): Promise<{ kind: "bvn" | "nin"; number: string }>;
   /** Makes an existing document check report a status this system does not recognise. */
   setUnrecognisedDocumentStatus?(providerRef: string): Promise<void>;
+  /** Returns a BVN whose confirmation the provider cannot answer (it times out). */
+  setConfirmTimeout?(): Promise<string>;
 }
+
+const PERSON = { first: "Ada", middle: null, last: "Okonkwo" };
 
 /** What every KycProvider (fake or real) must do. Real adapters run it against their recorded fixtures. */
 export function kycConformance(make: () => KycProvider | Promise<KycProvider>, name = "KycProvider", controls: KycControls = {}): void {
@@ -21,6 +25,25 @@ export function kycConformance(make: () => KycProvider | Promise<KycProvider>, n
       expect(p.manifest.provider).toMatch(/\S/);
       expect(Array.isArray(p.manifest.idKinds)).toBe(true);
       expect(typeof p.manifest.documents).toBe("boolean");
+    });
+
+    it("manifest.confirmKinds is a subset of [\"bvn\"]", async () => {
+      const p = await make();
+      expect(Array.isArray(p.manifest.confirmKinds)).toBe(true);
+      for (const k of p.manifest.confirmKinds) expect(["bvn"]).toContain(k);
+    });
+
+    it("confirmId is a well-formed Outcome, and an ok has boolean firstName.match and lastName.match", async () => {
+      const p = await make();
+      const r = await p.confirmId({ kind: "bvn", number: "00000000001", name: PERSON, dob: "1990-01-01" });
+      expectWellFormedOutcome(r);
+      if (r.kind === "ok") {
+        expect(typeof r.value.firstName.match).toBe("boolean");
+        expect(typeof r.value.lastName.match).toBe("boolean");
+        for (const f of [r.value.firstName, r.value.lastName, ...(r.value.dob ? [r.value.dob] : [])]) {
+          if (f.confidence !== null) expect(f.confidence >= 0 && f.confidence <= 100).toBe(true);
+        }
+      }
     });
 
     it("lookupId is always a well-formed Outcome", async () => {
@@ -49,7 +72,13 @@ export function kycConformance(make: () => KycProvider | Promise<KycProvider>, n
       expect(["rejected", "unknown"]).toContain(r.kind);
     });
 
-    const { seedIdentity, setLookupTimeout, setUnrecognisedDocumentStatus } = controls;
+    const { seedIdentity, setLookupTimeout, setUnrecognisedDocumentStatus, setConfirmTimeout } = controls;
+    if (setConfirmTimeout) {
+      it("a confirmation that times out is unknown, never ok", async () => {
+        const p = await make();
+        expect((await p.confirmId({ kind: "bvn", number: await setConfirmTimeout(), name: PERSON, dob: null })).kind).toBe("unknown");
+      });
+    }
     if (seedIdentity) {
       it("an existing identity is ok with a non-empty first and last name", async () => {
         const p = await make();

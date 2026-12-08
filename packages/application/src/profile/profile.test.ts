@@ -10,7 +10,7 @@ const ADA = "0192f0a0-0000-7000-8000-000000000001";
 
 async function seed(): Promise<void> {
   await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
-    values ('feature_flags', 1, ${t.owner.json({ payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true })}, '1970-01-01', 'seed', 'test')`;
+    values ('feature_flags', 1, ${t.owner.json({ payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true })}, '1970-01-01', 'seed', 'test')`;
   await t.owner`insert into users (id, username, display_name, wallet_status, created_at)
     values (${ADA}, 'ada', 'Ada Okonkwo', 'ready', '2026-03-15T23:59:59Z')`;
   await t.owner`insert into ledger_accounts (key, kind, normal_side) values (${`user:${ADA}:available`}, 'user_available', 'credit')`;

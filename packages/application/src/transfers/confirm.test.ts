@@ -20,8 +20,8 @@ const NOW = new Date("2026-11-19T10:00:00Z");
 const ADA_ADDR = "0x1200000000000000000000000000000000aaab34";
 const BOB_ADDR = "0xb0b0000000000000000000000000000000000b0b";
 const LIMITS = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } };
-const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000 };
-const FLAGS = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true };
+const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90 };
+const FLAGS = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true };
 
 let clock: FixedClock;
 let notifier: ReturnType<typeof createFakeNotifier>;
@@ -216,7 +216,7 @@ describe("confirmTransfer", () => {
     const refused = await confirmTransfer(deps(), ADA, { quoteId: sq, code: await codeFor(sq) });
     expect(codeOf(refused)).toBe("LIMIT_EXCEEDED");
     // The D20 verify hint rides along: Tier 2 would hold the day.
-    expect(detailOf(refused)).toEqual({ remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000" });
+    expect(detailOf(refused)).toEqual({ remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" });
     expect(await quoteUsed(sq)).toBeNull();
     // $150 cashed out + $50 sent fills the $200 day: not even a $1 cash-out can be quoted now.
     const s2 = await sendQuote("50");

@@ -1,7 +1,7 @@
 import { newId, ok, parseUsd, usd, type FeatureFlags, type Outcome, type TransferState } from "@settle/contracts";
 import { checkLimits, newSerial, transferReserveEntry, userAvailable, userReserved, type SerialRandom } from "@settle/domain";
 import type { CashoutProfile, NewTransfer, Repos, ScreeningProvider, StepUpKey, TransferKind, TransferQuoteRecord, TransferRecord } from "@settle/ports";
-import { moneyOutRefusal, noteLimitIfReached, noteLimitReached, verifyHint } from "../compliance/limits.js";
+import { missingIdsFor, moneyOutRefusal, noteLimitIfReached, noteLimitReached, verifyHint } from "../compliance/limits.js";
 import { consumeStepUp, verifyStepUpCode } from "../identity/stepUp.js";
 import { isId } from "../links/links.js";
 import { moneyOutToday } from "../payouts/options.js";
@@ -207,7 +207,8 @@ export async function confirmTransfer(
         minUsd,
       });
       if (!check.ok) {
-        const hint = verifyHint({ tier: profile.tier, limits, flags: g.flags, amount: quote.amountUsd, usedToday });
+        const missingIds = await missingIdsFor(r, userId, profile.tier, g.flags);
+        const hint = verifyHint({ tier: profile.tier, limits, flags: g.flags, amount: quote.amountUsd, usedToday, missingIds });
         throw new Refused(sendLimitRefusal(check, minUsd, perTxOf(limits, profile.tier), hint));
       }
       const daily = limits.tiers[String(profile.tier) as "1" | "2" | "3"]?.dailyUsd;

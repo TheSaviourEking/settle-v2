@@ -1,7 +1,7 @@
 import { formatUsd, newId, ok, parseUsd, usd, type Outcome, type Usd } from "@settle/contracts";
 import { checkLimits, userAvailable, type LimitCheck } from "@settle/domain";
 import type { CashoutProfile, Clock, Logger, Repos, UnitOfWork, WalletProvider } from "@settle/ports";
-import { LIMIT_REFUSAL_TAIL, moneyOutRefusal, noteLimitReached, verifyHint } from "../compliance/limits.js";
+import { LIMIT_REFUSAL_TAIL, missingIdsFor, moneyOutRefusal, noteLimitReached, verifyHint } from "../compliance/limits.js";
 import { resolveConfig, type ResolvedConfig } from "../config/resolve.js";
 import { CENT, cleanNote, isId, NOTE_MAX } from "../links/links.js";
 import { payoutWallet } from "../payouts/applyTransition.js";
@@ -130,7 +130,8 @@ export async function priceAndStore(
   // A refusal for the day's limit is the moment to say so (D17): the notice, once a day, in its own transaction.
   const refused = async (check: Exclude<LimitCheck, { ok: true }>): Promise<Outcome<never>> => {
     if (check.code === "LIMIT_EXCEEDED") await noteLimitReached(deps, userId, now);
-    return sendLimitRefusal(check, minUsd, perTxOf(config.limits.value, profile.tier), verifyHint({ ...limitInput, flags: config.flags.value }));
+    const missingIds = await deps.uow.run((r) => missingIdsFor(r, userId, profile.tier, config.flags.value));
+    return sendLimitRefusal(check, minUsd, perTxOf(config.limits.value, profile.tier), verifyHint({ ...limitInput, flags: config.flags.value, missingIds }));
   };
   const preview = checkLimits({ ...limitInput, available: state.available });
   if (!preview.ok) return refused(preview);

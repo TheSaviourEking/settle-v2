@@ -1,4 +1,4 @@
-import type { Asset, Chain, ChainAddress, Ngn, NotifyTemplate, Outcome, PersonName, ProviderPayoutStatus, Usd } from "@settle/contracts";
+import type { Asset, Chain, ChainAddress, IdConfirmation, Ngn, NotifyTemplate, Outcome, PersonName, ProviderPayoutStatus, Usd } from "@settle/contracts";
 
 /** Key material that must never leak into logs, JSON or string interpolation. */
 export interface SecretHandoff {
@@ -75,17 +75,24 @@ export interface ScreeningProvider {
 
 export interface KycManifest {
   provider: string;
+  /** The kinds `lookupId` can answer. */
   idKinds: Array<"bvn" | "nin">;
+  /** The kinds `confirmId` can answer. */
+  confirmKinds: Array<"bvn">;
   documents: boolean;
 }
 
 /**
- * Identity facts from a provider. It only returns facts: the name match is ours. `rejected("NOT_FOUND")` means
- * the number does not exist. A document check is asynchronous: the worker polls `documentResult`.
+ * Identity facts from a provider. It only returns facts: the name match and the confirmation verdict are ours.
+ * `rejected("NOT_FOUND")` means the number does not exist. A document check is asynchronous: the worker polls
+ * `documentResult`.
  */
 export interface KycProvider {
   manifest: KycManifest;
+  /** `dob` is `yyyy-mm-dd` or null: the adapter normalises the vendor's format, because `confirmId` sends it on. */
   lookupId(i: { kind: "bvn" | "nin"; number: string }): Promise<Outcome<{ name: PersonName; dob: string | null }>>;
+  /** Whether this name and date of birth belong to the number, field by field; the record is never returned (D1). */
+  confirmId(i: { kind: "bvn"; number: string; name: PersonName; dob: string | null }): Promise<Outcome<IdConfirmation>>;
   /** `ref` is our pre-generated `identity_checks.id`. The images are never stored or logged. */
   submitDocument(i: { ref: string; front: Uint8Array; back?: Uint8Array; selfie: Uint8Array }): Promise<Outcome<{ providerRef: string }>>;
   documentResult(providerRef: string): Promise<Outcome<{ status: "pending" | "approved" | "rejected" | "review"; name: PersonName | null }>>;

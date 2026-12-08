@@ -1,23 +1,27 @@
 import { formatUsd, parseUsd, usd, type FeatureFlags, type NotifyTemplate } from "@settle/contracts";
-import { lagosDayStart, tiersOpenAbove, userAvailable } from "@settle/domain";
+import { lagosDayStart, missingTier2Ids, tiersOpenAbove, userAvailable } from "@settle/domain";
 import type { CheckKind, Clock, ContactRef, UnitOfWork } from "@settle/ports";
 import { createHmac } from "node:crypto";
 import { isId } from "../links/links.js";
 import { moneyOutToday } from "../payouts/options.js";
-import { DOCUMENT_NAME, ID_NAMES, ID_NAMES_JOINED } from "./country.js";
+import { DOCUMENT_NAME, ID_NAMES, tier2IdsPhrase } from "./country.js";
 
 /** The worker topic for limits and verification mail (email only, to the person's current email). */
 export const NOTIFY_COMPLIANCE = "notify.compliance";
 
 /** What goes in the outbox for `notify.compliance`: ids and non-personal facts only, never a number or a name. */
 export type CompliancePayload =
-  /** A Tier 2 (bvn, nin) or Tier 3 (document) check raised the tier. Keyed `identity_verified:{checkId}`. */
-  | { template: "identity_verified"; userId: string; checkId: string; kind: CheckKind; tier: 2 | 3; verifiedAt: string }
+  /**
+   * A Tier 2 (a NIN and BVN pair: `nin_bvn`; or one ID) or Tier 3 (document) check raised the tier. Keyed
+   * `identity_verified:{checkId}` (a pair's NIN row).
+   */
+  | { template: "identity_verified"; userId: string; checkId: string; kind: CheckKind | "nin_bvn"; tier: 2 | 3; verifiedAt: string }
   /**
    * A check is waiting on a person, keyed `verification_review:{checkId}`; or, with `refused`, it did not pass,
-   * keyed `verification_review:{checkId}:refused`.
+   * keyed `verification_review:{checkId}:refused`. `refusedKind` picks the refusal's words: a `document`, an `id`
+   * held by the person screen, or an `id_pair` whose records did not agree. A refusal without it is a document's.
    */
-  | { template: "verification_review"; userId: string; checkId: string; refused?: true }
+  | { template: "verification_review"; userId: string; checkId: string; refused?: true; refusedKind?: "document" | "id" | "id_pair" }
   /** The money-out limit of the Lagos day `day` (`YYYY-MM-DD`) was reached. Once per user and day (D17). */
   | { template: "limit_reached"; userId: string; day: string };
 
@@ -53,7 +57,7 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
     const email = (await r.accounts.contactsOf(p.userId)).find((c) => c.kind === "email");
     if (!email) return { send: false, reason: "no_email" };
     const send = (data: Record<string, string>): ComplianceNotice => ({ send: true, to: email.value, template: p.template, data });
-    if (p.template === "verification_review") return send(p.refused ? { refused: "true" } : {});
+    if (p.template === "verification_review") return send(p.refused ? { refused: "true", refusedKind: p.refusedKind ?? "document" } : {});
     const tiers = (await r.config.effective("limit_tiers", now)).value.tiers;
     const flags = (await r.config.effective("feature_flags", now)).value;
     if (p.template === "identity_verified") {
@@ -62,11 +66,16 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
         tier: String(p.tier),
         dailyUsd: limitText(tiers[String(p.tier) as "2" | "3"].dailyUsd),
         nextDailyUsd: next ? limitText(tiers[next].dailyUsd) : "",
-        idName: p.kind === "document" ? DOCUMENT_NAME : ID_NAMES[p.kind],
+        idName: p.kind === "document" ? DOCUMENT_NAME : p.kind === "nin_bvn" ? tier2IdsPhrase(true) : ID_NAMES[p.kind],
         verifiedAt: p.verifiedAt,
         url: deps.webOrigin,
       });
     }
+    // A user at Tier 2 or above still missing a Tier 2 ID is asked for nothing: Tier 3 waits for the ID, and a
+    // money moment never asks for it (D20). The email says when the limit resets.
+    const missing = profile.tier >= 2 ? missingTier2Ids(await r.compliance.kycStatus(p.userId), flags.tier2RequiresBvn) : [];
+    const nextTier = missing.length > 0 ? "" : nextTierOf(profile.tier, flags);
+    const idNames = tier2IdsPhrase(flags.tier2RequiresBvn);
     return send({
       moved: bare(formatUsd(await moneyOutToday(r, p.userId, now))),
       balance: bare(formatUsd(usd(await r.ledger.balance(userAvailable(p.userId))))),
@@ -74,8 +83,10 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
       t1: limitText(tiers["1"].dailyUsd),
       t2: limitText(tiers["2"].dailyUsd),
       t3: limitText(tiers["3"].dailyUsd),
-      nextTier: nextTierOf(profile.tier, flags),
-      idNames: ID_NAMES_JOINED,
+      nextTier,
+      // The Tier 2 row of the table, and what the next tier asks for.
+      idNames,
+      nextAsk: nextTier === "2" ? `Verify your ${idNames}` : nextTier === "3" ? `Add an ${DOCUMENT_NAME}` : "",
       verifyUrl: `${deps.webOrigin}/settings/verify`,
     });
   });

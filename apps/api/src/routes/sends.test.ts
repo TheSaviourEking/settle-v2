@@ -110,7 +110,7 @@ describe("send routes", () => {
     expect(err.message).toContain("today's limit for money out");
     expect(err.message).not.toMatch(/cash-out limit/);
     // The D20 verify hint rides along: Tier 2 (on in the seeded flags) would hold the day.
-    expect(err.detail).toEqual({ remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000" });
+    expect(err.detail).toEqual({ remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" });
     expect(err.message).toMatch(/Getting paid is never paused by a limit\.$/);
   });
 

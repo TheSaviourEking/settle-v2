@@ -15,6 +15,13 @@ export const ErrorResponse = z.object({ error: z.object({ code: z.string(), mess
 // ---- shared shapes --------------------------------------------------------------------------
 /** A person's name as the identity checks compare it. Ports and domain import this type from here. */
 export type PersonName = { first: string; middle: string | null; last: string };
+/** One field of an ID confirmation: whether it matched, and how sure the provider is (0 to 100), if it says. */
+export type FieldMatch = { match: boolean; confidence: number | null };
+/**
+ * Whether a name and date of birth belong to an ID number (`KycProvider.confirmId`), field by field. The record
+ * itself is never returned. `dob` is null when none was sent or none came back. The verdict is ours (`confirmVerdict`).
+ */
+export type IdConfirmation = { firstName: FieldMatch; lastName: FieldMatch; dob: FieldMatch | null };
 
 /** Where a recovery attempt stands. Every recovery response is `{ step }`. */
 export const RECOVERY_STEPS = ["identity", "contact", "verify", "awaiting_review", "done", "dead"] as const;
@@ -124,8 +131,10 @@ export const TestFlagsBody = z
   .strict()
   .refine((b) => Object.values(b).some((v) => v !== undefined), "set at least one flag");
 const TestPersonName = z.object({ first: z.string().min(1).max(64), middle: z.string().min(1).max(64).nullable(), last: z.string().min(1).max(64) }).strict();
-/** Fake surface only: the identity a fake BVN or NIN lookup returns. */
-export const TestKycIdentityBody = z.object({ kind: z.enum(["bvn", "nin"]), number: z.string().min(1).max(32), name: TestPersonName }).strict();
+/** Fake surface only: the identity a fake BVN or NIN lookup returns, and a BVN confirmation checks against. */
+export const TestKycIdentityBody = z
+  .object({ kind: z.enum(["bvn", "nin"]), number: z.string().min(1).max(32), name: TestPersonName, dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional() })
+  .strict();
 /** Fake surface only: what the next document-result read returns. */
 export const TestKycDocumentResultBody = z
   .object({ providerRef: z.string().min(1).max(128), status: z.enum(["pending", "approved", "rejected", "review"]), name: TestPersonName.optional() })

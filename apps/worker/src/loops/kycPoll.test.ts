@@ -21,7 +21,7 @@ async function pendingDocument(userId: string): Promise<{ id: string; ref: strin
   if (sent.kind !== "ok") throw new Error("fake kyc refused");
   await deps.uow.run(async (r) => {
     await r.compliance.setAddress(userId, { line1: "12 Admiralty Way", city: "Lekki", state: "Lagos", country: "NG" }, NOW);
-    await r.compliance.insertCheck({ id, userId, purpose: "tier3", kind: "document", number: null, providerRef: sent.value.providerRef, status: "pending", createdAt: NOW, decidedAt: null });
+    await r.compliance.insertCheck({ id, userId, purpose: "tier3", kind: "document", number: null, providerRef: sent.value.providerRef, status: "pending", createdAt: NOW, decidedAt: null, pairCheckId: null, confirmVerdict: null });
   });
   return { id, ref: sent.value.providerRef };
 }

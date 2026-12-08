@@ -1,7 +1,7 @@
 import { newId, ok, parseUsd, usd, type FeatureFlags, type Outcome, type PayoutState } from "@settle/contracts";
 import { checkLimits, newSerial, payoutReserveEntry, userAvailable, userReserved, type SerialRandom } from "@settle/domain";
 import type { CashoutProfile, FundingMode, PayoutQuoteRecord, PayoutRecord, Repos, StepUpKey } from "@settle/ports";
-import { moneyOutRefusal, noteLimitIfReached, noteLimitReached } from "../compliance/limits.js";
+import { missingIdsFor, moneyOutRefusal, noteLimitIfReached, noteLimitReached } from "../compliance/limits.js";
 import { consumeStepUp, verifyStepUpCode } from "../identity/stepUp.js";
 import { isId } from "../links/links.js";
 import { bankNames, corridorOf, minCashout, moneyOutToday, type CashoutDeps } from "./options.js";
@@ -146,7 +146,8 @@ export async function confirmCashout(deps: ConfirmDeps, userId: string, i: { quo
       });
       const tierLimits = limits.tiers[String(profile.tier) as "1" | "2" | "3"];
       if (!check.ok) {
-        const hint = cashoutHint({ tier: profile.tier, limits, flags: g.flags, amount: quote.amountUsd, usedToday }, corridor.maxUsd);
+        const missingIds = await missingIdsFor(r, userId, profile.tier, g.flags);
+        const hint = cashoutHint({ tier: profile.tier, limits, flags: g.flags, amount: quote.amountUsd, usedToday, missingIds }, corridor.maxUsd);
         throw new Refused(limitRefusal(check, minUsd, tierLimits ? parseUsd(tierLimits.perTxUsd) : 0n, corridor.maxUsd, hint));
       }
 

@@ -31,8 +31,8 @@ const LIMITS: LimitTiers = {
     "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" },
   },
 };
-const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000 };
-const FLAGS: FeatureFlags = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: true, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true };
+const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90 };
+const FLAGS: FeatureFlags = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: true, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true };
 /** A copy that does not keep money: the closing words of every limit refusal. */
 const LIMIT_TAIL = /balance is unchanged\. Getting paid is never paused by a limit\.$/;
 
@@ -167,20 +167,30 @@ const moved = async () => {
 const limitNotices = async () => t.owner<{ user_id: string; lagos_day: string; kind: string }[]>`select user_id, lagos_day::text, kind from limit_notices`;
 const complianceMail = async () => t.owner<{ key: string; payload: unknown }[]>`select key, payload from outbox where topic = 'notify.compliance'`;
 const codeOf = (o: Outcome<unknown>) => (o.kind === "rejected" ? o.code : o.kind);
+/** Stores and claims verified IDs for a user, as a past Tier 2 verification left them. */
+async function holdsIds(userId: string, kinds: Array<"nin" | "bvn">) {
+  await t.uow.run(async (r) => {
+    for (const kind of kinds) {
+      const number = kind === "nin" ? "12345678902" : "22345678901";
+      await r.compliance.claimVerifiedId(kind, number, userId, NOW);
+      await r.compliance.setIdNumber(userId, kind, number, NOW);
+    }
+  });
+}
 
 describe("verifyHint", () => {
-  const hint = (tier: number, used: string, amount: string, f: Partial<FeatureFlags> = {}) =>
-    verifyHint({ tier, limits: LIMITS, flags: { ...FLAGS, ...f }, amount: parseUsd(amount), usedToday: parseUsd(used) });
+  const hint = (tier: number, used: string, amount: string, f: Partial<FeatureFlags> = {}, missingIds: Array<"nin" | "bvn"> = []) =>
+    verifyHint({ tier, limits: LIMITS, flags: { ...FLAGS, ...f }, amount: parseUsd(amount), usedToday: parseUsd(used), missingIds });
 
   it("names the lowest enabled higher tier that holds the amount and the day's total", () => {
-    expect(hint(1, "150", "100")).toEqual({ verifyTier: "2", verifyDailyUsd: "2000000000" });
+    expect(hint(1, "150", "100")).toEqual({ verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" });
     // At the edges: the day's total exactly at tier 2's daily limit, and the amount exactly at its per-transaction limit.
-    expect(hint(1, "1900", "100")).toEqual({ verifyTier: "2", verifyDailyUsd: "2000000000" });
-    expect(hint(1, "0", "2000")).toEqual({ verifyTier: "2", verifyDailyUsd: "2000000000" });
+    expect(hint(1, "1900", "100")).toEqual({ verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" });
+    expect(hint(1, "0", "2000")).toEqual({ verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" });
     // One micro-USD over either, with tier 3 off: nothing.
     expect(hint(1, "1900.000001", "100")).toEqual({});
     expect(hint(1, "0", "2000.000001")).toEqual({});
-    expect(hint(1, "150", "1900", { tier3Enabled: true })).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000" });
+    expect(hint(1, "150", "1900", { tier3Enabled: true })).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000", verifyIds: "nin,bvn" });
     expect(hint(2, "1950", "100", { tier3Enabled: true })).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000" });
   });
 
@@ -188,6 +198,22 @@ describe("verifyHint", () => {
     expect(hint(1, "9950", "100", { tier3Enabled: true })).toEqual({});
     expect(hint(1, "0", "10000.01", { tier3Enabled: true })).toEqual({});
     expect(hint(3, "10000", "1")).toEqual({});
+  });
+
+  it("the verify hint names the IDs Tier 2 asks for", () => {
+    // A Tier 1 user, on a Tier 2 hint and on a Tier 3 hint alike.
+    expect(hint(1, "150", "100")).toEqual({ verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" });
+    expect(hint(1, "150", "1900", { tier3Enabled: true })).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000", verifyIds: "nin,bvn" });
+    expect(hint(1, "150", "100", { tier2RequiresBvn: false })).toEqual({ verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin" });
+    expect(hint(1, "150", "1900", { tier3Enabled: true, tier2RequiresBvn: false })).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000", verifyIds: "nin" });
+    // A Tier 2 user's Tier 3 hint names no IDs.
+    expect(hint(2, "1950", "100", { tier3Enabled: true })).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000" });
+    // missingIds is ignored below Tier 2.
+    expect(hint(1, "150", "100", {}, ["bvn"])).toEqual({ verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" });
+  });
+
+  it("a tier 2 user missing an ID gets no verify hint", () => {
+    expect(hint(2, "1950", "100", { tier3Enabled: true }, ["bvn"])).toEqual({});
   });
 
   it("no verify hint when tier2Enabled is off, or tier3Enabled for a Tier 2 user", () => {
@@ -208,7 +234,7 @@ describe("limits across directions", () => {
     expect(await moved()).toBe(2);
     // Past the limit, no ID on file is no obstacle to being told how to raise it.
     const over = await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd("100") });
-    expect(detailOf(over)).toEqual({ remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000" });
+    expect(detailOf(over)).toEqual({ remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" });
     expect(await t.owner`select 1 from users_kyc`).toHaveLength(0);
   });
 
@@ -217,7 +243,7 @@ describe("limits across directions", () => {
     const late = await sendQuote("100");
     const lateCash = await cashQuote("100");
     must(await confirmCash(await cashQuote("150")));
-    const want = { remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000" };
+    const want = { remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" };
     // Quotes, both directions.
     const cashQuoted = await createQuote(cashDeps(), ADA, { amountUsd: parseUsd("100"), bankAccountId: adaBank });
     expect(cashQuoted).toMatchObject({ kind: "rejected", code: "LIMIT_EXCEEDED", message: expect.stringMatching(LIMIT_TAIL) });
@@ -238,7 +264,7 @@ describe("limits across directions", () => {
     must(await confirmCash(await cashQuote("150")));
     const said = await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd("1900") });
     expect(said).toMatchObject({ kind: "rejected", code: "AMOUNT_TOO_LARGE", message: expect.stringMatching(LIMIT_TAIL) });
-    expect(detailOf(said)).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000" });
+    expect(detailOf(said)).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000", verifyIds: "nin,bvn" });
   });
 
   it("no verify hint when no tier would allow the amount: a cash-out over the corridor's maximum", async () => {
@@ -262,7 +288,7 @@ describe("limits across directions", () => {
 
   it("a withdrawal below Tier 2 is refused with the verify hint", async () => {
     await credit(ADA, parseUsd("100"));
-    const want = { verifyTier: "2", verifyDailyUsd: "2000000000" };
+    const want = { verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" };
     const quoted = await quoteWithdraw(sendDeps(), ADA, { addressId: newId(), amount: parseUsd("20") });
     expect(quoted).toMatchObject({ kind: "rejected", code: "TIER_REQUIRED", message: expect.stringMatching(LIMIT_TAIL) });
     expect(detailOf(quoted)).toEqual(want);
@@ -274,6 +300,7 @@ describe("limits across directions", () => {
 
   it("a Tier 2 withdrawal over its limit is hinted Tier 3 when Tier 3 is open", async () => {
     await t.owner`update users set tier = 2 where id = ${ADA}`;
+    await holdsIds(ADA, ["nin", "bvn"]);
     await credit(ADA, parseUsd("100"));
     const addressId = await savedAddress();
     const over = () => quoteWithdraw(sendDeps(), ADA, { addressId, amount: parseUsd("2500") });
@@ -283,6 +310,21 @@ describe("limits across directions", () => {
     const said = await over();
     expect(said).toMatchObject({ kind: "rejected", code: "AMOUNT_TOO_LARGE", message: expect.stringMatching(LIMIT_TAIL) });
     expect(detailOf(said)).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000" });
+  });
+
+  it("a tier 2 user missing an ID gets no verify hint", async () => {
+    await flags({ tier3Enabled: true });
+    await t.owner`update users set tier = 2 where id = ${ADA}`;
+    await holdsIds(ADA, ["nin"]);
+    await credit(ADA, parseUsd("3000"));
+    must(await confirmCash(await cashQuote("150")));
+    const tooMuch = () => quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd("1900") });
+    const said = await tooMuch();
+    expect(said).toMatchObject({ kind: "rejected", code: "LIMIT_EXCEEDED" });
+    expect(detailOf(said)).toEqual({ remainingUsd: "1850000000" });
+    // With both IDs the same refusal names Tier 3.
+    await holdsIds(ADA, ["bvn"]);
+    expect(detailOf(await tooMuch())).toEqual({ remainingUsd: "1850000000", verifyTier: "3", verifyDailyUsd: "10000000000" });
   });
 
   describe("a frozen account cannot cash out, send or withdraw", () => {
@@ -450,7 +492,7 @@ describe("limits across directions", () => {
       out: { dailyUsd: "200000000", perTxUsd: "200000000", usedTodayUsd: "150000000", remainingUsd: "50000000", resetsAt: "2026-11-19T23:00:00.000Z" },
       tiers: [
         { tier: 1, dailyUsd: "200000000", label: "Bank name verified" },
-        { tier: 2, dailyUsd: "2000000000", label: "BVN or NIN" },
+        { tier: 2, dailyUsd: "2000000000", label: "NIN and BVN" },
         { tier: 3, dailyUsd: "10000000000", label: "ID document" },
       ],
       next: { tier: 2, dailyUsd: "2000000000" },

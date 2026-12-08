@@ -37,6 +37,8 @@ const check = (over: Partial<Parameters<import("@settle/ports").ComplianceRepo["
   status: "matched" as const,
   createdAt: NOW,
   decidedAt: NOW as Date | null,
+  pairCheckId: null as string | null,
+  confirmVerdict: null as "match" | "partial" | "no_match" | null,
   ...over,
 });
 
@@ -184,6 +186,77 @@ describe("identity checks", () => {
     expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, [], dayStart))).toBe(0);
   });
 
+  it("a BVN row stores its pair and verdict, and pairOf finds it", async () => {
+    const nin = check({ kind: "nin", number: NIN, status: "review", decidedAt: null });
+    const bvn = check({ status: "review", decidedAt: null, pairCheckId: nin.id, confirmVerdict: "partial" });
+    await t.uow.run(async (r) => {
+      await r.compliance.insertCheck(nin);
+      await r.compliance.insertCheck(bvn);
+    });
+    expect(await t.uow.run((r) => r.compliance.checkById(bvn.id))).toEqual(bvn);
+    expect(await t.uow.run((r) => r.compliance.checkById(nin.id))).toMatchObject({ pairCheckId: null, confirmVerdict: null });
+    expect(await t.uow.run((r) => r.compliance.pairOf(nin.id))).toEqual(bvn);
+    expect(await t.uow.run((r) => r.compliance.pairOf(bvn.id))).toBeNull();
+    expect(await t.uow.run((r) => r.compliance.pairOf("not-a-uuid"))).toBeNull();
+    // One BVN row per NIN row.
+    expect(await dbError(t.uow.run((r) => r.compliance.insertCheck(check({ pairCheckId: nin.id, confirmVerdict: "match" }))))).toMatch(/duplicate key|unique/);
+  });
+
+  it("a pair is only allowed on a tier2 BVN row", async () => {
+    const nin = check({ kind: "nin", number: NIN });
+    await t.uow.run((r) => r.compliance.insertCheck(nin));
+    for (const bad of [
+      check({ kind: "nin", number: NIN, pairCheckId: nin.id }),
+      check({ purpose: "recovery", pairCheckId: nin.id }),
+      check({ kind: "document", number: null, purpose: "tier3", status: "pending", decidedAt: null, pairCheckId: nin.id }),
+      // A verdict only on a paired row.
+      check({ confirmVerdict: "match" }),
+    ]) {
+      expect(await dbError(t.uow.run((r) => r.compliance.insertCheck(bad)))).toMatch(/check constraint/);
+    }
+    expect(await dbError(t.owner`insert into identity_checks (id, user_id, purpose, kind, number_sealed, number_bidx, status, decided_at, pair_check_id, confirm_verdict)
+      values (${newId()}, ${ADA}, 'tier2', 'bvn', 'x', 'y', 'matched', ${NOW.toISOString()}, ${nin.id}, 'maybe')`)).toMatch(/check constraint/);
+  });
+
+  it("the app role cannot change pair_check_id", async () => {
+    const nin = check({ kind: "nin", number: NIN });
+    const bvn = check({ pairCheckId: nin.id, confirmVerdict: "match" });
+    await t.uow.run(async (r) => {
+      await r.compliance.insertCheck(nin);
+      await r.compliance.insertCheck(bvn);
+    });
+    await expect(t.db.$client`update identity_checks set pair_check_id = null where id = ${bvn.id}`).rejects.toThrow(/permission denied/);
+    await expect(t.db.$client`update identity_checks set confirm_verdict = 'no_match' where id = ${bvn.id}`).rejects.toThrow(/permission denied/);
+  });
+
+  it("countChecksSince skips paired rows", async () => {
+    const nin = check({ kind: "nin", number: NIN, status: "mismatch" });
+    await t.uow.run(async (r) => {
+      await r.compliance.insertCheck(nin);
+      await r.compliance.insertCheck(check({ status: "mismatch", pairCheckId: nin.id, confirmVerdict: "no_match" }));
+      // A recovery BVN try is unpaired, so it counts.
+      await r.compliance.insertCheck(check({ purpose: "recovery", status: "mismatch" }));
+    });
+    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, ["bvn", "nin"], lagosDayStart(NOW)))).toBe(2);
+    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, ["bvn"], lagosDayStart(NOW)))).toBe(1);
+  });
+
+  it("hasApprovedTier3Document sees only an approved tier3 document of that user", async () => {
+    const doc = (over: object = {}) => check({ kind: "document", number: null, purpose: "tier3", status: "pending", decidedAt: null, ...over });
+    const has = (userId: string) => t.uow.run((r) => r.compliance.hasApprovedTier3Document(userId));
+    const pending = doc();
+    await t.uow.run(async (r) => {
+      await r.compliance.insertCheck(pending);
+      await r.compliance.insertCheck(doc({ status: "rejected", decidedAt: NOW }));
+      await r.compliance.insertCheck(doc({ purpose: "recovery", status: "approved", decidedAt: NOW }));
+      await r.compliance.insertCheck(doc({ userId: BOB, status: "approved", decidedAt: NOW }));
+    });
+    expect(await has(ADA)).toBe(false);
+    expect(await has(BOB)).toBe(true);
+    await t.uow.run((r) => r.compliance.decideCheck(pending.id, "approved", NOW));
+    expect(await has(ADA)).toBe(true);
+  });
+
   it("pendingCheckOf is the newest pending check; pendingDocuments lists pending documents oldest first", async () => {
     const older = check({ kind: "document", number: null, purpose: "tier3", status: "pending", decidedAt: null, providerRef: "doc_1", createdAt: new Date(NOW.getTime() - 1000) });
     const newer = check({ kind: "document", number: null, purpose: "tier3", status: "pending", decidedAt: null, providerRef: "doc_2", createdAt: NOW });
@@ -246,6 +319,12 @@ describe("cases", () => {
     expect(await uow.run((r) => r.compliance.closeCase(c.id, "ops-cli:ada", "cleared", NOW))).toBe(true);
     expect(await uow.run((r) => r.compliance.closeCase(c.id, "ops-cli:ada", "again", NOW))).toBe(false);
     expect(await uow.run((r) => r.compliance.openCase({ ...c, id: newId() }))).toBe(true);
+  });
+
+  it("an id_review case opens", async () => {
+    const subjectId = newId();
+    expect(await t.uow.run((r) => r.compliance.openCase({ id: newId(), userId: ADA, kind: "id_review", subjectId, openedAt: NOW }))).toBe(true);
+    expect(await t.uow.run((r) => r.compliance.openCasesOf(ADA))).toEqual([expect.objectContaining({ kind: "id_review", subjectId })]);
   });
 
   it("lists cases by status and reads a user's open cases", async () => {

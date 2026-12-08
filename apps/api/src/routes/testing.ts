@@ -58,7 +58,8 @@ export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env" | "uow" | "cl
   /** The identity a fake BVN or NIN lookup returns from now on. */
   app.post("/_test/kyc/identity", async (c) => {
     const body = await parseJson(c, TestKycIdentityBody);
-    await fakes.kyc.setIdentity(body.kind, body.number, body.name);
+    // Without `dob`, the fake's default date of birth: a NIN and a BVN set with one name are one person.
+    await fakes.kyc.setIdentity(body.kind, body.number, body.name, body.dob);
     return c.json({ set: true as const });
   });
 

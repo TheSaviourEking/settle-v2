@@ -1,12 +1,27 @@
 import type { FeatureFlags } from "@settle/contracts";
 
 /**
- * The one place the tier is computed. Tier 1 until the second identity check passes; tier 3 once an
- * approved document and a verified address are also on file; tier 2 in between.
+ * The one place the tier is computed. Tier 1 until the second identity check passes; tier 3 once every Tier 2 ID
+ * is on file and an approved document and a verified address are too; tier 2 in between.
+ *  - `tier2Check`: Tier 2 was granted under the rules of its time. Callers pass `profile.tier >= 2`, or true for a
+ *    pair (or, with `tier2RequiresBvn` off, a NIN) they have just applied.
+ *  - `tier2IdsComplete`: `missingTier2Ids(kycStatus, tier2RequiresBvn).length === 0`, read in the caller's
+ *    transaction after any number it stores. False keeps the answer at 2 at most (R3).
+ *  - `documentApproved`: the user has an approved Tier 3 document (`hasApprovedTier3Document`), or the document
+ *    being approved now.
  */
-export function tierFor(f: { tier2Check: boolean; documentApproved: boolean; hasAddress: boolean }): 1 | 2 | 3 {
+export function tierFor(f: { tier2Check: boolean; tier2IdsComplete: boolean; documentApproved: boolean; hasAddress: boolean }): 1 | 2 | 3 {
   if (!f.tier2Check) return 1;
-  return f.documentApproved && f.hasAddress ? 3 : 2;
+  return f.tier2IdsComplete && f.documentApproved && f.hasAddress ? 3 : 2;
+}
+
+/**
+ * The Tier 2 IDs the person still has to add, NIN first (D4, D20). With `tier2RequiresBvn` each kind not on file;
+ * without it nothing once either ID is held, else a NIN.
+ */
+export function missingTier2Ids(s: { hasBvn: boolean; hasNin: boolean }, requiresBvn: boolean): Array<"nin" | "bvn"> {
+  if (!requiresBvn) return s.hasBvn || s.hasNin ? [] : ["nin"];
+  return [...(s.hasNin ? [] : (["nin"] as const)), ...(s.hasBvn ? [] : (["bvn"] as const))];
 }
 
 /**

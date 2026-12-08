@@ -5,12 +5,16 @@ import type { KycProvider, Logger } from "@settle/ports";
 import { randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { DOCUMENTS_PER_DAY, MAX_UPLOAD_BYTES, submitTier3, type SubmitTier3Deps } from "./verifyDocument.js";
+import { IN_REVIEW_CASES } from "./verifyId.js";
+import { detailOf } from "../payouts/refusal.js";
 
 const t = useTestDb();
 const ADA = "0192f0a0-0000-7000-8000-0000000000a1";
 const NOW = new Date("2026-12-08T10:00:00Z");
+const BVN = "22345678901";
+const NIN = "12345678902";
 const LIMITS = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } };
-const FLAGS = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: true, tier2Enabled: true, tier3Enabled: true, recoveryEnabled: true };
+const FLAGS = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: true, tier2Enabled: true, tier3Enabled: true, recoveryEnabled: true, tier2RequiresBvn: true };
 const ADDRESS = { line1: "12 Admiralty Way", city: "Lekki", state: "Lagos", country: "NG" as const };
 
 const JPEG_HEAD = [0xff, 0xd8, 0xff, 0xe0];
@@ -33,7 +37,18 @@ beforeEach(async () => {
   await t.owner`insert into users (id, username, display_name, wallet_status, tier) values (${ADA}, 'ada', 'Ada', 'ready', 2)`;
   await config("limit_tiers", 1, LIMITS);
   await config("feature_flags", 1, FLAGS);
+  // Ada holds Tier 2 with both IDs the flag asks for.
+  await holds([["nin", NIN], ["bvn", BVN]]);
 });
+
+async function holds(ids: Array<readonly ["nin" | "bvn", string]>) {
+  await t.uow.run(async (r) => {
+    for (const [kind, number] of ids) {
+      await r.compliance.claimVerifiedId(kind, number, ADA, NOW);
+      await r.compliance.setIdNumber(ADA, kind, number, NOW);
+    }
+  });
+}
 
 /** Records what reached the provider (the only place the images may go). */
 const recording = (k: KycProvider): KycProvider => ({
@@ -69,7 +84,7 @@ describe("submitTier3", () => {
     const checkId = r.kind === "ok" ? r.value.checkId : "";
     expect(await checks()).toEqual([{ id: checkId, status: "pending", kind: "document", purpose: "tier3", provider_ref: `doc_${checkId}` }]);
     expect(submitted.map((s) => s.ref)).toEqual([checkId]);
-    expect(await kycStatus()).toEqual({ hasBvn: false, hasNin: false, hasAddress: true });
+    expect(await kycStatus()).toEqual({ hasBvn: true, hasNin: true, hasAddress: true });
     expect((await t.uow.run((r) => r.compliance.getKyc(ADA)))?.address).toEqual(ADDRESS);
   });
 
@@ -78,7 +93,7 @@ describe("submitTier3", () => {
     expect(codeOf(await submitTier3(deps(), ADA, input()))).toBe("TIER_REQUIRED");
     expect(submitted).toEqual([]);
     expect(await checks()).toEqual([]);
-    expect(await kycStatus()).toEqual({ hasBvn: false, hasNin: false, hasAddress: false });
+    expect(await kycStatus()).toEqual({ hasBvn: true, hasNin: true, hasAddress: false });
   });
 
   it("tier3Enabled off is TIER_OFF", async () => {
@@ -188,7 +203,7 @@ describe("submitTier3", () => {
     const throws: KycProvider = { ...kyc, submitDocument: () => Promise.reject(new Error("socket hang up")) };
     expect(codeOf(await submitTier3(deps({ kyc: throws }), ADA, input()))).toBe("VERIFICATION_UNAVAILABLE");
     expect(await checks()).toEqual([]);
-    expect(await kycStatus()).toEqual({ hasBvn: false, hasNin: false, hasAddress: false });
+    expect(await kycStatus()).toEqual({ hasBvn: true, hasNin: true, hasAddress: false });
     later();
     expect(codeOf(await submitTier3(deps(), ADA, input()))).toBe("ok");
   });
@@ -198,7 +213,7 @@ describe("submitTier3", () => {
     const r = await submitTier3(deps({ kyc: refusing }), ADA, input());
     expect(codeOf(r)).toBe("UPLOAD_INVALID");
     expect((await checks()).map((c) => [c.status, c.provider_ref])).toEqual([["rejected", null]]);
-    expect(await kycStatus()).toEqual({ hasBvn: false, hasNin: false, hasAddress: false });
+    expect(await kycStatus()).toEqual({ hasBvn: true, hasNin: true, hasAddress: false });
   });
 
   it("a fourth document in one Lagos day is RATE_LIMITED", async () => {
@@ -216,7 +231,7 @@ describe("submitTier3", () => {
   it("ID lookups do not count toward the document cap", async () => {
     await t.uow.run(async (r) => {
       for (let i = 0; i < 3; i++) {
-        await r.compliance.insertCheck({ id: newId(), userId: ADA, purpose: "tier2", kind: "bvn", number: "22345678901", providerRef: null, status: "mismatch", createdAt: NOW, decidedAt: NOW });
+        await r.compliance.insertCheck({ id: newId(), userId: ADA, purpose: "tier2", kind: "bvn", number: "22345678901", providerRef: null, status: "mismatch", createdAt: NOW, decidedAt: NOW, pairCheckId: null, confirmVerdict: null });
       }
     });
     expect(codeOf(await submitTier3(deps(), ADA, input()))).toBe("ok");
@@ -257,6 +272,26 @@ describe("submitTier3", () => {
     const r = await submitTier3(deps(), ADA, input());
     expect(codeOf(r)).toBe("RATE_LIMITED");
     expect(r.kind === "rejected" && r.message).toBe("Wait half a minute and try again. Your balance and limits are unchanged.");
+  });
+
+  it("tier 3 asks a one-ID tier 2 user for the missing ID first", async () => {
+    await t.owner`delete from users_kyc where user_id = ${ADA}`;
+    await t.owner`delete from verified_ids where user_id = ${ADA}`;
+    await holds([["nin", NIN]]);
+    const r = await submitTier3(deps(), ADA, input());
+    expect(codeOf(r)).toBe("TIER_REQUIRED");
+    expect(detailOf(r)).toEqual({ missingIds: "bvn" });
+    expect(r.kind === "rejected" && r.message).toBe("Add your BVN first, then your ID document. Your balance and limits are unchanged.");
+    expect(submitted).toEqual([]);
+    expect(await checks()).toEqual([]);
+    expect(await kycStatus()).toEqual({ hasBvn: false, hasNin: true, hasAddress: false });
+  });
+
+  it("IN_REVIEW_CASES holds the three review kinds, and an open id_review also stops a Tier 3 submission", async () => {
+    expect([...IN_REVIEW_CASES].sort()).toEqual(["document_review", "id_review", "person_screen"]);
+    await t.uow.run((r) => r.compliance.openCase({ id: newId(), userId: ADA, kind: "id_review", subjectId: newId(), openedAt: NOW }));
+    expect(codeOf(await submitTier3(deps(), ADA, input()))).toBe("VERIFICATION_IN_REVIEW");
+    expect(submitted).toEqual([]);
   });
 
   it("a tier 3 user is refused, with nothing sent", async () => {

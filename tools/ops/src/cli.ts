@@ -2,7 +2,7 @@ import { settleCheck } from "@settle/application";
 import { loadPiiEnv } from "@settle/config";
 import { newId } from "@settle/contracts";
 import { createDb, createUnitOfWork, fieldCipherForEnv, type Db, type FieldCipher } from "@settle/persistence";
-import type { Logger, UnitOfWork } from "@settle/ports";
+import type { Logger, Repos, UnitOfWork } from "@settle/ports";
 
 export type CliIo = {
   out(line: string): void;
@@ -253,12 +253,29 @@ export async function runCaseClose(argv: string[], io: CliIo): Promise<number> {
   });
 }
 
+/**
+ * For a check that is one row of a Tier 2 NIN and BVN pair (either row): the anchor (the NIN row), the BVN row's
+ * `confirmVerdict` and the kinds of the anchor's open cases, sorted. Null for any other check. Never a number.
+ */
+async function pairSummary(r: Repos, checkId: string): Promise<{ anchorId: string; verdict: string | null; openCases: string[] } | null> {
+  const c = await r.compliance.checkById(checkId);
+  if (!c || (c.kind !== "nin" && c.kind !== "bvn")) return null;
+  const anchor = c.pairCheckId === null ? c : await r.compliance.checkById(c.pairCheckId);
+  const bvn = c.pairCheckId === null ? await r.compliance.pairOf(c.id) : c;
+  if (!anchor || !bvn) return null;
+  const open = anchor.userId === null ? [] : (await r.compliance.openCasesOf(anchor.userId)).filter((k) => k.subjectId === anchor.id).map((k) => k.kind);
+  return { anchorId: anchor.id, verdict: bvn.confirmVerdict, openCases: [...open].sort() };
+}
+
 const DECIDE_USAGE = "usage: pnpm ops:kyc:decide <checkId> approve|reject --note <text>";
 
 /**
  * `pnpm ops:kyc:decide <checkId> approve|reject --note <text>`: a person's decision on a document check (pending
- * or in review) or a Tier 2 ID check held by the person screen, through the application's `settleCheck` (the
- * same code as the automatic path). Needs the PII keys: approving an ID check opens the held number to claim it.
+ * or in review) or a Tier 2 ID try held for a person (the screen, or a BVN that only partly matched), through the
+ * application's `settleCheck` (the same code as the automatic path). Either row of a NIN and BVN pair names the
+ * try; before acting on one it prints the BVN's verdict and the try's open case kinds. Only this command applies
+ * a pair: `case:close` on one of its cases never does. Needs the PII keys: approving an ID check opens the held
+ * numbers to claim them.
  */
 export async function runKycDecide(argv: string[], io: CliIo): Promise<number> {
   const args = parse(argv, ["note"]);
@@ -277,6 +294,9 @@ export async function runKycDecide(argv: string[], io: CliIo): Promise<number> {
   // settleCheck runs more than one transaction (an ID approval applies, then audits): a failure can fall between.
   const run = { what: "decide the check", ifFailed: "the decision may be partly applied; run the same command again to finish it", mutates: true };
   return withDb(io, run, async (db) => {
+    // Before acting on a NIN and BVN pair, what a person is deciding: the BVN's verdict and the try's open cases.
+    const pair = UUID.test(checkId) ? await uowOf(db, cipher).run((r) => pairSummary(r, checkId)) : null;
+    if (pair) io.out(`pair ${pair.anchorId}: BVN ${pair.verdict ?? "unconfirmed"}; open cases: ${pair.openCases.join(", ") || "none"}`);
     const settled = await settleCheck({ uow: uowOf(db, cipher), clock: { now: io.now }, log: quiet }, checkId, decision, { actor: actorOf(io), note: n.note });
     if (settled.kind !== "ok") return fail(io, settled.kind === "rejected" ? `${settled.code}: ${settled.message}` : "unavailable");
     io.out(`check ${checkId} ${settled.value.status}`);
@@ -321,23 +341,28 @@ export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
   });
 }
 
-const RELEASE_USAGE = "usage: pnpm ops:id:release <username> <bvn|nin> --note <text> --yes";
+const RELEASE_USAGE = "usage: pnpm ops:id:release <username> [--kind bvn|nin] --note <text> --yes";
 
 /**
- * `pnpm ops:id:release <username> <bvn|nin> --note <text> --yes`: settles a proven ID_IN_USE dispute (someone verified
- * another person's number). In one transaction, as the owner: deletes the user's `verified_ids` row of that kind,
- * clears the matching `users_kyc` number, puts the user back to Tier 1, freezes them and audits it (ids and kind
- * only, never the number). The number's owner can then verify it.
+ * `pnpm ops:id:release <username> [--kind bvn|nin] --note <text> --yes`: settles a proven ID_IN_USE dispute
+ * (someone verified another person's number). By default it releases every Tier 2 ID the user holds, NIN and BVN,
+ * so one run frees a whole pair an impersonator verified (R9); `--kind` releases that kind only. In one
+ * transaction, as the owner: deletes the user's `verified_ids` rows of those kinds, clears the matching
+ * `users_kyc` numbers, puts the user back to Tier 1, freezes them and audits it as `id:release:{kinds}` (`nin`,
+ * `bvn` or `nin+bvn`: ids and kinds only, never a number). A user holding none of them is refused, and nothing
+ * changes. The numbers' owner can then verify them.
  *
- * `users_kyc` numbers are set once for every role on UPDATE (a trigger), so the number is cleared by deleting
- * the row and writing back what else it held (the other kind's number and the address, still sealed).
+ * `users_kyc` numbers are set once for every role on UPDATE (a trigger), so a number is cleared by deleting the
+ * row and writing back what else it held (a kept number and the address, still sealed).
  */
 export async function runIdRelease(argv: string[], io: CliIo): Promise<number> {
-  const args = parse(argv, ["note"], ["yes"]);
+  const args = parse(argv, ["note", "kind"], ["yes"]);
   if ("error" in args) return fail(io, args.error, RELEASE_USAGE);
-  const [username, kind, ...extra] = args.positional;
-  if (username === undefined || kind === undefined || extra.length > 0) return fail(io, "expected a username and a kind", RELEASE_USAGE);
-  if (kind !== "bvn" && kind !== "nin") return fail(io, "the kind is bvn or nin", RELEASE_USAGE);
+  const [username, ...extra] = args.positional;
+  if (username === undefined || extra.length > 0) return fail(io, "expected one username (a kind goes in --kind)", RELEASE_USAGE);
+  const only = args.values["kind"];
+  if (only !== undefined && only !== "bvn" && only !== "nin") return fail(io, "the kind is bvn or nin", RELEASE_USAGE);
+  const asked: Array<"nin" | "bvn"> = only === undefined ? ["nin", "bvn"] : [only];
   const n = noteOf(args.values);
   if ("error" in n) return fail(io, n.error, RELEASE_USAGE);
   const refused = confirmed(io, args.flags, RELEASE_USAGE);
@@ -349,23 +374,27 @@ export async function runIdRelease(argv: string[], io: CliIo): Promise<number> {
     const actor = actorOf(io);
     const released = await db.$client.begin(async (sql) => {
       await sql`select id from users where id = ${userId} for update`;
-      const gone = await sql`delete from verified_ids where user_id = ${userId} and kind = ${kind} returning kind`;
-      if (gone.length === 0) return false;
+      const gone = await sql<{ kind: "nin" | "bvn" }[]>`delete from verified_ids where user_id = ${userId} and kind in ${sql(asked)} returning kind`;
+      if (gone.length === 0) return null;
+      // In a fixed order, so the audit action reads the same however the rows came back.
+      const kinds = (["nin", "bvn"] as const).filter((k) => gone.some((g) => g.kind === k));
       const [kyc] = await sql<{ bvn_sealed: string | null; bvn_bidx: string | null; nin_sealed: string | null; nin_bidx: string | null; address_sealed: string | null }[]>`
         delete from users_kyc where user_id = ${userId} returning bvn_sealed, bvn_bidx, nin_sealed, nin_bidx, address_sealed`;
       if (kyc) {
-        const keep = kind === "bvn" ? { ...kyc, bvn_sealed: null, bvn_bidx: null } : { ...kyc, nin_sealed: null, nin_bidx: null };
+        const keep = { ...kyc };
+        if (kinds.includes("bvn")) Object.assign(keep, { bvn_sealed: null, bvn_bidx: null });
+        if (kinds.includes("nin")) Object.assign(keep, { nin_sealed: null, nin_bidx: null });
         if (keep.bvn_sealed !== null || keep.nin_sealed !== null || keep.address_sealed !== null) {
           await sql`insert into users_kyc (user_id, bvn_sealed, bvn_bidx, nin_sealed, nin_bidx, address_sealed, updated_at)
             values (${userId}, ${keep.bvn_sealed}, ${keep.bvn_bidx}, ${keep.nin_sealed}, ${keep.nin_bidx}, ${keep.address_sealed}, ${at}::timestamptz)`;
         }
       }
       await sql`update users set tier = 1, frozen_at = ${at}::timestamptz where id = ${userId}`;
-      await sql`insert into ops_audit (id, at, actor, action, subject_id, note) values (${newId()}, ${at}::timestamptz, ${actor}, ${`id:release:${kind}`}, ${userId}, ${n.note})`;
-      return true;
+      await sql`insert into ops_audit (id, at, actor, action, subject_id, note) values (${newId()}, ${at}::timestamptz, ${actor}, ${`id:release:${kinds.join("+")}`}, ${userId}, ${n.note})`;
+      return kinds;
     });
-    if (!released) return fail(io, `user ${userId} has no verified ${kind}; nothing was changed`);
-    io.out(`user ${userId}: ${kind} released, tier 1, frozen`);
+    if (!released) return fail(io, `user ${userId} has no verified ${asked.join(" or ")}; nothing was changed`);
+    io.out(`user ${userId}: ${released.join(" and ")} released, tier 1, frozen`);
     return 0;
   });
 }

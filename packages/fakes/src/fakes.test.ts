@@ -112,6 +112,7 @@ for (const mode of ["memory", "postgres"] as const) {
         },
         setLookupTimeout: async () => ({ kind: "bvn", number: "00000000099" }),
         setUnrecognisedDocumentStatus: (ref) => kyc.setUnrecognisedDocumentStatus(ref),
+        setConfirmTimeout: async () => "00000000099",
       });
       screenPersonConformance(() => (screening = createFakeScreening(fresh())), `FakeScreening ${mode}`, {
         setUnrecognisedResult: (last) => screening.setUnrecognisedPersonResult(last),
@@ -128,9 +129,57 @@ for (const mode of ["memory", "postgres"] as const) {
       it("fake lookup returns the set identity", async () => {
         const kyc = createFakeKyc(shared());
         await kyc.setIdentity("bvn", "22222222201", ada);
-        expect(await kyc.lookupId({ kind: "bvn", number: "22222222201" })).toEqual({ kind: "ok", value: { name: ada, dob: null } });
+        expect(await kyc.lookupId({ kind: "bvn", number: "22222222201" })).toEqual({ kind: "ok", value: { name: ada, dob: "1990-01-01" } });
+        await kyc.setIdentity("nin", "22222222205", ada, null);
+        expect(await kyc.lookupId({ kind: "nin", number: "22222222205" })).toEqual({ kind: "ok", value: { name: ada, dob: null } });
         // A BVN and a NIN with the same digits are different identities.
         expect((await kyc.lookupId({ kind: "nin", number: "22222222201" })).kind).toBe("rejected");
+      });
+
+      it("createFakeKyc takes idKinds and confirmKinds", () => {
+        expect(createFakeKyc({ ...shared(), idKinds: ["nin"], confirmKinds: [] }).manifest).toEqual({ provider: "fake", idKinds: ["nin"], confirmKinds: [], documents: true });
+        expect(createFakeKyc(shared()).manifest).toEqual({ provider: "fake", idKinds: ["bvn", "nin"], confirmKinds: ["bvn"], documents: true });
+      });
+
+      it("fake confirmId matches the same person", async () => {
+        const kyc = createFakeKyc(shared());
+        await kyc.setIdentity("bvn", "22222222211", ada, "1985-04-02");
+        expect(await kyc.confirmId({ kind: "bvn", number: "22222222211", name: { first: " ada ", middle: "X", last: "OKONKWO" }, dob: "1985-04-02" })).toEqual({
+          kind: "ok",
+          value: { firstName: { match: true, confidence: 100 }, lastName: { match: true, confidence: 100 }, dob: { match: true, confidence: null } },
+        });
+        // No date of birth on either side: no dob answer.
+        expect(await kyc.confirmId({ kind: "bvn", number: "22222222211", name: ada, dob: null })).toMatchObject({ kind: "ok", value: { dob: null } });
+      });
+
+      it("a different first name confirms as a partial match", async () => {
+        const kyc = createFakeKyc(shared());
+        await kyc.setIdentity("bvn", "22222222212", ada);
+        expect(await kyc.confirmId({ kind: "bvn", number: "22222222212", name: { ...ada, first: "Adaeze" }, dob: "1990-01-01" })).toEqual({
+          kind: "ok",
+          value: { firstName: { match: false, confidence: 0 }, lastName: { match: true, confidence: 100 }, dob: { match: true, confidence: null } },
+        });
+      });
+
+      it("setConfirmation overrides the answer until clearConfirmation", async () => {
+        const kyc = createFakeKyc(shared());
+        await kyc.setIdentity("bvn", "22222222213", ada);
+        const low = { firstName: { match: true, confidence: 85 }, lastName: { match: true, confidence: 100 }, dob: { match: true, confidence: null } };
+        await kyc.setConfirmation("22222222213", low);
+        expect(await kyc.confirmId({ kind: "bvn", number: "22222222213", name: ada, dob: "1990-01-01" })).toEqual({ kind: "ok", value: low });
+        await kyc.clearConfirmation("22222222213");
+        expect(await kyc.confirmId({ kind: "bvn", number: "22222222213", name: ada, dob: "1990-01-01" })).toMatchObject({ value: { firstName: { confidence: 100 } } });
+      });
+
+      it("a BVN ending 99 confirms unknown", async () => {
+        const kyc = createFakeKyc(shared());
+        await kyc.setIdentity("bvn", "22222222299", ada);
+        expect((await kyc.confirmId({ kind: "bvn", number: "22222222299", name: ada, dob: null })).kind).toBe("unknown");
+      });
+
+      it("an unset BVN confirms NOT_FOUND", async () => {
+        const r = await createFakeKyc(shared()).confirmId({ kind: "bvn", number: "22222222214", name: ada, dob: null });
+        expect(r).toMatchObject({ kind: "rejected", code: "NOT_FOUND" });
       });
 
       it("an unset number is NOT_FOUND", async () => {

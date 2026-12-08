@@ -81,6 +81,8 @@ export const riskSettingsShape = z
     recoveryAttemptSeconds: seconds,
     /** How long an "it wasn't me" link works (1 hour to 90 days). */
     notMeTokenTtlSeconds: z.number().int().min(3_600).max(7_776_000),
+    /** The least name-match confidence (0 to 100) a BVN confirmation needs to pass on its own; below it a person reviews. */
+    bvnMinConfidence: z.number().int().min(50).max(100),
   })
   .strict()
   .superRefine((v, ctx) => {
@@ -98,12 +100,14 @@ export const featureFlagsShape = z
     sendsPaused: z.boolean(),
     /** Withdrawals to an external wallet; off until a screening provider exists. */
     withdrawalsEnabled: z.boolean(),
-    /** Verifying a BVN or NIN to reach Tier 2. */
+    /** Verifying a NIN (and a BVN, with `tier2RequiresBvn`) to reach Tier 2. */
     tier2Enabled: z.boolean(),
     /** Verifying an ID document to reach Tier 3; off until a document vendor is wired. */
     tier3Enabled: z.boolean(),
     /** Account recovery for someone who lost their sign-in contact. */
     recoveryEnabled: z.boolean(),
+    /** Tier 2 asks for a BVN confirmed against the NIN's person as well as the NIN; off, the NIN alone is enough. */
+    tier2RequiresBvn: z.boolean(),
   })
   .strict();
 

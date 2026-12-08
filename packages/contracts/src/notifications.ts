@@ -75,21 +75,31 @@ function secure(o: Parameters<typeof cashoutEmail>[0], sms: string): RenderedNot
   return { ...cashoutEmail(o), sms };
 }
 
-/** Limits email: the three tiers as rows, the one the person can reach next in strong. Email only. */
+/**
+ * Limits email: the three tiers as rows, the one the person can reach next in strong. Email only. `nextAsk` is what
+ * reaching it takes ("Verify your NIN and BVN", "Add an ID document"); with no `nextTier` it asks for nothing.
+ */
 function renderLimitReached(data: Record<string, string>): RenderedNotification {
   const d = (k: string): string => data[k] ?? "";
   const next = d("nextTier");
   const row = (n: "1" | "2" | "3", label: string): Row => (next === n ? [label, `$${d(`t${n}`)} a day`, "strong"] : [label, `$${d(`t${n}`)} a day`]);
   const idNames = d("idNames") || "ID";
+  // A notice rendered from data without `nextAsk` asks for the Tier 2 IDs, as it did before.
+  const ask = d("nextAsk") || `Verify your ${idNames}`;
+  // COPY: Task 11 (the small print of a Tier 3 ask)
+  const small =
+    next === "3"
+      ? "It takes a few minutes: a photo of your ID document, a selfie and your address."
+      : "It takes about two minutes. We check your number against your name and never store a copy of the card.";
   return cashoutEmail({
     subject: "You've reached today's limit",
-    pre: next ? `Your money is safe. Verify your ${idNames} to raise it to $${d(`t${next}`)} a day.` : "Your money is safe. The limit resets at midnight, Lagos time.",
+    pre: next ? `Your money is safe. ${ask} to raise it to $${d(`t${next}`)} a day.` : "Your money is safe. The limit resets at midnight, Lagos time.",
     lines: [
       `You've moved $${d("moved")} today, the most Tier ${d("tier")} allows. Your balance of $${d("balance")} is safe, and the limit resets at midnight, Lagos time.`,
       "Getting paid isn't affected. People can keep paying your link, and the money lands in your balance as usual.",
     ],
     rows: [row("1", "Tier 1, bank name verified"), row("2", `Tier 2, ${idNames}`), row("3", "Tier 3, ID document")],
-    ...(next ? { link: { label: "Raise my limit", url: d("verifyUrl") }, small: "It takes about two minutes. We check your number against your name and never store a copy of the card." } : {}),
+    ...(next ? { link: { label: "Raise my limit", url: d("verifyUrl") }, small } : {}),
   });
 }
 
@@ -110,16 +120,25 @@ function renderIdentityVerified(data: Record<string, string>): RenderedNotificat
   });
 }
 
-/** `refused: "true"` is the variant for a check that did not pass (a document refused, or a check a person rejected). */
+/**
+ * `refused: "true"` is the variant for a check that did not pass (a document refused, or a check a person rejected),
+ * one per `refusedKind`: `document` (also a refusal queued before the kind existed), `id` (an ID held by the person
+ * screen) and `id_pair` (two IDs whose records did not agree).
+ */
 function renderVerificationReview(data: Record<string, string>): RenderedNotification {
-  // COPY: Task 11
   if (data["refused"] === "true") {
-    return cashoutEmail({
-      subject: "We couldn't verify your details",
-      pre: "Your money is safe and your limits are unchanged.",
-      lines: ["The check didn't pass, so your limits stay as they were. Your balance is safe, and getting paid works as normal.", "You can try again from Settings, with clear photos taken in good light."],
-    });
+    const kind = data["refusedKind"];
+    const subject = "We couldn't verify your details";
+    const pre = "Your money is safe and your limits are unchanged.";
+    const safe = "The check didn't pass, so your limits stay as they were. Your balance is safe, and getting paid works as normal.";
+    // COPY: Task 11
+    if (kind === "id") return cashoutEmail({ subject, pre, lines: [safe, "If you think this is wrong, email support@settleme.cash."] });
+    // COPY: Task 11
+    if (kind === "id_pair") return cashoutEmail({ subject, pre, lines: [safe, "The records of your two IDs didn't agree. If they should, email support@settleme.cash."] });
+    // COPY: Task 11
+    return cashoutEmail({ subject, pre, lines: [safe, "You can try again from Settings, with clear photos taken in good light."] });
   }
+  // COPY: Task 11
   return cashoutEmail({ subject: "We're checking your details", pre: "Your money is safe. We'll email you when the check is done.", lines: ["Nothing is lost and you don't need to do anything."] });
 }
 

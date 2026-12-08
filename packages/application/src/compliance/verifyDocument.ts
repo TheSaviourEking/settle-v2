@@ -1,8 +1,9 @@
 import { newId, ok, type Outcome } from "@settle/contracts";
-import { lagosDayStart } from "@settle/domain";
-import type { CaseKind, Clock, DeclaredAddress, KycProvider, Logger, UnitOfWork } from "@settle/ports";
+import { lagosDayStart, missingTier2Ids } from "@settle/domain";
+import type { Clock, DeclaredAddress, KycProvider, Logger, UnitOfWork } from "@settle/ports";
 import { refuse } from "../payouts/refusal.js";
-import { DOCUMENT_NAME, ID_NAMES_JOINED } from "./country.js";
+import { DOCUMENT_NAME, idNamesOf, tier2IdsPhrase } from "./country.js";
+import { IN_REVIEW_CASES } from "./verifyId.js";
 
 export type SubmitTier3Deps = { uow: UnitOfWork; clock: Clock; kyc: KycProvider; log: Logger };
 
@@ -12,9 +13,6 @@ export const DOCUMENTS_PER_DAY = 3;
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 /** One submission in flight per user, well above the adapter's 10 s deadline, so the daily count is never raced. */
 export const DOCUMENT_GUARD_MS = 30_000;
-
-/** An open case of these kinds means a person is already looking at the user's identity (pre-flight C9). */
-const IN_REVIEW: ReadonlySet<CaseKind> = new Set(["person_screen", "document_review"]);
 
 const JPEG = [0xff, 0xd8, 0xff];
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -47,7 +45,10 @@ export function parseAddress(a: unknown): DeclaredAddress | null {
 
 const SAFE = "Your balance and limits are unchanged.";
 const tierOff = () => refuse("TIER_OFF", `Verifying an ${DOCUMENT_NAME} isn't available right now. ${SAFE}`);
-const tierRequired = () => refuse("TIER_REQUIRED", `Verify your ${ID_NAMES_JOINED} first, then add an ${DOCUMENT_NAME}. ${SAFE}`);
+const tierRequired = (requiresBvn: boolean) => refuse("TIER_REQUIRED", `Verify your ${tier2IdsPhrase(requiresBvn)} first, then add an ${DOCUMENT_NAME}. ${SAFE}`);
+/** A Tier 2 user still missing a Tier 2 ID the flag asks for: Tier 3 waits for it (R3). */
+const idsMissing = (missing: Array<"nin" | "bvn">) =>
+  refuse("TIER_REQUIRED", `Add your ${idNamesOf(missing)} first, then your ${DOCUMENT_NAME}. ${SAFE}`, { missingIds: missing.join(",") });
 const uploadInvalid = () => refuse("UPLOAD_INVALID", `Each photo must be a JPEG or PNG of at most 5 MB. Take them again and try once more. ${SAFE}`);
 const unreadable = () => refuse("UPLOAD_INVALID", `We couldn't use those photos. Take them again in good light, with the whole ${DOCUMENT_NAME} in view. ${SAFE}`);
 const badAddress = () => refuse("VALIDATION", `Add your street address, city and state in Nigeria. ${SAFE}`);
@@ -59,10 +60,11 @@ const unavailable = () => refuse("VERIFICATION_UNAVAILABLE", `We couldn't send y
 
 /**
  * Starts a Tier 3 check (D7, D16, pre-flight C9, C15): an ID document and a selfie, plus a declared address.
- *  1. `tier3Enabled` (TIER_OFF); Tier 2 first (TIER_REQUIRED); a Tier 3 user has nothing to add (CONFLICT).
+ *  1. `tier3Enabled` (TIER_OFF); Tier 2 first (TIER_REQUIRED); a Tier 3 user has nothing to add (CONFLICT); every
+ *     Tier 2 ID the flag asks for first (TIER_REQUIRED with `detail.missingIds`, R3).
  *  2. The address must be a Nigerian street address (VALIDATION); each image a JPEG or PNG of at most 5 MB, by
  *     its magic bytes (UPLOAD_INVALID).
- *  3. An open person-screen or document-review case, or a tier check still `pending` (`pendingCheckOf`), is
+ *  3. An open `IN_REVIEW_CASES` case, or a tier check still `pending` (`pendingCheckOf`), is
  *     VERIFICATION_IN_REVIEW; then one submission in flight per user and `DOCUMENTS_PER_DAY` per Lagos day
  *     (RATE_LIMITED).
  *  4. The check id is generated first and sent as `ref`. `unknown` (or a throw) is VERIFICATION_UNAVAILABLE and
@@ -77,15 +79,18 @@ export async function submitTier3(
 ): Promise<Outcome<{ checkId: string }>> {
   const now = deps.clock.now();
   const gate = await deps.uow.run(async (r): Promise<Outcome<never> | { address: DeclaredAddress }> => {
-    if (!(await r.config.effective("feature_flags", now)).value.tier3Enabled) return tierOff();
+    const flags = (await r.config.effective("feature_flags", now)).value;
+    if (!flags.tier3Enabled) return tierOff();
     const profile = await r.accounts.getCashoutProfile(userId);
     if (!profile) return refuse("NOT_FOUND", "Not found");
-    if (profile.tier < 2) return tierRequired();
+    if (profile.tier < 2) return tierRequired(flags.tier2RequiresBvn);
     if (profile.tier >= 3) return refuse("CONFLICT", `Your account is already at Tier 3. ${SAFE}`);
+    const missing = missingTier2Ids(await r.compliance.kycStatus(userId), flags.tier2RequiresBvn);
+    if (missing.length > 0) return idsMissing(missing);
     const address = parseAddress(i.address);
     if (!address) return badAddress();
     if (!isUploadImage(i.front) || !isUploadImage(i.selfie) || (i.back !== undefined && !isUploadImage(i.back))) return uploadInvalid();
-    if ((await r.compliance.openCasesOf(userId)).some((c) => IN_REVIEW.has(c.kind))) return inReview();
+    if ((await r.compliance.openCasesOf(userId)).some((c) => IN_REVIEW_CASES.has(c.kind))) return inReview();
     // One tier check at a time: a document still with the provider is answered by the poll, not by another.
     if (await r.compliance.pendingCheckOf(userId)) return inReview();
     // Serialises submissions per user (consumeRate holds the bucket's lock), so parallel tries cannot all pass the count.
@@ -112,14 +117,14 @@ export async function submitTier3(
   if (sent.kind === "rejected") {
     // An answered submission: it counts, so it cannot be repeated without limit.
     await deps.uow.run((r) =>
-      r.compliance.insertCheck({ id: checkId, userId, purpose: "tier3", kind: "document", number: null, providerRef: null, status: "rejected", createdAt: at, decidedAt: at }),
+      r.compliance.insertCheck({ id: checkId, userId, purpose: "tier3", kind: "document", number: null, providerRef: null, status: "rejected", createdAt: at, decidedAt: at, pairCheckId: null, confirmVerdict: null }),
     );
     deps.log.info("kyc.tier3", { checkId, outcome: "rejected" });
     return unreadable();
   }
   await deps.uow.run(async (r) => {
     await r.compliance.setAddress(userId, gate.address, at);
-    await r.compliance.insertCheck({ id: checkId, userId, purpose: "tier3", kind: "document", number: null, providerRef: sent.value.providerRef, status: "pending", createdAt: at, decidedAt: null });
+    await r.compliance.insertCheck({ id: checkId, userId, purpose: "tier3", kind: "document", number: null, providerRef: sent.value.providerRef, status: "pending", createdAt: at, decidedAt: null, pairCheckId: null, confirmVerdict: null });
   });
   deps.log.info("kyc.tier3", { checkId, outcome: "pending" });
   return ok({ checkId });

@@ -6,7 +6,8 @@ import { NOTIFY_MAX_ATTEMPTS } from "./notifyPaymentReceived.js";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const KINDS = ["bvn", "nin", "document"] as const;
+const KINDS = ["bvn", "nin", "nin_bvn", "document"] as const;
+const REFUSED_KINDS = ["document", "id", "id_pair"] as const;
 
 function parse(payload: unknown): CompliancePayload | null {
   if (typeof payload !== "object" || payload === null) return null;
@@ -16,7 +17,11 @@ function parse(payload: unknown): CompliancePayload | null {
   const template = p["template"];
   if (template === "verification_review") {
     if (!isUuid(p["checkId"]) || (p["refused"] !== undefined && p["refused"] !== true)) return null;
-    return p["refused"] === true ? { template, userId, checkId: p["checkId"], refused: true } : { template, userId, checkId: p["checkId"] };
+    if (p["refused"] !== true) return p["refusedKind"] === undefined ? { template, userId, checkId: p["checkId"] } : null;
+    // A refusal queued before `refusedKind` existed was a document's: the notice renders it so.
+    if (p["refusedKind"] === undefined) return { template, userId, checkId: p["checkId"], refused: true };
+    const refusedKind = REFUSED_KINDS.find((k) => k === p["refusedKind"]);
+    return refusedKind ? { template, userId, checkId: p["checkId"], refused: true, refusedKind } : null;
   }
   if (template === "limit_reached") {
     const day = p["day"];

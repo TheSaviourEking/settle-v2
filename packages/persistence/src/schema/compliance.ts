@@ -4,7 +4,7 @@ import { bankAccounts } from "./accounts.js";
 import type { ContactKind } from "./identity.js";
 import { users } from "./identity.js";
 
-// Mirrors migrations/0027_compliance.sql, which is the source of truth (checks, grants, the partial
+// Mirrors migrations/0027_compliance.sql and 0028_tier2_nin_bvn.sql, which are the source of truth (checks, grants, the partial
 // unique index, the set-once and append-only triggers). Every *_sealed column is FieldCipher output.
 
 export const usersKyc = pgTable("users_kyc", {
@@ -41,6 +41,9 @@ export const identityChecks = pgTable(
     status: text("status").$type<CheckStatus>().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
+    // 0028: a Tier 2 BVN row's NIN row, and the verdict on its confirmation. Set at insert only.
+    pairCheckId: uuid("pair_check_id"),
+    confirmVerdict: text("confirm_verdict").$type<"match" | "partial" | "no_match">(),
   },
   (t) => [index("identity_checks_user_idx").on(t.userId, t.createdAt)],
 );

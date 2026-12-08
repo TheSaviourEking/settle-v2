@@ -859,6 +859,13 @@ export type IdentityCheck = {
   status: CheckStatus;
   createdAt: Date;
   decidedAt: Date | null;
+  /**
+   * On a Tier 2 BVN row only: the NIN row of the same try (the anchor), set at insert. A paired row never counts
+   * as a try (D6). Null on every other row.
+   */
+  pairCheckId: string | null;
+  /** On a paired BVN row whose `confirmId` answered: `confirmVerdict`'s answer. Null otherwise (refused, unpaired). */
+  confirmVerdict: "match" | "partial" | "no_match" | null;
 };
 
 /** A declared Tier 3 address (D7). Stored sealed as one JSON value. */
@@ -867,7 +874,7 @@ export type DeclaredAddress = { line1: string; line2?: string; city: string; sta
 /** What is stored about the user's identity, opened. Null fields were never set. */
 export type KycRecord = { bvn: string | null; nin: string | null; address: DeclaredAddress | null; updatedAt: Date };
 
-export type CaseKind = "person_screen" | "document_review" | "receive_over_threshold" | "not_me";
+export type CaseKind = "person_screen" | "document_review" | "id_review" | "receive_over_threshold" | "not_me";
 export type ComplianceCase = {
   id: string;
   userId: string;
@@ -929,8 +936,15 @@ export interface ComplianceRepo {
   pendingDocuments(limit: number, after?: DocumentCursor): Promise<PendingDocument[]>;
   /** The check with its number opened. Null if unknown. */
   checkById(id: string): Promise<IdentityCheck | null>;
-  /** The user's checks of the given kinds created at or after `since` (any purpose and status): the D6 caps. */
+  /** The paired BVN row whose `pairCheckId` is `checkId` (a NIN row of a Tier 2 try), its number opened; else null. */
+  pairOf(checkId: string): Promise<IdentityCheck | null>;
+  /**
+   * The user's unpaired checks of the given kinds created at or after `since` (any purpose and status): the D6 caps.
+   * A paired BVN row is part of its NIN row's try, so it is never counted.
+   */
   countChecksSince(userId: string, kinds: CheckKind[], since: Date): Promise<number>;
+  /** Whether the user has a Tier 3 document check that was approved (R3). */
+  hasApprovedTier3Document(userId: string): Promise<boolean>;
   /** The user's newest `pending` tier check (purpose `tier2` or `tier3`; never a recovery check), or null. */
   pendingCheckOf(userId: string): Promise<{ checkId: string; since: Date } | null>;
   /**

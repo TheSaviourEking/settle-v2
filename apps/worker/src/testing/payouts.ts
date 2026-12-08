@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import type { WorkerDeps } from "../types.js";
 import type { Harness } from "./harness.js";
 
-export const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000 };
+export const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90 };
 const LIMITS = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } };
 /** Kobo per USD at the fake offramp's rate (1416.74). */
 const RATE_KOBO = 141_674n;
@@ -24,7 +24,7 @@ export async function seedConfig(h: Harness, flags: Partial<FeatureFlags> = {}):
   await config(h, "fee_schedule", 1, { cashoutFeeBps: 80 }, "1970-01-01");
   await config(h, "limit_tiers", 1, LIMITS, "1970-01-01");
   await config(h, "risk_settings", 1, RISK, "1970-01-01");
-  await config(h, "feature_flags", 1, { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, ...flags }, "1970-01-01");
+  await config(h, "feature_flags", 1, { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true, ...flags }, "1970-01-01");
 }
 
 /** Appends a feature_flags version in effect from `from`. */

@@ -153,6 +153,34 @@ describe("renderNotification", () => {
     expect(refused.text).toMatch(/balance/i);
     expect(refused.sms).toBe("");
   });
+  it("limit_reached asks for a document when the next tier is 3, and for nothing while an ID is missing", () => {
+    const base = { moved: "2,000", balance: "5.00", tier: "2", t1: "200", t2: "2,000", t3: "10,000", idNames: "NIN and BVN", verifyUrl: "https://app.example/settings/verify" };
+    const toThree = renderNotification("limit_reached", { ...base, nextTier: "3", nextAsk: "Add an ID document" });
+    expect(toThree.text).toContain("Add an ID document to raise it to $10,000 a day");
+    expect(toThree.text).not.toContain("Verify your");
+    expect(toThree.html).toContain("<strong>$10,000 a day</strong>");
+    const toTwo = renderNotification("limit_reached", { ...base, tier: "1", nextTier: "2", nextAsk: "Verify your NIN and BVN" });
+    expect(toTwo.text).toContain("Verify your NIN and BVN to raise it to $2,000 a day");
+    expect(toTwo.text).toContain("Tier 2, NIN and BVN");
+    const missing = renderNotification("limit_reached", { ...base, nextTier: "", nextAsk: "" });
+    expect(missing.html).not.toContain("Raise my limit");
+    expect(missing.text).toContain("The limit resets at midnight, Lagos time.");
+  });
+  it("a refused verification_review has one variant per kind, and only the document variant talks about photos", () => {
+    const doc = renderNotification("verification_review", { refused: "true", refusedKind: "document" });
+    const id = renderNotification("verification_review", { refused: "true", refusedKind: "id" });
+    const pair = renderNotification("verification_review", { refused: "true", refusedKind: "id_pair" });
+    for (const r of [doc, id, pair]) {
+      expect(r.subject).toMatch(/couldn't verify/i);
+      expect(r.text).toMatch(/balance/i);
+    }
+    expect(doc.text).toMatch(/photo/i);
+    expect(id.text).not.toMatch(/photo/i);
+    expect(pair.text).not.toMatch(/photo/i);
+    expect(new Set([doc.text, id.text, pair.text]).size).toBe(3);
+    // A refusal queued before the kind existed is the document variant.
+    expect(renderNotification("verification_review", { refused: "true" }).text).toBe(doc.text);
+  });
   it("no new template names a provider", () => {
     for (const t of ["identity_verified", "limit_reached", "verification_review", "contact_changed", "recovery_complete", "account_frozen"] as const) {
       const r = renderNotification(t, { token: "x", refused: "true" });

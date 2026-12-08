@@ -209,7 +209,7 @@ describe("payout.initiate", () => {
     await payoutInitiate(deps, msgFor("payout.initiate", started.payoutId));
     expect((await payout(h, started.payoutId)).state).toBe("initiated");
     const queued = await seedPayout(h, clock, { amount: "30.00" });
-    await setFlags(h, 2, { payoutsPaused: true, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true }, new Date(clock.now().getTime() - 1_000));
+    await setFlags(h, 2, { payoutsPaused: true, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true }, new Date(clock.now().getTime() - 1_000));
 
     expect(await payoutInitiate(deps, msgFor("payout.initiate", queued.payoutId))).toEqual({ do: "defer", delayMs: 60_000 });
     expect((await payout(h, queued.payoutId)).state).toBe("reserved");
@@ -218,7 +218,7 @@ describe("payout.initiate", () => {
     expect(await payoutFund(deps, msgFor("payout.fund", started.payoutId))).toEqual({ do: "complete" });
     expect((await payout(h, started.payoutId)).state).toBe("funded");
 
-    await setFlags(h, 3, { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true }, new Date(clock.now().getTime() - 500));
+    await setFlags(h, 3, { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true }, new Date(clock.now().getTime() - 500));
     expect(await payoutInitiate(deps, msgFor("payout.initiate", queued.payoutId))).toEqual({ do: "complete" });
     expect((await payout(h, queued.payoutId)).state).toBe("initiated");
   });

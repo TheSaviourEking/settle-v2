@@ -1,6 +1,6 @@
 import { formatUsd, newId, parseUsd, usd, type Ngn, type Outcome, type Usd } from "@settle/contracts";
 import { checkLimits, effectiveRate, feeFromBps, mulUsdRate, userAvailable, type LimitCheck } from "@settle/domain";
-import { LIMIT_REFUSAL_TAIL, moneyOutRefusal, noteLimitReached, verifyHint } from "../compliance/limits.js";
+import { LIMIT_REFUSAL_TAIL, missingIdsFor, moneyOutRefusal, noteLimitReached, verifyHint } from "../compliance/limits.js";
 import { resolveConfig } from "../config/resolve.js";
 import { isId } from "../links/links.js";
 import { bankNames, corridorOf, minCashout, moneyOutToday, type CashoutDeps } from "./options.js";
@@ -106,7 +106,8 @@ export async function createQuote(
   if (!check.ok) {
     // A refusal for the day's limit is the moment to say so (D17): the notice, once a day, in its own transaction.
     if (check.code === "LIMIT_EXCEEDED") await noteLimitReached(deps, userId, now);
-    const hint = cashoutHint({ tier: profile.tier, limits: config.limits.value, flags: config.flags.value, amount: i.amountUsd, usedToday: state.used }, corridor.maxUsd);
+    const missingIds = await deps.uow.run((r) => missingIdsFor(r, userId, profile.tier, config.flags.value));
+    const hint = cashoutHint({ tier: profile.tier, limits: config.limits.value, flags: config.flags.value, amount: i.amountUsd, usedToday: state.used, missingIds }, corridor.maxUsd);
     return limitRefusal(check, minUsd, tier ? parseUsd(tier.perTxUsd) : 0n, corridor.maxUsd, hint);
   }
 

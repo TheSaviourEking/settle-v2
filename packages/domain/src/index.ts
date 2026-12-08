@@ -20,4 +20,5 @@ export {
 export * from "./address.js";
 export * from "./compliance/names.js";
 export * from "./compliance/tiers.js";
+export * from "./compliance/confirm.js";
 export * from "./compliance/moneyOut.js";

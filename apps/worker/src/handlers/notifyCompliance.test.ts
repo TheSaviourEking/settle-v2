@@ -4,7 +4,7 @@ import type { OutboxMessage } from "@settle/persistence";
 import { beforeEach, describe, expect, it } from "vitest";
 import { runOutboxOnce } from "../loops/outbox.js";
 import { EMAIL, enqueue, outboxRows, seedUser, useWorker } from "../testing/harness.js";
-import { seedConfig, seedPayout } from "../testing/payouts.js";
+import { seedConfig, seedPayout, setFlags } from "../testing/payouts.js";
 import { notifyCompliance } from "./notifyCompliance.js";
 
 const h = useWorker();
@@ -56,8 +56,38 @@ describe("notify.compliance", () => {
     const userId = await seedUser(h);
     expect(await notifyCompliance(h.deps(), msg({ template: "verification_review", userId, checkId: newId(), refused: true }))).toEqual({ do: "complete" });
     const sent = await sentOf("verification_review");
-    expect(sent.at(-1)?.data).toEqual({ refused: "true" });
+    expect(sent.at(-1)?.data).toEqual({ refused: "true", refusedKind: "document" });
     expect(renderNotification("verification_review", sent.at(-1)?.data ?? {}).subject).toMatch(/couldn't verify/i);
+  });
+
+  it("a refused payload without refusedKind renders the document variant", async () => {
+    await seedConfig(h);
+    const userId = await seedUser(h);
+    await notifyCompliance(h.deps(), msg({ template: "verification_review", userId, checkId: newId(), refused: true }));
+    const [m] = await sentOf("verification_review");
+    expect(m?.data).toEqual({ refused: "true", refusedKind: "document" });
+    expect(renderNotification("verification_review", m?.data ?? {}).text).toMatch(/photo/i);
+  });
+
+  it("a refused payload names its kind: an ID, or a NIN and BVN pair", async () => {
+    await seedConfig(h);
+    const userId = await seedUser(h);
+    for (const refusedKind of ["id", "id_pair"] as const) {
+      await mark();
+      expect(await notifyCompliance(h.deps(), msg({ template: "verification_review", userId, checkId: newId(), refused: true, refusedKind }))).toEqual({ do: "complete" });
+      const [m] = await sentOf("verification_review");
+      expect(m?.data).toEqual({ refused: "true", refusedKind });
+      expect(renderNotification("verification_review", m?.data ?? {}).text).not.toMatch(/photo/i);
+    }
+  });
+
+  it("identity_verified for a pair names the NIN and BVN", async () => {
+    await seedConfig(h);
+    const userId = await seedUser(h);
+    expect(await notifyCompliance(h.deps(), msg({ template: "identity_verified", userId, checkId: newId(), kind: "nin_bvn", tier: 2, verifiedAt: NOW.toISOString() }))).toEqual({ do: "complete" });
+    const [m] = await sentOf("identity_verified");
+    expect(m?.data).toMatchObject({ idName: "NIN and BVN" });
+    expect(renderNotification("identity_verified", m?.data ?? {}).text).toContain("NIN and BVN");
   });
 
   it("limit_reached shows today's total, the balance and the tier to verify for, on the same Lagos day", async () => {
@@ -76,12 +106,52 @@ describe("notify.compliance", () => {
       t2: "2,000",
       t3: "10,000",
       nextTier: "2",
-      idNames: "BVN or NIN",
+      idNames: "NIN and BVN",
+      nextAsk: "Verify your NIN and BVN",
       verifyUrl: "http://localhost:3000/settings/verify",
     });
     const r = renderNotification("limit_reached", m?.data ?? {});
     expect(r.html).toContain("<strong>$2,000 a day</strong>");
-    expect(r.text).toContain("Verify your BVN or NIN");
+    expect(r.text).toContain("Verify your NIN and BVN");
+  });
+
+  it("limit_reached names the IDs Tier 2 asks for", async () => {
+    await seedConfig(h);
+    const clock = new FixedClock(NOW);
+    const p = await seedPayout(h, clock, { amount: "200.00", credit: "300.00" });
+    const flags = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true };
+    for (const [version, tier2RequiresBvn, idNames] of [
+      [2, true, "NIN and BVN"],
+      [3, false, "NIN"],
+    ] as const) {
+      await setFlags(h, version, { ...flags, tier2RequiresBvn }, new Date(0));
+      await mark();
+      await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }));
+      const [m] = await sentOf("limit_reached");
+      expect(m?.data).toMatchObject({ idNames, nextAsk: `Verify your ${idNames}` });
+      expect(renderNotification("limit_reached", m?.data ?? {}).text).toContain(`Verify your ${idNames}`);
+    }
+  });
+
+  it("limit_reached asks for a document when the next tier is 3, and for nothing while an ID is missing", async () => {
+    await seedConfig(h, { tier3Enabled: true });
+    const clock = new FixedClock(NOW);
+    const p = await seedPayout(h, clock, { amount: "200.00", credit: "300.00" });
+    await h.t.owner`update users set tier = 2 where id = ${p.userId}`;
+    const holds = (kind: "nin" | "bvn", number: string) => h.deps().uow.run((r) => r.compliance.setIdNumber(p.userId, kind, number, NOW));
+    await holds("nin", "12345678902");
+    // A NIN only, with the flag on: Tier 3 waits for the BVN, so nothing is asked.
+    await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }));
+    const [missing] = await sentOf("limit_reached");
+    expect(missing?.data).toMatchObject({ tier: "2", nextTier: "", nextAsk: "" });
+    expect(renderNotification("limit_reached", missing?.data ?? {}).html).not.toContain("Raise my limit");
+    // Both IDs: the next ask is the document.
+    await holds("bvn", "22345678901");
+    await mark();
+    await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }));
+    const [both] = await sentOf("limit_reached");
+    expect(both?.data).toMatchObject({ tier: "2", nextTier: "3", nextAsk: "Add an ID document" });
+    expect(renderNotification("limit_reached", both?.data ?? {}).text).toContain("Add an ID document");
   });
 
   it("limit_reached offers no next tier when the next tier is switched off", async () => {
@@ -117,6 +187,8 @@ describe("notify.compliance", () => {
       { template: "contact_changed", userId: newId(), checkId: newId() },
       { template: "verification_review", userId: "nope", checkId: newId() },
       { template: "verification_review", userId: newId(), checkId: newId(), refused: "yes" },
+      { template: "verification_review", userId: newId(), checkId: newId(), refused: true, refusedKind: "passport" },
+      { template: "verification_review", userId: newId(), checkId: newId(), refusedKind: "id" },
       { template: "identity_verified", userId: newId(), checkId: newId(), kind: "passport", tier: 2, verifiedAt: NOW.toISOString() },
       { template: "identity_verified", userId: newId(), checkId: newId(), kind: "bvn", tier: 1, verifiedAt: NOW.toISOString() },
       { template: "identity_verified", userId: newId(), checkId: newId(), kind: "bvn", tier: 2, verifiedAt: "yesterday" },

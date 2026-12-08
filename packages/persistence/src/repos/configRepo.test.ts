@@ -13,8 +13,8 @@ async function seed() {
   const kinds = [
     ["fee_schedule", { cashoutFeeBps: 80 }],
     ["limit_tiers", { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } }],
-    ["risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000 }],
-    ["feature_flags", { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true }],
+    ["risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90 }],
+    ["feature_flags", { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true }],
   ] as const;
   for (const [kind, value] of kinds) {
     await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
@@ -85,13 +85,16 @@ describe("configRepo", () => {
     // and version 2 of limit_tiers (the phase 5 keys).
     await t.owner.unsafe(readFileSync(fileURLToPath(new URL("../../migrations/0020_config_people.sql", import.meta.url)), "utf8").replace(/ALTER TABLE[\s\S]*$/, ""));
     await t.owner.unsafe(readFileSync(fileURLToPath(new URL("../../migrations/0026_config_compliance.sql", import.meta.url)), "utf8"));
+    // And 0028 version 4 of risk_settings and feature_flags (bvnMinConfidence, tier2RequiresBvn); its DDL is idempotent.
+    await t.owner.unsafe(readFileSync(fileURLToPath(new URL("../../migrations/0028_tier2_nin_bvn.sql", import.meta.url)), "utf8"));
     const effective = <K extends ConfigKind>(k: K) => t.uow.run((r) => r.config.effective(k, new Date(Date.now() + 1_000))); // the migrations take effect at their run time
     expect(await effective("fee_schedule")).toEqual({ version: 1, value: { cashoutFeeBps: 80 } });
     expect((await effective("limit_tiers")).value).toEqual({
       tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } },
     });
-    expect((await effective("risk_settings")).version).toBe(3);
-    expect((await effective("risk_settings")).value).toEqual({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000 });
-    expect((await effective("feature_flags")).value).toEqual({ payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true });
+    expect((await effective("risk_settings")).version).toBe(4);
+    expect((await effective("feature_flags")).version).toBe(4);
+    expect((await effective("risk_settings")).value).toEqual({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90 });
+    expect((await effective("feature_flags")).value).toEqual({ payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true });
   });
 });
