@@ -9,7 +9,7 @@ import { api, ApiError } from "../../../../lib/api";
 import { arrivedLine, ngnText, rateText, SETTLED, statusNote, usdText, type Payout } from "../../../../lib/cashout";
 import { SEND } from "../../../../lib/copy";
 import { toUsd } from "../../../../lib/money";
-import { showsBalance, totalMicros, transferPoll, transferWords, type SendStatus, type Transfer } from "../../../../lib/send";
+import { nextTransferPoll, showsBalance, totalMicros, transferWords, type PollPlan, type SendStatus, type Transfer } from "../../../../lib/send";
 
 const POLL_MS = 2_000;
 const SOURCES: readonly Source[] = ["cashouts", "sends", "withdrawals"];
@@ -151,6 +151,8 @@ export default function ActivityStatusPage() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const started = Date.now();
     let lastStatus: SendStatus | undefined; // the balance is read again only when a transfer's status changes
+    // The current plan: kept when a fetch fails, so one failed poll while checking neither speeds up nor gives up early.
+    let plan: PollPlan = { everyMs: POLL_MS, giveUpMs: GIVE_UP_MS };
 
     /** The serial is a cash-out, a send or a withdrawal: asked in that order until one knows it, then only there. */
     async function find(): Promise<Payout | Transfer> {
@@ -167,8 +169,6 @@ export default function ActivityStatusPage() {
     }
 
     async function poll(): Promise<void> {
-      let every = POLL_MS;
-      let giveUp = GIVE_UP_MS;
       try {
         const found = await find();
         if (stopped) return;
@@ -188,10 +188,9 @@ export default function ActivityStatusPage() {
           }
           lastStatus = t.status;
           // On its way: fast. Being checked: slowly, since it can still arrive or come back. Settled: stop.
-          const plan = transferPoll(t.status);
-          if (!plan) return;
-          every = plan.everyMs;
-          giveUp = plan.giveUpMs;
+          const next = nextTransferPoll(plan, t.status);
+          if (!next) return;
+          plan = next;
         }
       } catch (e) {
         if (stopped) return;
@@ -199,8 +198,9 @@ export default function ActivityStatusPage() {
         if (e instanceof ApiError && e.code === "NOT_FOUND") return setError("We couldn't find that.");
         setError(e instanceof ApiError ? e.message : "Something went wrong. Try again.");
       }
-      if (Date.now() - started >= giveUp) return setPaused(true);
-      timer = setTimeout(() => void poll(), every);
+      // A failed fetch lands here with the plan unchanged (nextTransferPoll's `undefined` case).
+      if (Date.now() - started >= plan.giveUpMs) return setPaused(true);
+      timer = setTimeout(() => void poll(), plan.everyMs);
     }
     void poll();
     return () => {

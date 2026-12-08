@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "./api";
 import { SEND } from "./copy";
+import { cryptoErrorMessage } from "./crypto";
 import {
   firstName,
   moneyOutFailure,
@@ -12,6 +13,7 @@ import {
   sentLine,
   showsBalance,
   totalMicros,
+  nextTransferPoll,
   transferPoll,
   transferWords,
   whenRecent,
@@ -95,6 +97,24 @@ describe("money-out failures say where the money is", () => {
       expect(moneyOutFailure(e, "confirm")).toBe(SEND.confirmUnclear);
     }
   });
+  it("a designed 503 refusal keeps its own words at quote, code and confirm, on Send and on the crypto screens", () => {
+    const paused = () => new ApiError("SENDS_PAUSED", "Sending is paused right now. Your balance is unchanged.", 503);
+    for (const words of [sendErrorMessage, cryptoErrorMessage]) {
+      for (const phase of ["before", "confirm"] as const) {
+        expect(moneyOutFailure(paused(), phase, words)).toBe("Sending is paused right now. Your dollars are safe.");
+      }
+    }
+    const fee = new ApiError("FEE_UNAVAILABLE", "We couldn't get the network cost right now. Nothing was sent.", 503);
+    expect(moneyOutFailure(fee, "before")).toBe("We couldn't get the network cost right now. Nothing was sent.");
+    const screening = new ApiError("SCREENING_UNAVAILABLE", "We couldn't check this address right now.", 503);
+    expect(moneyOutFailure(screening, "confirm", cryptoErrorMessage)).toBe("We couldn't check this address right now.");
+  });
+  it("only no answer is unclear: a network failure, an INTERNAL 500 or a 5xx without a code", () => {
+    for (const e of [new ApiError("NETWORK", "x", 0), new ApiError("INTERNAL", "Something went wrong", 500), new ApiError("UNKNOWN", "x", 502)]) {
+      expect(moneyOutFailure(e, "confirm")).toBe(SEND.confirmUnclear);
+      expect(moneyOutFailure(e, "before")).toBe(SEND.failedBeforeSend);
+    }
+  });
   it("takes the crypto screens' own words for a refusal", () => {
     const words = (code: string) => `words for ${code}`;
     expect(moneyOutFailure(new ApiError("ADDRESS_COOLING_OFF", "x", 422), "confirm", words)).toBe("words for ADDRESS_COOLING_OFF");
@@ -107,6 +127,12 @@ describe("polling a transfer", () => {
     expect(transferPoll("checking")).toEqual({ everyMs: 15_000, giveUpMs: 30 * 60_000 });
     expect(transferPoll("arrived")).toBeNull();
     expect(transferPoll("back_in_balance")).toBeNull();
+  });
+  it("a failed fetch keeps the current plan: one error while checking never falls back to the 5-minute give-up", () => {
+    const checking = transferPoll("checking");
+    expect(nextTransferPoll(checking, undefined)).toEqual({ everyMs: 15_000, giveUpMs: 30 * 60_000 });
+    expect(nextTransferPoll(checking, "arrived")).toBeNull();
+    expect(nextTransferPoll(transferPoll("on_its_way"), "checking")).toEqual({ everyMs: 15_000, giveUpMs: 30 * 60_000 });
   });
   it("shows the balance left once the money has moved or is held", () => {
     expect(SEND_SETTLED).toEqual(["arrived", "back_in_balance"]);

@@ -47,10 +47,15 @@ export const SEND_SETTLED: readonly SendStatus[] = ["arrived", "back_in_balance"
  * being checked (for up to 30 minutes), and not at all once it has settled. Past the give-up the page offers
  * "Check again".
  */
-export function transferPoll(status: SendStatus): { everyMs: number; giveUpMs: number } | null {
+export type PollPlan = { everyMs: number; giveUpMs: number };
+export function transferPoll(status: SendStatus): PollPlan | null {
   if (SEND_SETTLED.includes(status)) return null;
   return status === "checking" ? { everyMs: 15_000, giveUpMs: 30 * 60_000 } : { everyMs: 2_000, giveUpMs: 5 * 60_000 };
 }
+
+/** The plan after a poll: the status's own, or (`undefined`: the fetch failed) the current one, kept as it was. */
+export const nextTransferPoll = (current: PollPlan | null, status: SendStatus | undefined): PollPlan | null =>
+  status === undefined ? current : transferPoll(status);
 
 /** The balance left is shown once the money has moved, come back or is held for a check. */
 export const showsBalance = (status: SendStatus): boolean => status !== "on_its_way";
@@ -123,17 +128,21 @@ export function sendErrorMessage(code: string, detail: Record<string, string> | 
   }
 }
 
+/** Codes that mean no answer from the server: no connection, an unhandled error, or a body we could not read. */
+const NO_ANSWER: ReadonlySet<string> = new Set(["NETWORK", "INTERNAL", "UNKNOWN"]);
+
 /**
- * A failed money-out step in words that say where the money is. A refusal (a 4xx answer) keeps its own words
- * (`words`, Send's by default): nothing was set aside. Anything else (no answer, a network failure, a 5xx):
- * before confirm, nothing can have moved; at confirm it may have gone through, so the person checks activity.
+ * A failed money-out step in words that say where the money is. A refusal (any answer carrying a real server code,
+ * including the designed 503s such as SENDS_PAUSED, FEE_UNAVAILABLE and SCREENING_UNAVAILABLE) keeps its own words
+ * (`words`, Send's by default): nothing was set aside. No answer (a network failure, an INTERNAL 500, a 5xx with no
+ * code): before confirm, nothing can have moved; at confirm it may have gone through, so the person checks activity.
  */
 export function moneyOutFailure(
   e: unknown,
   phase: "before" | "confirm",
   words: (code: string, detail: Record<string, string> | undefined, fallback: string) => string = sendErrorMessage,
 ): string {
-  if (e instanceof ApiError && e.status >= 400 && e.status < 500) return words(e.code, e.detail, e.message);
+  if (e instanceof ApiError && e.status > 0 && !NO_ANSWER.has(e.code)) return words(e.code, e.detail, e.message);
   return phase === "confirm" ? SEND.confirmUnclear : SEND.failedBeforeSend;
 }
 
