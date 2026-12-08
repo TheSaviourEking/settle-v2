@@ -14,6 +14,8 @@ export interface CashoutOptions {
   feeBps: number;
   paused: boolean;
   moneyOutLockedUntil: string | null;
+  /** Nothing can leave until the account is unfrozen; getting paid still works. */
+  frozen: boolean;
 }
 
 export interface CashoutQuote {

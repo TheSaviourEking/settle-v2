@@ -44,7 +44,7 @@ describe("cash-out routes", () => {
     expect(text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<id>")).not.toMatch(/\d{10}/);
     expect(text).not.toContain("0123456789");
     const o = JSON.parse(text);
-    expect(o).toMatchObject({ tier: 1, dailyUsd: "200000000", remainingUsd: "200000000", minUsd: "1000000", feeBps: 80, paused: false, moneyOutLockedUntil: null });
+    expect(o).toMatchObject({ tier: 1, dailyUsd: "200000000", remainingUsd: "200000000", minUsd: "1000000", feeBps: 80, paused: false, moneyOutLockedUntil: null, frozen: false });
     expect(o.bankAccounts).toHaveLength(1);
     expect(o.bankAccounts[0]).toMatchObject({ bankName: "GTBank", last4: "6789" });
   });

@@ -1,6 +1,7 @@
-import { lagosTime, newId, ok, type FeatureFlags, type Outcome } from "@settle/contracts";
+import { lagosTime, newId, ok, usd, type FeatureFlags, type LimitTiers, type Outcome } from "@settle/contracts";
 import { parseEvmAddress } from "@settle/domain";
 import type { CashoutProfile, Clock, Repos, ScreeningProvider, UnitOfWork, WithdrawAddressRecord } from "@settle/ports";
+import { verifyHint } from "../compliance/limits.js";
 import { consumeStepUp, verifyStepUpCode } from "../identity/stepUp.js";
 import { isId } from "../links/links.js";
 import { cleanText } from "../links/text.js";
@@ -33,11 +34,22 @@ const NOT_FOUND = "That address was not found. Check it again to get a new code.
 
 export const withdrawalsOff = <T = never>(): Outcome<T> => refuse("WITHDRAWALS_OFF", "Sending to a crypto wallet is not available yet. Your balance is unchanged.");
 
-/** Withdrawals switched on, and the person on Tier 2 or above (P4 D10). */
-export function withdrawalsAllowed(flags: FeatureFlags, profile: Pick<CashoutProfile, "tier">): Outcome<never> | null {
+/**
+ * Withdrawals switched on, and the person on Tier 2 or above (P4 D10). TIER_REQUIRED carries the D20 verify hint
+ * (`verifyHint` with no amount: the tier that opens the feature), when a tier above is open.
+ */
+export function withdrawalsAllowed(flags: FeatureFlags, profile: Pick<CashoutProfile, "tier">, limits: LimitTiers): Outcome<never> | null {
   if (!flags.withdrawalsEnabled) return withdrawalsOff();
-  if (profile.tier < 2) return refuse("TIER_REQUIRED", "Sending to a crypto wallet needs Tier 2. Your balance is unchanged.");
+  if (profile.tier < 2) {
+    const hint = verifyHint({ tier: profile.tier, limits, flags, amount: usd(0n), usedToday: usd(0n) });
+    return refuse("TIER_REQUIRED", "Sending to a crypto wallet needs Tier 2. Your balance is unchanged.", Object.keys(hint).length > 0 ? hint : undefined);
+  }
   return null;
+}
+
+/** `withdrawalsAllowed` with the flags and limits in force at `now`. */
+export async function withdrawalsAllowedAt(r: Repos, profile: Pick<CashoutProfile, "tier">, now: Date): Promise<Outcome<never> | null> {
+  return withdrawalsAllowed((await r.config.effective("feature_flags", now)).value, profile, (await r.config.effective("limit_tiers", now)).value);
 }
 
 /**
@@ -91,7 +103,7 @@ export async function checkWithdrawAddress(
   const gate = await deps.uow.run(async (r) => {
     const profile = await r.accounts.getCashoutProfile(userId);
     if (!profile) return refuse("NOT_FOUND", "Not found");
-    return withdrawalsAllowed((await r.config.effective("feature_flags", now)).value, profile);
+    return withdrawalsAllowedAt(r, profile, now);
   });
   if (gate) return gate;
 
@@ -128,7 +140,7 @@ export async function checkWithdrawAddress(
 async function pendingGate(r: Repos, userId: string, pendingId: string, now: Date): Promise<Outcome<never> | null> {
   const profile = await r.accounts.getCashoutProfile(userId);
   if (!profile) return refuse("NOT_FOUND", NOT_FOUND);
-  const allowed = withdrawalsAllowed((await r.config.effective("feature_flags", now)).value, profile);
+  const allowed = await withdrawalsAllowedAt(r, profile, now);
   if (allowed) return allowed;
   const row = await r.withdrawAddresses.get(userId, pendingId);
   if (!row || row.state !== "pending") return refuse("NOT_FOUND", NOT_FOUND);

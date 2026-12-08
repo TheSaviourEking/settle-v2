@@ -1,0 +1,357 @@
+import { newId, parseUsd, type FeatureFlags, type LimitTiers, type Outcome, type Usd } from "@settle/contracts";
+import { depositEntry, holder, userAvailable, userReserved } from "@settle/domain";
+import { createFakeBanks, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeWallet, FixedClock, memoryStore } from "@settle/fakes";
+import { useTestDb } from "@settle/persistence/testing";
+import type { Repos, StepUpPurpose } from "@settle/ports";
+import { randomBytes, randomInt } from "node:crypto";
+import { beforeEach, describe, expect, it } from "vitest";
+import { requestStepUp } from "../identity/stepUp.js";
+import { confirmCashout, type ConfirmDeps } from "../payouts/confirm.js";
+import { cashoutOptions } from "../payouts/options.js";
+import { createQuote } from "../payouts/quote.js";
+import { detailOf } from "../payouts/refusal.js";
+import { confirmTransfer, type ConfirmTransferDeps } from "../transfers/confirm.js";
+import { quoteSend } from "../transfers/quote.js";
+import { quoteWithdraw } from "../transfers/quoteWithdraw.js";
+import { checkWithdrawAddress } from "../transfers/withdrawAddresses.js";
+import { limitsView, verifyHint } from "./limits.js";
+
+const t = useTestDb();
+const ADA = "0192f0a0-0000-7000-8000-000000000001";
+const BOB = "0192f0a0-0000-7000-8000-000000000002";
+const NOW = new Date("2026-11-19T10:00:00Z");
+const DAY = 86_400_000;
+const ADA_ADDR = "0x1200000000000000000000000000000000aaab34";
+const BOB_ADDR = "0xb0b0000000000000000000000000000000000b0b";
+const LEDGER = "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed";
+const LIMITS: LimitTiers = {
+  tiers: {
+    "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" },
+    "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" },
+    "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" },
+  },
+};
+const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000 };
+const FLAGS: FeatureFlags = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: true, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true };
+/** A copy that does not keep money: the closing words of every limit refusal. */
+const LIMIT_TAIL = /balance is unchanged\. Getting paid is never paused by a limit\.$/;
+
+let clock: FixedClock;
+let notifier: ReturnType<typeof createFakeNotifier>;
+let adaBank = "";
+let flagsVersion = 1;
+
+async function config(kind: string, version: number, value: unknown, from = "1970-01-01") {
+  await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
+    values (${kind}, ${version}, ${t.owner.json(value as never)}, ${from}, 'seed', 'test')`;
+}
+/** A new feature-flags version, in force from now. */
+async function flags(over: Partial<FeatureFlags>) {
+  flagsVersion += 1;
+  await config("feature_flags", flagsVersion, { ...FLAGS, ...over }, NOW.toISOString());
+}
+
+async function credit(userId: string, amount: Usd, tag = "a") {
+  await t.uow.run(async (r) => {
+    await r.ledger.ensureAccount(holder("fake", "acct", "USDC"), "holder");
+    await r.ledger.ensureAccount(userAvailable(userId), "user_available");
+    await r.ledger.post(
+      depositEntry({ userId, provider: "fake", providerAccountId: "acct", asset: "USDC", chain: "base", txHash: `0x${tag.repeat(64)}`, logIndex: 0, amount }),
+    );
+  });
+}
+
+beforeEach(async () => {
+  clock = new FixedClock(NOW);
+  notifier = createFakeNotifier();
+  flagsVersion = 1;
+  await t.owner`insert into users (id, username, display_name, wallet_status) values (${ADA}, 'ada', 'Ada', 'ready'), (${BOB}, 'bob', 'Bob', 'ready')`;
+  await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@example.com', ${ADA}), ('email', 'bob@example.com', ${BOB})`;
+  await t.uow.run(async (r) => {
+    await r.accounts.insertWallet({ userId: ADA, provider: "fake", providerAccountId: "acct-ada", addresses: [{ chain: "base", address: ADA_ADDR }], now: NOW });
+    await r.accounts.insertWallet({ userId: BOB, provider: "fake", providerAccountId: "acct-bob", addresses: [{ chain: "base", address: BOB_ADDR }], now: NOW });
+    await r.accounts.insertBankAccount({ userId: ADA, bankCode: "058", accountNumber: "0123456789", accountName: "ADA", verified: true, now: NOW });
+  });
+  adaBank = (await t.owner<{ id: string }[]>`select id from bank_accounts where user_id = ${ADA}`)[0]?.id ?? "";
+  await config("fee_schedule", 1, { cashoutFeeBps: 80 });
+  await config("limit_tiers", 1, LIMITS);
+  await config("risk_settings", 1, RISK);
+  await config("feature_flags", 1, FLAGS);
+});
+
+const random = {
+  bytes: (n: number) => new Uint8Array(randomBytes(n)),
+  digits: (n: number) => Array.from({ length: n }, () => String(randomInt(10))).join(""),
+};
+const sendDeps = (): ConfirmTransferDeps => ({
+  uow: t.uow,
+  clock,
+  wallet: createFakeWallet(),
+  pepper: "test-pepper",
+  random,
+  screening: createFakeScreening({ store: memoryStore() }),
+});
+const cashDeps = (): ConfirmDeps => ({
+  uow: t.uow,
+  clock,
+  banks: createFakeBanks(),
+  offramp: createFakeOfframp({ store: memoryStore(), clock }),
+  pepper: "test-pepper",
+  random,
+});
+
+async function codeFor(subjectId: string, purpose: StepUpPurpose): Promise<string> {
+  const sent = await requestStepUp({ uow: t.uow, clock, notifier, pepper: "test-pepper", random }, { userId: ADA, purpose, subjectId });
+  if (sent.kind !== "ok") throw new Error("step-up request failed");
+  const code = await notifier.lastCode("ada@example.com");
+  if (!code) throw new Error("no code");
+  return code;
+}
+const must = <T>(o: Outcome<T>): T => {
+  if (o.kind !== "ok") throw new Error(JSON.stringify(o));
+  return o.value;
+};
+
+const cashQuote = async (amount: string) => must(await createQuote(cashDeps(), ADA, { amountUsd: parseUsd(amount), bankAccountId: adaBank })).id;
+const sendQuote = async (amount: string) => must(await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd(amount) })).quoteId;
+const confirmCash = async (quoteId: string) => confirmCashout(cashDeps(), ADA, { quoteId, code: await codeFor(quoteId, "cash_out") });
+const confirmSend = async (quoteId: string) => confirmTransfer(sendDeps(), ADA, { quoteId, code: await codeFor(quoteId, "send"), kind: "send" });
+
+/** An address saved a day ago, past its cooling-off. */
+async function savedAddress(): Promise<string> {
+  const id = newId();
+  const then = new Date(NOW.getTime() - DAY);
+  await t.uow.run(async (r) => {
+    await r.withdrawAddresses.insertPending({ id, userId: ADA, chain: "base", address: LEDGER, label: "Cold", screenedAt: then, createdAt: then });
+    await r.withdrawAddresses.activate(ADA, id, then, NOW);
+  });
+  return id;
+}
+const withdrawQuote = async (addressId: string, amount = "20") => must(await quoteWithdraw(sendDeps(), ADA, { addressId, amount: parseUsd(amount) })).quoteId;
+const confirmWithdraw = async (quoteId: string) => confirmTransfer(sendDeps(), ADA, { quoteId, code: await codeFor(quoteId, "withdraw"), kind: "withdraw" });
+
+const balances = async () =>
+  t.uow.run(async (r: Repos) => {
+    await r.ledger.ensureAccount(userReserved(ADA), "user_reserved");
+    return { available: await r.ledger.balance(userAvailable(ADA)), reserved: await r.ledger.balance(userReserved(ADA)) };
+  });
+const moved = async () => {
+  const [row] = await t.owner<{ p: number; x: number }[]>`select (select count(*)::int from payouts) as p, (select count(*)::int from transfers) as x`;
+  return (row?.p ?? 0) + (row?.x ?? 0);
+};
+const limitNotices = async () => t.owner<{ user_id: string; lagos_day: string; kind: string }[]>`select user_id, lagos_day::text, kind from limit_notices`;
+const complianceMail = async () => t.owner<{ key: string; payload: unknown }[]>`select key, payload from outbox where topic = 'notify.compliance'`;
+const codeOf = (o: Outcome<unknown>) => (o.kind === "rejected" ? o.code : o.kind);
+
+describe("verifyHint", () => {
+  const hint = (tier: number, used: string, amount: string, f: Partial<FeatureFlags> = {}) =>
+    verifyHint({ tier, limits: LIMITS, flags: { ...FLAGS, ...f }, amount: parseUsd(amount), usedToday: parseUsd(used) });
+
+  it("names the lowest enabled higher tier that holds the amount and the day's total", () => {
+    expect(hint(1, "150", "100")).toEqual({ verifyTier: "2", verifyDailyUsd: "2000000000" });
+    expect(hint(1, "150", "1900", { tier3Enabled: true })).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000" });
+    expect(hint(2, "1950", "100", { tier3Enabled: true })).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000" });
+  });
+
+  it("no verify hint when no tier would allow the amount", () => {
+    expect(hint(1, "9950", "100", { tier3Enabled: true })).toEqual({});
+    expect(hint(1, "0", "10000.01", { tier3Enabled: true })).toEqual({});
+    expect(hint(3, "10000", "1")).toEqual({});
+  });
+
+  it("no verify hint when tier2Enabled is off, or tier3Enabled for a Tier 2 user", () => {
+    expect(hint(1, "150", "100", { tier2Enabled: false, tier3Enabled: true })).toEqual({});
+    expect(hint(1, "150", "1900")).toEqual({});
+    expect(hint(2, "1950", "100")).toEqual({});
+  });
+});
+
+describe("limits across directions", () => {
+  it("a tier 1 user with no identity on file can cash out and send within limits", async () => {
+    await credit(ADA, parseUsd("300"));
+    expect(await t.owner`select 1 from users_kyc`).toHaveLength(0);
+    const cash = await confirmCash(await cashQuote("100"));
+    const send = await confirmSend(await sendQuote("50"));
+    expect(cash.kind).toBe("ok");
+    expect(send.kind).toBe("ok");
+    expect(detailOf(cash)?.verifyDailyUsd).toBeUndefined();
+    expect(detailOf(send)?.verifyDailyUsd).toBeUndefined();
+    expect(await moved()).toBe(2);
+  });
+
+  it("a limit refusal carries the next tier as a verify hint", async () => {
+    await credit(ADA, parseUsd("1000"));
+    const late = await sendQuote("100");
+    must(await confirmCash(await cashQuote("150")));
+    const want = { remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000" };
+    // Quotes, both directions.
+    const cashQuoted = await createQuote(cashDeps(), ADA, { amountUsd: parseUsd("100"), bankAccountId: adaBank });
+    expect(cashQuoted).toMatchObject({ kind: "rejected", code: "LIMIT_EXCEEDED", message: expect.stringMatching(LIMIT_TAIL) });
+    expect(detailOf(cashQuoted)).toEqual(want);
+    const sendQuoted = await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd("100") });
+    expect(sendQuoted).toMatchObject({ kind: "rejected", code: "LIMIT_EXCEEDED", message: expect.stringMatching(LIMIT_TAIL) });
+    expect(detailOf(sendQuoted)).toEqual(want);
+    // And the confirm of a quote taken before the cash-out.
+    const confirmed = await confirmSend(late);
+    expect(confirmed).toMatchObject({ kind: "rejected", code: "LIMIT_EXCEEDED", message: expect.stringMatching(LIMIT_TAIL) });
+    expect(detailOf(confirmed)).toEqual(want);
+  });
+
+  it("the hint skips a tier whose daily limit the day's total would still exceed", async () => {
+    await flags({ tier3Enabled: true });
+    await credit(ADA, parseUsd("3000"));
+    must(await confirmCash(await cashQuote("150")));
+    const said = await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd("1900") });
+    expect(said).toMatchObject({ kind: "rejected", code: "AMOUNT_TOO_LARGE", message: expect.stringMatching(LIMIT_TAIL) });
+    expect(detailOf(said)).toEqual({ verifyTier: "3", verifyDailyUsd: "10000000000" });
+  });
+
+  it("no verify hint when no tier would allow the amount: a cash-out over the corridor's maximum", async () => {
+    await flags({ tier3Enabled: true });
+    // Tier 3 would allow it, but the corridor carries at most $10,000 whatever the tier.
+    await config("limit_tiers", 2, { tiers: { ...LIMITS.tiers, "3": { dailyUsd: "20000.00", perTxUsd: "20000.00", inDailyUsd: "50000.00" } } }, NOW.toISOString());
+    await credit(ADA, parseUsd("20000"));
+    const said = await createQuote(cashDeps(), ADA, { amountUsd: parseUsd("10000.01"), bankAccountId: adaBank });
+    expect(said).toMatchObject({ kind: "rejected", code: "AMOUNT_TOO_LARGE" });
+    expect(detailOf(said)?.verifyTier).toBeUndefined();
+  });
+
+  it("no verify hint when tier2Enabled is off", async () => {
+    await flags({ tier2Enabled: false, tier3Enabled: true });
+    await credit(ADA, parseUsd("1000"));
+    must(await confirmCash(await cashQuote("150")));
+    const said = await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd("100") });
+    expect(said).toMatchObject({ kind: "rejected", code: "LIMIT_EXCEEDED" });
+    expect(detailOf(said)).toEqual({ remainingUsd: "50000000" });
+  });
+
+  it("a withdrawal below Tier 2 is refused with the verify hint", async () => {
+    await credit(ADA, parseUsd("100"));
+    const want = { verifyTier: "2", verifyDailyUsd: "2000000000" };
+    const quoted = await quoteWithdraw(sendDeps(), ADA, { addressId: newId(), amount: parseUsd("20") });
+    expect(codeOf(quoted)).toBe("TIER_REQUIRED");
+    expect(detailOf(quoted)).toEqual(want);
+    const checked = await checkWithdrawAddress(sendDeps(), ADA, { address: LEDGER });
+    expect(detailOf(checked)).toEqual(want);
+    await flags({ tier2Enabled: false });
+    expect(detailOf(await quoteWithdraw(sendDeps(), ADA, { addressId: newId(), amount: parseUsd("20") }))).toBeUndefined();
+  });
+
+  describe("a frozen account cannot cash out, send or withdraw", () => {
+    const freeze = () => t.owner`update users set frozen_at = ${NOW} where id = ${ADA}`;
+    const refusedFrozen = async (o: Outcome<unknown>) => {
+      expect(o).toMatchObject({ kind: "rejected", code: "ACCOUNT_FROZEN", message: expect.stringMatching(/balance is safe/) });
+      expect(detailOf(o)).toBeUndefined();
+      expect(await moved()).toBe(0);
+      expect(await balances()).toEqual({ available: parseUsd("100"), reserved: 0n });
+    };
+
+    it("cash-out", async () => {
+      await credit(ADA, parseUsd("100"));
+      const quoteId = await cashQuote("50");
+      await freeze();
+      await refusedFrozen(await confirmCash(quoteId));
+      await refusedFrozen(await createQuote(cashDeps(), ADA, { amountUsd: parseUsd("50"), bankAccountId: adaBank }));
+      expect(must(await cashoutOptions(cashDeps(), ADA)).frozen).toBe(true);
+    });
+
+    it("send", async () => {
+      await credit(ADA, parseUsd("100"));
+      const quoteId = await sendQuote("50");
+      await freeze();
+      await refusedFrozen(await confirmSend(quoteId));
+      await refusedFrozen(await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd("50") }));
+    });
+
+    it("withdraw", async () => {
+      await t.owner`update users set tier = 2 where id = ${ADA}`;
+      await credit(ADA, parseUsd("100"));
+      const addressId = await savedAddress();
+      const quoteId = await withdrawQuote(addressId);
+      await freeze();
+      await refusedFrozen(await confirmWithdraw(quoteId));
+      await refusedFrozen(await quoteWithdraw(sendDeps(), ADA, { addressId, amount: parseUsd("20") }));
+    });
+  });
+
+  it("a confirm after recovery is refused", async () => {
+    await credit(ADA, parseUsd("100"));
+    const cash = await cashQuote("50");
+    const send = await sendQuote("20");
+    const until = new Date(NOW.getTime() + DAY);
+    // Recovery changes a contact in its own transaction, after the quotes were taken.
+    await t.uow.run((r) => r.accounts.extendMoneyOutLock(ADA, until));
+    for (const said of [await confirmCash(cash), await confirmSend(send)]) {
+      expect(said).toMatchObject({ kind: "rejected", code: "MONEY_OUT_LOCKED" });
+      expect(detailOf(said)).toEqual({ unlockAt: until.toISOString() });
+    }
+    expect(await moved()).toBe(0);
+    expect(await balances()).toEqual({ available: parseUsd("100"), reserved: 0n });
+  });
+
+  it("a corrupt lock time still refuses the confirm", async () => {
+    await credit(ADA, parseUsd("100"));
+    const cash = await cashQuote("50");
+    const send = await sendQuote("20");
+    // 'infinity' is a valid timestamptz that no JavaScript Date can hold.
+    await t.owner`update users set money_out_locked_until = 'infinity' where id = ${ADA}`;
+    const profile = await t.uow.run((r) => r.accounts.getCashoutProfile(ADA));
+    expect(Number.isNaN(profile?.moneyOutLockedUntil?.getTime())).toBe(true);
+    for (const said of [await confirmCash(cash), await confirmSend(send)]) {
+      expect(said).toMatchObject({ kind: "rejected", code: "MONEY_OUT_LOCKED", message: "Money can't leave your account right now. Your balance is safe." });
+      expect(detailOf(said)).toBeUndefined();
+    }
+    expect(await moved()).toBe(0);
+  });
+
+  it("reaching the daily limit sends one limit_reached a day", async () => {
+    await credit(ADA, parseUsd("1000"));
+    // The first confirm reaches tier 1's $200.
+    must(await confirmCash(await cashQuote("200")));
+    expect(await limitNotices()).toEqual([{ user_id: ADA, lagos_day: "2026-11-19", kind: "reached" }]);
+    // The limit is raised to $300 a day; a second confirm reaches that too, the same day.
+    await config("limit_tiers", 2, { tiers: { ...LIMITS.tiers, "1": { ...LIMITS.tiers["1"], dailyUsd: "300.00" } } }, NOW.toISOString());
+    const late = await sendQuote("10");
+    must(await confirmSend(await sendQuote("100")));
+    // And one refusal.
+    expect(codeOf(await confirmSend(late))).toBe("LIMIT_EXCEEDED");
+    expect(await limitNotices()).toHaveLength(1);
+    expect(await complianceMail()).toEqual([{ key: `limit_reached:${ADA}:2026-11-19`, payload: { template: "limit_reached", userId: ADA, day: "2026-11-19" } }]);
+  });
+
+  it("a refused confirm still records the limit notice", async () => {
+    await credit(ADA, parseUsd("1000"));
+    const late = await sendQuote("100");
+    must(await confirmCash(await cashQuote("150")));
+    expect(await limitNotices()).toHaveLength(0);
+    expect(codeOf(await confirmSend(late))).toBe("LIMIT_EXCEEDED");
+    expect(await limitNotices()).toEqual([{ user_id: ADA, lagos_day: "2026-11-19", kind: "reached" }]);
+    expect(await complianceMail()).toHaveLength(1);
+  });
+
+  it("limitsView shows remaining and the next tier", async () => {
+    await credit(ADA, parseUsd("1000"));
+    must(await confirmCash(await cashQuote("150")));
+    expect(must(await limitsView({ uow: t.uow, clock }, ADA))).toEqual({
+      tier: 1,
+      out: { dailyUsd: "200000000", perTxUsd: "200000000", usedTodayUsd: "150000000", remainingUsd: "50000000", resetsAt: "2026-11-19T23:00:00.000Z" },
+      tiers: [
+        { tier: 1, dailyUsd: "200000000", label: "Bank name verified" },
+        { tier: 2, dailyUsd: "2000000000", label: "BVN or NIN" },
+        { tier: 3, dailyUsd: "10000000000", label: "ID document" },
+      ],
+      next: { tier: 2, dailyUsd: "2000000000" },
+      moneyOut: { frozen: false, lockedUntil: null },
+    });
+    const until = new Date(NOW.getTime() + DAY);
+    await t.uow.run((r) => r.accounts.extendMoneyOutLock(ADA, until));
+    await t.owner`update users set tier = 2, frozen_at = ${NOW} where id = ${ADA}`;
+    expect(must(await limitsView({ uow: t.uow, clock }, ADA))).toMatchObject({
+      tier: 2,
+      out: { dailyUsd: "2000000000", remainingUsd: "1850000000" },
+      next: null,
+      moneyOut: { frozen: true, lockedUntil: until.toISOString() },
+    });
+    expect(codeOf(await limitsView({ uow: t.uow, clock }, BOB.replace(/2$/, "9")))).toBe("NOT_FOUND");
+  });
+});

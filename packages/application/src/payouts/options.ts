@@ -18,6 +18,8 @@ export type CashoutOptions = {
   paused: boolean;
   /** Set only while the lock is still in force. */
   moneyOutLockedUntil: Date | null;
+  /** D9: nothing can leave until ops unfreezes the account. Receiving still works. */
+  frozen: boolean;
 };
 
 /**
@@ -86,6 +88,7 @@ export async function cashoutOptions(deps: CashoutDeps, userId: string): Promise
       feeBps: config.fee.value.cashoutFeeBps,
       paused: config.flags.value.payoutsPaused,
       moneyOutLockedUntil: lockedUntil && lockedUntil.getTime() > now.getTime() ? lockedUntil : null,
+      frozen: data.profile.frozenAt !== null,
     },
   };
 }

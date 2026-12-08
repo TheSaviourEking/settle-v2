@@ -1,5 +1,6 @@
 import { formatUsd, newId, parseUsd, usd, type Ngn, type Outcome, type Usd } from "@settle/contracts";
 import { checkLimits, effectiveRate, feeFromBps, mulUsdRate, userAvailable, type LimitCheck } from "@settle/domain";
+import { LIMIT_REFUSAL_TAIL, moneyOutRefusal, verifyHint } from "../compliance/limits.js";
 import { resolveConfig } from "../config/resolve.js";
 import { isId } from "../links/links.js";
 import { bankNames, corridorOf, minCashout, moneyOutToday, type CashoutDeps } from "./options.js";
@@ -23,21 +24,39 @@ export type Quote = {
 
 const UNAVAILABLE = "Cash-out is not available right now. Try again shortly.";
 
-/** The person-facing refusal for a failed `checkLimits`, with the figure that applies today. */
-export function limitRefusal<T>(check: Exclude<LimitCheck, { ok: true }>, minUsd: Usd, perTxUsd: bigint, corridorMaxUsd: Usd): Outcome<T> {
+/**
+ * The person-facing refusal for a failed `checkLimits`, with the figure that applies today. `hint` (`cashoutHint`,
+ * D20) goes on `AMOUNT_TOO_LARGE` and `LIMIT_EXCEEDED` only.
+ */
+export function limitRefusal<T>(
+  check: Exclude<LimitCheck, { ok: true }>,
+  minUsd: Usd,
+  perTxUsd: bigint,
+  corridorMaxUsd: Usd,
+  hint: Record<string, string> = {},
+): Outcome<T> {
   switch (check.code) {
     case "AMOUNT_TOO_SMALL":
       return refuse(check.code, `The smallest cash-out today is ${formatUsd(minUsd)}.`, { minUsd: minUsd.toString() });
-    case "AMOUNT_TOO_LARGE":
-      return refuse(check.code, `The most you can cash out at once today is ${formatUsd(usd(perTxUsd < corridorMaxUsd ? perTxUsd : corridorMaxUsd))}.`);
+    case "AMOUNT_TOO_LARGE": {
+      const most = formatUsd(usd(perTxUsd < corridorMaxUsd ? perTxUsd : corridorMaxUsd));
+      return refuse(check.code, `The most you can cash out at once today is ${most}. ${LIMIT_REFUSAL_TAIL}`, Object.keys(hint).length > 0 ? hint : undefined);
+    }
     case "LIMIT_EXCEEDED": {
       const remaining = check.remaining ?? usd(0n);
-      return refuse(check.code, `That is over today's limit for money out. You can cash out ${formatUsd(remaining)} more today.`, { remainingUsd: remaining.toString() });
+      return refuse(check.code, `That is over today's limit for money out. You can cash out ${formatUsd(remaining)} more today. ${LIMIT_REFUSAL_TAIL}`, {
+        remainingUsd: remaining.toString(),
+        ...hint,
+      });
     }
     case "INSUFFICIENT_BALANCE":
       return refuse(check.code, "That is more than your balance.");
   }
 }
+
+/** `verifyHint` for a cash-out: none over the corridor's maximum, which no tier raises. */
+export const cashoutHint = (i: Parameters<typeof verifyHint>[0], corridorMaxUsd: Usd): Record<string, string> =>
+  i.amount > corridorMaxUsd ? {} : verifyHint(i);
 
 /**
  * Checks the user may cash out `amountUsd` and, if so, asks the provider for the naira it will pay
@@ -68,10 +87,8 @@ export async function createQuote(
   if (!state) return refuse("NOT_FOUND", "Not found");
   const { profile, bank } = state;
 
-  const lockedUntil = profile.moneyOutLockedUntil;
-  if (lockedUntil && lockedUntil.getTime() > now.getTime()) {
-    return refuse("MONEY_OUT_LOCKED", `Cash-outs are on hold for your account until ${lockedUntil.toISOString()}.`, { unlockAt: lockedUntil.toISOString() });
-  }
+  const blocked = moneyOutRefusal(profile, now, "Cash-outs are");
+  if (blocked) return blocked;
   if (profile.walletStatus !== "ready") return refuse("WALLET_NOT_READY", "Your wallet is still being set up.");
   if (!bank) return refuse("BANK_ACCOUNT_NOT_FOUND", "That bank account was not found.");
 
@@ -86,7 +103,10 @@ export async function createQuote(
     minUsd,
     corridorMaxUsd: corridor.maxUsd,
   });
-  if (!check.ok) return limitRefusal(check, minUsd, tier ? parseUsd(tier.perTxUsd) : 0n, corridor.maxUsd);
+  if (!check.ok) {
+    const hint = cashoutHint({ tier: profile.tier, limits: config.limits.value, flags: config.flags.value, amount: i.amountUsd, usedToday: state.used }, corridor.maxUsd);
+    return limitRefusal(check, minUsd, tier ? parseUsd(tier.perTxUsd) : 0n, corridor.maxUsd, hint);
+  }
 
   const feeBps = config.fee.value.cashoutFeeBps;
   const quoted = await deps.offramp.quote({ amount: i.amountUsd, country: "NG", asset: "base:usdc", feeBps });

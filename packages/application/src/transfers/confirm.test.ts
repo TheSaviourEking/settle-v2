@@ -215,7 +215,8 @@ describe("confirmTransfer", () => {
     expect(codeOf(await confirmCashout(cashoutDeps(), ADA, { quoteId: cq, code: await codeFor(cq, "cash_out") }))).toBe("ok");
     const refused = await confirmTransfer(deps(), ADA, { quoteId: sq, code: await codeFor(sq) });
     expect(codeOf(refused)).toBe("LIMIT_EXCEEDED");
-    expect(detailOf(refused)).toEqual({ remainingUsd: "50000000" });
+    // The D20 verify hint rides along: Tier 2 would hold the day.
+    expect(detailOf(refused)).toEqual({ remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000" });
     expect(await quoteUsed(sq)).toBeNull();
     // $150 cashed out + $50 sent fills the $200 day: not even a $1 cash-out can be quoted now.
     const s2 = await sendQuote("50");

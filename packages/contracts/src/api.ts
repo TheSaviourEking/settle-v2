@@ -21,7 +21,11 @@ export const RECOVERY_STEPS = ["identity", "contact", "verify", "awaiting_review
 export type RecoveryStep = (typeof RECOVERY_STEPS)[number];
 export const RecoveryResponse = z.object({ step: z.enum(RECOVERY_STEPS) }).strict();
 
-/** Settings > Limits. Amounts are decimal USD strings from config; `usedTodayUsd`/`remainingUsd` follow the money-out rules. */
+/**
+ * Settings > Limits. Amounts are micro-USD strings, as in the cash-out options; `usedTodayUsd`/`remainingUsd`
+ * follow the money-out rules and `resetsAt` is the next Lagos midnight. `label` is what a tier asks for, from the
+ * country config. `next` is the lowest tier above that is switched on.
+ */
 export type LimitsView = {
   tier: number;
   out: { dailyUsd: string; perTxUsd: string; usedTodayUsd: string; remainingUsd: string; resetsAt: string };

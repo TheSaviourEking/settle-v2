@@ -175,7 +175,8 @@ describe("createQuote", () => {
     await insertPayout(ADA, q.id, "completed", 150_000_000n, new Date("2026-11-19T09:00:00Z"));
     const over = await quote("100");
     expect(refusal(over)).toBe("LIMIT_EXCEEDED");
-    expect(detailOf(over)).toEqual({ remainingUsd: "50000000" });
+    // The D20 verify hint rides along: Tier 2 would hold the day.
+    expect(detailOf(over)).toEqual({ remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000" });
     expect(over.kind === "rejected" && over.message).toContain("today's limit for money out");
     expect(refusal(await quote("50"))).toBe("ok");
   });

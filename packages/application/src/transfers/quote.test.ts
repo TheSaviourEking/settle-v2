@@ -179,7 +179,8 @@ describe("quoteSend", () => {
       values (${newId()}, ${ADA}, 'STL-AAAA-0001', ${q?.id ?? ""}, 'send', ${BOB}, ${BOB_ADDR}, 150000000, 100000, 'reserved', ${NOW})`;
     const r = await quoteSend(deps(), ADA, { username: "bob", amount: parseUsd("60") });
     expect(codeOf(r)).toBe("LIMIT_EXCEEDED");
-    expect(detailOf(r)).toEqual({ remainingUsd: "50000000" });
+    // The D20 verify hint rides along: Tier 2 would hold the day.
+    expect(detailOf(r)).toEqual({ remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000" });
     expect(r.kind === "rejected" && r.message).toContain("today's limit for money out");
   });
 

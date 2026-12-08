@@ -24,6 +24,7 @@ export function cashoutRoutes(deps: AppDeps): Hono<AppEnv> {
       feeBps: o.feeBps,
       paused: o.paused,
       moneyOutLockedUntil: o.moneyOutLockedUntil ? o.moneyOutLockedUntil.toISOString() : null,
+      frozen: o.frozen,
     });
   });
 

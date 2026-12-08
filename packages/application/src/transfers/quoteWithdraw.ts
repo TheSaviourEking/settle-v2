@@ -30,7 +30,7 @@ export async function quoteWithdraw(deps: SendDeps, userId: string, i: { address
   const state = await deps.uow.run(async (r) => {
     const sender = await senderState(r, userId, now);
     if (sender.kind !== "ok") return sender;
-    const allowed = withdrawalsAllowed(config.flags.value, sender.value.profile);
+    const allowed = withdrawalsAllowed(config.flags.value, sender.value.profile, config.limits.value);
     if (allowed) return allowed;
     const address = await usableAddress(r, userId, i.addressId, now);
     if (address.kind !== "ok") return address;

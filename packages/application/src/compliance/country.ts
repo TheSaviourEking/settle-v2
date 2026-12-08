@@ -11,3 +11,6 @@ export const ID_NAMES_JOINED = `${ID_NAMES.bvn} or ${ID_NAMES.nin}`;
 
 /** What a Tier 3 check verifies, as copy names it. */
 export const DOCUMENT_NAME = "ID document";
+
+/** What each tier asks for, as Settings > Limits names it. */
+export const TIER_LABELS: Readonly<Record<1 | 2 | 3, string>> = { 1: "Bank name verified", 2: ID_NAMES_JOINED, 3: DOCUMENT_NAME };

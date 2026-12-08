@@ -22,6 +22,7 @@ import type {
   TransferRecord,
   UnitOfWork,
 } from "@settle/ports";
+import { noteReceived } from "../compliance/limits.js";
 import type { Payable } from "../links/intents.js";
 import { payoutTx } from "../payouts/applyTransition.js";
 import { linkRefund } from "../payouts/returns.js";
@@ -148,7 +149,11 @@ export async function handleDepositHint(deps: DepositDeps, h: DepositHint): Prom
   return credited ? "credited" : "ignored";
 }
 
-/** One confirmed transfer to a known address, in its own transaction. Returns the stored status. */
+/**
+ * One confirmed transfer to a known address, in its own transaction. Returns the stored status. A credit from
+ * outside Settle (not a send, not a cash-out's refund) is then checked against the day's money-in threshold, in a
+ * transaction of its own that can never touch the credit (D8, D20).
+ */
 async function recordTransfer(
   deps: DepositDeps,
   x: ObservedTransfer,
@@ -177,7 +182,10 @@ async function recordTransfer(
     : null;
   const depositId = newId();
 
-  return payoutTx(deps, async (r, alerts): Promise<DepositStatus> => {
+  // Set by the transaction only when it credited money received from outside Settle.
+  const credit: { received: { userId: string; amount: Usd } | null } = { received: null };
+  const status = await payoutTx(deps, async (r, alerts): Promise<DepositStatus> => {
+    credit.received = null;
     // 0. Paid from a Settle user's own wallet? Only a send moves money between them (D7). Fixed on the row.
     const fromSettle = chain === "base" && (await paidFromSettle(r, x, owner));
     // 1. The exactly-once gate: one row per (chain, tx_hash, log_index), whoever gets here first.
@@ -224,6 +232,7 @@ async function recordTransfer(
     // The send has not recorded its transaction yet: no receipt and no notice until it says which send it is
     // (`linkSendDeposit`). One no send ever explains is receipted by the poll and goes to a person.
     if (fromSettle) return "credited";
+    credit.received = { userId: owner.userId, amount };
     if (amount < RECEIPT_MIN_MICROS) return "credited"; // dust: credited, never shown
 
     // 3. Match the oldest open intent for exactly this amount whose window contains the payment.
@@ -236,7 +245,10 @@ async function recordTransfer(
     // (refunds go to the user's own Base address in USDC). Same transaction as the credit, so the money
     // and the link land together. "Back in your balance" replaces "you got paid", and there is no receipt.
     if (!intent && chain === "base" && asset === "USDC") {
-      if (await linkRefund(r, alerts, { depositId, userId: owner.userId, amount, now: at.now })) return "credited";
+      if (await linkRefund(r, alerts, { depositId, userId: owner.userId, amount, now: at.now })) {
+        credit.received = null; // the person's own money coming back, not money received
+        return "credited";
+      }
     }
 
     // 4. Receipt (serials are random; a collision just draws again), and the fixed-amount link.
@@ -263,6 +275,8 @@ async function recordTransfer(
     });
     return "credited";
   });
+  if (credit.received) await noteReceived(deps, { ...credit.received, depositId, at: at.now });
+  return status;
 }
 
 /** The confirmed `sent`/`completed` send of this transaction, to this owner and address, for exactly this amount. */

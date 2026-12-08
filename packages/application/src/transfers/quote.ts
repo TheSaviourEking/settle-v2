@@ -1,6 +1,7 @@
 import { formatUsd, newId, ok, parseUsd, usd, type Outcome, type Usd } from "@settle/contracts";
 import { checkLimits, userAvailable, type LimitCheck } from "@settle/domain";
 import type { CashoutProfile, Clock, Repos, UnitOfWork, WalletProvider } from "@settle/ports";
+import { LIMIT_REFUSAL_TAIL, moneyOutRefusal, verifyHint } from "../compliance/limits.js";
 import { resolveConfig, type ResolvedConfig } from "../config/resolve.js";
 import { CENT, cleanNote, isId, NOTE_MAX } from "../links/links.js";
 import { payoutWallet } from "../payouts/applyTransition.js";
@@ -36,17 +37,21 @@ export function networkBuffer(estimate: Usd, bufferBps: number, minUsd: Usd): Us
   return usd(scaled > minUsd ? scaled : minUsd);
 }
 
-/** The person-facing refusal for a failed `checkLimits` on a send. The daily limit is shared with cash-outs (P4 D12). */
-export function sendLimitRefusal<T>(check: Exclude<LimitCheck, { ok: true }>, minUsd: Usd, perTxUsd: Usd): Outcome<T> {
+/**
+ * The person-facing refusal for a failed `checkLimits` on a send or withdrawal. The daily limit is shared with
+ * cash-outs (P4 D12). `hint` (`verifyHint`, D20) goes on `AMOUNT_TOO_LARGE` and `LIMIT_EXCEEDED` only.
+ */
+export function sendLimitRefusal<T>(check: Exclude<LimitCheck, { ok: true }>, minUsd: Usd, perTxUsd: Usd, hint: Record<string, string> = {}): Outcome<T> {
   switch (check.code) {
     case "AMOUNT_TOO_SMALL":
       return refuse(check.code, `The smallest send is ${formatUsd(minUsd)}.`, { minUsd: minUsd.toString() });
     case "AMOUNT_TOO_LARGE":
-      return refuse(check.code, `The most you can send at once today is ${formatUsd(perTxUsd)}.`);
+      return refuse(check.code, `The most you can send at once today is ${formatUsd(perTxUsd)}. ${LIMIT_REFUSAL_TAIL}`, Object.keys(hint).length > 0 ? hint : undefined);
     case "LIMIT_EXCEEDED": {
       const remaining = check.remaining ?? usd(0n);
-      return refuse(check.code, `That is over today's limit for money out. You can send ${formatUsd(remaining)} more today.`, {
+      return refuse(check.code, `That is over today's limit for money out. You can send ${formatUsd(remaining)} more today. ${LIMIT_REFUSAL_TAIL}`, {
         remainingUsd: remaining.toString(),
+        ...hint,
       });
     }
     case "INSUFFICIENT_BALANCE":
@@ -96,7 +101,7 @@ export type QuoteDestination =
 
 /**
  * The part of a quote that sends and withdrawals share: the amount (whole cents), the note, the money-out
- * lock, a ready wallet, a limits preview (daily limit shared with cash-outs, D12), the network fee estimate
+ * block (frozen or locked, D9), a ready wallet, a limits preview (daily limit shared with cash-outs, D12), the network fee estimate
  * to `dest.toAddress` buffered per D2, the balance covering `amount + buffer`, then `beforeStore` (any last
  * destination check) and the stored quote, pinned to the config versions it was decided under.
  */
@@ -114,24 +119,23 @@ export async function priceAndStore(
   if (i.amount % CENT !== 0n) return refuse("VALIDATION", "Amounts are in whole cents.");
   const n = cleanNote(i.note);
   if (!n) return refuse("VALIDATION", `Note must be at most ${NOTE_MAX} characters, with no control or invisible characters.`);
-  const lockedUntil = profile.moneyOutLockedUntil;
-  if (lockedUntil && lockedUntil.getTime() > now.getTime()) {
-    return refuse("MONEY_OUT_LOCKED", `Sending is on hold for your account until ${lockedUntil.toISOString()}.`, { unlockAt: lockedUntil.toISOString() });
-  }
+  const blocked = moneyOutRefusal(profile, now, "Sending is");
+  if (blocked) return blocked;
   if (profile.walletStatus !== "ready" || !sender) return refuse("WALLET_NOT_READY", "Your wallet is still being set up.");
 
   const risk = config.risk.value;
   const minUsd = parseUsd(risk.minSendUsd);
   const limitInput = { amount: i.amount, tier: profile.tier, limits: config.limits.value, usedToday: state.used, minUsd };
+  const hint = () => verifyHint({ ...limitInput, flags: config.flags.value });
   const preview = checkLimits({ ...limitInput, available: state.available });
-  if (!preview.ok) return sendLimitRefusal(preview, minUsd, perTxOf(config.limits.value, profile.tier));
+  if (!preview.ok) return sendLimitRefusal(preview, minUsd, perTxOf(config.limits.value, profile.tier), hint());
 
   const estimate = await deps.wallet.estimateFee({ providerAccountId: sender.providerAccountId, to: dest.toAddress, asset: "base:usdc", amount: i.amount });
   if (estimate.kind !== "ok") return refuse("FEE_UNAVAILABLE", "We couldn't get the network cost right now. Nothing was sent. Try again shortly.");
   const buffer = networkBuffer(estimate.value, risk.sendFeeBufferBps, parseUsd(risk.sendFeeMinUsd));
   // The balance must cover what confirm will set aside: the amount and the network cost.
   const covered = checkLimits({ ...limitInput, available: usd(state.available - buffer) });
-  if (!covered.ok) return sendLimitRefusal(covered, minUsd, perTxOf(config.limits.value, profile.tier));
+  if (!covered.ok) return sendLimitRefusal(covered, minUsd, perTxOf(config.limits.value, profile.tier), hint());
 
   const last = beforeStore ? await beforeStore() : null;
   if (last) return last;

@@ -1,5 +1,5 @@
 import { formatUsd, parseUsd, usd, type FeatureFlags, type NotifyTemplate } from "@settle/contracts";
-import { lagosDayStart, userAvailable } from "@settle/domain";
+import { lagosDayStart, tiersOpenAbove, userAvailable } from "@settle/domain";
 import type { CheckKind, Clock, ContactRef, UnitOfWork } from "@settle/ports";
 import { createHmac } from "node:crypto";
 import { isId } from "../links/links.js";
@@ -36,9 +36,8 @@ const limitText = (decimal: string): string => bare(formatUsd(parseUsd(decimal))
 
 /** The tier the person could verify for next, if it is switched on: "" when there is none. */
 function nextTierOf(tier: number, flags: FeatureFlags): "" | "2" | "3" {
-  if (tier < 2) return flags.tier2Enabled ? "2" : "";
-  if (tier < 3) return flags.tier3Enabled ? "3" : "";
-  return "";
+  const next = tiersOpenAbove(tier, flags)[0];
+  return next === undefined ? "" : next === 2 ? "2" : "3";
 }
 
 /**

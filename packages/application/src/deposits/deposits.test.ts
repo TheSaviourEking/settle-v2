@@ -492,6 +492,70 @@ describe("handleDepositHint", () => {
   });
 });
 
+describe("the receive threshold (D8, D20): flagged, never held", () => {
+  const LIMITS = {
+    tiers: {
+      "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" },
+      "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" },
+      "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" },
+    },
+  };
+  beforeEach(async () => {
+    await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
+      values ('limit_tiers', 1, ${t.owner.json(LIMITS)}, '1970-01-01', 'seed', 'test')`;
+  });
+  const cases = () => t.owner<{ user_id: string; kind: string; subject_id: string; status: string }[]>`select user_id, kind, subject_id, status from compliance_cases`;
+  const receive = async (amount: string, extra: Partial<Omit<ObservedTransfer, "amount">> = {}, to = ADA_ADDR) => {
+    const e = await confirmed(to, parseUsd(amount), extra);
+    expect(await handleDepositHint(deps(), hint(e.txHash))).toBe("credited");
+  };
+
+  it("a tier 1 receive over inDailyUsd is credited in full and immediately available", async () => {
+    await receive("1500");
+    expect(await balance(ADA)).toBe(parseUsd("1500"));
+    expect(await count("receipts")).toBe(1);
+    expect(await count("outbox where topic = 'notify.payment_received'")).toBe(1);
+    expect(await cases()).toEqual([{ user_id: ADA, kind: "receive_over_threshold", subject_id: "2026-11-16", status: "open" }]);
+  });
+
+  it("crossing the receive threshold opens one case and still credits", async () => {
+    await receive("600");
+    expect(await cases()).toEqual([]);
+    await receive("600");
+    await receive("100");
+    expect(await balance(ADA)).toBe(parseUsd("1300"));
+    expect(await cases()).toEqual([{ user_id: ADA, kind: "receive_over_threshold", subject_id: "2026-11-16", status: "open" }]);
+    expect(await count("receive_notices")).toBe(1);
+    // The next Lagos day starts again.
+    clock.advance(86_400_000);
+    await receive("1001");
+    expect((await cases()).map((c) => c.subject_id)).toEqual(["2026-11-16", "2026-11-17"]);
+  });
+
+  it("a send credit does not count toward the receive threshold", async () => {
+    await receive("1500", { from: BOB_ADDR });
+    await receive("100");
+    expect(await balance(ADA)).toBe(parseUsd("1600"));
+    expect(await cases()).toEqual([]);
+  });
+
+  it("a failure to open the case never undoes or delays the credit", async () => {
+    const broken: UnitOfWork = {
+      run: (fn) =>
+        t.uow.run((r) => fn({ ...r, compliance: { ...r.compliance, markReceiveNotice: async () => Promise.reject(new Error("down")) } })),
+    };
+    const reported: unknown[] = [];
+    const e = await confirmed(ADA_ADDR, parseUsd("1500"));
+    expect(await handleDepositHint(deps({ uow: broken, reporter: { capture: (err) => void reported.push(err) } }), hint(e.txHash))).toBe("credited");
+    expect(await balance(ADA)).toBe(parseUsd("1500"));
+    expect(await cases()).toEqual([]);
+    expect(reported).toHaveLength(1);
+    // The day's next credit opens the case it missed.
+    await receive("1");
+    expect(await cases()).toHaveLength(1);
+  });
+});
+
 describe("pollDeposits", () => {
   type Call = { addresses: string[]; fromBlock: bigint };
   const spy = (inner: ChainObserver = chain) => {

@@ -1,6 +1,7 @@
-import { newId, ok, parseUsd, usd, type Outcome, type TransferState } from "@settle/contracts";
+import { newId, ok, parseUsd, usd, type FeatureFlags, type Outcome, type TransferState } from "@settle/contracts";
 import { checkLimits, newSerial, transferReserveEntry, userAvailable, userReserved, type SerialRandom } from "@settle/domain";
-import type { CashoutProfile, NewTransfer, Repos, ScreeningProvider, StepUpKey, TransferKind, TransferQuoteRecord, TransferRecord } from "@settle/ports";
+import type { CashoutProfile, Logger, NewTransfer, Repos, ScreeningProvider, StepUpKey, TransferKind, TransferQuoteRecord, TransferRecord } from "@settle/ports";
+import { moneyOutRefusal, noteLimitReached, verifyHint } from "../compliance/limits.js";
 import { consumeStepUp, verifyStepUpCode } from "../identity/stepUp.js";
 import { isId } from "../links/links.js";
 import { moneyOutToday } from "../payouts/options.js";
@@ -8,8 +9,11 @@ import { refuse } from "../payouts/refusal.js";
 import { perTxOf, sendLimitRefusal, type SendDeps } from "./quote.js";
 import { screenRefusal, usableAddress, withdrawalsAllowed } from "./withdrawAddresses.js";
 
-/** `screening` re-checks a withdrawal's address at every confirm (P4 D10). */
-export type ConfirmTransferDeps = SendDeps & { pepper: string; random: SerialRandom; screening: ScreeningProvider };
+/**
+ * `screening` re-checks a withdrawal's address at every confirm (P4 D10). `logger` hears only of a limit notice
+ * that could not be recorded; the confirm's answer never depends on it.
+ */
+export type ConfirmTransferDeps = SendDeps & { pepper: string; random: SerialRandom; screening: ScreeningProvider; logger?: Logger | undefined };
 export type ConfirmedTransfer = { transferId: string; serial: string; state: TransferState };
 
 /** The worker topic that makes the one, never-retried `WalletProvider.transfer` call (P4 D4). */
@@ -56,12 +60,20 @@ type Quote = TransferQuoteRecord & { usedAt: Date | null };
 
 /**
  * Everything that does not need the code: the quote is the user's (another user's id is simply not found),
- * unused and unexpired; sends are not paused; the account is not locked; the sender's wallet is ready. A
+ * unused and unexpired; sends are not paused; the account is neither frozen nor locked (D9); the sender's wallet is ready. A
  * withdrawal also needs withdrawals on, Tier 2, and its saved address still the user's, active, past its
  * cooling-off and not a Settle wallet; `lock` holds that address row (under the user lock) so a concurrent
  * remove waits for this confirm or is seen by it.
  */
-async function gates(r: Repos, userId: string, quoteId: string, kind: TransferKind | undefined, profile: CashoutProfile, now: Date, lock = false): Promise<Outcome<never> | { quote: Quote }> {
+async function gates(
+  r: Repos,
+  userId: string,
+  quoteId: string,
+  kind: TransferKind | undefined,
+  profile: CashoutProfile,
+  now: Date,
+  lock = false,
+): Promise<Outcome<never> | { quote: Quote; flags: FeatureFlags }> {
   const quote = await r.transfers.getQuote(userId, quoteId);
   // A route confirms only its own kind: a withdraw quote is not found through /sends, nor a send through /withdrawals.
   if (!quote || (kind !== undefined && quote.kind !== kind)) return refuse("NOT_FOUND", QUOTE_NOT_FOUND);
@@ -79,19 +91,17 @@ async function gates(r: Repos, userId: string, quoteId: string, kind: TransferKi
     if (!live) return refuse("REQUEST_NOT_FOUND", "That request was not found, or is no longer open. Your balance is unchanged.");
   }
   if (quote.kind === "withdraw") {
-    const allowed = withdrawalsAllowed(flags, profile);
+    const allowed = withdrawalsAllowed(flags, profile, (await r.config.effective("limit_tiers", now)).value);
     if (allowed) return allowed;
     const address = await usableAddress(r, userId, quote.withdrawAddressId ?? "", now, lock);
     if (address.kind !== "ok") return address.kind === "rejected" && address.code === "NOT_FOUND" ? refuse("ADDRESS_INVALID", "That address is no longer saved. Your balance is unchanged.") : address;
     // The quote carries its destination; it must still be the saved address (both lowercased).
     if (address.value.address !== quote.toAddress) throw new Error(`transfer quote ${quote.id} does not match its saved address`);
   }
-  const lockedUntil = profile.moneyOutLockedUntil;
-  if (lockedUntil && lockedUntil.getTime() > now.getTime()) {
-    return refuse("MONEY_OUT_LOCKED", `Sending is on hold for your account until ${lockedUntil.toISOString()}.`, { unlockAt: lockedUntil.toISOString() });
-  }
+  const blocked = moneyOutRefusal(profile, now, "Sending is");
+  if (blocked) return blocked;
   if (profile.walletStatus !== "ready") return refuse("WALLET_NOT_READY", "Your wallet is still being set up.");
-  return { quote };
+  return { quote, flags };
 }
 
 const isRefusal = (g: Awaited<ReturnType<typeof gates>>): g is Outcome<never> => "kind" in g;
@@ -103,6 +113,9 @@ const isRefusal = (g: Awaited<ReturnType<typeof gates>>): g is Outcome<never> =>
  * quote's kind and id), check limits (the quote's limits version; today's payouts + transfers) and that
  * available covers `amount + buffer`, insert the transfer, post the reserve, mark the quote used and enqueue
  * `transfer.send`. Any refusal or failure leaves none of it. A quote that already has a transfer returns it.
+ *
+ * D17: a confirm that takes the day's money out to the daily limit, or is refused LIMIT_EXCEEDED, then records
+ * the day's limit notice (`noteLimitReached`), in a transaction of its own. A limit refusal carries the D20 verify hint.
  *
  * A withdrawal re-screens its address on every confirm (an address can be listed after it was saved). The call
  * is made after the pre-flight and before the code is tried, outside any transaction; anything but `clear`
@@ -147,12 +160,17 @@ export async function confirmTransfer(
     return existing ? answer(existing) : proof;
   }
 
+  // When the decision was made, and whether it took the day's money out to the limit: set inside, used after commit.
+  let decidedAt = now;
+  let reached = false;
+  let outcome: Outcome<ConfirmedTransfer>;
   try {
-    return await deps.uow.run(async (r): Promise<Outcome<ConfirmedTransfer>> => {
+    outcome = await deps.uow.run(async (r): Promise<Outcome<ConfirmedTransfer>> => {
       // The per-user money-out mutex, shared with cash-out confirm. Everything below reads after it.
       const profile = await r.accounts.lockCashoutProfile(userId);
       if (!profile) throw new Refused(refuse("NOT_FOUND", QUOTE_NOT_FOUND));
       const at = deps.clock.now();
+      decidedAt = at;
       const existing = await r.transfers.findByQuote(userId, i.quoteId);
       if (existing) return answer(existing);
       const g = await gates(r, userId, i.quoteId, i.kind, profile, at, true);
@@ -168,16 +186,21 @@ export async function confirmTransfer(
       const risk = (await r.config.atVersion("risk_settings", quote.riskVersion)).value;
       const minUsd = parseUsd(risk.minSendUsd);
       const available = await r.ledger.balance(userAvailable(userId));
+      const usedToday = await moneyOutToday(r, userId, at);
       const check = checkLimits({
         amount: quote.amountUsd,
         tier: profile.tier,
         limits,
-        usedToday: await moneyOutToday(r, userId, at),
+        usedToday,
         // The reserve is amount + buffer: the balance check is against what is left after the buffer.
         available: usd(available - quote.bufferUsd),
         minUsd,
       });
-      if (!check.ok) throw new Refused(sendLimitRefusal(check, minUsd, perTxOf(limits, profile.tier)));
+      if (!check.ok) {
+        const hint = verifyHint({ tier: profile.tier, limits, flags: g.flags, amount: quote.amountUsd, usedToday });
+        throw new Refused(sendLimitRefusal(check, minUsd, perTxOf(limits, profile.tier), hint));
+      }
+      const daily = limits.tiers[String(profile.tier) as "1" | "2" | "3"]?.dailyUsd;
 
       const transferId = newId();
       let serial: string | null = null;
@@ -208,10 +231,14 @@ export async function confirmTransfer(
       if ((await r.ledger.balance(userAvailable(userId))) < 0n) throw new Error(`transfer ${transferId} would overspend available`);
       if (!(await r.transfers.markQuoteUsed(quote.id, at))) throw new Error(`transfer quote ${quote.id} was used under the user lock`);
       await r.outbox.enqueue({ topic: TRANSFER_SEND, key: transferId, payload: { transferId }, availableAt: at });
+      reached = daily !== undefined && usedToday + quote.amountUsd >= parseUsd(daily);
       return ok({ transferId, serial, state: "reserved" });
     });
   } catch (e) {
-    if (e instanceof Refused) return e.outcome;
-    throw e;
+    if (!(e instanceof Refused)) throw e;
+    outcome = e.outcome;
+    reached = outcome.kind === "rejected" && outcome.code === "LIMIT_EXCEEDED";
   }
+  if (reached) await noteLimitReached(deps, userId, decidedAt);
+  return outcome;
 }
