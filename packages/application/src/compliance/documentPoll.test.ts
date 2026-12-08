@@ -266,15 +266,46 @@ describe("settleCheck (kyc:decide)", () => {
     expect((await outbox()).filter((m) => m.payload["template"] === "identity_verified")).toHaveLength(1);
   });
 
-  it("approve on a screen review whose number was verified elsewhere is ID_IN_USE and audits nothing", async () => {
+  it("approve on a screen review whose number was verified elsewhere is ID_IN_USE, closes the case and audits the outcome once", async () => {
     const checkId = await screenReview();
     const BOB = "0192f0a0-0000-7000-8000-0000000000b2";
     await t.owner`insert into users (id, username, display_name, tier) values (${BOB}, 'bob', 'Bob', 2)`;
     await t.uow.run((r) => r.compliance.claimVerifiedId("bvn", BVN, BOB, NOW));
     expect(codeOf(await settleCheck(deps(), checkId, "approve", BY))).toBe("ID_IN_USE");
+    expect(await statusOf(checkId)).toBe("mismatch");
     expect(await tierOf()).toBe(1);
-    expect(await audits()).toEqual([]);
+    expect((await cases()).map((c) => [c.status, c.closed_by])).toEqual([["closed", BY.actor]]);
+    expect(await audits()).toEqual([{ actor: BY.actor, action: "kyc:decide:approve:id_in_use", subject_id: checkId, note: BY.note }]);
+    // The same refusal notice as a reject.
+    expect((await outbox()).at(-1)).toEqual({ key: `verification_review:${checkId}:refused`, payload: { template: "verification_review", userId: ADA, checkId, refused: true } });
+    // Again: the check is final and settled; nothing more is written.
+    expect(codeOf(await settleCheck(deps(), checkId, "approve", BY))).toBe("CONFLICT");
+    expect(await audits()).toHaveLength(1);
+    expect(JSON.stringify(await audits())).not.toContain(BVN);
+  });
+
+  it("approve on a screen review when the user already holds a different BVN is ID_MISMATCH, audited as such", async () => {
+    const checkId = await screenReview();
+    await t.uow.run((r) => r.compliance.claimVerifiedId("bvn", "29999999901", ADA, NOW));
+    expect(codeOf(await settleCheck(deps(), checkId, "approve", BY))).toBe("ID_MISMATCH");
+    expect(await statusOf(checkId)).toBe("mismatch");
+    expect((await cases()).map((c) => c.status)).toEqual(["closed"]);
+    expect((await audits()).map((a) => a.action)).toEqual(["kyc:decide:approve:id_mismatch"]);
+  });
+
+  it("a re-run finishes a check left a mismatch with its case open (a crash, or the old behaviour), once", async () => {
+    const checkId = await screenReview();
+    const BOB = "0192f0a0-0000-7000-8000-0000000000b2";
+    await t.owner`insert into users (id, username, display_name, tier) values (${BOB}, 'bob', 'Bob', 2)`;
+    await t.uow.run((r) => r.compliance.claimVerifiedId("bvn", BVN, BOB, NOW));
+    // The first run's apply step made the check a mismatch, then died before closing and auditing.
+    expect(codeOf(await applyTier2(deps(), checkId))).toBe("ID_IN_USE");
     expect((await cases()).map((c) => c.status)).toEqual(["open"]);
+    expect(codeOf(await settleCheck(deps(), checkId, "approve", BY))).toBe("CONFLICT");
+    expect((await cases()).map((c) => [c.status, c.closed_by])).toEqual([["closed", BY.actor]]);
+    expect((await audits()).map((a) => a.action)).toEqual(["kyc:decide:approve:mismatch"]);
+    expect(codeOf(await settleCheck(deps(), checkId, "approve", BY))).toBe("CONFLICT");
+    expect(await audits()).toHaveLength(1);
   });
 
   it("reject on a screen review marks it rejected, closes the case, audits and sends the refusal", async () => {
@@ -328,6 +359,7 @@ describe("settleCheck (kyc:decide)", () => {
     expect(await settleCheck(deps(), doc.id, "approve", BY)).toEqual({ kind: "ok", value: { status: "rejected" } });
     expect(await statusOf(doc.id)).toBe("rejected");
     expect(await outbox()).toEqual([]);
+    expect(await audits()).toEqual([{ actor: BY.actor, action: "kyc:decide:approve:rejected_no_target", subject_id: doc.id, note: BY.note }]);
   });
 
   // "kyc:decide approve completes a pending recovery" is in tools/ops (it.todo until Task 8).

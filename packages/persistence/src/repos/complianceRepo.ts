@@ -1,6 +1,6 @@
 import { newId, usd } from "@settle/contracts";
 import type { CaseKind, ComplianceRepo, DeclaredAddress, IdKind, IdentityCheck } from "@settle/ports";
-import { and, asc, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import type { FieldCipher } from "../crypto/fieldCipher.js";
 import type { Tx } from "../db.js";
 import { complianceCases, deposits, identityChecks, limitNotices, opsAudit, receiveNotices, usersKyc, verifiedIds } from "../schema/index.js";
@@ -234,7 +234,8 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
       const rows = await tx
         .select({ id: opsAudit.id })
         .from(opsAudit)
-        .where(and(eq(opsAudit.action, action), eq(opsAudit.subjectId, subjectId)))
+        // `starts_with` treats the action literally (no LIKE wildcards).
+        .where(and(or(eq(opsAudit.action, action), sql`starts_with(${opsAudit.action}, ${`${action}:`})`), eq(opsAudit.subjectId, subjectId)))
         .limit(1);
       return rows.length === 1;
     },

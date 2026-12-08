@@ -930,7 +930,10 @@ export interface ComplianceRepo {
   closeCase(id: string, by: string, note: string | null, at: Date): Promise<boolean>;
   /** Appends one row to the append-only `ops_audit`. */
   audit(row: { at: Date; actor: string; action: string; subjectId: string; note: string | null }): Promise<void>;
-  /** Whether `ops_audit` already holds `action` on `subjectId`: an ops command re-run after a crash audits once. */
+  /**
+   * Whether `ops_audit` already holds `action`, or `action` with an outcome (`{action}:{outcome}`), on `subjectId`:
+   * an ops command re-run after a crash audits once, whatever its outcome was.
+   */
   audited(action: string, subjectId: string): Promise<boolean>;
   /** `day` is a Lagos day, `YYYY-MM-DD`. False if the notice was already marked for that user and day. */
   markLimitNotice(userId: string, day: string, kind: "reached"): Promise<boolean>;

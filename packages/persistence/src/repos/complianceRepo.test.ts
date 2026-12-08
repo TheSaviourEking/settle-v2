@@ -266,6 +266,12 @@ describe("ops_audit", () => {
     expect(await t.uow.run((r) => r.compliance.audited("kyc:decide:approve", subject))).toBe(true);
     expect(await t.uow.run((r) => r.compliance.audited("kyc:decide:reject", subject))).toBe(false);
     expect(await t.uow.run((r) => r.compliance.audited("kyc:decide:approve", newId()))).toBe(false);
+    // An outcome-suffixed action counts as the action; another action sharing a prefix does not.
+    const other = newId();
+    await t.uow.run((r) => r.compliance.audit({ at: NOW, actor: "ops-cli:ada", action: "kyc:decide:approve:id_in_use", subjectId: other, note: null }));
+    expect(await t.uow.run((r) => r.compliance.audited("kyc:decide:approve", other))).toBe(true);
+    expect(await t.uow.run((r) => r.compliance.audited("kyc:decide:app", other))).toBe(false);
+    expect(await t.uow.run((r) => r.compliance.audited("kyc:decide:approve:id_mismatch", other))).toBe(false);
   });
 
   it("ops_audit refuses update, delete and truncate, even for the owner", async () => {

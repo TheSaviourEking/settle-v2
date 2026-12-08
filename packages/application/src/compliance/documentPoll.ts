@@ -72,7 +72,8 @@ async function refuseCheck(r: Repos, c: Check, by: By, at: Date): Promise<boolea
 async function approveDocument(r: Repos, c: Check, by: By, at: Date): Promise<{ status: "approved"; attemptId: string | null } | { status: "rejected" } | null> {
   if (c.purpose === "recovery") {
     const target = await recoveryTarget(r, c);
-    if (!target) return (await refuseCheck(r, c, by, at)) ? { status: "rejected" } : null;
+    // A person's approval that turned into a rejection is audited as what happened.
+    if (!target) return (await refuseCheck(r, c, by.audit ? { ...by, audit: `${by.audit}:rejected_no_target` } : by, at)) ? { status: "rejected" } : null;
     if (!(await r.compliance.decideCheck(c.id, "approved", at))) return null;
     if (target.attempt.identityPassedAt === null) {
       await r.recovery.advanceAttempt(target.attempt.id, ["contact", "verify", "awaiting_review"], { identityPassedAt: at });
@@ -226,9 +227,12 @@ export async function pollDocuments(deps: DocumentPollDeps, limit: number = DOCU
  * decision already made answers the same and writes nothing; the other decision is CONFLICT.
  *  - approve, document: the same effect as an automatic approval (`approveDocument`); a recovery document with no
  *    attempt (or no user, or no verified account) is rejected instead, and the answer says so.
- *  - approve, ID check: `applyTier2` (its own transaction: claim the number, store it, raise to Tier 2; ID_IN_USE
- *    still refuses and audits nothing), then a second transaction under the user's row lock closes the case and
- *    audits, once: a re-run after a crash between the two finds the check `matched` and finishes the audit.
+ *  - approve, ID check: `applyTier2` (its own transaction: claim the number, store it, raise to Tier 2), then a
+ *    second transaction under the user's row lock closes the case and audits, once: a re-run after a crash between
+ *    the two finds the check `matched` and finishes the audit. ID_IN_USE or ID_MISMATCH leaves the check a
+ *    `mismatch`: the case closes, the audit names the outcome (`kyc:decide:approve:id_in_use`), the person gets
+ *    the refusal, and the refusal is returned. A `mismatch` found with its case still open is finished the same way.
+ *  - The audit action names the outcome when it differs from the decision (`kyc:decide:approve:rejected_no_target`).
  *  - reject: `rejected`, and the refusal email for a tier check.
  */
 export async function settleCheck(
@@ -261,15 +265,42 @@ export async function settleCheck(
     if (c.status === "matched" && !(await deps.uow.run((r) => r.compliance.caseExists(idUser, "person_screen", c.id)))) {
       return conflict("That check was never held for review.");
     }
+    /**
+     * Closes the check's cases and audits the decision as `outcome`, once whatever the outcome (`audited` matches
+     * `kyc:decide:approve:*`), under the user's row lock so re-runs serialise. A refusal also tells the person,
+     * as a reject does. `onlyIfOpen`: finish only a check whose case is still open (a half-settled re-run).
+     */
+    const settle = (outcome: string, refused: boolean, onlyIfOpen = false): Promise<boolean> =>
+      deps.uow.run(async (r) => {
+        await r.accounts.lockCashoutProfile(idUser);
+        if (await r.compliance.audited(action, c.id)) return false;
+        if (onlyIfOpen && !(await r.compliance.openCasesOf(idUser)).some((k) => k.subjectId === c.id)) return false;
+        const at = deps.clock.now();
+        await closeCasesOf(r, c, { ...who, audit: outcome }, at);
+        if (refused) await enqueueNotice(r, `verification_review:${c.id}:refused`, { template: "verification_review", userId: idUser, checkId: c.id, refused: true }, at);
+        return true;
+      });
+
     const applied = await applyTier2(deps, c.id);
-    if (applied.kind !== "ok") return applied;
-    await deps.uow.run(async (r) => {
-      await r.accounts.lockCashoutProfile(idUser); // serialises re-runs: one audit row
-      if (await r.compliance.audited(action, c.id)) return;
-      await closeCasesOf(r, c, who, deps.clock.now());
-    });
-    deps.log.info("kyc.decide", { checkId: c.id, outcome: "matched" });
-    return ok({ status: "matched" });
+    if (applied.kind === "ok") {
+      await settle(action, false);
+      deps.log.info("kyc.decide", { checkId: c.id, outcome: "matched" });
+      return ok({ status: "matched" });
+    }
+    if (applied.kind === "rejected" && (applied.code === "ID_IN_USE" || applied.code === "ID_MISMATCH")) {
+      // The apply step made the check a `mismatch`: the decision is final, so its case closes and it is audited.
+      await settle(`${action}:${applied.code.toLowerCase()}`, true);
+      deps.log.info("kyc.decide", { checkId: c.id, outcome: applied.code });
+      return applied;
+    }
+    // Decided before. A `mismatch` whose case is still open was left half-settled (a crash between the apply
+    // step and the audit): finish it now.
+    const status = (await deps.uow.run((r) => r.compliance.checkById(c.id)))?.status;
+    if (status === "mismatch" && (await settle(`${action}:mismatch`, true, true))) {
+      deps.log.info("kyc.decide", { checkId: c.id, outcome: "mismatch_settled" });
+      return conflict("That check is a mismatch: it can't be approved. Its case is now closed.");
+    }
+    return applied;
   }
 
   const done = await deps.uow.run(async (r) => {
