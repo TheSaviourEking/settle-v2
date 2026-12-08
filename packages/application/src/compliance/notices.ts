@@ -13,8 +13,11 @@ export const NOTIFY_COMPLIANCE = "notify.compliance";
 export type CompliancePayload =
   /** A Tier 2 (bvn, nin) or Tier 3 (document) check raised the tier. Keyed `identity_verified:{checkId}`. */
   | { template: "identity_verified"; userId: string; checkId: string; kind: CheckKind; tier: 2 | 3; verifiedAt: string }
-  /** A check is waiting on a person. Keyed `verification_review:{checkId}`. */
-  | { template: "verification_review"; userId: string; checkId: string }
+  /**
+   * A check is waiting on a person, keyed `verification_review:{checkId}`; or, with `refused`, it did not pass,
+   * keyed `verification_review:{checkId}:refused`.
+   */
+  | { template: "verification_review"; userId: string; checkId: string; refused?: true }
   /** The money-out limit of the Lagos day `day` (`YYYY-MM-DD`) was reached. Once per user and day (D17). */
   | { template: "limit_reached"; userId: string; day: string };
 
@@ -51,7 +54,7 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
     const email = (await r.accounts.contactsOf(p.userId)).find((c) => c.kind === "email");
     if (!email) return { send: false, reason: "no_email" };
     const send = (data: Record<string, string>): ComplianceNotice => ({ send: true, to: email.value, template: p.template, data });
-    if (p.template === "verification_review") return send({});
+    if (p.template === "verification_review") return send(p.refused ? { refused: "true" } : {});
     const tiers = (await r.config.effective("limit_tiers", now)).value.tiers;
     const flags = (await r.config.effective("feature_flags", now)).value;
     if (p.template === "identity_verified") {

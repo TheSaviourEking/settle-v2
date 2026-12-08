@@ -125,6 +125,8 @@ export const TestKycIdentityBody = z.object({ kind: z.enum(["bvn", "nin"]), numb
 export const TestKycDocumentResultBody = z
   .object({ providerRef: z.string().min(1).max(128), status: z.enum(["pending", "approved", "rejected", "review"]), name: TestPersonName.optional() })
   .strict();
+/** Fake surface only: a person's decision on a check, through the same code as `ops kyc:decide` (actor `test`). */
+export const TestKycDecideBody = z.object({ checkId: z.string().uuid(), decision: z.enum(["approve", "reject"]) }).strict();
 /** Fake surface only: how a person with this last name screens. */
 export const TestScreeningPersonBody = z.object({ lastName: z.string().min(1).max(64), result: z.enum(["clear", "review", "blocked"]) }).strict();
 export const TestScreeningBlockBody = z.object({ address: z.string().min(1).max(128) }).strict();

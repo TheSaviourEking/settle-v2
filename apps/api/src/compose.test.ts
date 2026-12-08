@@ -110,6 +110,16 @@ describe("compose with PROVIDERS=real", () => {
     });
   });
 
+  it("the kyc decide test route is absent when PROVIDERS=real", async () => {
+    for (const e of [realEnv(), { ...realEnv(), enableTestRoutes: true, testRoutesKey: KEY }]) {
+      await withComposed(e, async (c) => {
+        const body = { json: { checkId: "0192f0a0-0000-7000-8000-0000000000d1", decision: "approve" } };
+        expect((await req(c, "POST", "/v1/_test/kyc/decide", body)).status).toBe(404);
+        expect((await req(c, "POST", "/v1/_test/kyc/decide", { ...body, headers: { "x-settle-test-key": KEY } })).status).toBe(404);
+      });
+    }
+  });
+
   it("the real-mode composition root wires unconfigured screening", async () => {
     await withComposed(realEnv(), async (c) => {
       expect(await c.services.screening.screenAddress({ chain: "base", address: `0x${"ab".repeat(20)}` })).toEqual({

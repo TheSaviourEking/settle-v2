@@ -51,6 +51,15 @@ describe("notify.compliance", () => {
     expect(sent.map((m) => [m.channel, m.to])).toEqual([["email", EMAIL]]);
   });
 
+  it("verification_review with refused sends the refusal variant", async () => {
+    await seedConfig(h);
+    const userId = await seedUser(h);
+    expect(await notifyCompliance(h.deps(), msg({ template: "verification_review", userId, checkId: newId(), refused: true }))).toEqual({ do: "complete" });
+    const sent = await sentOf("verification_review");
+    expect(sent.at(-1)?.data).toEqual({ refused: "true" });
+    expect(renderNotification("verification_review", sent.at(-1)?.data ?? {}).subject).toMatch(/couldn't verify/i);
+  });
+
   it("limit_reached shows today's total, the balance and the tier to verify for, on the same Lagos day", async () => {
     await seedConfig(h);
     const clock = new FixedClock(NOW);
@@ -107,6 +116,7 @@ describe("notify.compliance", () => {
       null,
       { template: "contact_changed", userId: newId(), checkId: newId() },
       { template: "verification_review", userId: "nope", checkId: newId() },
+      { template: "verification_review", userId: newId(), checkId: newId(), refused: "yes" },
       { template: "identity_verified", userId: newId(), checkId: newId(), kind: "passport", tier: 2, verifiedAt: NOW.toISOString() },
       { template: "identity_verified", userId: newId(), checkId: newId(), kind: "bvn", tier: 1, verifiedAt: NOW.toISOString() },
       { template: "identity_verified", userId: newId(), checkId: newId(), kind: "bvn", tier: 2, verifiedAt: "yesterday" },

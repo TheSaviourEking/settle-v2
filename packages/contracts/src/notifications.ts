@@ -110,8 +110,16 @@ function renderIdentityVerified(data: Record<string, string>): RenderedNotificat
   });
 }
 
-function renderVerificationReview(): RenderedNotification {
+/** `refused: "true"` is the variant for a check that did not pass (a document refused, or a check a person rejected). */
+function renderVerificationReview(data: Record<string, string>): RenderedNotification {
   // COPY: Task 11
+  if (data["refused"] === "true") {
+    return cashoutEmail({
+      subject: "We couldn't verify your details",
+      pre: "Your money is safe and your limits are unchanged.",
+      lines: ["The check didn't pass, so your limits stay as they were. Your balance is safe, and getting paid works as normal.", "You can try again from Settings, with clear photos taken in good light."],
+    });
+  }
   return cashoutEmail({ subject: "We're checking your details", pre: "Your money is safe. We'll email you when the check is done.", lines: ["Nothing is lost and you don't need to do anything."] });
 }
 
@@ -253,7 +261,7 @@ export function renderNotification(template: NotifyTemplate, data: Record<string
   if (template === "request_received") return renderRequestReceived(data);
   if (template === "limit_reached") return renderLimitReached(data);
   if (template === "identity_verified") return renderIdentityVerified(data);
-  if (template === "verification_review") return renderVerificationReview();
+  if (template === "verification_review") return renderVerificationReview(data);
   if (template === "contact_changed") return renderContactChanged(data);
   if (template === "recovery_complete") return renderRecoveryComplete();
   if (template === "account_frozen") return renderAccountFrozen();

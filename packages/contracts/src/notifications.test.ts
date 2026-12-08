@@ -145,9 +145,17 @@ describe("renderNotification", () => {
     }
     expect(renderNotification("verification_review", {}).sms).toBe("");
   });
+  it("verification_review has a refusal variant that says the check did not pass and the balance is safe", () => {
+    const waiting = renderNotification("verification_review", {});
+    const refused = renderNotification("verification_review", { refused: "true" });
+    expect(refused.subject).not.toBe(waiting.subject);
+    expect(refused.subject).toMatch(/couldn't verify/i);
+    expect(refused.text).toMatch(/balance/i);
+    expect(refused.sms).toBe("");
+  });
   it("no new template names a provider", () => {
     for (const t of ["identity_verified", "limit_reached", "verification_review", "contact_changed", "recovery_complete", "account_frozen"] as const) {
-      const r = renderNotification(t, { token: "x" });
+      const r = renderNotification(t, { token: "x", refused: "true" });
       expect(JSON.stringify(r)).not.toMatch(/onswitch|dojah|chainalysis|resend|twilio|termii/i);
     }
   });

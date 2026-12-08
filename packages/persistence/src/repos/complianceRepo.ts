@@ -201,10 +201,19 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
 
     async openCasesOf(userId) {
       return tx
-        .select({ id: complianceCases.id, kind: complianceCases.kind })
+        .select({ id: complianceCases.id, kind: complianceCases.kind, subjectId: complianceCases.subjectId })
         .from(complianceCases)
         .where(and(eq(complianceCases.userId, userId), eq(complianceCases.status, "open")))
         .orderBy(asc(complianceCases.openedAt), asc(complianceCases.id));
+    },
+
+    async caseExists(userId, kind, subjectId) {
+      const rows = await tx
+        .select({ id: complianceCases.id })
+        .from(complianceCases)
+        .where(and(eq(complianceCases.userId, userId), eq(complianceCases.kind, kind), eq(complianceCases.subjectId, subjectId)))
+        .limit(1);
+      return rows.length === 1;
     },
 
     async closeCase(id, by, note, at) {
@@ -219,6 +228,15 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
 
     async audit(row) {
       await tx.insert(opsAudit).values({ id: newId(), ...row });
+    },
+
+    async audited(action, subjectId) {
+      const rows = await tx
+        .select({ id: opsAudit.id })
+        .from(opsAudit)
+        .where(and(eq(opsAudit.action, action), eq(opsAudit.subjectId, subjectId)))
+        .limit(1);
+      return rows.length === 1;
     },
 
     async markLimitNotice(userId, day, kind) {

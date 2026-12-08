@@ -468,6 +468,31 @@ importers:
         specifier: 2.57.16
         version: 2.57.16(typescript@5.9.3)(zod@3.25.76)
 
+  tools/ops:
+    dependencies:
+      '@settle/application':
+        specifier: workspace:*
+        version: link:../../packages/application
+      '@settle/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@settle/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@settle/persistence':
+        specifier: workspace:*
+        version: link:../../packages/persistence
+      postgres:
+        specifier: 3.4.7
+        version: 3.4.7
+    devDependencies:
+      '@settle/fakes':
+        specifier: workspace:*
+        version: link:../../packages/fakes
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../../packages/ports
+
 packages:
 
   '@adraffy/ens-normalize@1.11.1':

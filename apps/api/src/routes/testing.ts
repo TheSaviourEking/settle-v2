@@ -1,11 +1,15 @@
-import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, TestKycDocumentResultBody, TestKycIdentityBody, TestRipenBody, TestScreeningBlockBody, TestScreeningPersonBody, TestTierBody, usd } from "@settle/contracts";
+import { settleCheck } from "@settle/application";
+import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, TestKycDecideBody, TestKycDocumentResultBody, TestKycIdentityBody, TestRipenBody, TestScreeningBlockBody, TestScreeningPersonBody, TestTierBody, usd } from "@settle/contracts";
 import { Hono } from "hono";
-import { ApiError, parseJson } from "../middleware/errors.js";
+import type { Logger } from "@settle/ports";
+import { ApiError, parseJson, unwrap } from "../middleware/errors.js";
 import { ipOf } from "../middleware/rateLimit.js";
 import type { AppDeps, AppEnv, Fakes } from "../types.js";
 
+const quiet: Logger = { info: () => {}, warn: () => {}, error: () => {}, child: () => quiet };
+
 /** Test-only. app.ts registers this only when PROVIDERS=fake and SETTLE_ENV !== "production". */
-export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env">): Hono<AppEnv> {
+export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env" | "uow" | "clock" | "logger">): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   app.post("/_test/chain/emit", async (c) => {
@@ -63,6 +67,13 @@ export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env">): Hono<AppEn
     const body = await parseJson(c, TestKycDocumentResultBody);
     await fakes.kyc.setDocumentResult(body.providerRef, body.status, body.name ?? null);
     return c.json({ status: body.status });
+  });
+
+  /** A person's decision on a check: the same `settleCheck` as `ops kyc:decide`, audited with actor `test` (pre-flight C14). */
+  app.post("/_test/kyc/decide", async (c) => {
+    const body = await parseJson(c, TestKycDecideBody);
+    const settled = await settleCheck({ uow: deps.uow, clock: deps.clock, log: deps.logger ?? quiet }, body.checkId, body.decision, { actor: "test", note: null });
+    return c.json(unwrap(settled));
   });
 
   /** Sets `users.tier` for a username (tier 2 unlocks sends and withdrawals in tests). */

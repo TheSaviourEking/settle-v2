@@ -1,3 +1,4 @@
+import { newId } from "@settle/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { json, useApi } from "../testing/harness.js";
 
@@ -10,6 +11,7 @@ const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["POST", "/v1/_test/screening/person"],
   ["POST", "/v1/_test/kyc/identity"],
   ["POST", "/v1/_test/kyc/document-result"],
+  ["POST", "/v1/_test/kyc/decide"],
   ["POST", "/v1/_test/users/tier"],
   ["POST", "/v1/_test/withdraw-addresses/ripen"],
   ["GET", "/v1/_debug/ip"],
@@ -151,6 +153,32 @@ describe("fake kyc and person screening routes", () => {
     expect((await post("clear")).status).toBe(200);
     expect(await api.composed.services.screening.screenPerson(who)).toEqual({ kind: "ok", value: { result: "clear" } });
     expect((await post("maybe")).status).toBe(400);
+  });
+});
+
+describe("POST /v1/_test/kyc/decide", () => {
+  const api = useApi();
+  const USER = "0192f0a0-0000-7000-8000-0000000000d1";
+  async function pendingDocument(): Promise<string> {
+    const id = newId();
+    await api.t.owner`insert into users (id, username, display_name, tier) values (${USER}, 'decided', 'Dee', 2)`;
+    await api.t.owner`insert into identity_checks (id, user_id, purpose, kind, provider_ref, status, created_at)
+      values (${id}, ${USER}, 'tier3', 'document', ${`doc_${id}`}, 'pending', now())`;
+    return id;
+  }
+
+  it("settles a check through the same path as ops kyc:decide, audited with actor test", async () => {
+    const id = await pendingDocument();
+    const res = await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId: id, decision: "reject" } });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ status: "rejected" });
+    expect(await api.t.owner`select status from identity_checks where id = ${id}`).toEqual([{ status: "rejected" }]);
+    expect(await api.t.owner`select actor, action, subject_id from ops_audit`).toEqual([{ actor: "test", action: "kyc:decide:reject", subject_id: id }]);
+    // The other decision now conflicts; an unknown check is 404; a bad body is 400.
+    expect((await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId: id, decision: "approve" } })).status).toBe(409);
+    expect((await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId: newId(), decision: "approve" } })).status).toBe(404);
+    expect((await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId: id, decision: "maybe" } })).status).toBe(400);
+    expect((await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId: id, decision: "approve", actor: "me" } })).status).toBe(400);
   });
 });
 

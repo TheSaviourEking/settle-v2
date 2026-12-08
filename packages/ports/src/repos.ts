@@ -922,11 +922,16 @@ export interface ComplianceRepo {
   openCase(c: { id: string; userId: string; kind: CaseKind; subjectId: string; openedAt: Date; note?: string | null }): Promise<boolean>;
   /** Oldest first; every case when `status` is omitted. */
   listCases(status?: "open" | "closed"): Promise<ComplianceCase[]>;
-  openCasesOf(userId: string): Promise<Array<{ id: string; kind: CaseKind }>>;
+  /** The user's open cases, oldest first. */
+  openCasesOf(userId: string): Promise<Array<{ id: string; kind: CaseKind; subjectId: string }>>;
+  /** Whether a case of this user, kind and subject was ever opened (open or closed): a case opened "once". */
+  caseExists(userId: string, kind: CaseKind, subjectId: string): Promise<boolean>;
   /** False if the case is unknown or already closed. */
   closeCase(id: string, by: string, note: string | null, at: Date): Promise<boolean>;
   /** Appends one row to the append-only `ops_audit`. */
   audit(row: { at: Date; actor: string; action: string; subjectId: string; note: string | null }): Promise<void>;
+  /** Whether `ops_audit` already holds `action` on `subjectId`: an ops command re-run after a crash audits once. */
+  audited(action: string, subjectId: string): Promise<boolean>;
   /** `day` is a Lagos day, `YYYY-MM-DD`. False if the notice was already marked for that user and day. */
   markLimitNotice(userId: string, day: string, kind: "reached"): Promise<boolean>;
   /** `day` is a Lagos day, `YYYY-MM-DD`. False if already marked. */

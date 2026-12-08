@@ -263,6 +263,27 @@ export type Env = {
   sentryDsn: string | undefined;
 };
 
+/**
+ * Only what opening sealed columns needs: SETTLE_ENV and the PII keys, with loadEnv's rules (keys required on
+ * staging and production). For the ops CLI, which runs with the owner `DATABASE_URL` and none of the app's
+ * other settings. The error names the bad variable, never its value.
+ */
+export function loadPiiEnv(source: Record<string, string | undefined> = process.env): { settleEnv: (typeof SETTLE_ENVS)[number]; piiKeys: Pii } {
+  const settleEnv = z.enum(SETTLE_ENVS).safeParse(source["SETTLE_ENV"]);
+  if (!settleEnv.success) throw new Error(`Invalid environment:\nSETTLE_ENV: one of ${SETTLE_ENVS.join(", ")}`);
+  const raw = empty(source["PII_KEYS"]) as string | undefined;
+  const current = empty(source["PII_KEY_CURRENT"]) as string | undefined;
+  if (raw === undefined && current === undefined) {
+    if (settleEnv.data === "staging" || settleEnv.data === "production") {
+      throw new Error("Invalid environment:\nPII_KEYS: required when SETTLE_ENV is staging or production");
+    }
+    return { settleEnv: settleEnv.data, piiKeys: { current: "", keys: {}, order: [] } };
+  }
+  const r = parsePiiKeys(raw, current);
+  if ("error" in r && r.error !== undefined) throw new Error(`Invalid environment:\n${r.path}: ${r.error}`);
+  return { settleEnv: settleEnv.data, piiKeys: r.value };
+}
+
 /** Parses and validates the environment, throwing one error that names every bad variable. */
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
   const r = schema.safeParse(source);

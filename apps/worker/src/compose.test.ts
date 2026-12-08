@@ -262,6 +262,34 @@ describe("composeWorker offramp and transfer wiring", () => {
   });
 });
 
+describe("composeWorker kyc wiring", () => {
+  beforeAll(async () => {
+    await migrateFakes(t.ownerUrl);
+  });
+
+  it("the worker composes kyc for fake and real providers", async () => {
+    const fake = await composeWorker(env(BASE), { db: t.db, log, fetch: providerFetch().fetch });
+    try {
+      expect(fake.deps.kyc.manifest.provider).toBe("fake");
+      // The fake's document checks live in the fake store the api's fake writes to.
+      expect(await fake.deps.kyc.submitDocument({ ref: "compose-kyc", front: new Uint8Array([0xff, 0xd8, 0xff]), selfie: new Uint8Array([0xff, 0xd8, 0xff]) })).toEqual({ kind: "ok", value: { providerRef: "doc_compose-kyc" } });
+      expect(await fake.deps.kyc.documentResult("doc_compose-kyc")).toEqual({ kind: "ok", value: { status: "pending", name: null } });
+      expect(fake.deps.screening.manifest.provider).toBe("fake");
+    } finally {
+      await fake.close();
+    }
+    const real = await composeWorker(env(REAL), { db: t.db, log, fetch: providerFetch().fetch });
+    try {
+      expect(real.deps.kyc.manifest.provider).toBe("unconfigured");
+      expect((await real.deps.kyc.documentResult("doc_anything")).kind).toBe("unknown");
+      // Person screening fails closed too: a document is never approved without an answer.
+      expect((await real.deps.screening.screenPerson({ name: { first: "Ada", middle: null, last: "Okafor" }, dob: null, country: "NG" })).kind).toBe("unknown");
+    } finally {
+      await real.close();
+    }
+  });
+});
+
 describe("composeWorker connections", () => {
   it("never connects as the owner", async () => {
     for (const src of [BASE, REAL]) {

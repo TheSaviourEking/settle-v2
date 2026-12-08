@@ -6,6 +6,7 @@ import type {
   Clock,
   ErrorReporter,
   KeyVault,
+  KycProvider,
   Logger,
   Notifier,
   OfframpProvider,
@@ -25,6 +26,8 @@ export type WorkerDeps = {
   wallet: WalletProvider;
   offramp: OfframpProvider;
   screening: ScreeningProvider;
+  /** Identity facts: the worker polls document checks (`kycPoll`). */
+  kyc: KycProvider;
   /** D3: where Settle's cash-out fee is paid on-chain (env OFFRAMP_FEE_RECIPIENT, never database config). */
   feeRecipient: string;
   vault: KeyVault;
@@ -50,6 +53,8 @@ export type WorkerDeps = {
   pollIntervalMs?: number;
   /** How often the payout poll runs (tracking, funding resolution, slow notices, review flags, late watch). */
   payoutPollIntervalMs?: number;
+  /** How often the document poll (`kycPoll`) asks the identity provider about pending checks. */
+  kycPollIntervalMs?: number;
   retentionIntervalMs?: number;
   /** Least time between two heartbeat-row writes of one loop (readyz allows 2 min). */
   heartbeatWriteMs?: number;
@@ -64,6 +69,7 @@ export const DEFAULTS = {
   payoutPollIntervalMs: 5_000,
   /** The most payouts one poll pass handles per sweep. */
   payoutBatch: 10,
+  kycPollIntervalMs: 60_000,
   retentionIntervalMs: 3_600_000,
   heartbeatWriteMs: 15_000,
 } as const;

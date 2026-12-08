@@ -14,7 +14,10 @@ function parse(payload: unknown): CompliancePayload | null {
   const userId = p["userId"];
   if (!isUuid(userId)) return null;
   const template = p["template"];
-  if (template === "verification_review") return isUuid(p["checkId"]) ? { template, userId, checkId: p["checkId"] } : null;
+  if (template === "verification_review") {
+    if (!isUuid(p["checkId"]) || (p["refused"] !== undefined && p["refused"] !== true)) return null;
+    return p["refused"] === true ? { template, userId, checkId: p["checkId"], refused: true } : { template, userId, checkId: p["checkId"] };
+  }
   if (template === "limit_reached") {
     const day = p["day"];
     return typeof day === "string" && DAY.test(day) ? { template, userId, day } : null;

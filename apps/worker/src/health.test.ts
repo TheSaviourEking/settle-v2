@@ -6,7 +6,7 @@ import { createHealthTracker, startHealthServer } from "./health.js";
 describe("worker health", () => {
   it("worker healthz reports poll stale once its heartbeat is older than 120 s", async () => {
     const clock = new FixedClock(new Date("2026-01-01T00:00:00Z"));
-    const tracker = createHealthTracker(clock, { outbox: 120_000, poll: 120_000, payouts: 3_600_000, transfers: 3_600_000 });
+    const tracker = createHealthTracker(clock, { outbox: 120_000, poll: 120_000, payouts: 3_600_000, transfers: 3_600_000, kyc: 3_600_000 });
     const server = await startHealthServer(tracker, 0, "127.0.0.1");
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     try {
@@ -25,7 +25,7 @@ describe("worker health", () => {
 
   it("turns 503 when the poll loop stalls past 3x its interval, and recovers on a tick", async () => {
     const clock = new FixedClock(new Date("2026-01-01T00:00:00Z"));
-    const tracker = createHealthTracker(clock, { outbox: 3_000, poll: 45_000, payouts: 3_600_000, transfers: 3_600_000 });
+    const tracker = createHealthTracker(clock, { outbox: 3_000, poll: 45_000, payouts: 3_600_000, transfers: 3_600_000, kyc: 3_600_000 });
     const server = await startHealthServer(tracker, 0, "127.0.0.1");
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     try {
@@ -50,7 +50,7 @@ describe("worker health", () => {
 
   it("worker health includes payouts: a stalled payout poll turns /healthz 503", async () => {
     const clock = new FixedClock(new Date("2026-01-01T00:00:00Z"));
-    const tracker = createHealthTracker(clock, { outbox: 3_000, poll: 45_000, payouts: 45_000, transfers: 3_600_000 });
+    const tracker = createHealthTracker(clock, { outbox: 3_000, poll: 45_000, payouts: 45_000, transfers: 3_600_000, kyc: 3_600_000 });
     clock.advance(46_000);
     tracker.tick("outbox");
     tracker.tick("poll");
@@ -61,7 +61,7 @@ describe("worker health", () => {
 
   it("worker health includes transfers: a stalled transfer poll turns /healthz 503", () => {
     const clock = new FixedClock(new Date("2026-01-01T00:00:00Z"));
-    const tracker = createHealthTracker(clock, { outbox: 60_000, poll: 60_000, payouts: 60_000, transfers: 45_000 });
+    const tracker = createHealthTracker(clock, { outbox: 60_000, poll: 60_000, payouts: 60_000, transfers: 45_000, kyc: 3_600_000 });
     clock.advance(46_000);
     expect(tracker.status()).toEqual({ ok: false, stale: ["transfers"] });
     tracker.tick("transfers");

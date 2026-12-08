@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { loadEnv } from "./env.js";
+import { loadEnv, loadPiiEnv } from "./env.js";
 
 function escrowFixture(bits: number) {
   const { publicKey } = generateKeyPairSync("rsa", { modulusLength: bits });
@@ -254,6 +254,29 @@ describe("escrow and PII keys", () => {
   it("keeps PII_KEYS order even for integer-like ids (the blind index uses the first)", () => {
     const e = loadEnv({ ...base, PII_KEYS: `2:${key32(2)},1:${key32(1)}`, PII_KEY_CURRENT: "1" });
     expect(e.piiKeys.order).toEqual(["2", "1"]);
+  });
+});
+
+describe("loadPiiEnv (the ops CLI)", () => {
+  it("reads SETTLE_ENV and the PII keys alone, as loadEnv parses them", () => {
+    const e = loadPiiEnv({ SETTLE_ENV: "production", PII_KEYS: `k1:${key32(1)},k2:${key32(2)}`, PII_KEY_CURRENT: "k2" });
+    expect(e.settleEnv).toBe("production");
+    expect(e.piiKeys).toEqual({ current: "k2", keys: { k1: Buffer.alloc(32, 1), k2: Buffer.alloc(32, 2) }, order: ["k1", "k2"] });
+    expect(loadPiiEnv({ SETTLE_ENV: "local" }).piiKeys).toEqual({ current: "", keys: {}, order: [] });
+  });
+  it("refuses a missing SETTLE_ENV, missing keys on staging or production, and bad keys, never echoing a key", () => {
+    expect(() => loadPiiEnv({})).toThrow(/SETTLE_ENV/);
+    expect(() => loadPiiEnv({ SETTLE_ENV: "production" })).toThrow(/PII_KEYS/);
+    expect(() => loadPiiEnv({ SETTLE_ENV: "staging", PII_KEYS: `k1:${key32(1)}` })).toThrow(/PII_KEY_CURRENT/);
+    const bad = Buffer.alloc(16, 9).toString("base64");
+    let msg = "";
+    try {
+      loadPiiEnv({ SETTLE_ENV: "local", PII_KEYS: `k1:${bad}`, PII_KEY_CURRENT: "k1" });
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toMatch(/PII_KEYS/);
+    expect(msg).not.toContain(bad);
   });
 });
 

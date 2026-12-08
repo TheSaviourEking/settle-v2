@@ -2,6 +2,7 @@ import { createHealthTracker, type HealthLoop, type HealthTracker } from "./heal
 import { runRetentionOnce } from "./loops/retention.js";
 import { runChainPollOnce } from "./loops/chainPoll.js";
 import { runOutboxOnce } from "./loops/outbox.js";
+import { createKycPoll } from "./loops/kycPoll.js";
 import { createPayoutPoll } from "./loops/payoutPoll.js";
 import { createTransferPoll } from "./loops/transferPoll.js";
 import { HandlerTimeout, withTimeout } from "./timeout.js";
@@ -37,16 +38,17 @@ export function createHeartbeat(
 
 export type Worker = {
   /**
-   * Liveness of the outbox loop (every pass), of the poll loop's last successful scan and of the payout and
-   * transfer polls' last clean pass (stale after 3x their interval plus the handler deadline): scans that keep
-   * failing make poll stale, payout passes that keep failing make payouts stale.
+   * Liveness of the outbox loop (every pass), of the poll loop's last successful scan and of the payout,
+   * transfer and document polls' last clean pass (stale after 3x their interval plus the handler deadline): scans
+   * that keep failing make poll stale, payout passes that keep failing make payouts stale, and a document provider
+   * that keeps answering unknown makes kyc stale.
    */
   health: HealthTracker;
   /** Stops claiming, lets the in-flight message finish (bounded by the handler timeout), then resolves. */
   stop(): Promise<void>;
 };
 
-/** Starts the outbox, chain poll, payout poll, transfer poll and retention loops immediately. Closing the database and exiting is the caller's job (main.ts). */
+/** Starts the outbox, chain poll, payout poll, transfer poll, document poll and retention loops immediately. Closing the database and exiting is the caller's job (main.ts). */
 export function createWorker(deps: WorkerDeps): Worker {
   let stopping = false;
   const wakers = new Set<() => void>();
@@ -65,12 +67,14 @@ export function createWorker(deps: WorkerDeps): Worker {
   const pollMs = deps.pollIntervalMs ?? DEFAULTS.pollIntervalMs;
   const handlerMs = deps.handlerTimeoutMs ?? DEFAULTS.handlerTimeoutMs;
   const payoutMs = deps.payoutPollIntervalMs ?? DEFAULTS.payoutPollIntervalMs;
+  const kycMs = deps.kycPollIntervalMs ?? DEFAULTS.kycPollIntervalMs;
   const health = createHealthTracker(deps.clock, {
     // One slow handler (or RPC scan, bounded by the handler timeout) must not flip /healthz to 503.
     outbox: 3 * outboxMs + handlerMs,
     poll: 3 * pollMs + handlerMs * Math.max(1, deps.chains.length),
     payouts: 3 * payoutMs + handlerMs,
     transfers: 3 * payoutMs + handlerMs,
+    kyc: 3 * kycMs + handlerMs,
   });
   const writeHeartbeat = createHeartbeat(deps, deps.heartbeatWriteMs ?? DEFAULTS.heartbeatWriteMs);
   /** The in-memory tracker ticks on every call; the heartbeat row is written at most every 15 s. */
@@ -107,10 +111,10 @@ export function createWorker(deps: WorkerDeps): Worker {
   };
 
   /**
-   * A poll loop on the payout interval. A pass abandoned by the timeout may still be running: no second pass
-   * starts until it settles. Only a pass that finished cleanly, in time, beats.
+   * A poll loop, every `everyMs` (the payout interval unless given). A pass abandoned by the timeout may still be
+   * running: no second pass starts until it settles. Only a pass that finished cleanly, in time, beats.
    */
-  const pollEvery = (name: "payouts" | "transfers", event: string, poll: () => Promise<boolean>) => async (): Promise<void> => {
+  const pollEvery = (name: "payouts" | "transfers" | "kyc", event: string, poll: () => Promise<boolean>, everyMs: number = payoutMs) => async (): Promise<void> => {
     let current: Promise<boolean> | null = null;
     while (!stopping) {
       if (!current) {
@@ -128,12 +132,14 @@ export function createWorker(deps: WorkerDeps): Worker {
           if (e instanceof HandlerTimeout) deps.log.warn(event, { outcome: "timeout" });
         }
       }
-      if (!stopping) await sleep(payoutMs);
+      if (!stopping) await sleep(everyMs);
     }
   };
   const payoutLoop = pollEvery("payouts", "payout.poll", createPayoutPoll(deps));
   // Sends and withdrawals: resolution and fee measurement keep running while sends are paused.
   const transferLoop = pollEvery("transfers", "transfer.poll", createTransferPoll(deps));
+  // Document checks: an unknown answer from the identity provider withholds the beat.
+  const kycLoop = pollEvery("kyc", "kyc.poll", createKycPoll(deps), kycMs);
 
   const retentionLoop = async (): Promise<void> => {
     while (!stopping) {
@@ -143,7 +149,7 @@ export function createWorker(deps: WorkerDeps): Worker {
     }
   };
 
-  const running = Promise.all([outboxLoop(), pollLoop(), payoutLoop(), transferLoop(), retentionLoop()]);
+  const running = Promise.all([outboxLoop(), pollLoop(), payoutLoop(), transferLoop(), kycLoop(), retentionLoop()]);
   return {
     health,
     async stop() {

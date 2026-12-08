@@ -1,0 +1,23 @@
+{
+  "name": "@settle/tool-ops",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@settle/application": "workspace:*",
+    "@settle/config": "workspace:*",
+    "@settle/contracts": "workspace:*",
+    "@settle/persistence": "workspace:*",
+    "postgres": "3.4.7"
+  },
+  "devDependencies": {
+    "@settle/fakes": "workspace:*",
+    "@settle/ports": "workspace:*"
+  }
+}

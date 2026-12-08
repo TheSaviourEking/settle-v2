@@ -234,7 +234,7 @@ describe("cases", () => {
       await r.compliance.openCase(b);
       await r.compliance.closeCase(a.id, "ops-cli:ada", "ok", NOW);
     });
-    expect(await t.uow.run((r) => r.compliance.openCasesOf(ADA))).toEqual([{ id: b.id, kind: "receive_over_threshold" }]);
+    expect(await t.uow.run((r) => r.compliance.openCasesOf(ADA))).toEqual([{ id: b.id, kind: "receive_over_threshold", subjectId: "2026-12-08" }]);
     expect(await t.uow.run((r) => r.compliance.openCasesOf(BOB))).toEqual([]);
     expect((await t.uow.run((r) => r.compliance.listCases("open"))).map((c) => c.id)).toEqual([b.id]);
     expect(await t.uow.run((r) => r.compliance.listCases("closed"))).toEqual([
@@ -249,6 +249,25 @@ describe("cases", () => {
 });
 
 describe("ops_audit", () => {
+  it("caseExists sees open and closed cases of one user, kind and subject; audited sees an action on a subject", async () => {
+    const subject = newId();
+    const id = newId();
+    const exists = (userId: string, kind: "document_review" | "person_screen", s: string) => t.uow.run((r) => r.compliance.caseExists(userId, kind, s));
+    expect(await exists(ADA, "document_review", subject)).toBe(false);
+    await t.uow.run((r) => r.compliance.openCase({ id, userId: ADA, kind: "document_review", subjectId: subject, openedAt: NOW }));
+    expect(await exists(ADA, "document_review", subject)).toBe(true);
+    await t.uow.run((r) => r.compliance.closeCase(id, "ops-cli:ada", null, NOW));
+    expect(await exists(ADA, "document_review", subject)).toBe(true);
+    expect(await exists(ADA, "person_screen", subject)).toBe(false);
+    expect(await exists(BOB, "document_review", subject)).toBe(false);
+
+    expect(await t.uow.run((r) => r.compliance.audited("kyc:decide:approve", subject))).toBe(false);
+    await t.uow.run((r) => r.compliance.audit({ at: NOW, actor: "ops-cli:ada", action: "kyc:decide:approve", subjectId: subject, note: null }));
+    expect(await t.uow.run((r) => r.compliance.audited("kyc:decide:approve", subject))).toBe(true);
+    expect(await t.uow.run((r) => r.compliance.audited("kyc:decide:reject", subject))).toBe(false);
+    expect(await t.uow.run((r) => r.compliance.audited("kyc:decide:approve", newId()))).toBe(false);
+  });
+
   it("ops_audit refuses update, delete and truncate, even for the owner", async () => {
     await t.uow.run((r) => r.compliance.audit({ at: NOW, actor: "ops-cli:ada", action: "case:close", subjectId: "c1", note: "ok" }));
     expect(await t.owner`select actor, action, subject_id, note from ops_audit`).toEqual([{ actor: "ops-cli:ada", action: "case:close", subject_id: "c1", note: "ok" }]);

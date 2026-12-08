@@ -1,0 +1,291 @@
+import { newId, ok, type Outcome } from "@settle/contracts";
+import { namesMatch, tierFor } from "@settle/domain";
+import type { Clock, IdentityCheck, KycProvider, Logger, PendingDocument, RecoveryAttempt, Repos, ScreeningProvider, UnitOfWork } from "@settle/ports";
+import { isId } from "../links/links.js";
+import { refuse } from "../payouts/refusal.js";
+import { NOTIFY_COMPLIANCE, type CompliancePayload } from "./notices.js";
+import { screenPerson } from "./screenPerson.js";
+import { applyTier2 } from "./verifyId.js";
+
+/**
+ * `completeRecovery` (Task 8) finishes an attempt whose document was approved; it advances only an attempt at
+ * `awaiting_review`, so calling it early changes nothing. Absent, an approved recovery document only records
+ * `identity_passed_at`, and `recoveryVerify` completes it.
+ */
+export type SettleCheckDeps = { uow: UnitOfWork; clock: Clock; log: Logger; completeRecovery?: (attemptId: string) => Promise<unknown> };
+export type DocumentPollDeps = SettleCheckDeps & { kyc: KycProvider; screening: ScreeningProvider };
+
+/** The most document checks one poll pass asks about. */
+export const DOCUMENT_POLL_BATCH = 50;
+/** A document still pending after this long gets a `document_review` case, once. */
+export const DOCUMENT_REVIEW_AFTER_MS = 72 * 3_600_000;
+/** Who closes a case the poll settled (`closed_by`): no person, so no audit row. */
+const POLL_ACTOR = "kyc-poll";
+
+type Check = Pick<IdentityCheck, "id" | "userId" | "purpose">;
+/** Who decided, for the case and the audit: a person (`audit`) or the poll. */
+type By = { actor: string; note: string | null; audit: string | null };
+const byPoll: By = { actor: POLL_ACTOR, note: null, audit: null };
+
+/** What a recovery document may be matched and completed against (D11, pre-flight C7), or null: reject it. */
+async function recoveryTarget(r: Repos, c: Check): Promise<{ attempt: RecoveryAttempt; accountName: string } | null> {
+  if (c.userId === null) return null;
+  const attempt = await r.recovery.attemptByDocumentCheck(c.id);
+  if (!attempt || attempt.userId !== c.userId || attempt.bankAccountId === null || attempt.step === "dead") return null;
+  // The step-1 account, which must still be one verified account of this user (verified accounts only are listed).
+  const account = (await r.accounts.listBankAccountsPublic(c.userId)).find((a) => a.id === attempt.bankAccountId);
+  return account ? { attempt, accountName: account.accountName } : null;
+}
+
+/** Closes the user's open review cases about this check and, for a person's decision, writes its audit row. */
+async function closeCasesOf(r: Repos, c: Check, by: By, at: Date): Promise<void> {
+  if (c.userId !== null) {
+    for (const k of await r.compliance.openCasesOf(c.userId)) {
+      if (k.subjectId === c.id && (k.kind === "document_review" || k.kind === "person_screen")) await r.compliance.closeCase(k.id, by.actor, by.note, at);
+    }
+  }
+  if (by.audit) await r.compliance.audit({ at, actor: by.actor, action: by.audit, subjectId: c.id, note: by.note });
+}
+
+async function enqueueNotice(r: Repos, key: string, payload: CompliancePayload, at: Date): Promise<void> {
+  await r.outbox.enqueue({ topic: NOTIFY_COMPLIANCE, key, payload, availableAt: at });
+}
+
+/** The refusal is told only to a signed-in person checking their own tier; a recovery stays silent (its attempt shows it). */
+async function refuseCheck(r: Repos, c: Check, by: By, at: Date): Promise<boolean> {
+  if (!(await r.compliance.decideCheck(c.id, "rejected", at))) return false;
+  await closeCasesOf(r, c, by, at);
+  if (c.userId !== null && c.purpose !== "recovery") {
+    await enqueueNotice(r, `verification_review:${c.id}:refused`, { template: "verification_review", userId: c.userId, checkId: c.id, refused: true }, at);
+  }
+  return true;
+}
+
+/**
+ * Approves a document check in the caller's transaction and applies it:
+ *  - `tier3`: the tier from `tierFor` (Tier 2 still held, the document approved, the address on file), raised
+ *    only, with `identity_verified` (kind `document`) when it rose. The user's row lock is taken first.
+ *  - `recovery`: `identity_passed_at` on the attempt (set once). A check whose attempt is gone, has no user or
+ *    an account that is not one verified account of that user is rejected instead (pre-flight C7).
+ * Answers null if the check was already final (nothing is applied twice).
+ */
+async function approveDocument(r: Repos, c: Check, by: By, at: Date): Promise<{ status: "approved"; attemptId: string | null } | { status: "rejected" } | null> {
+  if (c.purpose === "recovery") {
+    const target = await recoveryTarget(r, c);
+    if (!target) return (await refuseCheck(r, c, by, at)) ? { status: "rejected" } : null;
+    if (!(await r.compliance.decideCheck(c.id, "approved", at))) return null;
+    if (target.attempt.identityPassedAt === null) {
+      await r.recovery.advanceAttempt(target.attempt.id, ["contact", "verify", "awaiting_review"], { identityPassedAt: at });
+    }
+    await closeCasesOf(r, c, by, at);
+    return { status: "approved", attemptId: target.attempt.id };
+  }
+  if (c.userId === null) return null; // a tier3 check always has a user (a database check)
+  const profile = await r.accounts.lockCashoutProfile(c.userId);
+  if (!profile || !(await r.compliance.decideCheck(c.id, "approved", at))) return null;
+  // A user put back below Tier 2 since submitting (ops `id:release`) gets nothing from the document alone.
+  const { hasAddress } = await r.compliance.kycStatus(c.userId);
+  const tier = tierFor({ tier2Check: profile.tier >= 2, documentApproved: true, hasAddress });
+  if (tier > profile.tier) {
+    await r.accounts.setTier(c.userId, tier);
+    await enqueueNotice(r, `identity_verified:${c.id}`, { template: "identity_verified", userId: c.userId, checkId: c.id, kind: "document", tier: tier >= 3 ? 3 : 2, verifiedAt: at.toISOString() }, at);
+  }
+  await closeCasesOf(r, c, by, at);
+  return { status: "approved", attemptId: null };
+}
+
+/** Finishes a recovery whose document was approved (Task 8); idempotent per attempt. */
+async function complete(deps: SettleCheckDeps, attemptId: string | null): Promise<void> {
+  if (attemptId && deps.completeRecovery) await deps.completeRecovery(attemptId);
+}
+
+/** Holds a document for a person: `review`, a `document_review` case and, for a Tier 3 check, `verification_review`. */
+async function holdForReview(deps: DocumentPollDeps, d: PendingDocument, caseId: string): Promise<void> {
+  const held = await deps.uow.run(async (r) => {
+    const at = deps.clock.now();
+    if (!(await r.compliance.decideCheck(d.id, "review", at))) return false;
+    if (d.userId !== null) {
+      await r.compliance.openCase({ id: caseId, userId: d.userId, kind: "document_review", subjectId: d.id, openedAt: at });
+      if (d.purpose === "tier3") await enqueueNotice(r, `verification_review:${d.id}`, { template: "verification_review", userId: d.userId, checkId: d.id }, at);
+    }
+    return true;
+  });
+  if (held) deps.log.info("kyc.document", { checkId: d.id, outcome: "review" });
+}
+
+/** A document still pending after `DOCUMENT_REVIEW_AFTER_MS` gets one `document_review` case, ever. A check with no user gets none. */
+async function caseIfStale(deps: DocumentPollDeps, d: PendingDocument, caseId: string): Promise<void> {
+  const userId = d.userId;
+  if (userId === null || deps.clock.now().getTime() - d.createdAt.getTime() < DOCUMENT_REVIEW_AFTER_MS) return;
+  const opened = await deps.uow.run(async (r) => {
+    if (await r.compliance.caseExists(userId, "document_review", d.id)) return false;
+    return r.compliance.openCase({ id: caseId, userId, kind: "document_review", subjectId: d.id, openedAt: deps.clock.now() });
+  });
+  if (opened) deps.log.warn("kyc.document", { checkId: d.id, caseId, outcome: "stale" });
+}
+
+/** One pending document. Returns whether it was answered cleanly (not `unknown`, not an unanswered screen). */
+async function pollOne(deps: DocumentPollDeps, d: PendingDocument, newCaseId: () => string): Promise<boolean> {
+  let names: string[];
+  if (d.purpose === "recovery") {
+    const target = await deps.uow.run((r) => recoveryTarget(r, d));
+    if (!target) {
+      // Never completes, whatever the provider says; nobody is told (no case: there may be no user).
+      if (await deps.uow.run((r) => refuseCheck(r, d, byPoll, deps.clock.now()))) deps.log.info("kyc.document", { checkId: d.id, outcome: "rejected_no_target" });
+      return true;
+    }
+    names = [target.accountName];
+  } else {
+    const userId = d.userId;
+    if (userId === null) return true;
+    names = (await deps.uow.run((r) => r.accounts.listBankAccountsPublic(userId))).map((a) => a.accountName);
+  }
+
+  if (d.providerRef === null) {
+    await caseIfStale(deps, d, newCaseId());
+    return true;
+  }
+  let result: Awaited<ReturnType<KycProvider["documentResult"]>>;
+  try {
+    result = await deps.kyc.documentResult(d.providerRef);
+  } catch {
+    // The error is never logged: an adapter's message could carry personal data.
+    result = { kind: "unknown", evidence: "threw" };
+  }
+  if (result.kind !== "ok") {
+    deps.log.warn("kyc.document", { checkId: d.id, outcome: result.kind === "unknown" ? "result_unavailable" : "result_refused" });
+    await caseIfStale(deps, d, newCaseId());
+    // A refusal is an answer (the provider knows no such check): the 72-hour case brings a person.
+    return result.kind === "rejected";
+  }
+
+  const { status, name } = result.value;
+  if (status === "pending") {
+    await caseIfStale(deps, d, newCaseId());
+    return true;
+  }
+  if (status === "rejected") {
+    if (await deps.uow.run((r) => refuseCheck(r, d, byPoll, deps.clock.now()))) deps.log.info("kyc.document", { checkId: d.id, outcome: "rejected" });
+    return true;
+  }
+  if (status === "review" || name === null || !names.some((n) => namesMatch(name, n) === "match")) {
+    await holdForReview(deps, d, newCaseId());
+    return true;
+  }
+  // The person screen as for Tier 2 (D2). No date of birth comes with a document.
+  const screen = await screenPerson(deps.screening, { name, dob: null });
+  if (screen === "unavailable") {
+    deps.log.warn("kyc.document", { checkId: d.id, outcome: "screen_unavailable" });
+    await caseIfStale(deps, d, newCaseId());
+    return false;
+  }
+  if (screen === "review") {
+    await holdForReview(deps, d, newCaseId());
+    return true;
+  }
+  const done = await deps.uow.run((r) => approveDocument(r, d, byPoll, deps.clock.now()));
+  if (done) deps.log.info("kyc.document", { checkId: d.id, outcome: done.status });
+  if (done?.status === "approved") await complete(deps, done.attemptId);
+  return true;
+}
+
+/**
+ * One pass of the document poll (worker loop `kycPoll`), for at most `limit` pending document checks, oldest
+ * first. For each, the provider's result:
+ *  - `approved`, the name matching (Tier 3: any verified bank account name; recovery: only the attempt's step-1
+ *    account) and the person screen clear: the check is `approved` and applied (see `approveDocument`).
+ *  - `approved` with a mismatch or no name, `review`, or a flagged screen: `review`, a `document_review` case and,
+ *    for Tier 3, `verification_review`.
+ *  - `rejected`: `rejected` and, for Tier 3, the refusal email.
+ *  - `pending`, `unknown`, or a screen with no answer: left alone; after 72 hours a `document_review` case, once.
+ * A recovery check with no user, no attempt (none, or purged), a dead attempt, or an attempt whose account is
+ * not one verified account of that user is rejected at once and never completes (pre-flight C7).
+ *
+ * Follows the poll contract: one check's failure is logged (ids only) and the pass goes on, and the answer is
+ * false if any check threw, came back `unknown`, or had no screen answer, so only a clean pass beats the
+ * heartbeat and a provider outage shows as a stale `kyc` loop.
+ */
+export async function pollDocuments(deps: DocumentPollDeps, limit: number = DOCUMENT_POLL_BATCH): Promise<boolean> {
+  const pending = await deps.uow.run((r) => r.compliance.pendingDocuments(limit));
+  let clean = true;
+  for (const d of pending) {
+    try {
+      clean = (await pollOne(deps, d, newId)) && clean;
+    } catch (e) {
+      deps.log.error("kyc.poll", { checkId: d.id, outcome: "error", errorName: e instanceof Error ? e.name : "Error" });
+      clean = false;
+    }
+  }
+  return clean;
+}
+
+/**
+ * A person's decision on a check (`ops kyc:decide`, the fake-only test route), audited as `kyc:decide:{decision}`
+ * with the actor and the note. It accepts a document check that is `pending` or in `review`, or a Tier 2 ID check
+ * in `screen_review` (pre-flight C9). Both decisions close the check's review case. Safe to run again: a
+ * decision already made answers the same and writes nothing; the other decision is CONFLICT.
+ *  - approve, document: the same effect as an automatic approval (`approveDocument`); a recovery document with no
+ *    attempt (or no user, or no verified account) is rejected instead, and the answer says so.
+ *  - approve, ID check: `applyTier2` (its own transaction: claim the number, store it, raise to Tier 2; ID_IN_USE
+ *    still refuses and audits nothing), then a second transaction under the user's row lock closes the case and
+ *    audits, once: a re-run after a crash between the two finds the check `matched` and finishes the audit.
+ *  - reject: `rejected`, and the refusal email for a tier check.
+ */
+export async function settleCheck(
+  deps: SettleCheckDeps,
+  checkId: string,
+  decision: "approve" | "reject",
+  by: { actor: string; note: string | null },
+): Promise<Outcome<{ status: "approved" | "matched" | "rejected" }>> {
+  if (!isId(checkId)) return notFound();
+  const c = await deps.uow.run((r) => r.compliance.checkById(checkId));
+  if (!c) return notFound();
+  const action = `kyc:decide:${decision}`;
+  const who: By = { actor: by.actor, note: by.note, audit: action };
+  const idCheck = c.kind === "bvn" || c.kind === "nin";
+  const idUser = idCheck && c.purpose === "tier2" ? c.userId : null;
+  if (idCheck && idUser === null) return conflict("Only a Tier 2 ID check held by the person screen can be decided.");
+
+  if (decision === "reject") {
+    const out = await deps.uow.run(async (r) => {
+      if (await refuseCheck(r, c, who, deps.clock.now())) return "rejected" as const;
+      return (await r.compliance.checkById(c.id))?.status;
+    });
+    if (out !== "rejected") return conflict(`That check is already ${out ?? "gone"}.`);
+    deps.log.info("kyc.decide", { checkId: c.id, outcome: "rejected" });
+    return ok({ status: "rejected" });
+  }
+
+  if (idUser !== null) {
+    // Only a check a person screen held: a `matched` check is a retry only if its `person_screen` case exists.
+    if (c.status === "matched" && !(await deps.uow.run((r) => r.compliance.caseExists(idUser, "person_screen", c.id)))) {
+      return conflict("That check was never held for review.");
+    }
+    const applied = await applyTier2(deps, c.id);
+    if (applied.kind !== "ok") return applied;
+    await deps.uow.run(async (r) => {
+      await r.accounts.lockCashoutProfile(idUser); // serialises re-runs: one audit row
+      if (await r.compliance.audited(action, c.id)) return;
+      await closeCasesOf(r, c, who, deps.clock.now());
+    });
+    deps.log.info("kyc.decide", { checkId: c.id, outcome: "matched" });
+    return ok({ status: "matched" });
+  }
+
+  const done = await deps.uow.run(async (r) => {
+    const out = await approveDocument(r, c, who, deps.clock.now());
+    if (out) return out;
+    // Already final: the same decision is a no-op, the other one a conflict.
+    const now = await r.compliance.checkById(c.id);
+    if (now?.status !== "approved") return { conflict: now?.status ?? "gone" };
+    const target = c.purpose === "recovery" ? await recoveryTarget(r, c) : null;
+    return { status: "approved" as const, attemptId: target?.attempt.id ?? null };
+  });
+  if ("conflict" in done) return conflict(`That check is already ${done.conflict}.`);
+  deps.log.info("kyc.decide", { checkId: c.id, outcome: done.status });
+  if (done.status === "approved") await complete(deps, done.attemptId);
+  return ok({ status: done.status });
+}
+
+const notFound = () => refuse("NOT_FOUND", "No such check.");
+const conflict = (why: string) => refuse("CONFLICT", why);
