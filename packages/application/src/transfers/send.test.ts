@@ -173,6 +173,24 @@ const observerOf = () => ({
   transfersTo: (c: "base", a: string[], f: bigint) => chain.transfersTo(c, a, f),
 });
 
+/** The fake chain read at most 10 000 blocks per scan, recording where each scan started. */
+const windowedObserver = () => {
+  const starts: bigint[] = [];
+  const observer = {
+    head: (c: "base") => chain.head(c),
+    transfersInTx: (c: "base", h: string) => chain.transfersInTx(c, h),
+    txReceipt: (c: "base", h: string) => chain.txReceipt(c, h),
+    transfersTo: async (c: "base", a: string[], from: bigint) => {
+      starts.push(from);
+      const r = await chain.transfersTo(c, a, from);
+      if (r.kind !== "ok") return r;
+      const to = from + 9_999n < r.value.scannedTo ? from + 9_999n : r.value.scannedTo;
+      return { kind: "ok" as const, value: { transfers: r.value.transfers.filter((x) => x.blockNumber <= to), scannedTo: to } };
+    },
+  };
+  return { observer, starts };
+};
+
 /** A wallet call that never answers: the job died mid-call (the fake has moved the money if `move`). */
 const hang = (move: boolean): WalletProvider["transfer"] => async (i) => {
   if (move) await inner.transfer({ ...i, amount: i.amount });
@@ -196,6 +214,8 @@ describe("sendTransfer: the one wallet call", () => {
     expect(await available(ADA)).toBe(parseUsd("500") - parseUsd("50") - FEE);
     expect(await reserved(ADA)).toBe(0n);
     expect(await bal(holder("fake", "acct-ada", "USDC"))).toBe(parseUsd("500") - parseUsd("50") - FEE);
+    expect(alerts).toEqual([]); // nothing absorbed: no alert
+    expect(done.reviewFlaggedAt).toBeNull();
   });
 
   it("a stale sending transfer is never sent twice", async () => {
@@ -440,7 +460,9 @@ describe("resolveTransfers: unknowns from the chain alone (D5)", () => {
     expect(x.state).toBe("needs_review");
     expect(x.txHash).toBeNull(); // a person decides; the event keeps the reported hash
     expect(await reserved(ADA)).toBe((parseUsd("50") + BUFFER));
-    expect(alerts).toHaveLength(1); // already raised in send_unseen
+    // Raised in send_unseen, and again on entering needs_review: that is a different thing for the person to decide.
+    expect(alerts).toEqual([{ transferId: tr.id, serial: tr.serial }, { transferId: tr.id, serial: tr.serial }]);
+    expect(logs.filter((l) => l.event === "transfer.needs_review")).toHaveLength(2);
     await poll();
     expect((await get(tr.id)).state).toBe("needs_review");
   });
@@ -498,24 +520,77 @@ describe("resolveTransfers: unknowns from the chain alone (D5)", () => {
     expect(alerts).toEqual([{ transferId: tr.id, serial: tr.serial }]);
   });
 
+  it("a sent tx flagged as not found that then shows without the principal alerts again as it enters needs_review", async () => {
+    const tr = await confirmSend("50");
+    const hash = `0x${randomBytes(32).toString("hex")}`;
+    transferImpl = async () => ({ kind: "ok", value: { providerRef: "x", txHash: hash, feeUsd: null } });
+    await sendTransfer(sendDeps(), tr.id);
+    clock.advance(86_401_000);
+    await poll();
+    expect((await get(tr.id)).reviewFlaggedAt).not.toBeNull();
+    expect(alerts).toEqual([{ transferId: tr.id, serial: tr.serial }]); // sent_tx_not_found
+    // The hash turns up, confirmed, carrying someone else's transfer and not the principal.
+    await chain.emit({ to: TUNDE_ADDR, amount: parseUsd("12"), txHash: hash, from: STRANGER });
+    await chain.confirm(hash, 12);
+    await poll();
+    const x = await get(tr.id);
+    expect(x.state).toBe("needs_review");
+    expect(x.reviewFlaggedAt).toEqual(clock.now());
+    expect(alerts).toEqual([{ transferId: tr.id, serial: tr.serial }, { transferId: tr.id, serial: tr.serial }]);
+    const kinds = await t.owner<{ kind: string }[]>`select kind from journal_entries where idempotency_key like ${`transfer:${tr.id}:%`} order by kind`;
+    expect(kinds.map((k) => k.kind)).toEqual(["transfer_reserve", "transfer_sent"]);
+  });
+
+  it("evidence found in a pass whose apply fails is found again on the next pass (the cursor never passes it)", async () => {
+    const tr = await confirmSend("50.77"); // the money moves; the wallet answers unknown
+    await sendTransfer(sendDeps(), tr.id);
+    const fromBlock = (await get(tr.id)).fromBlock ?? 0n;
+    expect((await get(tr.id)).state).toBe("send_unknown");
+    await chain.setHead(fromBlock + 250_000n); // the evidence is in the first chunk; the pass reads five
+    const windowed = windowedObserver();
+    let failures = 1;
+    const flaky: UnitOfWork = {
+      run: (fn) =>
+        t.uow.run((r) =>
+          fn({
+            ...r,
+            transfers: {
+              ...r.transfers,
+              advance: async (...a: Parameters<Repos["transfers"]["advance"]>) => {
+                if (failures-- > 0) throw new Error("database went away");
+                return r.transfers.advance(...a);
+              },
+            },
+          } as Repos),
+        ),
+    };
+    expect(await poll({ observer: windowed.observer, uow: flaky })).toBe(false);
+    const after = await get(tr.id);
+    expect(after.state).toBe("send_unknown");
+    expect(after.scanCursorBlock).toBeNull(); // the first chunk held the evidence: no cursor was stored past it
+    await poll({ observer: windowed.observer });
+    expect(["sent", "completed"]).toContain((await get(tr.id)).state);
+    expect(await reserved(ADA)).toBeLessThanOrEqual(parseUsd("0.10")); // the principal left the reserve once
+  });
+
+  it("a chain read failure makes the pass report failure, with a warning that carries only the id and serial", async () => {
+    const tr = await confirmSend("50");
+    await sendTransfer(sendDeps(), tr.id);
+    expect((await get(tr.id)).state).toBe("sent");
+    const down = { ...observerOf(), txReceipt: async () => ({ kind: "unknown" as const, evidence: "rpc down" }) };
+    expect(await poll({ observer: down })).toBe(false);
+    expect((await get(tr.id)).state).toBe("sent");
+    expect(logs).toContainEqual({ event: "transfer.complete", transferId: tr.id, serial: tr.serial, outcome: "chain_unreadable" });
+    expect(await poll()).toBe(true);
+    expect((await get(tr.id)).state).toBe("completed");
+  });
+
   it("the evidence scan resumes from its cursor, with an overlap, and declares absence only at head", async () => {
     const tr = await confirmSend("50.78"); // unknown, nothing moved
     await sendTransfer(sendDeps(), tr.id);
     const fromBlock = (await get(tr.id)).fromBlock ?? 0n;
     await chain.setHead(fromBlock + 250_000n); // far more than one pass reads
-    const starts: bigint[] = [];
-    const windowed = {
-      head: (c: "base") => chain.head(c),
-      transfersInTx: (c: "base", h: string) => chain.transfersInTx(c, h),
-      txReceipt: (c: "base", h: string) => chain.txReceipt(c, h),
-      transfersTo: async (c: "base", a: string[], from: bigint) => {
-        starts.push(from);
-        const r = await chain.transfersTo(c, a, from);
-        if (r.kind !== "ok") return r;
-        const to = from + 9_999n < r.value.scannedTo ? from + 9_999n : r.value.scannedTo;
-        return { kind: "ok" as const, value: { transfers: r.value.transfers.filter((x) => x.blockNumber <= to), scannedTo: to } };
-      },
-    };
+    const { observer: windowed, starts } = windowedObserver();
     clock.advance(86_401_000); // past the window: only a scan at head may conclude absence
     await poll({ observer: windowed });
     const first = await get(tr.id);
@@ -546,6 +621,33 @@ describe("resolveTransfers: unknowns from the chain alone (D5)", () => {
     expect(await available(ADA)).toBe(parseUsd("500") - parseUsd("50") - BUFFER);
     expect(await bal(settleNetworkCosts())).toBe(parseUsd("0.15"));
     expect(await bal(holder("fake", "acct-ada", "USDC"))).toBe(parseUsd("500") - parseUsd("50.25"));
+    // Watched: an error line and one ops alert, with the id and serial only. A small excess raises no review.
+    expect(logs.filter((l) => l.event === "transfer.fee_absorbed")).toEqual([{ event: "transfer.fee_absorbed", transferId: tr.id, serial: tr.serial }]);
+    expect(alerts).toEqual([{ transferId: tr.id, serial: tr.serial }]);
+    expect(x.reviewFlaggedAt).toBeNull();
+  });
+
+  it("a fee far above the buffer is absorbed the same way and also raised for review; the state stays completed", async () => {
+    const tr = await confirmSend("50");
+    transferImpl = async () => {
+      const p = await chainTx(parseUsd("50"), [{ to: FAKE_FEE_SINK, amount: parseUsd("2") }]);
+      return { kind: "ok", value: { providerRef: "x", txHash: p.txHash, feeUsd: null } };
+    };
+    await sendTransfer(sendDeps(), tr.id);
+    await poll();
+    const x = await get(tr.id);
+    expect(x.state).toBe("completed");
+    expect(x.actualFeeUsd).toBe(parseUsd("2"));
+    expect(x.reviewFlaggedAt).toEqual(clock.now()); // excess 1.90 > max(10 x 0.10, 1.00)
+    // The ledger is exactly the absorbed-fee posting: the user pays the buffer, Settle the rest.
+    expect(await available(ADA)).toBe(parseUsd("500") - parseUsd("50") - BUFFER);
+    expect(await reserved(ADA)).toBe(0n);
+    expect(await bal(settleNetworkCosts())).toBe(parseUsd("1.90"));
+    expect(await bal(holder("fake", "acct-ada", "USDC"))).toBe(parseUsd("500") - parseUsd("52"));
+    expect(alerts).toEqual([{ transferId: tr.id, serial: tr.serial }, { transferId: tr.id, serial: tr.serial }]);
+    expect(logs.filter((l) => l.event === "transfer.fee_absorbed" || l.event === "transfer.needs_review").map((l) => l.event)).toEqual(["transfer.fee_absorbed", "transfer.needs_review"]);
+    await poll();
+    expect(alerts).toHaveLength(2); // once
   });
 
   it("one transfer's failure never aborts the page", async () => {

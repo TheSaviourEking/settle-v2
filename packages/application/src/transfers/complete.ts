@@ -4,8 +4,11 @@ import type { ObservedTransfer, Repos, TransferRecord, TxReceipt } from "@settle
 import { safely } from "../payouts/resolveFunding.js";
 import { applyTransferTransition, flagTransferOnce, senderAddress, transferTx, type TransferResolveDeps } from "./applyTransition.js";
 
-/** `skipped`: not a transfer this step resolves, or it moved first. */
-export type TransferResolution = "applied" | "unchanged" | "conflict" | "skipped";
+/**
+ * `skipped`: not a transfer this step resolves, or it moved first. `unreadable`: the chain could not be read, so
+ * nothing was decided; logged at warn, and the poll reports the pass as failed (its heartbeat can go stale).
+ */
+export type TransferResolution = "applied" | "unchanged" | "conflict" | "skipped" | "unreadable";
 
 function sameHash(a: string, b: string): boolean {
   try {
@@ -60,8 +63,12 @@ export async function completeTransfer(deps: TransferResolveDeps, t: TransferRec
     deps.log.warn("transfer.complete", { transferId: t.id, serial: t.serial, outcome: "no_wallet" });
     return "unchanged";
   }
+  const unreadable = (): TransferResolution => {
+    deps.log.warn("transfer.complete", { transferId: t.id, serial: t.serial, outcome: "chain_unreadable" });
+    return "unreadable";
+  };
   const receipt = await safely(() => deps.observer.txReceipt("base", txHash), "chain receipt");
-  if (receipt.kind !== "ok") return "unchanged";
+  if (receipt.kind !== "ok") return unreadable();
   const now = deps.clock.now();
   if (receipt.value === "not_found") {
     const since = (t.sentAt ?? t.updatedAt).getTime();
@@ -75,7 +82,7 @@ export async function completeTransfer(deps: TransferResolveDeps, t: TransferRec
   }
   const rec = receipt.value;
   const found = await safely(() => deps.observer.transfersInTx("base", txHash), "chain tx");
-  if (found.kind !== "ok") return "unchanged";
+  if (found.kind !== "ok") return unreadable();
   const logs = found.value === "not_found" ? [] : found.value.filter((x) => x.chain === "base" && sameHash(x.txHash, txHash));
   // A receipt with logs we could not read yet is not "no principal": only a confirmed, readable answer decides.
   if (found.value === "not_found" && rec.status === "success") return "unchanged";

@@ -34,7 +34,9 @@ order by updated_at;
 Normal waits: `reserved` is seconds; `sending` is up to `sendStaleSeconds` (default 120 s); `send_unknown` resolves on
 its own once the chain scan reaches head with the evidence, or after `sendResolveSeconds` (default 24 h) it becomes
 `send_unseen`. `send_unseen` is watched for late evidence for 7 days. A review alert (`transfer.needs_review`, error
-level) fires once per transfer.
+level) fires once per flag, and always when a transfer enters `needs_review` (even if it was already flagged as
+`send_unseen` or as a sent transaction not found). A chain read failure is logged at warn (`outcome:
+"chain_unreadable"`) and marks the poll pass failed, so a lasting RPC outage shows as a stale transfer-poll heartbeat.
 
 ## 3. Read one transfer
 
@@ -95,7 +97,10 @@ until Phase 6's two-approver adjustments exist; nobody releases it by hand befor
 
 ## 5. Raise `sendFeeBufferBps`
 
-If network costs exceed the buffer, Settle absorbs the excess (`settle:network_costs` grows). Check:
+If network costs exceed the buffer, Settle absorbs the excess (`settle:network_costs` grows). Every absorbed excess
+logs `transfer.fee_absorbed` at error level and raises an ops alert (transfer id and serial only). An excess above
+`max(10 x buffer, $1.00)` also sets the transfer's review flag (`transfer.needs_review` alert) so a person looks at
+it; the transfer stays `completed` and its postings are not changed. Check:
 
 ```sql
 select count(*), sum(actual_fee_usd - buffer_usd) as excess_micro_usd from transfers

@@ -18,8 +18,18 @@ export type TransferJobDeps = { uow: UnitOfWork; clock: Clock; log: Logger; repo
 /** What resolving transfers from the chain needs. */
 export type TransferResolveDeps = TransferJobDeps & { observer: ChainObserver };
 
-/** A transfer to raise to a person once the transaction commits: its id and serial only. */
-export type TransferAlert = { transferId: string; serial: string };
+/**
+ * A transfer to raise to a person once the transaction commits: its id and serial only. Without a `kind` it is a
+ * review; `fee_absorbed` is an ops alert that Settle paid part of the network fee (D2), with no state change.
+ */
+export type TransferAlert = { transferId: string; serial: string; kind?: "fee_absorbed" };
+
+/**
+ * D2: an absorbed excess above this is more than a buffer setting to tune, so a person looks at the transfer too:
+ * `max(10 x buffer, $1.00)`. Strictly above it raises the review flag.
+ */
+export const FEE_EXCESS_REVIEW_MIN: Usd = 1_000_000n as Usd;
+export const feeExcessReviewAbove = (buffer: Usd): Usd => (10n * buffer > FEE_EXCESS_REVIEW_MIN ? ((10n * buffer) as Usd) : FEE_EXCESS_REVIEW_MIN);
 
 export type TransferContext = {
   now: Date;
@@ -66,6 +76,11 @@ export async function senderAddress(r: Repos, userId: string): Promise<string | 
 
 /** Alerts a person. Only the transfer id and serial leave: no amounts, names, addresses or hashes. */
 export function flagTransferReview(ctx: { log: Logger; reporter: ErrorReporter }, a: TransferAlert): void {
+  if (a.kind === "fee_absorbed") {
+    ctx.log.error("transfer.fee_absorbed", { transferId: a.transferId, serial: a.serial });
+    ctx.reporter.capture(new Error("transfer network fee absorbed"), { transferId: a.transferId, serial: a.serial });
+    return;
+  }
   ctx.log.error("transfer.needs_review", { transferId: a.transferId, serial: a.serial });
   ctx.reporter.capture(new Error("transfer needs review"), { transferId: a.transferId, serial: a.serial });
 }
@@ -209,8 +224,13 @@ async function runEffect(r: Repos, t: TransferRecord, effect: TransferEffect, ev
  * - A move into `sent` stores the transaction hash the event carries (when the row has none) and `sent_at`;
  *   with a hash, the recipient's deposit is linked (`linkSendDeposit`).
  * - `completed` stores the measured fee and `completed_at`.
- * - Review alerts go out once: only when `review_flagged_at` is null, which is then set. Leaving `send_unseen`
- *   for `sent` clears it, so a later contradiction is raised again.
+ * - Review alerts go out once per flag: only when `review_flagged_at` is null, which is then set. Leaving
+ *   `send_unseen` for `sent` clears it, so a later contradiction is raised again. A move into `needs_review`
+ *   always alerts (and restamps the flag), even when an earlier flag (`send_unseen`, a sent transaction not
+ *   found) is still set: that person was told something else.
+ * - Completing with an actual fee above the buffer (D2) raises a `fee_absorbed` alert; an excess above
+ *   `max(10 x buffer, $1.00)` also sets the review flag (with its alert). Neither changes the state or the
+ *   posting: the money already moved, and the excess stays booked to `settle:network_costs`.
  */
 export async function applyTransferTransition(r: Repos, t: TransferRecord, event: TransferEvent, ctx: TransferContext): Promise<TransferApplied> {
   const out = transferTransition(t.state, event);
@@ -230,7 +250,10 @@ export async function applyTransferTransition(r: Repos, t: TransferRecord, event
     if (t.completedAt === null) patch.completedAt = ctx.now;
     if (event.t === "fee_measured") patch.actualFeeUsd = event.feeUsd;
   }
-  const alert = effects.includes("flag_review") && t.reviewFlaggedAt === null;
+  const entersReview = next === "needs_review" && t.state !== "needs_review";
+  const excess = event.t === "fee_measured" && next === "completed" && t.state !== "completed" ? event.feeUsd - t.bufferUsd : 0n;
+  const feeReview = excess > feeExcessReviewAbove(t.bufferUsd) && t.reviewFlaggedAt === null;
+  const alert = (effects.includes("flag_review") && (t.reviewFlaggedAt === null || entersReview)) || feeReview;
   if (alert) patch.reviewFlaggedAt = ctx.now;
   const writes = Object.values(patch).some((v) => v !== undefined);
   if (!writes && effects.length === 0) return { result: "unchanged", next, effects };
@@ -243,6 +266,7 @@ export async function applyTransferTransition(r: Repos, t: TransferRecord, event
   }
   const txHash = patch.txHash ?? t.txHash;
   for (const effect of effects) await runEffect(r, t, effect, event, txHash, ctx);
+  if (excess > 0n) ctx.alerts.push({ transferId: t.id, serial: t.serial, kind: "fee_absorbed" });
   if (alert) ctx.alerts.push({ transferId: t.id, serial: t.serial });
   return { result: "applied", next, effects };
 }
