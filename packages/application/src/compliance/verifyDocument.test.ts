@@ -224,7 +224,10 @@ describe("submitTier3", () => {
 
   it("only one submission is in flight per user", async () => {
     const [a, b] = await Promise.all([submitTier3(deps(), ADA, input()), submitTier3(deps(), ADA, input())]);
-    expect([codeOf(a), codeOf(b)].sort()).toEqual(["RATE_LIMITED", "ok"]);
+    // The loser meets the in-flight guard, or, if the winner has already stored its check, the pending check.
+    const codes = [codeOf(a), codeOf(b)];
+    expect(codes.filter((c) => c === "ok")).toHaveLength(1);
+    expect(["RATE_LIMITED", "VERIFICATION_IN_REVIEW"]).toContain(codes.find((c) => c !== "ok"));
     expect(submitted).toHaveLength(1);
   });
 
