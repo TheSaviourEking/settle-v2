@@ -97,7 +97,7 @@ const checks = (userId = ADA) =>
 const outbox = () => t.owner<{ topic: string; key: string; payload: Record<string, unknown> }[]>`select topic, key, payload from outbox where topic = ${NOTIFY_COMPLIANCE} order by created_at, id`;
 const openCases = (userId = ADA) => t.owner<{ id: string; kind: string; subject_id: string }[]>`select id, kind, subject_id from compliance_cases where user_id = ${userId} and status = 'open' order by kind`;
 const allCases = (userId = ADA) => t.owner<{ kind: string }[]>`select kind from compliance_cases where user_id = ${userId}`;
-const tries = (userId = ADA) => t.uow.run((r) => r.compliance.countChecksSince(userId, ["bvn", "nin"], lagosDayStart(clock.now())));
+const tries = (userId = ADA) => t.uow.run((r) => r.compliance.countChecksSince(userId, "tier2", ["bvn", "nin"], lagosDayStart(clock.now())));
 const callEvents = async (userId = ADA) => (await t.owner<{ n: number }[]>`select count(*)::int as n from rate_events where bucket = ${`kyc:calls:${userId}`}`)[0]?.n;
 const kycStatus = (userId = ADA) => t.uow.run((r) => r.compliance.kycStatus(userId));
 
@@ -122,6 +122,16 @@ async function tryPair(): Promise<{ nin: string; bvn: string }> {
 }
 
 describe("verifyTier2", () => {
+  it("recovery tries on the person's bank account never use up their Tier 2 tries", async () => {
+    // As recovery writes them: unpaired, purpose recovery, the user set because the account resolved to Ada.
+    await t.uow.run(async (r) => {
+      for (const [i, kind] of (["bvn", "nin", "bvn"] as const).entries()) {
+        await r.compliance.insertCheck({ id: newId(), userId: ADA, purpose: "recovery", kind, number: `2234567891${i}`, providerRef: null, status: "mismatch", createdAt: NOW, decidedAt: NOW, pairCheckId: null, confirmVerdict: null });
+      }
+    });
+    expect(await verifyTier2(deps(), ADA, IDS)).toEqual({ kind: "ok", value: { tier: 2 } });
+  });
+
   it("a NIN and BVN of the same person raise the tier and send identity_verified", async () => {
     const r = await verifyTier2(deps(), ADA, IDS);
     expect(r).toEqual({ kind: "ok", value: { tier: 2 } });
@@ -576,16 +586,6 @@ describe("verifyTier2", () => {
     expect(codeOf(await verifyTier2(deps(), ADA, IDS))).toBe("ok");
     expect(await checks()).toHaveLength(2);
     expect(await tries()).toBe(1);
-  });
-
-  it("recovery lookups count toward the cap", async () => {
-    await t.uow.run(async (r) => {
-      for (let i = 0; i < 3; i++) {
-        await r.compliance.insertCheck({ id: newId(), userId: ADA, purpose: "recovery", kind: "nin", number: NIN, providerRef: null, status: "mismatch", createdAt: NOW, decidedAt: NOW, pairCheckId: null, confirmVerdict: null });
-      }
-    });
-    expect(codeOf(await verifyTier2(deps(), ADA, IDS))).toBe("RATE_LIMITED");
-    expect(callCount()).toBe(0);
   });
 
   it("document checks do not count toward the try cap", async () => {

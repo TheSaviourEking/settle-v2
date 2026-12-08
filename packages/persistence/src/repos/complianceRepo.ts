@@ -179,13 +179,21 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
       return row ? toCheck(row) : null;
     },
 
-    async countChecksSince(userId, kinds, since) {
+    async countChecksSince(userId, purpose, kinds, since) {
       if (kinds.length === 0) return 0;
       const [row] = await tx
         .select({ n: sql<number>`count(*)::int` })
         .from(identityChecks)
         // A paired BVN row is part of its NIN row's try (D6): tries, not calls.
-        .where(and(eq(identityChecks.userId, userId), inArray(identityChecks.kind, kinds), gte(identityChecks.createdAt, since), isNull(identityChecks.pairCheckId)));
+        .where(
+          and(
+            eq(identityChecks.userId, userId),
+            eq(identityChecks.purpose, purpose),
+            inArray(identityChecks.kind, kinds),
+            gte(identityChecks.createdAt, since),
+            isNull(identityChecks.pairCheckId),
+          ),
+        );
       return row?.n ?? 0;
     },
 

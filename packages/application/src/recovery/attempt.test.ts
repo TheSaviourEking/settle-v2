@@ -2,7 +2,7 @@ import { createFakeKyc, createFakeNotifier, FixedClock, memoryStore, type FakeKy
 import { useTestDb } from "@settle/persistence/testing";
 import { ok, RecoveryResponse, rejected, unknown, type Outcome } from "@settle/contracts";
 import { lagosDayStart } from "@settle/domain";
-import type { BankDirectory, ContactRef, KycProvider, Logger } from "@settle/ports";
+import type { BankDirectory, ContactRef, KycProvider, Logger, Notifier, UnitOfWork } from "@settle/ports";
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { notMeToken } from "../compliance/notices.js";
@@ -24,6 +24,8 @@ const OTHER_NIN = "12345678903";
 const ADA_NAME = { first: "Ada", middle: "Chioma", last: "Okafor" };
 /** Ada's verified account, and an account the bank resolves that no Settle user holds. */
 const ADA_BANK = { bankCode: "058", accountNumber: "0123456789" };
+/** The same number at another bank: Ada's second verified account in the tests that add it. */
+const ADA_OTHER_BANK = { bankCode: "044", accountNumber: "0123456789" };
 const NOBODY_BANK = { bankCode: "058", accountNumber: "0555555555" };
 const SECRET = "not-me-token-secret-0123456789abcdef";
 const NEW_EMAIL = { kind: "email" as const, value: "ada@new.example" };
@@ -95,12 +97,28 @@ const attempt = async (token: string) =>
   (await t.owner<Row[]>`select step, user_id, identity_tries, identity_passed_at, document_check_id from recovery_attempts where token_sha256 = ${sha(token)}`)[0];
 const recoveryChecks = () => t.owner<{ kind: string; user_id: string | null; status: string; provider_ref: string | null }[]>`
   select kind, user_id, status, provider_ref from identity_checks where purpose = 'recovery' order by created_at, id`;
-const tries = (userId = ADA) => t.uow.run((r) => r.compliance.countChecksSince(userId, ["bvn", "nin"], lagosDayStart(clock.now())));
+const tries = (userId = ADA) => t.uow.run((r) => r.compliance.countChecksSince(userId, "recovery", ["bvn", "nin"], lagosDayStart(clock.now())));
 const contacts = (userId = ADA) => t.owner<{ kind: string; value: string }[]>`select kind, value from contacts where user_id = ${userId} order by kind`;
 const attemptId = async (token: string) => (await t.owner<{ id: string }[]>`select id from recovery_attempts where token_sha256 = ${sha(token)}`)[0]?.id ?? "";
 /** Live (unrefunded) events in the buckets whose name starts with `prefix`. */
 const events = async (prefix: string) =>
   Number((await t.owner<{ n: string }[]>`select count(*) as n from rate_events where bucket like ${`${prefix}%`} and refunded_at is null`)[0]?.n);
+/** A unit of work that, right after the first transaction through it commits, runs `after` before going on. */
+const pausing = (after: () => Promise<void>): UnitOfWork => {
+  let fired = false;
+  return {
+    run: async (fn) => {
+      const out = await t.uow.run(fn);
+      if (!fired) {
+        fired = true;
+        await after();
+      }
+      return out;
+    },
+  };
+};
+const failingNotifier: Notifier = { send: async () => unknown("timeout") };
+const SAFE_LINE = "Your money is safe.";
 /** What a wrong number answers on an attempt's first try. */
 const WRONG = rejected("RECOVERY_NO_MATCH", "We couldn't match those details. Check them and wait a minute before you try again. Your money is safe.");
 const tierOf = async (id: string) => (await t.owner<{ tier: number }[]>`select tier from users where id = ${id}`)[0]?.tier;
@@ -392,6 +410,16 @@ describe("recoveryIdentity", () => {
     expect(await recoveryIdentity(deps(), await atIdentity(ADA_BANK), { kind: "nin", number: NIN })).toEqual(ok({ step: "contact" }));
   });
 
+  it("the limits are the bank account's, not the user's: Ada's second account is not held by her first's guard", async () => {
+    await t.uow.run((r) => r.accounts.insertBankAccount({ userId: ADA, ...ADA_OTHER_BANK, accountName: "OKAFOR ADA CHIOMA", verified: true, now: NOW }));
+    expect(await recoveryIdentity(deps(), await atIdentity(ADA_BANK), { kind: "bvn", number: "22345678909" })).toEqual(WRONG);
+    const other = await atIdentity(ADA_OTHER_BANK);
+    expect((await attempt(other))?.user_id).toBe(ADA);
+    const looked = calls.lookup;
+    expect(await recoveryIdentity(deps(), other, { kind: "nin", number: NIN })).toEqual(ok({ step: "contact" }));
+    expect(calls.lookup).toBe(looked + 1);
+  });
+
   it("the person's own Tier 2 tries, guard and call budget never touch recovery", async () => {
     await holds(ADA, { nin: NIN });
     await t.uow.run(async (r) => {
@@ -519,7 +547,7 @@ describe("recoveryDocument", () => {
       // A second attempt within 30 s: the guard.
       const guarded = await atIdentity(bank);
       const guard = await recoveryDocument(deps(), guarded, { front: JPEG, selfie: JPEG });
-      expect(guard).toEqual(rejected("RATE_LIMITED", "Wait a minute before you try again."));
+      expect(guard).toEqual(rejected("RATE_LIMITED", `Wait a minute before you try again. ${SAFE_LINE}`));
       expect(await attempt(guarded)).toMatchObject({ step: "identity", document_check_id: null });
       // Two more after the guard, then the cap.
       for (let n = 1; n < 3; n++) {
@@ -529,7 +557,7 @@ describe("recoveryDocument", () => {
       clock.advance(31_000);
       const capped = await atIdentity(bank);
       const cap = await recoveryDocument(deps(), capped, { front: JPEG, selfie: JPEG });
-      expect(cap).toEqual(rejected("RATE_LIMITED", "You've tried too many times today. Try again tomorrow."));
+      expect(cap).toEqual(rejected("RATE_LIMITED", `You've tried too many times today. Try again tomorrow. ${SAFE_LINE}`));
       expect(await attempt(capped)).toMatchObject({ step: "identity", document_check_id: null });
       expect(calls.submit - before.submit).toBe(3);
       expect((await recoveryChecks()).length - before.checks).toBe(3);
@@ -539,7 +567,26 @@ describe("recoveryDocument", () => {
     expect(seen[1]).toEqual(seen[0]);
   });
 
-  it("a document with no answer or refused gives its limits back: an immediate retry is submitted, stored pending and linked", async () => {
+  it("a refused document spends one of the day's submissions: after three, the fourth is the cap's RATE_LIMITED and nothing is sent", async () => {
+    const refused: KycProvider = { ...kyc, submitDocument: async () => rejected("UPLOAD_INVALID", "blurry") };
+    const token = await atIdentity();
+    for (let n = 0; n < 3; n++) expect(codeOf(await recoveryDocument(deps({ kyc: counted(refused) }), token, { front: JPEG, selfie: JPEG }))).toBe("UPLOAD_INVALID");
+    expect(calls.submit).toBe(3);
+    expect(await recoveryDocument(deps(), token, { front: JPEG, selfie: JPEG })).toEqual(rejected("RATE_LIMITED", `You've tried too many times today. Try again tomorrow. ${SAFE_LINE}`));
+    expect(calls.submit).toBe(3);
+    expect(await attempt(token)).toMatchObject({ step: "identity", document_check_id: null });
+  });
+
+  it("a document on Ada's second account is submitted, not held by her first account's guard", async () => {
+    await t.uow.run((r) => r.accounts.insertBankAccount({ userId: ADA, ...ADA_OTHER_BANK, accountName: "OKAFOR ADA CHIOMA", verified: true, now: NOW }));
+    expect(await recoveryDocument(deps(), await atIdentity(ADA_BANK), { front: JPEG, selfie: JPEG })).toEqual(ok({ step: "contact" }));
+    const other = await atIdentity(ADA_OTHER_BANK);
+    expect(await recoveryDocument(deps(), other, { front: JPEG, selfie: JPEG })).toEqual(ok({ step: "contact" }));
+    expect(calls.submit).toBe(2);
+    expect((await attempt(other))?.document_check_id).not.toBeNull();
+  });
+
+  it("a document with no answer or refused allows an immediate retry, which is submitted, stored pending and linked", async () => {
     const token = await atIdentity();
     const down: KycProvider = { ...counted(kyc), submitDocument: async () => unknown("timeout") };
     const refused: KycProvider = { ...counted(kyc), submitDocument: async () => rejected("UPLOAD_INVALID", "blurry") };
@@ -577,6 +624,44 @@ describe("recoveryContact and recoveryVerify", () => {
     expect(out).toEqual(rejected("CONTACT_IN_USE", "This email or phone can't be used. Try another."));
     expect((await attempt(token))?.step).toBe("contact");
     expect(await notifier.sent()).toEqual([]);
+  });
+
+  it("after proof, probing held contacts spends the code buckets: the attempt's limit of answers, then RATE_LIMITED", async () => {
+    const CAROL = "0192f0a0-0000-7000-8000-0000000000c3";
+    const DAN = "0192f0a0-0000-7000-8000-0000000000d4";
+    await t.owner`insert into users (id, username, display_name, wallet_status, tier) values (${CAROL}, 'carol', 'Carol', 'ready', 1), (${DAN}, 'dan', 'Dan', 'ready', 1)`;
+    await t.owner`insert into contacts (kind, value, user_id) values ('email', 'carol@example.com', ${CAROL}), ('email', 'dan@example.com', ${DAN})`;
+    await holds(ADA, { bvn: BVN });
+    const token = await atIdentity();
+    await recoveryIdentity(deps(), token, { kind: "bvn", number: BVN });
+    const answers: string[] = [];
+    for (const value of ["bob@example.com", "carol@example.com", "dan@example.com", "bob@example.com"]) {
+      answers.push(codeOf(await recoveryContact(deps(), token, { kind: "email", value })));
+    }
+    expect(answers).toEqual(["CONTACT_IN_USE", "CONTACT_IN_USE", "CONTACT_IN_USE", "RATE_LIMITED"]);
+    expect(await events(`recovery:code:${await attemptId(token)}`)).toBe(3);
+    expect(await events("code:contact:email:bob@example.com")).toBe(1);
+    expect(await notifier.sent()).toEqual([]);
+  });
+
+  it("verify installs only the contact whose code was entered, even if the contact changes in between", async () => {
+    await holds(ADA, { bvn: BVN });
+    const token = await atIdentity();
+    await recoveryIdentity(deps(), token, { kind: "bvn", number: BVN });
+    expect(await recoveryContact(deps(), token, NEW_EMAIL)).toEqual(ok({ step: "verify" }));
+    const code = (await notifier.lastCode(NEW_EMAIL.value)) ?? "";
+    const other = { kind: "email" as const, value: "other@new.example" };
+    // Right after verify consumes the code for NEW_EMAIL, another contact is set and its send fails.
+    const d = deps({
+      uow: pausing(async () => {
+        expect(codeOf(await recoveryContact(deps({ notifier: failingNotifier }), token, other))).toBe("PROVIDER_UNAVAILABLE");
+      }),
+    });
+    const out = await recoveryVerify(d, token, { code, userAgent: "x" });
+    expect(out.kind === "ok" && out.value.session).toBeFalsy();
+    expect(await t.owner`select 1 from contact_changes`).toEqual([]);
+    expect(await contacts()).toEqual([{ kind: "email", value: "ada@example.com" }, { kind: "phone", value: "+2348011111111" }]);
+    expect((await attempt(token))?.step).toBe("verify");
   });
 
   it("before proof a held contact and a free one are answered alike and both take the buckets; the held one is refused after proof", async () => {
@@ -708,18 +793,24 @@ describe("recoveryContact and recoveryVerify", () => {
 });
 
 describe("completing from verify", () => {
-  it("verify, the sweep and a completion at once on a proved attempt: one change, one set of notices, a session from verify", async () => {
+  it("a sweep and a completion that run while verify completes change nothing: one change, one set of notices, a session from verify", async () => {
     await holds(ADA, { bvn: BVN });
     const token = await atIdentity();
     await recoveryIdentity(deps(), token, { kind: "bvn", number: BVN });
     expect(await recoveryContact(deps(), token, NEW_EMAIL)).toEqual(ok({ step: "verify" }));
     const code = (await notifier.lastCode(NEW_EMAIL.value)) ?? "";
     const id = await attemptId(token);
-    const [verified] = await Promise.all([
-      recoveryVerify(deps(), token, { code, userAgent: "x" }),
-      completeAwaitingRecoveries({ uow: t.uow, log: silent, completeRecovery: (x) => completeRecovery(deps(), x) }),
-      completeRecovery(deps(), id),
-    ]);
+    const others: unknown[] = [];
+    // Right after verify's code transaction commits: the worker's completion and its sweep get their turn.
+    const d = deps({
+      uow: pausing(async () => {
+        others.push(await completeRecovery(deps(), id));
+        others.push(await completeAwaitingRecoveries({ uow: t.uow, log: silent, completeRecovery: (x) => completeRecovery(deps(), x) }));
+        others.push(await t.uow.run((r) => r.recovery.awaitingCompletion(10)));
+      }),
+    });
+    const verified = await recoveryVerify(d, token, { code, userAgent: "x" });
+    expect(others).toEqual([ok({ step: "verify" }), true, []]);
     if (verified.kind !== "ok" || !verified.value.session) throw new Error(`no session: ${JSON.stringify(verified)}`);
     expect(verified.value.step).toBe("done");
     expect(await resolveSession(deps(), verified.value.session)).toMatchObject({ userId: ADA });

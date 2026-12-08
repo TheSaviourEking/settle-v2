@@ -60,9 +60,9 @@ const uploadInvalid = () => refuse("UPLOAD_INVALID", `Each photo must be a JPEG 
 const unreadable = () => refuse("UPLOAD_INVALID", `We couldn't use those photos. Take them again in good light, with the whole ${DOCUMENT_NAME} in view. ${SAFE}`);
 const codesUsed = () => refuse("RATE_LIMITED", "Too many codes were sent. Wait a few minutes and try again.");
 // COPY: Task 11. A document refusal is honest: its keys are the bank account's, the same whoever holds it.
-const documentWait = () => refuse("RATE_LIMITED", "Wait a minute before you try again.");
+const documentWait = () => refuse("RATE_LIMITED", `Wait a minute before you try again. ${SAFE}`);
 // COPY: Task 11
-const documentsUsed = () => refuse("RATE_LIMITED", "You've tried too many times today. Try again tomorrow.");
+const documentsUsed = () => refuse("RATE_LIMITED", `You've tried too many times today. Try again tomorrow. ${SAFE}`);
 const sendFailed = () => refuse("PROVIDER_UNAVAILABLE", `We couldn't send the code. Try again shortly. ${SAFE}`);
 const codeInvalid = () => refuse("CODE_INVALID", "That code isn't right. Check it, or ask for a new one.");
 const codeExpired = () => refuse("CODE_EXPIRED", "That code has expired. Ask for a new one.");
@@ -278,9 +278,10 @@ async function refund(deps: Pick<RecoveryDeps, "uow">, buckets: readonly string[
  *    (`recovery:documents:bank:{k}`, RATE_LIMITED "too many times today") first, then the 30 s guard
  *    (`recovery:document:bank:{k}`, RATE_LIMITED "wait a minute"). A refusal submits and stores nothing and the
  *    attempt stays at `identity`.
- *  - No answer from the provider is VERIFICATION_UNAVAILABLE and stores nothing; a refusal is a stored
- *    `rejected` check and UPLOAD_INVALID, and the attempt stays at `identity`. Either way the cap and guard
- *    events are given back.
+ *  - No answer from the provider is VERIFICATION_UNAVAILABLE and stores nothing, and both events are given back.
+ *    A refusal is a stored `rejected` check and UPLOAD_INVALID: it spends one of the day's submissions (the cap
+ *    event stays) and gives the guard back, so the person can retake the photos at once. Either way the attempt
+ *    stays at `identity`.
  * The images go to the provider and nowhere else.
  */
 export async function recoveryDocument(deps: RecoveryDeps, token: string, i: { front: Uint8Array; back?: Uint8Array; selfie: Uint8Array }): Promise<Outcome<{ step: RecoveryStep }>> {
@@ -288,7 +289,7 @@ export async function recoveryDocument(deps: RecoveryDeps, token: string, i: { f
   if (!deps.kyc.manifest.documents) return unavailable();
   const sha = sha256Hex(token);
 
-  const gate = await deps.uow.run(async (r): Promise<Gate<{ step: RecoveryStep }> | { attempt: RecoveryAttempt; now: Date; refunds: string[] }> => {
+  const gate = await deps.uow.run(async (r): Promise<Gate<{ step: RecoveryStep }> | { attempt: RecoveryAttempt; now: Date; cap: string; guard: string }> => {
     const now = deps.clock.now();
     if (!(await recoveryOn(r, now, deps.notMeTokenSecret))) return stop(recoveryOff());
     const a = await r.recovery.attemptByTokenForUpdate(sha, now);
@@ -305,7 +306,7 @@ export async function recoveryDocument(deps: RecoveryDeps, token: string, i: { f
       deps.log.info("recovery.document", { attemptId: a.id, outcome: "guarded" });
       return stop(documentWait());
     }
-    return { attempt: a, now, refunds: [cap.bucket, guard.bucket] };
+    return { attempt: a, now, cap: cap.bucket, guard: guard.bucket };
   });
   if (isStop(gate)) return gate.stop;
 
@@ -316,7 +317,10 @@ export async function recoveryDocument(deps: RecoveryDeps, token: string, i: { f
   } catch {
     sent = { kind: "unknown", evidence: "threw" };
   }
-  if (sent.kind !== "ok") await refund(deps, gate.refunds, gate.now);
+  // No answer: nothing was spent, so both events are given back. A refusal spent a submission (the cap event
+  // stays), but a retake may follow at once (the guard is given back).
+  if (sent.kind === "unknown") await refund(deps, [gate.cap, gate.guard], gate.now);
+  if (sent.kind === "rejected") await refund(deps, [gate.guard], gate.now);
   if (sent.kind === "unknown") {
     deps.log.warn("recovery.document", { attemptId: gate.attempt.id, checkId, outcome: "submit_unavailable" });
     return unavailable();
@@ -349,13 +353,14 @@ export async function recoveryDocument(deps: RecoveryDeps, token: string, i: { f
 const contactOpen = (a: RecoveryAttempt): boolean => a.step === "contact" || a.step === "verify";
 
 /**
- * Step 3: the new contact (an email or an E.164 phone). Before identity is proved (a document still being checked)
- * nothing about who holds the contact is looked at: every contact is answered alike (O3). Once proved, a contact
- * another user holds is CONTACT_IN_USE (worded "This email or phone can't be used. Try another."), checked in its
- * own transaction: `findUserIdByContact` holds the found user's row FOR SHARE until it ends. Verify and the
- * completion check again. Then a 6-digit code goes to the contact (10 minutes, 3 tries; at most 3 codes per
- * contact and per attempt in 15 minutes) and the attempt moves to `verify`. The answer never echoes the contact
- * (pre-flight C18).
+ * Step 3: the new contact (an email or an E.164 phone). Every call first takes the code buckets (at most 3 codes
+ * per contact and per attempt in 15 minutes: RATE_LIMITED), so no contact can be probed more often than a code
+ * could be sent. Before identity is proved (a document still being checked) nothing about who holds the contact
+ * is looked at: every contact is answered alike (O3). Once proved, a contact another user holds is CONTACT_IN_USE
+ * (worded "This email or phone can't be used. Try another."), with the buckets kept spent; it is checked in its
+ * own transaction (`findUserIdByContact` holds the found user's row FOR SHARE until it ends). Verify and the
+ * completion check again. Then a 6-digit code goes to the contact (10 minutes, 3 tries) and the attempt moves to
+ * `verify`. The answer never echoes the contact (pre-flight C18).
  */
 export async function recoveryContact(deps: RecoveryDeps, token: string, c: Contact): Promise<Outcome<{ step: RecoveryStep }>> {
   const n = normalizeContact(c);
@@ -364,15 +369,10 @@ export async function recoveryContact(deps: RecoveryDeps, token: string, c: Cont
   const seen = await liveAttempt(deps, token);
   if (!isAttempt(seen)) return seen;
   if (!contactOpen(seen)) return wrongStep(seen.step);
-  if (await deps.uow.run((r) => identityProved(r, seen))) {
-    const holder = await deps.uow.run((r) => r.identity.findUserIdByContact(contact));
-    if (holder !== null && holder !== seen.userId) return contactInUse();
-  }
-
   const code = deps.random.digits(6);
   const now = deps.clock.now();
   const contactBucket = `code:contact:${contact.kind}:${contact.value}`;
-  const issued = await deps.uow.run(async (r): Promise<Gate<{ step: RecoveryStep }> | { attemptId: string; codeHmac: string }> => {
+  const taken = await deps.uow.run(async (r): Promise<Gate<{ step: RecoveryStep }> | { proved: boolean }> => {
     const a = await r.recovery.attemptByTokenForUpdate(sha256Hex(token), now);
     if (!a || a.id !== seen.id) return stop(recoveryExpired());
     if (!contactOpen(a)) return stop(wrongStep(a.step));
@@ -384,6 +384,22 @@ export async function recoveryContact(deps: RecoveryDeps, token: string, c: Cont
       now,
     );
     if (!within) return stop(codesUsed());
+    return { proved: await identityProved(r, a) };
+  });
+  if (isStop(taken)) return taken.stop;
+  if (taken.proved) {
+    // Proved: whether the contact is taken may be answered. The buckets stay spent either way.
+    const holder = await deps.uow.run((r) => r.identity.findUserIdByContact(contact));
+    if (holder !== null && holder !== seen.userId) {
+      deps.log.info("recovery.contact", { attemptId: seen.id, outcome: "contact_in_use" });
+      return contactInUse();
+    }
+  }
+
+  const issued = await deps.uow.run(async (r): Promise<Gate<{ step: RecoveryStep }> | { attemptId: string; codeHmac: string }> => {
+    const a = await r.recovery.attemptByTokenForUpdate(sha256Hex(token), now);
+    if (!a || a.id !== seen.id) return stop(recoveryExpired());
+    if (!contactOpen(a)) return stop(wrongStep(a.step));
     const codeHmac = recoveryCodeHmac(deps.pepper, a.id, contact, code);
     await r.recovery.advanceAttempt(a.id, a.step, { step: "verify", newContact: contact, codeHmac, codeExpiresAt: new Date(now.getTime() + CODE_TTL_MS), codeAttempts: 0 });
     return { attemptId: a.id, codeHmac };
@@ -449,7 +465,7 @@ export async function recoveryVerify(deps: RecoveryDeps, token: string, i: { cod
     return contactInUse();
   }
   deps.log.info("recovery.verify", { attemptId: checked.attemptId, outcome: "complete" });
-  return finishRecovery(deps, checked.attemptId, { fromSteps: ["verify"], session: { random: deps.random, userAgent: i.userAgent } });
+  return finishRecovery(deps, checked.attemptId, { fromSteps: ["verify"], expectContact: checked.contact, session: { random: deps.random, userAgent: i.userAgent } });
 }
 
 /** Settings > Recovery "They're all still mine": records when the signed-in person confirmed their contacts. */

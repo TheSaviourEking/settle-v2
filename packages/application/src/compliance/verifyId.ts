@@ -149,7 +149,7 @@ export async function verifyTier2(deps: VerifyIdDeps, userId: string, i: { nin: 
     if ((await r.compliance.openCasesOf(userId)).some((c) => IN_REVIEW_CASES.has(c.kind))) return { stop: inReview() };
     // Serialises tries per user (consumeRate holds the bucket's lock), so parallel tries cannot all pass the count below.
     if (!(await r.identity.consumeRate([{ bucket: `kyc:lookup:${userId}`, limit: 1, windowMs: LOOKUP_GUARD_MS }], now))) return { stop: lookupBusy() };
-    if ((await r.compliance.countChecksSince(userId, ["bvn", "nin"], lagosDayStart(now))) >= ID_LOOKUPS_PER_DAY) return { stop: rateLimited() };
+    if ((await r.compliance.countChecksSince(userId, "tier2", ["bvn", "nin"], lagosDayStart(now))) >= ID_LOOKUPS_PER_DAY) return { stop: rateLimited() };
 
     // After the guard and the cap, so every guess at a held number is bounded (R4).
     const given: Array<[IdKind, string]> = bvn === null ? [["nin", i.nin]] : [["nin", i.nin], ["bvn", bvn]];

@@ -95,7 +95,7 @@ export async function submitTier3(
     if (await r.compliance.pendingCheckOf(userId)) return inReview();
     // Serialises submissions per user (consumeRate holds the bucket's lock), so parallel tries cannot all pass the count.
     if (!(await r.identity.consumeRate([{ bucket: `kyc:document:${userId}`, limit: 1, windowMs: DOCUMENT_GUARD_MS }], now))) return busy();
-    if ((await r.compliance.countChecksSince(userId, ["document"], lagosDayStart(now))) >= DOCUMENTS_PER_DAY) return rateLimited();
+    if ((await r.compliance.countChecksSince(userId, "tier3", ["document"], lagosDayStart(now))) >= DOCUMENTS_PER_DAY) return rateLimited();
     return { address };
   });
   if ("kind" in gate) return gate;

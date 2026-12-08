@@ -180,10 +180,13 @@ describe("identity checks", () => {
       await r.compliance.insertCheck(check({ createdAt: before }));
       await r.compliance.insertCheck(check({ userId: BOB, createdAt: NOW }));
     });
-    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, ["bvn", "nin"], dayStart))).toBe(2);
-    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, ["document"], dayStart))).toBe(1);
-    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, ["bvn"], dayStart))).toBe(1);
-    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, [], dayStart))).toBe(0);
+    // The recovery NIN row never counts toward Ada's Tier 2 cap; it counts only as a recovery row.
+    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, "tier2", ["bvn", "nin"], dayStart))).toBe(1);
+    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, "recovery", ["bvn", "nin"], dayStart))).toBe(1);
+    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, "tier3", ["document"], dayStart))).toBe(1);
+    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, "tier2", ["document"], dayStart))).toBe(0);
+    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, "tier2", ["bvn"], dayStart))).toBe(1);
+    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, "tier2", [], dayStart))).toBe(0);
   });
 
   it("a BVN row stores its pair and verdict, and pairOf finds it", async () => {
@@ -234,11 +237,13 @@ describe("identity checks", () => {
     await t.uow.run(async (r) => {
       await r.compliance.insertCheck(nin);
       await r.compliance.insertCheck(check({ status: "mismatch", pairCheckId: nin.id, confirmVerdict: "no_match" }));
-      // A recovery BVN try is unpaired, so it counts.
+      // An unpaired BVN try counts; a recovery BVN try is unpaired too, but counts only as recovery.
+      await r.compliance.insertCheck(check({ status: "mismatch" }));
       await r.compliance.insertCheck(check({ purpose: "recovery", status: "mismatch" }));
     });
-    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, ["bvn", "nin"], lagosDayStart(NOW)))).toBe(2);
-    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, ["bvn"], lagosDayStart(NOW)))).toBe(1);
+    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, "tier2", ["bvn", "nin"], lagosDayStart(NOW)))).toBe(2);
+    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, "tier2", ["bvn"], lagosDayStart(NOW)))).toBe(1);
+    expect(await t.uow.run((r) => r.compliance.countChecksSince(ADA, "recovery", ["bvn"], lagosDayStart(NOW)))).toBe(1);
   });
 
   it("hasApprovedTier3Document sees only an approved tier3 document of that user", async () => {

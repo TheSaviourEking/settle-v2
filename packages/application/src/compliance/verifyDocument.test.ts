@@ -237,6 +237,16 @@ describe("submitTier3", () => {
     expect(codeOf(await submitTier3(deps(), ADA, input()))).toBe("ok");
   });
 
+  it("rejected recovery documents never touch the Tier 3 cap", async () => {
+    await t.uow.run(async (r) => {
+      for (let i = 0; i < DOCUMENTS_PER_DAY; i++) {
+        await r.compliance.insertCheck({ id: newId(), userId: ADA, purpose: "recovery", kind: "document", number: null, providerRef: null, status: "rejected", createdAt: NOW, decidedAt: NOW, pairCheckId: null, confirmVerdict: null });
+      }
+    });
+    expect(codeOf(await submitTier3(deps(), ADA, input()))).toBe("ok");
+    expect(submitted).toHaveLength(1);
+  });
+
   it("only one submission is in flight per user", async () => {
     const [a, b] = await Promise.all([submitTier3(deps(), ADA, input()), submitTier3(deps(), ADA, input())]);
     // The loser meets the in-flight guard, or, if the winner has already stored its check, the pending check.

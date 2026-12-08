@@ -979,10 +979,11 @@ export interface ComplianceRepo {
   /** The paired BVN row whose `pairCheckId` is `checkId` (a NIN row of a Tier 2 try), its number opened; else null. */
   pairOf(checkId: string): Promise<IdentityCheck | null>;
   /**
-   * The user's unpaired checks of the given kinds created at or after `since` (any purpose and status): the D6 caps.
-   * A paired BVN row is part of its NIN row's try, so it is never counted.
+   * The user's unpaired checks of one purpose and the given kinds created at or after `since` (any status): the D6
+   * caps. A paired BVN row is part of its NIN row's try, so it is never counted (tries, not calls). Recovery rows
+   * never count toward a Tier 2 or Tier 3 cap: anyone who knows a bank account can make them.
    */
-  countChecksSince(userId: string, kinds: CheckKind[], since: Date): Promise<number>;
+  countChecksSince(userId: string, purpose: CheckPurpose, kinds: CheckKind[], since: Date): Promise<number>;
   /** Whether the user has a Tier 3 document check that was approved (R3). */
   hasApprovedTier3Document(userId: string): Promise<boolean>;
   /** The user's newest `pending` tier check (purpose `tier2` or `tier3`; never a recovery check), or null. */
