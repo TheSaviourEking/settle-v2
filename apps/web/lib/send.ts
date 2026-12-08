@@ -1,3 +1,4 @@
+import { ApiError } from "./api";
 import { SEND, WITHDRAW } from "./copy";
 import { usdText } from "./cashout";
 
@@ -38,8 +39,24 @@ export interface Transfer {
   completedAt: string | null;
 }
 
-/** Polling stops once a send has left `on_its_way`. */
-export const SEND_SETTLED: readonly SendStatus[] = ["arrived", "back_in_balance", "checking"];
+/** Where a send ends: polling stops. `checking` is not one of them: it can still arrive or come back. */
+export const SEND_SETTLED: readonly SendStatus[] = ["arrived", "back_in_balance"];
+
+/**
+ * How a transfer's status page polls: every 2 s while on its way (for up to 5 minutes), every 15 s while it is
+ * being checked (for up to 30 minutes), and not at all once it has settled. Past the give-up the page offers
+ * "Check again".
+ */
+export function transferPoll(status: SendStatus): { everyMs: number; giveUpMs: number } | null {
+  if (SEND_SETTLED.includes(status)) return null;
+  return status === "checking" ? { everyMs: 15_000, giveUpMs: 30 * 60_000 } : { everyMs: 2_000, giveUpMs: 5 * 60_000 };
+}
+
+/** The balance left is shown once the money has moved, come back or is held for a check. */
+export const showsBalance = (status: SendStatus): boolean => status !== "on_its_way";
+
+/** The server keeps at most 80 characters of a note (links, requests and sends). */
+export const NOTE_MAX = 80;
 
 /** amount + network cost, in micro-units. BigInt only. */
 export const totalMicros = (amount: string, cost: string): string => (BigInt(amount) + BigInt(cost)).toString();
@@ -106,6 +123,20 @@ export function sendErrorMessage(code: string, detail: Record<string, string> | 
   }
 }
 
+/**
+ * A failed money-out step in words that say where the money is. A refusal (a 4xx answer) keeps its own words
+ * (`words`, Send's by default): nothing was set aside. Anything else (no answer, a network failure, a 5xx):
+ * before confirm, nothing can have moved; at confirm it may have gone through, so the person checks activity.
+ */
+export function moneyOutFailure(
+  e: unknown,
+  phase: "before" | "confirm",
+  words: (code: string, detail: Record<string, string> | undefined, fallback: string) => string = sendErrorMessage,
+): string {
+  if (e instanceof ApiError && e.status >= 400 && e.status < 500) return words(e.code, e.detail, e.message);
+  return phase === "confirm" ? SEND.confirmUnclear : SEND.failedBeforeSend;
+}
+
 /** A send's or a withdrawal's status in words. A withdrawal is named by what the person called the address, never in crypto words. */
 export interface TransferWords {
   onItsWay: string;
@@ -128,7 +159,7 @@ export function transferWords(t: Pick<Transfer, "kind" | "recipient">): Transfer
       onItsWay: SEND.onItsWay(first),
       arrived: SEND.arrived(first),
       checking: `Your send to ${displayName} is being checked.`,
-      checkingSmall: SEND.checkingSmall(first),
+      checkingSmall: SEND.checkingSmall,
       back: SEND.backNothingLost(first),
       to: `@${username}`,
       sameMark: SEND.sameMark(first),
@@ -141,7 +172,7 @@ export function transferWords(t: Pick<Transfer, "kind" | "recipient">): Transfer
     onItsWay: WITHDRAW.onItsWay(name),
     arrived: WITHDRAW.arrived(name),
     checking: WITHDRAW.checking(name),
-    checkingSmall: WITHDRAW.checkingSmall(name),
+    checkingSmall: WITHDRAW.checkingSmall,
     back: WITHDRAW.backNothingLost(name),
     to: `${t.recipient.label ?? "Saved address"} ···${last4}`,
     retry: "/settings/crypto",

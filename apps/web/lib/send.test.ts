@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { firstName, normalizeUsername, remainingMicros, sendErrorMessage, sentLine, totalMicros, transferWords, whenRecent } from "./send";
+import { ApiError } from "./api";
+import { SEND } from "./copy";
+import {
+  firstName,
+  moneyOutFailure,
+  normalizeUsername,
+  NOTE_MAX,
+  remainingMicros,
+  SEND_SETTLED,
+  sendErrorMessage,
+  sentLine,
+  showsBalance,
+  totalMicros,
+  transferPoll,
+  transferWords,
+  whenRecent,
+} from "./send";
 import { usdText } from "./cashout";
 
 describe("send amounts", () => {
@@ -63,5 +79,44 @@ describe("transferWords", () => {
     expect(w.onItsWay).toBe("On its way to your saved address ···ab34.");
     expect(w.arrived).toBe("Your saved address ···ab34 has it now.");
     expect(w.to).toBe("Saved address ···ab34");
+  });
+});
+
+describe("money-out failures say where the money is", () => {
+  it("before confirm (quote, code): a refusal keeps its words; anything else says nothing was sent", () => {
+    expect(moneyOutFailure(new ApiError("RECIPIENT_NOT_FOUND", "x", 404), "before")).toBe(SEND.noSuchUser);
+    for (const e of [new ApiError("NETWORK", "We couldn't reach Settle.", 0), new ApiError("UNKNOWN", "boom", 500), new Error("boom"), "boom"]) {
+      expect(moneyOutFailure(e, "before")).toBe(SEND.failedBeforeSend);
+    }
+  });
+  it("at confirm: a refusal keeps its words; no answer says to check activity, never that nothing was sent", () => {
+    expect(moneyOutFailure(new ApiError("INSUFFICIENT_BALANCE", "x", 422), "confirm")).toBe("That's more than your balance, with the network cost. Nothing was sent.");
+    for (const e of [new ApiError("NETWORK", "We couldn't reach Settle.", 0), new ApiError("UNKNOWN", "boom", 502), new Error("boom")]) {
+      expect(moneyOutFailure(e, "confirm")).toBe(SEND.confirmUnclear);
+    }
+  });
+  it("takes the crypto screens' own words for a refusal", () => {
+    const words = (code: string) => `words for ${code}`;
+    expect(moneyOutFailure(new ApiError("ADDRESS_COOLING_OFF", "x", 422), "confirm", words)).toBe("words for ADDRESS_COOLING_OFF");
+  });
+});
+
+describe("polling a transfer", () => {
+  it("polls fast while on its way and slowly while checking, and stops once it has settled", () => {
+    expect(transferPoll("on_its_way")).toEqual({ everyMs: 2_000, giveUpMs: 5 * 60_000 });
+    expect(transferPoll("checking")).toEqual({ everyMs: 15_000, giveUpMs: 30 * 60_000 });
+    expect(transferPoll("arrived")).toBeNull();
+    expect(transferPoll("back_in_balance")).toBeNull();
+  });
+  it("shows the balance left once the money has moved or is held", () => {
+    expect(SEND_SETTLED).toEqual(["arrived", "back_in_balance"]);
+    expect(showsBalance("on_its_way")).toBe(false);
+    for (const s of ["arrived", "back_in_balance", "checking"] as const) expect(showsBalance(s)).toBe(true);
+  });
+});
+
+describe("note length", () => {
+  it("is the server's 80 characters", () => {
+    expect(NOTE_MAX).toBe(80);
   });
 });

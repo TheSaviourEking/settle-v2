@@ -34,7 +34,13 @@ describe("send copy", () => {
     expect(SEND.sameMark("Tunde")).toBe("Tunde's receipt carries the same mark.");
     expect(SEND.backNothingLost("Tunde")).toBe("Tunde wasn't sent anything, and the network cost came back too. Nothing is lost.");
     expect(SEND.backSmall).toBe("You can try again now. If it happens again, we'll look into it and message you.");
-    expect(SEND.checkingSmall("Tunde")).toBe("Most checks finish within a few minutes. When it's done, either Tunde has it, or it's all back in your balance. You don't need to do anything.");
+    // A send being checked is never promised back within minutes: it can wait for a person.
+    expect(SEND.checkingSmall).toBe("We'll tell you as soon as we know. Your money is safe either way, and you don't need to do anything.");
+    expect(SEND.checkingSmall).not.toMatch(/minute|back in your balance/);
+    expect(WITHDRAW.checkingSmall).toBe(SEND.checkingSmall);
+    expect(SEND.quoteExpired).toBe("The network cost may have changed. Nothing was sent, and your dollars are still in your balance. Check the amount and continue for a new one.");
+    expect(SEND.failedBeforeSend).toBe("Something went wrong. Nothing was sent, and your dollars are still in your balance. Try again.");
+    expect(SEND.confirmUnclear).toBe("Something went wrong before we heard back. Check your activity before you try again: your dollars are either on their way or still in your balance.");
     for (const v of Object.values(SEND)) {
       const text = typeof v === "function" ? v("Tunde") : v;
       expect(text).not.toMatch(/usdc|base|0x|wallet|gas|chain/i);
@@ -52,6 +58,11 @@ describe("requests and crypto copy", () => {
       "Send dollars as USDC on Base to a wallet you own. Settle checks every address, and a new address can receive money 24 hours after you add it.",
     );
     expect(CRYPTO.disclosure).toBe("Sending to a crypto wallet?");
+    // The network cost is set by the network and can change (Global Constraints).
+    expect(CRYPTO.confirmNote).toBe(
+      "Money sent to a wallet can't be pulled back, so check this address is yours. The network cost goes to the network that carries the money, not to Settle. It's set by the network and can change.",
+    );
+    expect(CRYPTO.quoteExpired).toBe("The network cost may have changed. Nothing was sent, and your dollars are still in your balance. Check the amount and review it again.");
     for (const v of [...Object.values(SEND), ...Object.values(REQUESTS), ...Object.values(WITHDRAW)]) {
       const text = typeof v === "string" ? v : v("Savings", "$1.00");
       expect(text).not.toMatch(/USDC|wallet|\bBase\b|0x/i);

@@ -10,6 +10,7 @@ import { api, ApiError, postJson, requestStepUpCode } from "../../../../lib/api"
 import { usdText } from "../../../../lib/cashout";
 import { CRYPTO } from "../../../../lib/copy";
 import { addedLine, cryptoErrorMessage, cryptoRefusal, maskAddress, readyLabel, type Refusal, type SavedAddress, type WithdrawQuote } from "../../../../lib/crypto";
+import { moneyOutFailure } from "../../../../lib/send";
 import { centsToMicros, toUsd } from "../../../../lib/money";
 
 /**
@@ -91,6 +92,14 @@ export default function CryptoSettings() {
     (e: unknown) => {
       if (e instanceof ApiError && e.code === "UNAUTHENTICATED") router.replace("/signin");
       else setError(e instanceof ApiError ? cryptoErrorMessage(e.code, e.detail, e.message) : "Something went wrong. Try again.");
+    },
+    [router],
+  );
+  /** A withdrawal's quote or code request failed: nothing is set aside before confirm, and the words say so. */
+  const failBeforeSend = useCallback(
+    (e: unknown) => {
+      if (e instanceof ApiError && e.code === "UNAUTHENTICATED") router.replace("/signin");
+      else setError(moneyOutFailure(e, "before", cryptoErrorMessage));
     },
     [router],
   );
@@ -190,7 +199,7 @@ export default function CryptoSettings() {
       setSendRefusal(undefined);
       setView("confirm");
     } catch (err) {
-      fail(err);
+      failBeforeSend(err);
     } finally {
       setBusy(false);
     }
@@ -204,7 +213,7 @@ export default function CryptoSettings() {
       await requestStepUpCode("withdraw", quote.quoteId);
       setView("code");
     } catch (err) {
-      fail(err);
+      failBeforeSend(err);
     } finally {
       setBusy(false);
     }
@@ -233,10 +242,10 @@ export default function CryptoSettings() {
       if (err instanceof ApiError && err.code === "QUOTE_EXPIRED") {
         setQuote(undefined);
         setView("amount");
-        setError("The network cost may have changed. Check the amount and review it again.");
+        setError(CRYPTO.quoteExpired);
         return undefined;
       }
-      return err instanceof ApiError ? cryptoErrorMessage(err.code, err.detail, err.message) : "Something went wrong. Try again.";
+      return moneyOutFailure(err, "confirm", cryptoErrorMessage);
     }
   }
 

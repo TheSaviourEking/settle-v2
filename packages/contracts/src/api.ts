@@ -28,18 +28,22 @@ export const StepUpCodeBody = z.object({ purpose: z.enum(["cash_out", "send", "w
 export const CashoutQuoteBody = z.object({ amountUsd: Money, bankAccountId: z.string().min(1).max(64) });
 /** Confirms a quote with the step-up code sent for it. The user comes from the session, never the body. */
 export const CashoutConfirmBody = z.object({ quoteId: z.string().min(1).max(64), code: z.string().min(1).max(16) });
+/** A note's most characters (code points), as the server keeps it (links, requests, intents and sends). */
+export const NOTE_MAX_CHARS = 80;
+/** A note on the wire: at most 80 characters, counted like the server (code points, not UTF-16 units). */
+const Note = z.string().refine((v) => [...v].length <= NOTE_MAX_CHARS, { message: `at most ${NOTE_MAX_CHARS} characters` });
 /** Strict: the owner is the session. `requestFrom` is a username, never a user id, and any other field (a `userId`) is a 400. */
 export const CreateLinkBody = z
   .object({
     amount: Money.optional(),
-    note: z.string().max(500).optional(),
+    note: Note.optional(),
     expiresAt: Iso.optional(),
     requestFrom: z.string().min(1).max(64).optional(),
   })
   .strict();
 /** People and transfers: every body is strict, so a `userId` (or any recipient id) is a 400. The person is named by username or saved-address id. */
 export const SendQuoteBody = z
-  .object({ username: z.string().min(1).max(64), amount: Money, note: z.string().max(500).optional(), linkId: Id.optional() })
+  .object({ username: z.string().min(1).max(64), amount: Money, note: Note.optional(), linkId: Id.optional() })
   .strict();
 export const TransferConfirmBody = z.object({ quoteId: z.string().min(1).max(64), code: z.string().min(1).max(16) }).strict();
 export const WithdrawQuoteBody = z.object({ addressId: z.string().min(1).max(64), amount: Money }).strict();
@@ -52,7 +56,7 @@ export const PrivacyBody = z
 export const CreateIntentBody = z.object({
   slug: z.string().regex(/^[a-z0-9]{1,32}$/).optional(),
   payerName: z.string().max(200),
-  note: z.string().max(500).optional(),
+  note: Note.optional(),
   amount: Money,
 });
 export const ActivityQuery = z

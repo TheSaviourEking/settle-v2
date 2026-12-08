@@ -12,7 +12,9 @@ import { SEND } from "../../../lib/copy";
 import { centsToMicros } from "../../../lib/money";
 import {
   firstName,
+  moneyOutFailure,
   normalizeUsername,
+  NOTE_MAX,
   remainingMicros,
   sendErrorMessage,
   whenRecent,
@@ -24,7 +26,6 @@ import {
 type Step = "pick" | "amount" | "confirm" | "code";
 
 const LOOKUP_MS = 400;
-const NOTE_MAX = 500;
 
 const NAME = /^[a-z][a-z0-9_]{2,19}$/;
 
@@ -51,7 +52,8 @@ function SendFlow() {
   const fail = useCallback(
     (e: unknown) => {
       if (e instanceof ApiError && e.code === "UNAUTHENTICATED") return router.replace("/signin");
-      setError(e instanceof ApiError ? sendErrorMessage(e.code, e.detail, e.message) : "Something went wrong. Try again.");
+      // A quote or a code request: nothing is set aside before confirm, so every failure says the dollars are still here.
+      setError(moneyOutFailure(e, "before"));
     },
     [router],
   );
@@ -181,14 +183,14 @@ function SendFlow() {
         // The network cost is looked at again: back to the amount for a fresh quote.
         setQuote(undefined);
         setStep("amount");
-        setError("The network cost may have changed. Check the amount and continue for a new one.");
+        setError(SEND.quoteExpired);
         return undefined;
       }
       if (err instanceof ApiError && err.code === "UNAUTHENTICATED") {
         router.replace("/signin");
         return undefined;
       }
-      return err instanceof ApiError ? sendErrorMessage(err.code, err.detail, err.message) : "Something went wrong. Try again."; // the code stays in the field
+      return moneyOutFailure(err, "confirm"); // the code stays in the field
     }
   }
 

@@ -11,7 +11,7 @@ import { linkText, linkUrl } from "../../../../lib/config";
 import { REQUESTS, SEND } from "../../../../lib/copy";
 import { centsToMicros } from "../../../../lib/money";
 import { expiresAtFor } from "../../../../lib/requests";
-import { firstName, normalizeUsername, type Person } from "../../../../lib/send";
+import { firstName, normalizeUsername, NOTE_MAX, type Person } from "../../../../lib/send";
 
 const EXPIRY = [
   { label: "1 day", days: 1 },
@@ -21,7 +21,6 @@ const EXPIRY = [
 ] as const;
 
 const LOOKUP_MS = 400;
-const NOTE_MAX = 500;
 const NAME = /^[a-z][a-z0-9_]{2,19}$/;
 
 /**
