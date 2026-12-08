@@ -19,6 +19,8 @@ export function publicRoutes(deps: AppDeps): Hono<AppEnv> {
       username: p.username,
       displayName: p.displayName,
       verifiedBank: p.verifiedBank,
+      // Wired to the user's tier by the identity-verification task; until then no one shows as identity-verified.
+      identityVerified: false,
       memberSince: p.memberSince,
       paymentsReceived: p.paymentsReceived,
       markSeed: p.username,

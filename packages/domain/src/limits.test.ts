@@ -4,9 +4,9 @@ import { checkLimits, lagosDayStart } from "./limits.js";
 
 const limits: LimitTiers = {
   tiers: {
-    "1": { dailyUsd: "200.00", perTxUsd: "150.00" },
-    "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" },
-    "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" },
+    "1": { dailyUsd: "200.00", perTxUsd: "150.00", inDailyUsd: "1000.00" },
+    "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" },
+    "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" },
   },
 };
 const base = {

@@ -107,4 +107,48 @@ describe("renderNotification", () => {
     expect(odd.html).not.toContain("<b>x</b>");
     expect(odd.html).not.toContain("<i>y</i>");
   });
+
+  it("contact_changed renders the not-me link in email and SMS", () => {
+    const r = renderNotification("contact_changed", { what: "email", changedAt: "2026-12-08T13:32:00.000Z", until: "2026-12-09T13:32:00.000Z", masked: "a···@gmail.com", token: "TKN_abc-123" });
+    expect(r.subject).toBe("Your Settle sign-in details changed");
+    expect(r.text).toContain("https://settleme.cash/not-me?t=TKN_abc-123");
+    expect(r.html).toContain('href="https://settleme.cash/not-me?t=TKN_abc-123"');
+    expect(r.sms).toContain("not-me?t=TKN_abc-123");
+    expect(r.sms).toMatch(/^Settle: your sign-in details changed at 14:32 on 8 Dec 2026\. Money can't leave your account until 14:32 on 9 Dec 2026\. Not you\? Open settleme\.cash\/not-me\?t=TKN_abc-123$/);
+    expect(r.text).toContain("Getting paid works as normal.");
+  });
+  it("limit_reached renders the next tier as the strong row", () => {
+    const r = renderNotification("limit_reached", { moved: "200", balance: "1,648.50", tier: "1", t1: "200", t2: "2,000", t3: "10,000", nextTier: "2", idNames: "NIN or BVN", verifyUrl: "https://app.example/settings/verify" });
+    expect(r.subject).toBe("You've reached today's limit");
+    expect(r.text).toContain("Getting paid isn't affected.");
+    expect(r.html).toContain("<strong>$2,000 a day</strong>");
+    expect(r.html).not.toContain("<strong>$200 a day</strong>");
+    expect(r.html).not.toContain("<strong>$10,000 a day</strong>");
+    expect(r.html).toContain('href="https://app.example/settings/verify"');
+    expect(r.sms).toBe("");
+  });
+  it("limit_reached on the top tier has no next row to raise", () => {
+    const r = renderNotification("limit_reached", { moved: "10,000", balance: "5.00", tier: "3", t1: "200", t2: "2,000", t3: "10,000", nextTier: "", idNames: "NIN or BVN", verifyUrl: "https://app.example/settings/verify" });
+    expect(r.html).not.toContain("<strong>");
+    expect(r.html).not.toContain("Raise my limit");
+  });
+  it("identity_verified names the new daily limit", () => {
+    const r = renderNotification("identity_verified", { tier: "2", dailyUsd: "2,000", idName: "NIN", verifiedAt: "2026-11-16T14:14:00.000Z", url: "https://app.example" });
+    expect(r.subject).toBe("You're verified. Your limit is now $2,000 a day");
+    expect(r.sms).toBe("");
+  });
+  it("the Security templates fill the SMS and the rest do not", () => {
+    for (const t of ["recovery_complete", "account_frozen"] as const) {
+      const r = renderNotification(t, {});
+      expect(r.sms.length).toBeGreaterThan(0);
+      expect(r.subject.length).toBeGreaterThan(0);
+    }
+    expect(renderNotification("verification_review", {}).sms).toBe("");
+  });
+  it("no new template names a provider", () => {
+    for (const t of ["identity_verified", "limit_reached", "verification_review", "contact_changed", "recovery_complete", "account_frozen"] as const) {
+      const r = renderNotification(t, { token: "x" });
+      expect(JSON.stringify(r)).not.toMatch(/onswitch|dojah|chainalysis|resend|twilio|termii/i);
+    }
+  });
 });

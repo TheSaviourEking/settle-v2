@@ -10,9 +10,9 @@ const clock = new FixedClock(new Date("2026-11-19T10:00:00Z"));
 async function seedAll() {
   const rows = [
     ["fee_schedule", { cashoutFeeBps: 80 }],
-    ["limit_tiers", { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" } } }],
-    ["risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 }],
-    ["feature_flags", { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false }],
+    ["limit_tiers", { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } }],
+    ["risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000 }],
+    ["feature_flags", { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true }],
   ] as const;
   for (const [kind, value] of rows) {
     await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
@@ -25,7 +25,7 @@ describe("withFlagOverlay", () => {
     await seedAll();
     const uow = withFlagOverlay(t.uow, { flags: async () => ({ payoutsPaused: true }) });
     const c = await resolveConfig(uow, clock);
-    expect(c.flags).toEqual({ version: 1, value: { payoutsPaused: true, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false } });
+    expect(c.flags).toEqual({ version: 1, value: { payoutsPaused: true, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true } });
     expect(c.fee).toEqual({ version: 1, value: { cashoutFeeBps: 80 } });
     // Reads that bypass resolveConfig (confirm, the worker) see it too.
     expect((await uow.run((r) => r.config.effective("feature_flags", clock.now()))).value.payoutsPaused).toBe(true);
@@ -36,7 +36,7 @@ describe("withFlagOverlay", () => {
   it("an empty overlay changes nothing, and the overlay never writes config_versions", async () => {
     await seedAll();
     const uow = withFlagOverlay(t.uow, { flags: async () => ({}) });
-    expect((await resolveConfig(uow, clock)).flags.value).toEqual({ payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false });
+    expect((await resolveConfig(uow, clock)).flags.value).toEqual({ payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true });
     await resolveConfig(withFlagOverlay(t.uow, { flags: async () => ({ payoutsPaused: true }) }), clock);
     expect(await t.owner`select 1 from config_versions where kind = 'feature_flags'`).toHaveLength(1);
   });

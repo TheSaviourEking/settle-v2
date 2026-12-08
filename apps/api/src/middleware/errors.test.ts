@@ -24,6 +24,23 @@ const PHASE4: Array<[string, number]> = [
   ["INSUFFICIENT_BALANCE", 422],
 ];
 
+/** Phase 5: compliance, tiers and recovery. */
+const PHASE5: Array<[string, number]> = [
+  ["ID_MISMATCH", 422],
+  ["ID_IN_USE", 409],
+  ["ID_NOT_FOUND", 422],
+  ["VERIFICATION_UNAVAILABLE", 503],
+  ["VERIFICATION_IN_REVIEW", 409],
+  ["TIER_OFF", 403],
+  ["ACCOUNT_FROZEN", 423],
+  ["RECOVERY_NO_MATCH", 422],
+  ["RECOVERY_EXPIRED", 410],
+  ["RECOVERY_OFF", 403],
+  ["CONTACT_IN_USE", 409],
+  ["NOT_ME_USED", 410],
+  ["UPLOAD_INVALID", 422],
+];
+
 function app(log = vi.fn()) {
   const a = new Hono();
   a.onError(handleError(log));
@@ -33,13 +50,20 @@ function app(log = vi.fn()) {
   const throwing = (code: string) => () => {
     throw new ApiError(code, "msg");
   };
-  for (const code of [...PHASE4.map(([c]) => c), "VALIDATION", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "USERNAME_TAKEN", "RATE_LIMITED", "CODE_INVALID", "CODE_EXPIRED", "BANK_ACCOUNT_UNRESOLVED", "PROVIDER_UNAVAILABLE", "PROVIDER_REJECTED", "PAYOUT_DECLINED", "NOTIFY_REJECTED"]) {
+  for (const code of [...PHASE4.map(([c]) => c), ...PHASE5.map(([c]) => c), "VALIDATION", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "USERNAME_TAKEN", "RATE_LIMITED", "CODE_INVALID", "CODE_EXPIRED", "BANK_ACCOUNT_UNRESOLVED", "PROVIDER_UNAVAILABLE", "PROVIDER_REJECTED", "PAYOUT_DECLINED", "NOTIFY_REJECTED"]) {
     a.get(`/e/${code}`, throwing(code));
   }
   return { a, log };
 }
 
 describe("error mapping", () => {
+  it("every new error code maps to its status", async () => {
+    for (const [code, status] of PHASE5) {
+      const res = await app().a.request(`/e/${code}`);
+      expect(res.status, code).toBe(status);
+    }
+  });
+
   it.each([
     ["VALIDATION", 400],
     ["UNAUTHENTICATED", 401],
@@ -56,6 +80,7 @@ describe("error mapping", () => {
     ["PAYOUT_DECLINED", 502],
     ["NOTIFY_REJECTED", 502],
     ...PHASE4,
+    ...PHASE5,
   ])("%s -> %i with { error: { code, message } }", async (code, status) => {
     const res = await app().a.request(`/e/${code}`);
     expect(res.status).toBe(status);

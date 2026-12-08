@@ -9,7 +9,19 @@ export type NotifyTemplate =
   /** Security: a withdrawal address was added. Email and SMS. */
   | "withdraw_address_added"
   /** Someone asked this Settle user for money. Email to an email contact, SMS to a phone contact. */
-  | "request_received";
+  | "request_received"
+  /** Limits: a Tier 2 or 3 check passed. Email only. */
+  | "identity_verified"
+  /** Limits: today's money-out limit was reached or a send was refused for it. Email only. */
+  | "limit_reached"
+  /** An identity or document check is waiting on a person. Email only. */
+  | "verification_review"
+  /** Security: a sign-in contact changed through recovery. Sent to each old contact, email and SMS. */
+  | "contact_changed"
+  /** Security: recovery finished. Email and SMS. */
+  | "recovery_complete"
+  /** Security: "It wasn't me" froze the account. Email and SMS. */
+  | "account_frozen";
 
 export interface RenderedNotification {
   subject: string;
@@ -24,7 +36,8 @@ const esc = (s: string): string =>
 const page = (heading: string, line: string): string =>
   `<!doctype html><html><body style="font-family:sans-serif;color:#1a1a1a"><h1 style="font-size:20px">${esc(heading)}</h1><p>${esc(line)}</p></body></html>`;
 
-type Row = [label: string, value: string];
+/** A labelled figure. "strong" marks the row the message is about (bold in HTML). */
+type Row = [label: string, value: string, emphasis?: "strong"];
 
 /** A money email (cash-outs, money from a person): hidden pre-text, the lede lines, labelled rows, and an optional link. */
 function cashoutEmail(o: { subject: string; pre: string; lines: string[]; rows?: Row[]; link?: { label: string; url: string }; small?: string }): RenderedNotification {
@@ -39,7 +52,7 @@ function cashoutEmail(o: { subject: string; pre: string; lines: string[]; rows?:
   ].join("\n\n");
   const table =
     rows.length > 0
-      ? `<table style="border-collapse:collapse">${rows.map(([k, v]) => `<tr><td style="padding:4px 16px 4px 0;color:#555">${esc(k)}</td><td style="padding:4px 0">${esc(v)}</td></tr>`).join("")}</table>`
+      ? `<table style="border-collapse:collapse">${rows.map(([k, v, em]) => `<tr><td style="padding:4px 16px 4px 0;color:#555">${esc(k)}</td><td style="padding:4px 0">${em ? `<strong>${esc(v)}</strong>` : esc(v)}</td></tr>`).join("")}</table>`
       : "";
   const html =
     `<!doctype html><html><body style="font-family:sans-serif;color:#1a1a1a">` +
@@ -53,6 +66,91 @@ function cashoutEmail(o: { subject: string; pre: string; lines: string[]; rows?:
     `</body></html>`;
   // Cash-out messages are email only: SMS is for codes and security.
   return { subject: o.subject, text, html, sms: "" };
+}
+
+const SITE = "https://settleme.cash";
+
+/** A Security message that also goes by SMS: the SMS is passed in, the email is `cashoutEmail`. */
+function secure(o: Parameters<typeof cashoutEmail>[0], sms: string): RenderedNotification {
+  return { ...cashoutEmail(o), sms };
+}
+
+/** Limits email: the three tiers as rows, the one the person can reach next in strong. Email only. */
+function renderLimitReached(data: Record<string, string>): RenderedNotification {
+  const d = (k: string): string => data[k] ?? "";
+  const next = d("nextTier");
+  const row = (n: "1" | "2" | "3", label: string): Row => (next === n ? [label, `$${d(`t${n}`)} a day`, "strong"] : [label, `$${d(`t${n}`)} a day`]);
+  const idNames = d("idNames") || "ID";
+  return cashoutEmail({
+    subject: "You've reached today's limit",
+    pre: next ? `Your money is safe. Verify your ${idNames} to raise it to $${d(`t${next}`)} a day.` : "Your money is safe. The limit resets at midnight, Lagos time.",
+    lines: [
+      `You've moved $${d("moved")} today, the most Tier ${d("tier")} allows. Your balance of $${d("balance")} is safe, and the limit resets at midnight, Lagos time.`,
+      "Getting paid isn't affected. People can keep paying your link, and the money lands in your balance as usual.",
+    ],
+    rows: [row("1", "Tier 1, bank name verified"), row("2", `Tier 2, ${idNames}`), row("3", "Tier 3, ID document")],
+    ...(next ? { link: { label: "Raise my limit", url: d("verifyUrl") }, small: "It takes about two minutes. We check your number against your name and never store a copy of the card." } : {}),
+  });
+}
+
+function renderIdentityVerified(data: Record<string, string>): RenderedNotification {
+  const d = (k: string): string => data[k] ?? "";
+  const idName = d("idName") || "ID";
+  const rows: Row[] = [
+    ["Verified", d("verifiedAt") ? `${lagosTime(d("verifiedAt"))}, Lagos time` : ""],
+    ["Daily limit", `$${d("dailyUsd")}`, "strong"],
+    ...(d("nextDailyUsd") ? ([["Next", `Add an ID document for $${d("nextDailyUsd")} a day`]] as Row[]) : []),
+  ];
+  return cashoutEmail({
+    subject: `You're verified. Your limit is now $${d("dailyUsd")} a day`,
+    pre: `Your ${idName} matched your name. Tier ${d("tier")} starts now.`,
+    lines: [`Your ${idName} matched the name on your bank account, so payers now see Identity verified on your link.`],
+    rows,
+    ...(d("url") ? { link: { label: "Open Settle", url: d("url") } } : {}),
+  });
+}
+
+function renderVerificationReview(): RenderedNotification {
+  // COPY: Task 11
+  return cashoutEmail({ subject: "We're checking your details", pre: "Your money is safe. We'll email you when the check is done.", lines: ["Nothing is lost and you don't need to do anything."] });
+}
+
+/** The recovery hold notice, sent to each old contact. Copy from the `recover.held` design; `token` is derived by the handler. */
+function renderContactChanged(data: Record<string, string>): RenderedNotification {
+  const d = (k: string): string => data[k] ?? "";
+  const url = `${SITE}/not-me?t=${d("token")}`;
+  const when = lagosTime(d("changedAt"));
+  const until = lagosTime(d("until"));
+  const what = d("what") || "sign-in contact";
+  return secure(
+    {
+      subject: "Your Settle sign-in details changed",
+      pre: `The ${what} on your account was changed at ${when}.`,
+      lines: [
+        `The ${what} on your Settle account was changed at ${when}, through account recovery${d("masked") ? `, to ${d("masked")}` : ""}.`,
+        `To keep your money safe, cash-outs and sends are paused until ${until}. Getting paid works as normal.`,
+        "If this was you, there's nothing to do. If it wasn't, stop it now. Nothing can leave your account before then.",
+      ],
+      link: { label: "It wasn't me", url },
+    },
+    `Settle: your sign-in details changed at ${when}. Money can't leave your account until ${until}. Not you? Open settleme.cash/not-me?t=${d("token")}`,
+  );
+}
+
+function renderRecoveryComplete(): RenderedNotification {
+  // COPY: Task 11
+  return secure(
+    { subject: "You're back in your Settle account", pre: "Your money is safe. Cash-outs and sends are paused for a day.", lines: ["Recovery is finished. Getting paid works as normal."] },
+    "Settle: recovery is finished. Your money is safe. Cash-outs and sends are paused for a day.",
+  );
+}
+
+function renderAccountFrozen(): RenderedNotification {
+  // COPY: Task 11
+  return secure(
+    { subject: "Your Settle account is frozen", pre: "Your money is safe. Nothing can leave your account until we have looked into it.", lines: ["We've signed out every device. Getting paid still works."] },
+    "Settle: your account is frozen. Your money is safe and nothing can leave it until we have looked into it.",
+  );
 }
 
 function renderCashout(template: "cashout_done" | "cashout_slow" | "cashout_returned", data: Record<string, string>): RenderedNotification {
@@ -153,6 +251,12 @@ export function renderNotification(template: NotifyTemplate, data: Record<string
   if (template === "cashout_done" || template === "cashout_slow" || template === "cashout_returned") return renderCashout(template, data);
   if (template === "withdraw_address_added") return renderWithdrawAddressAdded(data);
   if (template === "request_received") return renderRequestReceived(data);
+  if (template === "limit_reached") return renderLimitReached(data);
+  if (template === "identity_verified") return renderIdentityVerified(data);
+  if (template === "verification_review") return renderVerificationReview();
+  if (template === "contact_changed") return renderContactChanged(data);
+  if (template === "recovery_complete") return renderRecoveryComplete();
+  if (template === "account_frozen") return renderAccountFrozen();
   const payer = data["payer"]?.trim() || "Someone";
   const amount = data["amount"] ?? "";
   const serial = data["serial"];

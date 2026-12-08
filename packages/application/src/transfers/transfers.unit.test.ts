@@ -31,7 +31,7 @@ const RISK = {
   minSendUsd: "1.00",
   sendStaleSeconds: 120,
   sendResolveSeconds: 86400,
-  withdrawCoolingOffSeconds: 86400,
+  withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000,
 } as unknown as RiskSettings;
 
 function transfer(over: Partial<TransferRecord> = {}): TransferRecord {

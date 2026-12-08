@@ -39,4 +39,21 @@ export type ErrorCode =
   | "SCREENING_UNAVAILABLE"
   | "REQUEST_NOT_FOUND"
   /** The network cost could not be estimated; nothing was quoted or sent. */
-  | "FEE_UNAVAILABLE";
+  | "FEE_UNAVAILABLE"
+  /** The ID number does not match the name on the account. */
+  | "ID_MISMATCH"
+  /** The ID number already belongs to another account. */
+  | "ID_IN_USE"
+  | "ID_NOT_FOUND"
+  | "VERIFICATION_UNAVAILABLE"
+  /** The user has an open person-screen or document-review case. */
+  | "VERIFICATION_IN_REVIEW"
+  | "TIER_OFF"
+  | "ACCOUNT_FROZEN"
+  | "RECOVERY_NO_MATCH"
+  | "RECOVERY_EXPIRED"
+  | "RECOVERY_OFF"
+  | "CONTACT_IN_USE"
+  /** A used, expired or unknown "it wasn't me" link. `detail.state` is "used" or "expired". */
+  | "NOT_ME_USED"
+  | "UPLOAD_INVALID";

@@ -10,9 +10,9 @@ async function seed(): Promise<User> {
   await giveWallet(api, u.userId);
   const rows = [
     ["fee_schedule", { cashoutFeeBps: 80 }],
-    ["limit_tiers", { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" } } }],
-    ["risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 }],
-    ["feature_flags", { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false }],
+    ["limit_tiers", { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } }],
+    ["risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000 }],
+    ["feature_flags", { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true }],
   ] as const;
   for (const [kind, value] of rows) {
     await api.t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values (${kind}, 1, ${api.t.owner.json(value)}, '1970-01-01', 'seed', 'x') on conflict do nothing`;
@@ -83,7 +83,7 @@ describe("cash-out routes", () => {
 
   it("paused is 503 PAYOUTS_PAUSED and bad bodies are 400", async () => {
     const id = await bankId();
-    await api.t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values ('feature_flags', 2, '{"payoutsPaused": true, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false}', '2026-01-01', 'ada', 'pause')`;
+    await api.t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values ('feature_flags', 2, '{"payoutsPaused": true, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false, "tier2Enabled": true, "tier3Enabled": false, "recoveryEnabled": true}', '2026-01-01', 'ada', 'pause')`;
     const res = await api.call("POST", "/v1/cashout/quotes", { cookie: ada.token, json: { amountUsd: "50000000", bankAccountId: id } });
     expect(res.status).toBe(503);
     expect((await json(res))["error"]).toMatchObject({ code: "PAYOUTS_PAUSED" });

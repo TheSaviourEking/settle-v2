@@ -12,6 +12,33 @@ const Id = z.string().uuid();
 // ---- errors ---------------------------------------------------------------------------------
 export const ErrorResponse = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 
+// ---- shared shapes --------------------------------------------------------------------------
+/** A person's name as the identity checks compare it. Ports and domain import this type from here. */
+export type PersonName = { first: string; middle: string | null; last: string };
+
+/** Where a recovery attempt stands. Every recovery response is `{ step }`. */
+export const RECOVERY_STEPS = ["identity", "contact", "verify", "awaiting_review", "done", "dead"] as const;
+export type RecoveryStep = (typeof RECOVERY_STEPS)[number];
+export const RecoveryResponse = z.object({ step: z.enum(RECOVERY_STEPS) }).strict();
+
+/** Settings > Limits. Amounts are decimal USD strings from config; `usedTodayUsd`/`remainingUsd` follow the money-out rules. */
+export type LimitsView = {
+  tier: number;
+  out: { dailyUsd: string; perTxUsd: string; usedTodayUsd: string; remainingUsd: string; resetsAt: string };
+  tiers: Array<{ tier: number; dailyUsd: string; label: string }>;
+  next: { tier: number; dailyUsd: string } | null;
+  moneyOut: { frozen: boolean; lockedUntil: string | null };
+};
+
+/** Settings > Verify. `idKinds` come from the country config, never hard-coded in the web. */
+export type VerificationView = {
+  tier: number;
+  pending: { checkId: string; since: string } | null;
+  inReview: boolean;
+  idKinds: string[];
+  tier3Enabled: boolean;
+};
+
 // ---- requests -------------------------------------------------------------------------------
 export const RequestCodeBody = z.object({ contact: z.string().min(1).max(254) });
 export const VerifyCodeBody = z.object({ contact: z.string().min(1).max(254), code: z.string().min(1).max(16) });
@@ -85,9 +112,21 @@ export const TestFlagsBody = z
     offrampFromAccount: z.boolean().optional(),
     sendsPaused: z.boolean().optional(),
     withdrawalsEnabled: z.boolean().optional(),
+    tier2Enabled: z.boolean().optional(),
+    tier3Enabled: z.boolean().optional(),
+    recoveryEnabled: z.boolean().optional(),
   })
   .strict()
   .refine((b) => Object.values(b).some((v) => v !== undefined), "set at least one flag");
+const TestPersonName = z.object({ first: z.string().min(1).max(64), middle: z.string().min(1).max(64).nullable(), last: z.string().min(1).max(64) }).strict();
+/** Fake surface only: the identity a fake BVN or NIN lookup returns. */
+export const TestKycIdentityBody = z.object({ kind: z.enum(["bvn", "nin"]), number: z.string().min(1).max(32), name: TestPersonName }).strict();
+/** Fake surface only: what the next document-result read returns. */
+export const TestKycDocumentResultBody = z
+  .object({ providerRef: z.string().min(1).max(128), status: z.enum(["pending", "approved", "rejected"]), name: TestPersonName.optional() })
+  .strict();
+/** Fake surface only: how a person with this last name screens. */
+export const TestScreeningPersonBody = z.object({ lastName: z.string().min(1).max(64), result: z.enum(["clear", "review", "blocked"]) }).strict();
 export const TestScreeningBlockBody = z.object({ address: z.string().min(1).max(128) }).strict();
 export const TestTierBody = z.object({ username: z.string().min(1).max(64), tier: z.number().int().min(1).max(3) }).strict();
 export const TestRipenBody = z.object({ username: z.string().min(1).max(64), address: z.string().min(1).max(128) }).strict();
@@ -151,6 +190,8 @@ export const PublicProfileResponse = z
     username: z.string(),
     displayName: z.string(),
     verifiedBank: z.boolean(),
+    /** The person's ID number was checked against their name (Tier 2 or above). */
+    identityVerified: z.boolean(),
     /** `YYYY-MM`, Lagos time; null when the person hides it. */
     memberSince: z.string().regex(/^\d{4}-\d{2}$/).nullable(),
     /** Receipts on credited deposits (not dust); null when the person hides it. */

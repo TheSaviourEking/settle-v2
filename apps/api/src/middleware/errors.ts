@@ -43,6 +43,19 @@ const STATUS: Record<string, ContentfulStatusCode> = {
   SCREENING_UNAVAILABLE: 503,
   REQUEST_NOT_FOUND: 404,
   FEE_UNAVAILABLE: 503,
+  ID_MISMATCH: 422,
+  ID_IN_USE: 409,
+  ID_NOT_FOUND: 422,
+  VERIFICATION_UNAVAILABLE: 503,
+  VERIFICATION_IN_REVIEW: 409,
+  TIER_OFF: 403,
+  ACCOUNT_FROZEN: 423,
+  RECOVERY_NO_MATCH: 422,
+  RECOVERY_EXPIRED: 410,
+  RECOVERY_OFF: 403,
+  CONTACT_IN_USE: 409,
+  NOT_ME_USED: 410,
+  UPLOAD_INVALID: 422,
 };
 
 /** A failure the client may see: a stable code and a message written for people. */

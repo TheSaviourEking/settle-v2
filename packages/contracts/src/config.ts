@@ -18,7 +18,14 @@ const usdString = z.string().refine(isUsd, { message: "must be a decimal USD amo
 const seconds = z.number().int().min(0).max(86_400);
 const bps = z.number().int().min(0).max(10_000);
 
-const tier = z.object({ dailyUsd: usdString, perTxUsd: usdString }).strict();
+const tier = z
+  .object({
+    dailyUsd: usdString,
+    perTxUsd: usdString,
+    /** Money in: a review threshold, never a refusal. A day's receipts above it open a case for ops. */
+    inDailyUsd: usdString,
+  })
+  .strict();
 
 export const feeScheduleShape = z.object({ cashoutFeeBps: z.number().int().min(0).max(1000) }).strict();
 const positiveUsd = (s: string): boolean => parseUsd(s) > 0n;
@@ -34,11 +41,12 @@ export const limitTiersShape = z
       const t = v.tiers[k];
       // usdString already ran for every field; skip a tier whose amounts did not parse.
       if (!isUsd(t.dailyUsd) || !isUsd(t.perTxUsd)) continue;
+      if (isUsd(t.inDailyUsd) && !positiveUsd(t.inDailyUsd)) issue(["tiers", k, "inDailyUsd"], "must be greater than 0");
       if (!positiveUsd(t.dailyUsd)) issue(["tiers", k, "dailyUsd"], "must be greater than 0");
       if (!positiveUsd(t.perTxUsd)) issue(["tiers", k, "perTxUsd"], "must be greater than 0");
       if (parseUsd(t.perTxUsd) > parseUsd(t.dailyUsd)) issue(["tiers", k, "perTxUsd"], "must not exceed dailyUsd");
     }
-    for (const field of ["dailyUsd", "perTxUsd"] as const) {
+    for (const field of ["dailyUsd", "perTxUsd", "inDailyUsd"] as const) {
       for (let i = 1; i < order.length; i++) {
         const lo = v.tiers[order[i - 1] as "1"][field];
         const hi = v.tiers[order[i] as "1"][field];
@@ -67,6 +75,12 @@ export const riskSettingsShape = z
     sendResolveSeconds: z.number().int().min(3_600).max(604_800),
     /** How long a newly saved withdrawal address waits before it can be used. */
     withdrawCoolingOffSeconds: seconds,
+    /** How long money cannot leave after recovery changes a sign-in contact. */
+    recoveryHoldSeconds: seconds,
+    /** How long a recovery attempt stays open. */
+    recoveryAttemptSeconds: seconds,
+    /** How long an "it wasn't me" link works (1 hour to 90 days). */
+    notMeTokenTtlSeconds: z.number().int().min(3_600).max(7_776_000),
   })
   .strict()
   .superRefine((v, ctx) => {
@@ -84,6 +98,12 @@ export const featureFlagsShape = z
     sendsPaused: z.boolean(),
     /** Withdrawals to an external wallet; off until a screening provider exists. */
     withdrawalsEnabled: z.boolean(),
+    /** Verifying a BVN or NIN to reach Tier 2. */
+    tier2Enabled: z.boolean(),
+    /** Verifying an ID document to reach Tier 3; off until a document vendor is wired. */
+    tier3Enabled: z.boolean(),
+    /** Account recovery for someone who lost their sign-in contact. */
+    recoveryEnabled: z.boolean(),
   })
   .strict();
 
