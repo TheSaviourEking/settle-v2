@@ -90,8 +90,8 @@ What each result means:
 `needs_review` is absorbing. **Until Phase 6 adds adjustments, do not post ledger entries by hand and do not edit
 `transfers`: escalate to the founder** with: the three comparisons (chain, ledger entries from section 3, the user's
 balance), what each said, and your conclusion. A transfer that is `send_unseen` for more than 7 days with nothing on
-chain is also escalated: the founder decides whether to release it, accepting that a very late execution would then be
-a loss.
+chain is also escalated, to inform the founder and hand over the evidence package. It stays held (reserve in place)
+until Phase 6's two-approver adjustments exist; nobody releases it by hand before then.
 
 ## 5. Raise `sendFeeBufferBps`
 
@@ -124,12 +124,12 @@ Turn them on only once all of these are true:
 2. Staging checklist (below) item 5 passed: a transfer to an external address works for `base:usdc`.
 3. The founder has approved.
 
-Then set the flag (all four keys are required in the file; this example turns only withdrawals on):
+Then set the flag. Read first: run `pnpm config:show` and copy the current `feature_flags` value into `flags.json`, then
+change only `withdrawalsEnabled` to `true`. All four keys are required, and writing stale values would silently undo a
+kill switch (`payoutsPaused`, `sendsPaused`) that is currently set.
 
 ```sh
-cat > flags.json <<'JSON'
-{ "payoutsPaused": false, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": true }
-JSON
+pnpm config:show        # copy the current feature_flags value into flags.json; change only withdrawalsEnabled
 pnpm config:set feature_flags flags.json --actor "<your name>" --reason "<why>"
 ```
 

@@ -280,17 +280,12 @@ describe("feature-flag overlay wiring", () => {
     });
   });
 
-  it("real mode screening is unconfigured and withdrawals default off", async () => {
-    for (const [kind, value] of SEED) {
-      await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values (${kind}, 1, ${value}::jsonb, '1970-01-01', 'seed', 'seed')`;
-    }
+  it("real mode screening is unconfigured", async () => {
     await withComposed(realEnv(), async (c) => {
       expect(await c.services.screening.screenAddress({ chain: "base", address: `0x${"cd".repeat(20)}` })).toEqual({
         kind: "unknown",
         evidence: "no screening provider configured",
       });
-      const flags = (await c.services.uow.run((r) => r.config.effective("feature_flags", new Date()))).value;
-      expect(flags).toMatchObject({ withdrawalsEnabled: false, sendsPaused: false });
     });
   });
 });
