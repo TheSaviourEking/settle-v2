@@ -2,6 +2,7 @@ import { normalizeAddress, type Outcome } from "@settle/contracts";
 import { moneyOutBlock, type MoneyOutBlock, type PayoutEvent } from "@settle/domain";
 import { OUTBOX_MAX_DEFER_MS, type OfframpProvider, type OfframpView, type PayoutPatch, type PayoutRecord, type Repos } from "@settle/ports";
 import { applyTransition, payoutTx, payoutWallet, type PayoutJobDeps } from "./applyTransition.js";
+import { logHeld } from "./held.js";
 
 export type InitiateDeps = PayoutJobDeps & { offramp: OfframpProvider; feeRecipient: string };
 
@@ -106,7 +107,7 @@ export async function initiatePayout(deps: InitiateDeps, payoutId: string): Prom
   if (pre === null) return DONE;
   if (pre === "paused") return { do: "defer", ms: PAUSED_DEFER_MS };
   if ("held" in pre) {
-    deps.log.info("payout.initiate_held", { payoutId, block: pre.held.code });
+    logHeld(deps.log, "payout.initiate_held", payoutId, { payoutId, block: pre.held.code });
     return { do: "defer", ms: heldDeferMs(pre.held, now) };
   }
   const { p, risk, bank, wallet } = pre;

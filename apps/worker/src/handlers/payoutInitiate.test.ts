@@ -238,8 +238,9 @@ describe("payout.initiate", () => {
     expect(await fakes.offramp.count()).toBe(0);
     expect((await payout(h, p.payoutId)).state).toBe("reserved");
     expect(await balances(h, p.userId)).toEqual(before);
-    expect(h.logs.filter((l) => l.event === "payout.initiate_held" && l["payoutId"] === p.payoutId)).toEqual([
-      { event: "payout.initiate_held", payoutId: p.payoutId, block: "ACCOUNT_FROZEN" },
+    // The first hold warns (ops sees it); later looks are info.
+    expect(h.logs.filter((l) => l.event.startsWith("payout.initiate_held") && l["payoutId"] === p.payoutId)).toEqual([
+      { event: "payout.initiate_held_first", payoutId: p.payoutId, block: "ACCOUNT_FROZEN" },
       { event: "payout.initiate_held", payoutId: p.payoutId, block: "MONEY_OUT_LOCKED" },
     ]);
     // Unlocked by ops (as the owner): the job goes on.

@@ -104,8 +104,9 @@ describe("transfer.send", () => {
     expect(locked?.in_future_s).toBeGreaterThan(3_600);
     expect(fakes.transfers).toEqual([]);
     expect((await transfer(h, s.transferId)).state).toBe("reserved");
-    expect(h.logs.filter((l) => l.event === "transfer.send_held")).toEqual([
-      { event: "transfer.send_held", transferId: s.transferId, serial: s.serial, block: "ACCOUNT_FROZEN" },
+    // The first hold warns (ops sees it); later looks are info.
+    expect(h.logs.filter((l) => l.event.startsWith("transfer.send_held"))).toEqual([
+      { event: "transfer.send_held_first", transferId: s.transferId, serial: s.serial, block: "ACCOUNT_FROZEN" },
       { event: "transfer.send_held", transferId: s.transferId, serial: s.serial, block: "MONEY_OUT_LOCKED" },
     ]);
     // Unlocked by ops (as the owner): the send goes.

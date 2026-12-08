@@ -4,6 +4,7 @@ import type { ChainObserver, TransferPatch, WalletProvider } from "@settle/ports
 import { payoutWallet } from "../payouts/applyTransition.js";
 import { blockOf, CONFLICT_DEFER_MS, heldDeferMs, PAUSED_DEFER_MS, type JobStep } from "../payouts/initiate.js";
 import { HEAD_DEFER_MS } from "../payouts/fund.js";
+import { logHeld } from "../payouts/held.js";
 import { safely } from "../payouts/resolveFunding.js";
 import { applyTransferTransition, transferTx, type TransferJobDeps } from "./applyTransition.js";
 
@@ -86,7 +87,7 @@ export async function sendTransfer(deps: SendTransferDeps, transferId: string): 
   if (pre === null) return DONE;
   if (pre === "paused") return { do: "defer", ms: PAUSED_DEFER_MS };
   const held = (block: NonNullable<MoneyOutBlock>, at: Date): JobStep => {
-    deps.log.info("transfer.send_held", { transferId, serial: pre.t.serial, block: block.code });
+    logHeld(deps.log, "transfer.send_held", transferId, { transferId, serial: pre.t.serial, block: block.code });
     return { do: "defer", ms: heldDeferMs(block, at) };
   };
   if ("held" in pre) return held(pre.held, now);
