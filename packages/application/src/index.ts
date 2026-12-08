@@ -11,5 +11,5 @@ export * from "./payouts/index.js";
 export * from "./transfers/index.js";
 export { createUnconfiguredScreening } from "./screening/unconfigured.js";
 export { createSanctionsListScreening, joinScreening, SANCTIONS_CLOCK_SKEW_MS, SANCTIONS_LIST_EMPTY, SANCTIONS_LIST_STALE, SANCTIONS_MAX_AGE_MS } from "./screening/sanctionsList.js";
-export { addressFamily, normalizeSanctionedAddress, refreshSanctionsList, SANCTIONS_LOCK_WAIT_MS } from "./screening/sanctionsRefresh.js";
+export { addressFamily, normalizeSanctionedAddress, refreshSanctionsList, SANCTIONS_LOCK_WAIT_MS, SANCTIONS_OLDER_SKIP_WINDOW_MS } from "./screening/sanctionsRefresh.js";
 export * from "./compliance/index.js";

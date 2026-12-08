@@ -848,6 +848,8 @@ export type SanctionsListState = {
   checkedAt: Date;
   /** `now() - checked_at` on the database clock, in milliseconds. */
   ageMs: number;
+  /** `now() - loaded_at` on the database clock, in milliseconds. */
+  loadedAgeMs: number;
 };
 
 /**

@@ -46,6 +46,8 @@ export function createOfacSdnSource(c: { fetch?: typeof fetch; userAgent?: strin
   async function download(signal: AbortSignal | undefined, validators: { lastModified: string | null; digest: string | null } | null): Promise<FetchListResult> {
     const deadline = withDeadline(signal, downloadMs);
     const expected = sha256Of(validators?.digest ?? null);
+    /** The body being read, so a call that ends early can let it go. */
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     const work = async (): Promise<FetchListResult> => {
       const res = await http()(SDN_XML_URL, { method: "GET", redirect: "follow", headers: { "user-agent": userAgent, accept: "application/xml" }, signal: deadline });
       if (res.status < 200 || res.status >= 300 || !res.body) {
@@ -53,7 +55,8 @@ export function createOfacSdnSource(c: { fetch?: typeof fetch; userAgent?: strin
         return unknown(`status ${res.status}`);
       }
       const hash = expected ? createHash("sha256") : null;
-      const parsed = await extractDigitalCurrencyAddresses(decodeUtf8(res.body, hash));
+      reader = res.body.getReader();
+      const parsed = await extractDigitalCurrencyAddresses(decodeUtf8(chunksOf(reader), hash));
       if (!parsed.complete) return unknown("incomplete list");
       // A body in a content encoding was decoded before it was hashed: it cannot be checked against the HEAD's digest.
       const encoding = res.headers.get("content-encoding")?.trim().toLowerCase() || "identity";
@@ -66,6 +69,8 @@ export function createOfacSdnSource(c: { fetch?: typeof fetch; userAgent?: strin
     try {
       return await untilAborted(work(), deadline);
     } catch {
+      // Cancelled, not awaited: the reader and socket are released at once, even for a body that ignores the signal.
+      (reader as ReadableStreamDefaultReader<Uint8Array> | null)?.cancel().catch(() => {});
       if (signal?.aborted) return unknown("aborted");
       if (deadline.aborted) return unknown("timeout");
       return unknown("download failed");
@@ -100,6 +105,15 @@ export async function* decodeUtf8(body: AsyncIterable<Uint8Array>, hash?: Hash |
   }
   const tail = decoder.decode();
   if (tail) yield tail;
+}
+
+/** A reader's chunks, as an async iterable whose `cancel` the caller keeps. */
+async function* chunksOf(reader: ReadableStreamDefaultReader<Uint8Array>): AsyncIterable<Uint8Array> {
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    yield value;
+  }
 }
 
 function withDeadline(signal: AbortSignal | undefined, ms: number): AbortSignal {

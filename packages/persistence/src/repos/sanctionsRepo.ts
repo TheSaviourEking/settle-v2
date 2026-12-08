@@ -35,6 +35,7 @@ export function createSanctionsRepo(tx: Tx): SanctionsRepo {
           loadedAt: s.loadedAt,
           checkedAt: s.checkedAt,
           ageMs: sql<number>`(extract(epoch from (now() - ${s.checkedAt})) * 1000)::float8`.mapWith(Number),
+          loadedAgeMs: sql<number>`(extract(epoch from (now() - ${s.loadedAt})) * 1000)::float8`.mapWith(Number),
         })
         .from(s)
         .where(eq(s.id, 1));
@@ -46,6 +47,7 @@ export function createSanctionsRepo(tx: Tx): SanctionsRepo {
         loadedAt: row.loadedAt,
         checkedAt: row.checkedAt,
         ageMs: row.ageMs,
+        loadedAgeMs: row.loadedAgeMs,
       };
     },
 
@@ -62,16 +64,20 @@ export function createSanctionsRepo(tx: Tx): SanctionsRepo {
       if (!Number.isInteger(waitMs) || waitMs < 1) throw new Error(`sanctions lockForRefresh: waitMs must be a positive whole number, got ${waitMs}`);
       // SET LOCAL takes no bind parameter; waitMs is checked to be a whole number above.
       await tx.execute(sql.raw(`SET LOCAL lock_timeout = '${waitMs}ms'`));
+      let held: boolean;
       try {
         // In a savepoint, so a lock wait that runs out leaves the caller's transaction usable.
         await tx.transaction(async (sp) => {
           await sp.execute(sql`select pg_advisory_xact_lock(${SANCTIONS_REFRESH_LOCK_ID}::bigint)`);
         });
-        return true;
+        held = true;
       } catch (e) {
-        if (pgCode(e) === LOCK_NOT_AVAILABLE) return false;
-        throw e;
+        if (pgCode(e) !== LOCK_NOT_AVAILABLE) throw e;
+        held = false;
       }
+      // The bound is for the lock wait only: the rest of the transaction (replaceList) keeps the session's own.
+      await tx.execute(sql`SET LOCAL lock_timeout = DEFAULT`);
+      return held;
     },
 
     async replaceList(rows, version, counts) {

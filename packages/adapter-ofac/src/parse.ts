@@ -1,6 +1,9 @@
 import type { SanctionsEntry } from "@settle/ports";
 
-/** `unrecognisedIds`: ids whose type names a digital currency but does not start with the exact prefix (not parsed). */
+/**
+ * `unrecognisedIds`: ids whose type names a digital currency but does not start with the exact prefix. They are
+ * still entries (when they have an address), with the symbol read loosely.
+ */
 export type ParsedList = { entries: SanctionsEntry[]; publishDate: string | null; complete: boolean; unrecognisedIds: number };
 
 const PREFIX = "Digital Currency Address - ";
@@ -10,11 +13,12 @@ const LONGEST_OPENER = "<![CDATA[".length;
 
 /**
  * Streams the SDN XML export and keeps only its digital currency addresses: each `<id>` of an `<sdnEntry>` whose
- * `<idType>` starts "Digital Currency Address - " gives the rest of the idType (trimmed) as `symbol`, its
- * `<idNumber>` (trimmed) as `address`, and the entry's own `<uid>` as `sdnUid`. Elements are matched by local name,
+ * `<idType>` names a digital currency and whose `<idNumber>` (trimmed) is not empty gives that as `address`, and the
+ * entry's own `<uid>` as `sdnUid`. A sanctioned address is never dropped for how its type is spelt: the `symbol` is
+ * the rest of an idType that starts "Digital Currency Address - " exactly; otherwise (counted in `unrecognisedIds`)
+ * the text after its last "-", upper-cased, or "UNKNOWN". Elements are matched by local name,
  * whatever their namespace prefix. The answer is the same whatever the chunk boundaries, even inside a tag, an
- * attribute, an entity or a value. `complete` is false unless the closing root tag came. Ids whose type names a
- * digital currency in any other form are counted in `unrecognisedIds`, not parsed. A malformed document (end
+ * attribute, an entity or a value. `complete` is false unless the closing root tag came. A malformed document (end
  * tags that do not match, an entry with addresses and no whole-number uid) throws. No XML dependency.
  */
 export async function extractDigitalCurrencyAddresses(chunks: AsyncIterable<string>): Promise<ParsedList> {
@@ -158,18 +162,26 @@ class SdnParser {
   private finishEntry(e: Entry): void {
     for (const id of e.ids) {
       const type = (id.type ?? "").trim();
-      if (!type.startsWith(PREFIX)) {
-        if (/digital currency/i.test(type)) this.unrecognisedIds += 1;
-        continue;
-      }
-      const symbol = type.slice(PREFIX.length).trim();
+      if (!DIGITAL_CURRENCY.test(type)) continue;
+      const exact = type.startsWith(PREFIX) ? type.slice(PREFIX.length).trim() : "";
+      if (!exact) this.unrecognisedIds += 1;
       const address = (id.number ?? "").trim();
-      if (!symbol || !address) continue;
+      if (!address) continue;
+      const symbol = exact || looseSymbol(type);
       const uid = (e.uid ?? "").trim();
       if (!/^\d{1,9}$/.test(uid)) throw new Error("malformed list: an entry with addresses has no whole-number uid");
       this.entries.push({ sdnUid: Number(uid), symbol, address });
     }
   }
+}
+
+const DIGITAL_CURRENCY = /digital currency/i;
+
+/** The symbol of an idType not in the exact form: the text after its last "-", trimmed and upper-cased, or UNKNOWN. */
+function looseSymbol(type: string): string {
+  const dash = type.lastIndexOf("-");
+  const rest = dash === -1 ? "" : type.slice(dash + 1).trim().toUpperCase();
+  return rest || "UNKNOWN";
 }
 
 /** The index of the `>` that ends the tag starting at `from` (outside quoted attribute values), or -1. */

@@ -117,7 +117,7 @@ describe("extractDigitalCurrencyAddresses", () => {
     }
   });
 
-  it("counts ids that name a digital currency but not in the exact form", async () => {
+  it("stores and counts ids that name a digital currency but not in the exact form", async () => {
     const xml = `<sdnList><sdnEntry><uid>9</uid><idList>
 <id><idType>Digital Currency Address - ETH</idType><idNumber>0x1</idNumber></id>
 <id><idType>Digital Currency Address-ETH</idType><idNumber>0x2</idNumber></id>
@@ -125,21 +125,35 @@ describe("extractDigitalCurrencyAddresses", () => {
 <id><idType>Digital Currency Wallet - TRX</idType><idNumber>Tabc</idNumber></id>
 <id><idType>Passport</idType><idNumber>X1</idNumber></id>
 <id><idType>Digital Currency Address - </idType><idNumber>abc</idNumber></id>
+<id><idType>Digital Currency</idType><idNumber>Dnodash</idNumber></id>
+<id><idType>Digital Currency Address - xmr </idType><idNumber>   </idNumber></id>
 </idList></sdnEntry></sdnList>`;
     const r = await whole(xml);
-    expect(r.entries).toEqual([{ sdnUid: 9, symbol: "ETH", address: "0x1" }]);
-    // The three misspelt forms, and the one with no symbol (its type trims to "Digital Currency Address -").
-    expect(r.unrecognisedIds).toBe(4);
+    // Every digital currency id with an address is stored: the symbol is what follows the last "-", upper-cased, or
+    // UNKNOWN. Only one with no address is left out.
+    expect(r.entries).toEqual([
+      { sdnUid: 9, symbol: "ETH", address: "0x1" },
+      { sdnUid: 9, symbol: "ETH", address: "0x2" },
+      { sdnUid: 9, symbol: "XBT", address: "bc1q" },
+      { sdnUid: 9, symbol: "TRX", address: "Tabc" },
+      { sdnUid: 9, symbol: "UNKNOWN", address: "abc" },
+      { sdnUid: 9, symbol: "UNKNOWN", address: "Dnodash" },
+    ]);
+    // The three misspelt forms, the one with no symbol (its type trims to "Digital Currency Address -") and the bare one.
+    expect(r.unrecognisedIds).toBe(5);
     expect((await whole(FIXTURE)).unrecognisedIds).toBe(0);
   });
 
-  it("an id with an empty address or symbol, or nested uids, gives no wrong entry", async () => {
+  it("an id with an empty address, an empty symbol or nested uids gives no wrong entry", async () => {
     const xml = `<sdnList><sdnEntry><uid>9</uid><akaList><aka><uid>12</uid></aka></akaList><idList>
 <id><uid>91</uid><idType>Digital Currency Address - </idType><idNumber>abc</idNumber></id>
 <id><uid>92</uid><idType>Digital Currency Address - ETH</idType><idNumber>   </idNumber></id>
 <id><uid>93</uid><idType>Digital Currency Address - TRX</idType><idNumber>Tabc</idNumber></id>
 </idList></sdnEntry></sdnList>`;
-    expect((await whole(xml)).entries).toEqual([{ sdnUid: 9, symbol: "TRX", address: "Tabc" }]);
+    expect((await whole(xml)).entries).toEqual([
+      { sdnUid: 9, symbol: "UNKNOWN", address: "abc" },
+      { sdnUid: 9, symbol: "TRX", address: "Tabc" },
+    ]);
   });
 
   it("a body cut off before the closing root tag is not complete", async () => {

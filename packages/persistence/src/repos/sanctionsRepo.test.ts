@@ -101,6 +101,9 @@ describe("SanctionsRepo", () => {
     const [age] = await t.owner<{ ms: number }[]>`select (extract(epoch from now() - checked_at) * 1000)::float8 as ms from sanctions_list_state`;
     expect(Math.abs((state?.ageMs ?? 0) - (age?.ms ?? -1))).toBeLessThan(5_000);
     expect(state?.ageMs).toBeGreaterThan(7_190_000);
+    // The load's age, from loaded_at, in the same query: three hours.
+    expect(state?.loadedAgeMs).toBeGreaterThan(10_790_000);
+    expect(state?.loadedAgeMs).toBeLessThan(10_900_000);
 
     const checkedNow = await t.db.transaction(async (tx) => {
       await repo(tx).markChecked();
@@ -157,14 +160,13 @@ describe("SanctionsRepo", () => {
   });
 
   it("lockForRefresh waits at most waitMs, then answers false with the transaction still usable", async () => {
-    // The wait is set for this transaction only: 30 s in production.
+    // The bound covers only the wait for the lock: once it is held, the session's own lock_timeout is back.
     const timeout = async (tx: Parameters<typeof createSanctionsRepo>[0]) => (await tx.execute<{ t: string }>(sql`select current_setting('lock_timeout') as t`))[0]?.t;
-    const inside = await t.db.transaction(async (tx) => {
+    await t.db.transaction(async (tx) => {
+      const before = await timeout(tx);
       expect(await createSanctionsRepo(tx).lockForRefresh(30_000)).toBe(true);
-      return timeout(tx);
+      expect(await timeout(tx)).toBe(before);
     });
-    expect(inside).toBe("30s");
-    expect(await t.db.transaction(timeout)).toBe("0");
     let release: () => void = () => {};
     const held = new Promise<void>((r) => (release = r));
     let holds: () => void = () => {};

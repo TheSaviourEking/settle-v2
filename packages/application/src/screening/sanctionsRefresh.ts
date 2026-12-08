@@ -30,8 +30,9 @@ function merge(entries: SanctionsEntry[]): { rows: Row[]; count: number; evm: nu
   const byAddress = new Map<string, { symbols: Set<string>; uids: Set<number> }>();
   for (const e of entries) {
     const address = normalizeSanctionedAddress(e.address);
-    const symbol = e.symbol.trim();
-    if (!address || !symbol) continue;
+    // An address is never dropped for its symbol: one with none is stored under UNKNOWN.
+    const symbol = e.symbol.trim() || "UNKNOWN";
+    if (!address) continue;
     let m = byAddress.get(address);
     if (!m) byAddress.set(address, (m = { symbols: new Set(), uids: new Set() }));
     m.symbols.add(symbol);
@@ -65,6 +66,13 @@ function refusal(list: { count: number; evm: number }, current: SanctionsListSta
 
 const errorName = (e: unknown): string => (e instanceof Error ? e.name : "Error");
 
+/**
+ * An older download is skipped only while the stored list was loaded less than this long ago (database clock): the
+ * race it guards against (a slow pass behind a newer one) is that short. Past it, a stored list with a wrong
+ * far-future publish date can never keep newer lists out.
+ */
+export const SANCTIONS_OLDER_SKIP_WINDOW_MS = 3_600_000;
+
 /** How long a pass waits for another pass's refresh lock before giving up until the next pass. */
 export const SANCTIONS_LOCK_WAIT_MS = 30_000;
 
@@ -93,8 +101,8 @@ function olderThan(downloaded: string | null, stored: string | null): boolean {
  *  3. One transaction for every write: the refresh lock (waiting at most `lockWaitMs`, 30 s; a pass that cannot get
  *     it writes nothing and returns false, `sanctions.lock_busy`), then the state read again, so two workers never
  *     replace at once and the guards judge the list they would replace. The same version → `markChecked`. A list
- *     published before the stored one (a slow pass behind a newer one) is never stored: `markChecked`,
- *     `sanctions.older_list_skipped`. A list refused by the guards (`risk_settings.sanctionsMinAddresses`,
+ *     published before a stored one loaded within the last hour (a slow pass behind a newer one) is not stored:
+ *     `markChecked`, `sanctions.older_list_skipped`. Past that hour it goes through the guards like any other. A list refused by the guards (`risk_settings.sanctionsMinAddresses`,
  *     `sanctionsMaxDropPct`, in total and for the EVM family; no EVM address at all) keeps the stored one, is
  *     reported, and returns false. Otherwise the whole list is replaced.
  *  4. Ids the source could not read (`unrecognisedIds`) and `0x` addresses outside the EVM family (`oddHex`) are
@@ -140,7 +148,7 @@ export async function refreshSanctionsList(
       await r.sanctions.markChecked();
       return { kind: "checked" };
     }
-    if (current && olderThan(answer.version.publishDate, current.version.publishDate)) {
+    if (current && current.loadedAgeMs < SANCTIONS_OLDER_SKIP_WINDOW_MS && olderThan(answer.version.publishDate, current.version.publishDate)) {
       // Another pass stored a newer list while this one downloaded: the newer one stays, and was just confirmed.
       await r.sanctions.markChecked();
       return { kind: "older", storedPublishDate: current.version.publishDate };

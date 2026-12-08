@@ -255,12 +255,15 @@ describe("createOfacSdnSource", () => {
     expect(DOWNLOAD_DEADLINE_MS).toBe(120_000);
     expect(HEAD_DEADLINE_MS).toBe(10_000);
     // A body that starts and then stalls: the deadline covers the whole download, not just the headers.
+    let cancelled = false;
     const stalls = stub({
-      get: () => new Response(new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(BYTES.slice(0, 1000)) })),
+      get: () => new Response(new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(BYTES.slice(0, 1000)), cancel: () => void (cancelled = true) })),
     });
     const started = Date.now();
     expect(await createOfacSdnSource({ fetch: stalls.fetch, downloadTimeoutMs: 50 }).fetchList({ since: null })).toEqual({ kind: "unknown", evidence: "timeout" });
     expect(Date.now() - started).toBeLessThan(2_000);
+    // The stalled body is cancelled at the deadline.
+    expect(cancelled).toBe(true);
     expect((await createOfacSdnSource({ fetch: hangUntilAborted(), headTimeoutMs: 20, downloadTimeoutMs: 50 }).fetchList({ since: null })).kind).toBe("unknown");
   });
 
@@ -296,6 +299,7 @@ describe("an abort while the list downloads", () => {
   for (const deaf of [false, true]) {
     it(deaf ? "ends the call at once even when the body ignores the abort" : "ends the call at once and aborts the GET", async () => {
       // The HEAD answers at once; the GET's body sends some bytes and then stalls.
+      let cancelled = false;
       const s = stub({
         get: (call) =>
           new Response(
@@ -303,6 +307,9 @@ describe("an abort while the list downloads", () => {
               start(c) {
                 c.enqueue(BYTES.slice(0, 1000));
                 if (!deaf) call.signal?.addEventListener("abort", () => c.error(call.signal?.reason));
+              },
+              cancel() {
+                cancelled = true;
               },
             }),
           ),
@@ -318,6 +325,8 @@ describe("an abort while the list downloads", () => {
       expect(await p).toEqual({ kind: "unknown", evidence: "aborted" });
       expect(Date.now() - at).toBeLessThan(100);
       expect(s.calls[1]?.signal?.aborted).toBe(true);
+      // A body that ignores the abort is cancelled, so its reader and socket are let go at once.
+      if (deaf) expect(cancelled).toBe(true);
     });
   }
 });

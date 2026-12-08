@@ -201,6 +201,17 @@ describe("refreshSanctionsList", () => {
     expect(events("sanctions.list_refused")).toHaveLength(1);
   });
 
+  it("an address listed with no symbol is stored and screens blocked", async () => {
+    const unnamed = `0x${"ab".repeat(20)}`;
+    await seed([...evm(1000), { address: unnamed.toUpperCase().replace("0X", "0x"), symbol: "  ", sdnUid: 4242 }]);
+    const rows = await t.owner<{ symbols: string[]; sdn_uids: number[] }[]>`select symbols, sdn_uids from sanctioned_addresses where address = ${unnamed}`;
+    expect(rows).toEqual([{ symbols: ["UNKNOWN"], sdn_uids: [4242] }]);
+    const screening = createSanctionsListScreening({ uow: t.uow, log });
+    for (const chain of ["base", "ethereum", "bsc"] as const) {
+      expect(await screening.screenAddress({ chain, address: unnamed }), chain).toEqual({ kind: "ok", value: { result: "blocked" } });
+    }
+  });
+
   it("a fetch that fails keeps the list and withholds the beat", async () => {
     await seed(evm(1000));
     const before = await stored();
@@ -277,7 +288,8 @@ describe("refreshSanctionsList", () => {
     await slowFetched;
     expect(await refreshSanctionsList(deps({ source: newer }))).toBe(true);
     const loaded = await stored();
-    await t.owner`update sanctions_list_state set loaded_at = now() - interval '3 hours', checked_at = now() - interval '2 hours'`;
+    // Still inside the skip window (loaded under an hour ago); checked a while back, to see the skip confirm it.
+    await t.owner`update sanctions_list_state set loaded_at = now() - interval '30 minutes', checked_at = now() - interval '20 minutes'`;
     release();
     expect(await slow).toBe(true);
     expect(await stored()).toEqual(loaded);
@@ -297,6 +309,18 @@ describe("refreshSanctionsList", () => {
       expect(await refreshSanctionsList(deps())).toBe(true);
     }
     expect(events("sanctions.older_list_skipped")).toHaveLength(1);
+  });
+
+  it("a stored list dated far ahead does not block newer lists once it is an hour old", async () => {
+    // A wrong Publish_Date (a typo far in the future), loaded two hours ago.
+    await seed(evm(1000));
+    await t.owner`update sanctions_list_state set publish_date = '12/08/2062', loaded_at = now() - interval '2 hours', checked_at = now() - interval '2 hours'`;
+    await source.setList(evm(1000, 7000), version("12/09/2026"));
+    expect(await refreshSanctionsList(deps())).toBe(true);
+    expect((await state())?.version.publishDate).toBe("12/09/2026");
+    expect(await stored()).toContain(`0x${(7000).toString(16).padStart(40, "0")}`);
+    expect(events("sanctions.older_list_skipped")).toEqual([]);
+    expect(events("sanctions.loaded")).toHaveLength(2);
   });
 
   it("a pass that cannot get the refresh lock in time writes nothing and reports nothing", async () => {
