@@ -46,6 +46,7 @@ const REAL: Record<string, string> = {
   SES_SECRET_ACCESS_KEY: "synthetic-secret",
   SES_FROM_EMAIL: "no-reply@settle.test",
   BREVO_API_KEY: "synthetic-brevo-key",
+  NOT_ME_TOKEN_SECRET: "synthetic-not-me-token-secret-0123456789",
 };
 const PROD = { ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" };
 
@@ -185,6 +186,13 @@ describe("production gates", () => {
     const env = testEnv(t.ownerUrl, PROD);
     await expect(compose({ ...env, providers: "fake" }, { db: t.db, logger: quiet })).rejects.toThrow(/PROVIDERS=fake/);
     await expect(compose({ ...env, providers: "fake", enableTestRoutes: true }, { db: t.db, logger: quiet })).rejects.toThrow(/PROVIDERS=fake/);
+  });
+
+  it("SETTLE_ENV=production refuses a missing or short NOT_ME_TOKEN_SECRET at compose, even if loadEnv was bypassed", async () => {
+    const env = testEnv(t.ownerUrl, PROD);
+    for (const notMeTokenSecret of [undefined, "", "x".repeat(31)]) {
+      await expect(compose({ ...env, notMeTokenSecret }, { db: t.db, logger: quiet })).rejects.toThrow(/NOT_ME_TOKEN_SECRET/);
+    }
   });
 
   it("SETTLE_ENV=production refuses fake or none email and sms at compose, even if loadEnv was bypassed", async () => {

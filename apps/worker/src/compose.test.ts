@@ -69,6 +69,7 @@ const REAL: Record<string, string> = {
   SES_SECRET_ACCESS_KEY: "synthetic-secret",
   SES_FROM_EMAIL: "no-reply@settle.test",
   BREVO_API_KEY: "synthetic-brevo-key",
+  NOT_ME_TOKEN_SECRET: "synthetic-not-me-token-secret-0123456789",
 };
 const env = (src: Record<string, string>): Env => loadEnv(src);
 
@@ -204,6 +205,13 @@ describe("composeWorker with PROVIDERS=real", () => {
   it("SETTLE_ENV=production refuses PROVIDERS=fake at compose, even if loadEnv was bypassed", async () => {
     const prod = env({ ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" });
     await expect(composeWorker({ ...prod, providers: "fake" }, { db: t.db, log })).rejects.toThrow(/PROVIDERS=fake/);
+  });
+
+  it("SETTLE_ENV=production refuses a missing or short NOT_ME_TOKEN_SECRET at compose, even if loadEnv was bypassed", async () => {
+    const prod = env({ ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" });
+    for (const notMeTokenSecret of [undefined, "", "x".repeat(31)]) {
+      await expect(composeWorker({ ...prod, notMeTokenSecret }, { db: t.db, log })).rejects.toThrow(/NOT_ME_TOKEN_SECRET/);
+    }
   });
 });
 

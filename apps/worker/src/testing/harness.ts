@@ -9,6 +9,9 @@ import { beforeAll } from "vitest";
 import { composeWorker } from "../compose.js";
 import type { WorkerDeps } from "../types.js";
 
+/** The not-me link secret the test worker derives tokens with (tests recompute them). */
+export const NOT_ME_SECRET = "not-me-token-secret-0123456789abcdef";
+
 export function testEnv(ownerUrl: string): Env {
   return loadEnv({
     NODE_ENV: "test",
@@ -22,6 +25,7 @@ export function testEnv(ownerUrl: string): Env {
     WEB_ORIGIN: "http://localhost:3000",
     CHAIN_HOOK_SECRET: "chain-hook-secret-0123456789",
     BASE_START_BLOCK: "1",
+    NOT_ME_TOKEN_SECRET: NOT_ME_SECRET,
   });
 }
 

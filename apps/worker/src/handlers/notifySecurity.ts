@@ -1,39 +1,67 @@
-import { withdrawAddressNotice } from "@settle/application";
+import { CONTACT_CHANGE_TEMPLATES, contactChangeNotice, withdrawAddressNotice, type ContactChangeTemplate, type SecurityPayload } from "@settle/application";
 import type { OutboxMessage } from "@settle/persistence";
+import type { ContactRef } from "@settle/ports";
 import { complete, failWith, type Action, type WorkerDeps } from "../types.js";
 import { NOTIFY_MAX_ATTEMPTS } from "./notifyPaymentReceived.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
+const isChangeTemplate = (v: unknown): v is ContactChangeTemplate => CONTACT_CHANGE_TEMPLATES.some((t) => t === v);
 
-type Payload = { template: "withdraw_address_added"; userId: string; addressId: string; channel: "email" | "sms" };
-
-function parse(payload: unknown): Payload | null {
+function parse(payload: unknown): SecurityPayload | null {
   if (typeof payload !== "object" || payload === null) return null;
   const p = payload as Record<string, unknown>;
-  if (p["template"] !== "withdraw_address_added") return null;
-  if (typeof p["userId"] !== "string" || !UUID.test(p["userId"]) || typeof p["addressId"] !== "string" || !UUID.test(p["addressId"])) return null;
-  if (p["channel"] !== "email" && p["channel"] !== "sms") return null;
-  return { template: p["template"], userId: p["userId"], addressId: p["addressId"], channel: p["channel"] };
+  const channel = p["channel"];
+  if (channel !== "email" && channel !== "sms") return null;
+  const template = p["template"];
+  if (template === "withdraw_address_added") {
+    return isUuid(p["userId"]) && isUuid(p["addressId"]) ? { template, userId: p["userId"], addressId: p["addressId"], channel } : null;
+  }
+  return isChangeTemplate(template) && isUuid(p["changeId"]) ? { template, changeId: p["changeId"], channel } : null;
+}
+
+type Notice = { to: ContactRef[]; data: Record<string, string> };
+
+/** Who the notice goes to and what it says, or the action that ends the message without sending. */
+async function noticeFor(deps: WorkerDeps, n: SecurityPayload): Promise<Notice | Action> {
+  if (n.template === "withdraw_address_added") {
+    const data = await withdrawAddressNotice(deps, n.userId, n.addressId);
+    if (!data) return failWith("withdraw address not found", 1);
+    return { to: await deps.uow.run((r) => r.accounts.contactsOf(n.userId)), data };
+  }
+  const notice = await contactChangeNotice(deps, n.template, n.changeId);
+  if (notice.ok) return { to: notice.recipients, data: notice.data };
+  if (notice.reason === "no_change") return failWith("contact change not found", 1);
+  // A not-me notice without its link would leave the owner unable to stop the change: never send it bare.
+  // Retried, so a worker that gets the secret in time still sends it; the api refuses recovery without it.
+  deps.log.error("notify.security_no_secret", { topic: "notify.security", changeId: n.changeId });
+  return failWith("NOT_ME_TOKEN_SECRET is not set", NOTIFY_MAX_ATTEMPTS);
 }
 
 /**
  * A security notice, on one channel (the use case queues one message per channel, so a retry of one never
- * repeats the other). Security mail goes by email and SMS, to whichever the person has; a channel with no
- * contact completes without sending. The address is named by its label and a shortened form only, and
- * nothing about the person or the address is logged. Notifier outcomes are handled like the other notices.
+ * repeats the other). Security mail goes by email and SMS, to whichever the recipients have; a channel with no
+ * contact completes without sending. Recipients:
+ *  - `withdraw_address_added`: the account's current contacts. The address is named by its label and a
+ *    shortened form only.
+ *  - `contact_changed`, `account_frozen`: the contacts the recovery replaced, from the change's own snapshot.
+ *    `contact_changed` carries the not-me link, its token derived here from the change id (D13).
+ *  - `recovery_complete`: the change's new contact.
+ * Nothing about the person, the address, a contact or a token is logged. Notifier outcomes are handled like the
+ * other notices.
  */
 export async function notifySecurity(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
   const n = parse(msg.payload);
   if (!n) return failWith("malformed notify.security payload", 1);
-  const data = await withdrawAddressNotice(deps, n.userId, n.addressId);
-  if (!data) return failWith("withdraw address not found", 1);
+  const notice = await noticeFor(deps, n);
+  if ("do" in notice) return notice;
   const kind = n.channel === "email" ? "email" : "phone";
-  const contact = (await deps.uow.run((r) => r.accounts.contactsOf(n.userId))).find((c) => c.kind === kind);
+  const contact = notice.to.find((c) => c.kind === kind);
   if (!contact) {
     deps.log.info("outbox.notify_skipped", { topic: msg.topic, key: msg.key, reason: `no_${kind}` });
     return complete;
   }
-  const sent = await deps.notifier.send({ channel: n.channel, to: contact.value, template: n.template, data });
+  const sent = await deps.notifier.send({ channel: n.channel, to: contact.value, template: n.template, data: notice.data });
   if (sent.kind === "ok") return complete;
   if (sent.kind === "rejected") {
     deps.log.warn("outbox.notify_rejected", { topic: msg.topic, key: msg.key });

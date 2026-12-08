@@ -121,7 +121,7 @@ chmod 600 .env env/*.env
 |---|---|
 | Providers | `PROVIDERS`, `EMAIL_PROVIDER`, `EMAIL_FALLBACK`, `SMS_PROVIDER` |
 | Database | `DATABASE_APP_URL` (the app login, never the owner; template below) |
-| Secrets | `CODE_PEPPER`, `CHAIN_HOOK_SECRET`, `PII_KEYS`, `PII_KEY_CURRENT` |
+| Secrets | `CODE_PEPPER`, `CHAIN_HOOK_SECRET`, `NOT_ME_TOKEN_SECRET` (required on production; unset, recovery is off), `PII_KEYS`, `PII_KEY_CURRENT` |
 | Chain | `BASE_START_BLOCK` (required with `PROVIDERS=real`, see below), `EVM_RPC_BASE`, `ALCHEMY_NOTIFY_TOKEN`, `ALCHEMY_WEBHOOK_ID`, `ALCHEMY_SIGNING_KEY` |
 | Wallet | `ONSWITCH_API_KEY`, `ONSWITCH_STAGING_ACCOUNT` |
 | Escrow | `ESCROW_PUBLIC_KEY_PEM`, `ESCROW_KEY_ID` (from the key ceremony: [escrow-exit.md](escrow-exit.md)) |
@@ -185,7 +185,7 @@ whenever a file changes: `deploy/.env`, and for each environment `env/{environme
 `env/{environment}.owner.env`. Several values exist nowhere else and cannot be recovered if the box is lost:
 
 - `PII_KEYS` (bank account numbers are encrypted under them: lose them and those numbers are gone);
-- `CODE_PEPPER`, `CHAIN_HOOK_SECRET`, `TEST_ROUTES_KEY`;
+- `CODE_PEPPER`, `CHAIN_HOOK_SECRET`, `NOT_ME_TOKEN_SECRET` (losing it voids every "It wasn't me" link already sent), `TEST_ROUTES_KEY`;
 - `POSTGRES_PASSWORD` and `DATABASE_APP_PASSWORD` (the restored cluster keeps the owner password it was created with);
 - `WALG_LIBSODIUM_KEY` and the R2 keys (without them no backup can be read: disaster recovery starts here).
 

@@ -57,6 +57,11 @@ const schema = z
     OFFRAMP_FEE_RECIPIENT: optStr,
     CHAIN_HOOK_SECRET: z.string().min(16, "must be at least 16 characters"),
     /**
+     * Derives the "It wasn't me" link token: base64url(HMAC-SHA256(secret, contact change id)). Never logged.
+     * Required in production; anywhere else, leaving it unset turns account recovery off.
+     */
+    NOT_ME_TOKEN_SECRET: z.preprocess(empty, z.string().refine((v) => Buffer.byteLength(v, "utf8") >= 32, "must be at least 32 bytes").optional()),
+    /**
      * First block the worker scans on a fresh database: the deploy block, so never 0. Required with
      * PROVIDERS=real (a default would scan from the chain's genesis); 1 on fakes.
      */
@@ -121,6 +126,7 @@ const schema = z
     if (prod && (e.SMS_PROVIDER === "fake" || e.SMS_PROVIDER === "none")) {
       issue("SMS_PROVIDER", `SMS_PROVIDER=${e.SMS_PROVIDER} is refused when SETTLE_ENV=production`);
     }
+    if (prod) requireAll("when SETTLE_ENV=production", ["NOT_ME_TOKEN_SECRET"]);
     if (prod && e.ENABLE_TEST_ROUTES) issue("ENABLE_TEST_ROUTES", "ENABLE_TEST_ROUTES is refused when SETTLE_ENV=production");
     if (e.SETTLE_ENV === "staging" && e.ENABLE_TEST_ROUTES && (e.TEST_ROUTES_KEY?.length ?? 0) < 32) {
       issue("TEST_ROUTES_KEY", "required (at least 32 characters) for test routes on staging");
@@ -241,6 +247,8 @@ export type Env = {
   /** 0x + 40 hex. The fixed fake address on fakes. */
   offrampFeeRecipient: string;
   chainHookSecret: string;
+  /** The not-me link secret (at least 32 bytes). Set in production; unset elsewhere means recovery is off. Never log it. */
+  notMeTokenSecret: string | undefined;
   baseStartBlock: bigint;
   baseScanMaxBlocks: bigint;
   trustProxy: boolean;
@@ -282,6 +290,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     onswitchApiKey: e.ONSWITCH_API_KEY,
     offrampFeeRecipient: e.OFFRAMP_FEE_RECIPIENT ?? FAKE_OFFRAMP_FEE_RECIPIENT,
     chainHookSecret: e.CHAIN_HOOK_SECRET,
+    notMeTokenSecret: e.NOT_ME_TOKEN_SECRET,
     baseStartBlock: e.BASE_START_BLOCK ?? 1n,
     baseScanMaxBlocks: e.BASE_SCAN_MAX_BLOCKS,
     trustProxy: e.TRUST_PROXY,

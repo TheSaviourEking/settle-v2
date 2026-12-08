@@ -55,6 +55,7 @@ const prod: Src = {
   SES_FROM_EMAIL: "no-reply@settleme.cash",
   BREVO_API_KEY: "bk",
   WEB_ORIGIN: "https://settleme.cash",
+  NOT_ME_TOKEN_SECRET: "n".repeat(32),
 };
 const staging: Src = { ...prod, SETTLE_ENV: "staging", ONSWITCH_STAGING_ACCOUNT: "true" };
 const without = (src: Src, ...keys: string[]): Src => ({ ...src, ...Object.fromEntries(keys.map((k) => [k, undefined])) });
@@ -253,6 +254,31 @@ describe("escrow and PII keys", () => {
   it("keeps PII_KEYS order even for integer-like ids (the blind index uses the first)", () => {
     const e = loadEnv({ ...base, PII_KEYS: `2:${key32(2)},1:${key32(1)}`, PII_KEY_CURRENT: "1" });
     expect(e.piiKeys.order).toEqual(["2", "1"]);
+  });
+});
+
+describe("NOT_ME_TOKEN_SECRET", () => {
+  it("production config without NOT_ME_TOKEN_SECRET fails to load", () => {
+    expect(() => loadEnv(without(prod, "NOT_ME_TOKEN_SECRET"))).toThrow(/NOT_ME_TOKEN_SECRET: required when SETTLE_ENV=production/);
+    expect(() => loadEnv({ ...prod, NOT_ME_TOKEN_SECRET: "" })).toThrow(/NOT_ME_TOKEN_SECRET/);
+  });
+  it("is at least 32 bytes, and the error never echoes it", () => {
+    const short = "s3cr3t-".repeat(4); // 28 bytes
+    let msg = "";
+    try {
+      loadEnv({ ...prod, NOT_ME_TOKEN_SECRET: short });
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toMatch(/NOT_ME_TOKEN_SECRET: must be at least 32 bytes/);
+    expect(msg).not.toContain(short);
+    expect(() => loadEnv({ ...base, NOT_ME_TOKEN_SECRET: short })).toThrow(/NOT_ME_TOKEN_SECRET/);
+    // Bytes, not characters: 16 two-byte characters are 32 bytes.
+    expect(loadEnv({ ...prod, NOT_ME_TOKEN_SECRET: "é".repeat(16) }).notMeTokenSecret).toBe("é".repeat(16));
+  });
+  it("is optional outside production, where its absence turns recovery off", () => {
+    for (const src of [base, { ...base, SETTLE_ENV: "ci" }, staging]) expect(loadEnv(without(src, "NOT_ME_TOKEN_SECRET")).notMeTokenSecret).toBeUndefined();
+    expect(loadEnv(prod).notMeTokenSecret).toBe("n".repeat(32));
   });
 });
 

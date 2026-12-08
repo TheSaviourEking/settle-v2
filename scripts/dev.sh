@@ -27,6 +27,7 @@ done
 # Throwaway development secrets. Never reuse them anywhere real.
 export CODE_PEPPER="${CODE_PEPPER:-dev-code-pepper-0123456789abcdefghij}"
 export CHAIN_HOOK_SECRET="${CHAIN_HOOK_SECRET:-dev-chain-hook-secret-0123456789}"
+export NOT_ME_TOKEN_SECRET="${NOT_ME_TOKEN_SECRET:-dev-not-me-token-secret-0123456789abc}"
 export BASE_START_BLOCK="${BASE_START_BLOCK:-1}"
 export WEB_ORIGIN="${WEB_ORIGIN:-http://localhost:3000}"
 export API_PORT="${API_PORT:-4000}"

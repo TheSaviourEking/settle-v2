@@ -49,6 +49,8 @@ function assertComposable(env: Env): void {
     if (env.providers === "fake") throw new Error("PROVIDERS=fake is refused when SETTLE_ENV=production");
     if (env.email.primary === "fake" || env.email.primary === "none") throw new Error(`EMAIL_PROVIDER=${env.email.primary} is refused when SETTLE_ENV=production`);
     if (env.sms === "fake" || env.sms === "none") throw new Error(`SMS_PROVIDER=${env.sms} is refused when SETTLE_ENV=production`);
+    // The not-me link token is derived from it; the value itself is never part of the message.
+    if (Buffer.byteLength(env.notMeTokenSecret ?? "", "utf8") < 32) throw new Error("NOT_ME_TOKEN_SECRET (at least 32 bytes) is required when SETTLE_ENV=production");
   }
   if (env.providers === "real") {
     // The fake notifier's state lives in the fake schema, which real-provider environments never get.
@@ -219,6 +221,7 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     screening,
     feeRecipient: env.offrampFeeRecipient,
     webOrigin: env.webOrigin,
+    notMeTokenSecret: env.notMeTokenSecret,
     vault,
     watcher,
     notifier: buildNotifier(env, () => createFakeNotifier({ db }), log, http),

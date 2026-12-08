@@ -39,6 +39,8 @@ export type WorkerDeps = {
   reporter: ErrorReporter;
   /** The web app's origin, for links in emails (env WEB_ORIGIN). */
   webOrigin: string;
+  /** Derives the "It wasn't me" link token (env NOT_ME_TOKEN_SECRET). Unset outside production: recovery is off. Never log it. */
+  notMeTokenSecret: string | undefined;
   workerId: string;
   /** Tunables; the defaults are the production values. Tests inject shorter ones. */
   leaseMs?: number;
