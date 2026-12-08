@@ -87,6 +87,35 @@ describe("transfer.send", () => {
     expect((await transfer(h, s.transferId)).state).toBe("reserved");
   });
 
+  it("a frozen or locked sender holds the queued send: no call, no attempt, the reserve stays (D9)", async () => {
+    await seedConfig(h);
+    const s = await seedSend(h, clock, fakes, { amount: "50.00" });
+    await h.t.owner`update users set frozen_at = ${clock.now()} where id = ${s.senderId}`;
+    await runOutboxOnce(payoutDeps(h, clock, fakes));
+    const [frozen] = await outboxRows(h, "transfer.send");
+    expect(frozen).toMatchObject({ status: "pending", attempts: 0 });
+    expect(frozen?.in_future_s).toBeGreaterThan(50);
+    // Locked with a time: held until it.
+    await h.t.owner`update users set frozen_at = null, money_out_locked_until = ${new Date(Date.now() + 7_200_000)} where id = ${s.senderId}`;
+    await h.t.owner`update outbox set available_at = now() where topic = 'transfer.send'`;
+    await runOutboxOnce(payoutDeps(h, clock, fakes));
+    const [locked] = await outboxRows(h, "transfer.send");
+    expect(locked).toMatchObject({ status: "pending", attempts: 0 });
+    expect(locked?.in_future_s).toBeGreaterThan(3_600);
+    expect(fakes.transfers).toEqual([]);
+    expect((await transfer(h, s.transferId)).state).toBe("reserved");
+    expect(h.logs.filter((l) => l.event === "transfer.send_held")).toEqual([
+      { event: "transfer.send_held", transferId: s.transferId, serial: s.serial, block: "ACCOUNT_FROZEN" },
+      { event: "transfer.send_held", transferId: s.transferId, serial: s.serial, block: "MONEY_OUT_LOCKED" },
+    ]);
+    // Unlocked by ops (as the owner): the send goes.
+    await h.t.owner`update users set money_out_locked_until = null where id = ${s.senderId}`;
+    await h.t.owner`update outbox set available_at = now() where topic = 'transfer.send'`;
+    await runOutboxOnce(payoutDeps(h, clock, fakes));
+    expect(fakes.transfers).toHaveLength(1);
+    expect((await transfer(h, s.transferId)).state).not.toBe("reserved");
+  });
+
   it("is never retried: a send job that dies before the call alerts a person once and keeps the reserve", async () => {
     await seedConfig(h);
     const s = await seedSend(h, clock, fakes, { amount: "50.00" });

@@ -223,6 +223,31 @@ describe("payout.initiate", () => {
     expect((await payout(h, queued.payoutId)).state).toBe("initiated");
   });
 
+  it("a frozen or locked account holds a reserved payout: no provider call, the reserve stays (D9)", async () => {
+    await seedConfig(h);
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const p = await seedPayout(h, clock, { amount: "20.00" });
+    const before = await balances(h, p.userId);
+    // Frozen after the confirm: held on the normal backoff, for as long as the freeze lasts.
+    await h.t.owner`update users set frozen_at = ${clock.now()} where id = ${p.userId}`;
+    expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "defer", delayMs: 60_000 });
+    // Locked with a time: held until it.
+    await h.t.owner`update users set frozen_at = null, money_out_locked_until = ${new Date(clock.now().getTime() + 3_600_000)} where id = ${p.userId}`;
+    expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "defer", delayMs: 3_600_000 });
+    expect(await fakes.offramp.count()).toBe(0);
+    expect((await payout(h, p.payoutId)).state).toBe("reserved");
+    expect(await balances(h, p.userId)).toEqual(before);
+    expect(h.logs.filter((l) => l.event === "payout.initiate_held" && l["payoutId"] === p.payoutId)).toEqual([
+      { event: "payout.initiate_held", payoutId: p.payoutId, block: "ACCOUNT_FROZEN" },
+      { event: "payout.initiate_held", payoutId: p.payoutId, block: "MONEY_OUT_LOCKED" },
+    ]);
+    // Unlocked by ops (as the owner): the job goes on.
+    await h.t.owner`update users set money_out_locked_until = null where id = ${p.userId}`;
+    expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "complete" });
+    expect((await payout(h, p.payoutId)).state).toBe("initiated");
+  });
+
   it("from_account mode skips the transfer", async () => {
     await seedConfig(h, { offrampFromAccount: true });
     const fakes = payoutFakes(clock);
