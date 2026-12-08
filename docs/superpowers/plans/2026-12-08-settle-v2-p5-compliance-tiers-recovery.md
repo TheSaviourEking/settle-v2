@@ -1126,7 +1126,7 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
     - The `verificationView(deps, userId)` deps gain `kyc`.
   - `GET /v1/limits` → `LimitsView`
   - `POST /v1/me/recovery-checkup`
-- **Unauthenticated:** the cookie is set on start and cleared on done or dead. `SameSite=Strict`, `Path=/v1/recovery`.
+- **Unauthenticated:** the cookie is set on start and cleared on done or dead. `SameSite=Strict`, `Path=${PUBLIC_API_PREFIX}/recovery` (default `/api/v1/recovery`), the path the browser requests through the proxy; set and cleared with the same options.
   - `POST /v1/recovery/start` → `{}` and the cookie (the client shows the bank form next)
   - `/bank`, `/identity`, `/document`, `/contact`, `/verify` → `{ step: RecoveryStep }` (Task 1). On `done`, `/verify` also sets the session cookie; the session token is never in the body (pre-flight C24).
   - No response carries a user id, name or contact, masked or not (pre-flight C18).
