@@ -1,6 +1,6 @@
 import { normalizeAddress, type Outcome } from "@settle/contracts";
 import { moneyOutBlock, type MoneyOutBlock, type PayoutEvent } from "@settle/domain";
-import type { OfframpProvider, OfframpView, PayoutPatch, PayoutRecord, Repos } from "@settle/ports";
+import { OUTBOX_MAX_DEFER_MS, type OfframpProvider, type OfframpView, type PayoutPatch, type PayoutRecord, type Repos } from "@settle/ports";
 import { applyTransition, payoutTx, payoutWallet, type PayoutJobDeps } from "./applyTransition.js";
 
 export type InitiateDeps = PayoutJobDeps & { offramp: OfframpProvider; feeRecipient: string };
@@ -21,13 +21,14 @@ export const CONFLICT_DEFER_MS = 1_000;
 
 /**
  * D9: how long a reserved payout or transfer of a frozen or locked account waits before looking again. A lock
- * with an end waits until it; a freeze, or a lock with no valid end, on the paused backoff. Nothing is released:
- * the money stays reserved, and ops decides on a frozen account.
+ * with an end waits until it, at most the outbox's longest defer (a longer lock defers again); a freeze, or a lock
+ * with no valid end, on the paused backoff. Nothing is released: the money stays reserved, and ops decides on a
+ * frozen account.
  */
 export function heldDeferMs(block: NonNullable<MoneyOutBlock>, now: Date): number {
   if (block.code === "MONEY_OUT_LOCKED" && block.unlockAt !== null) {
     const ms = block.unlockAt.getTime() - now.getTime();
-    if (Number.isFinite(ms)) return Math.max(ms, CONFLICT_DEFER_MS);
+    if (Number.isFinite(ms)) return Math.min(Math.max(ms, CONFLICT_DEFER_MS), OUTBOX_MAX_DEFER_MS);
   }
   return PAUSED_DEFER_MS;
 }

@@ -1,5 +1,5 @@
 import { newId } from "@settle/contracts";
-import type { OutboxRepo } from "@settle/ports";
+import { OUTBOX_MAX_DEFER_MS, type OutboxRepo } from "@settle/ports";
 import { sql } from "drizzle-orm";
 import type { Db, Tx } from "./db.js";
 import { outbox } from "./schema/index.js";
@@ -88,7 +88,7 @@ export async function complete(db: Db, id: string, workerId: string): Promise<vo
  * No-op if the message is already done or dead.
  */
 export async function defer(db: Db, id: string, delayMs: number, workerId: string): Promise<void> {
-  boundedInt("delayMs", delayMs, MAX_DEFER_MS);
+  boundedInt("delayMs", delayMs, OUTBOX_MAX_DEFER_MS);
   await db.execute(sql`
     update outbox set
       available_at = now() + make_interval(secs => ${delayMs}::bigint / 1000.0),
@@ -123,7 +123,6 @@ export async function fail(db: Db, id: string, error: string, opts: { maxAttempt
 }
 
 const MAX_LEASE_MS = 3_600_000; // 1 h
-const MAX_DEFER_MS = 86_400_000; // 24 h
 const MAX_INT4 = 2_147_483_647;
 
 function boundedInt(name: string, n: number, max = MAX_INT4): void {

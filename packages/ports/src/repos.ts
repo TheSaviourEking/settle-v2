@@ -20,6 +20,9 @@ export interface LedgerRepo {
   entriesFor(key: string, limit: number): Promise<LedgerEntryLine[]>;
 }
 
+/** The longest an outbox message may be deferred in one step (24 h). A job that must wait longer defers again. */
+export const OUTBOX_MAX_DEFER_MS = 86_400_000;
+
 export interface OutboxRepo {
   /**
    * Enqueues `payload` for `topic`, in the caller's transaction: it is delivered only if that
