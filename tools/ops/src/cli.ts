@@ -108,21 +108,30 @@ const actorOf = (io: CliIo): string => `ops-cli:${io.user}`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const UNPARSEABLE = "(unparseable URL)";
+const HOST = /^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:.]+\])(?::\d{1,5})?$/i;
+const DATABASE = /^[a-z0-9_$.-]*$/i;
+
 /**
- * `host[:port]/database` of a postgres URL, never its user, password or options; null if it is not one. Read
- * by hand, not with `new URL`, whose error carries the whole input.
+ * `host[:port]/database` of a postgres URL, never its user, password or options; null if it is not a postgres
+ * URL at all. Read by hand, not with `new URL`, whose error carries the whole input. The userinfo ends at the
+ * LAST `@` (a raw password may hold `@`, `?` or `#`). Anything ambiguous is `(unparseable URL)`: a `/` before
+ * that `@` (the `@` could be in the path or the options), or a host or database name that is not plainly one.
  */
 function targetOf(url: string): string | null {
-  const m = /^postgres(?:ql)?:\/\/(.*)$/i.exec(url.trim());
+  const m = /^postgres(?:ql)?:\/\/(.*)$/is.exec(url.trim());
   if (!m) return null;
   const rest = m[1] ?? "";
-  const end = rest.search(/[?#]/);
-  const main = end < 0 ? rest : rest.slice(0, end);
-  const hostPath = main.slice(main.lastIndexOf("@") + 1);
-  const slash = hostPath.indexOf("/");
-  const host = slash < 0 ? hostPath : hostPath.slice(0, slash);
-  const database = slash < 0 ? "" : hostPath.slice(slash + 1);
-  return host ? `${host}/${database}` : null;
+  const at = rest.lastIndexOf("@");
+  if (at >= 0 && rest.slice(0, at).includes("/")) return UNPARSEABLE;
+  const afterAt = rest.slice(at + 1);
+  const hostEnd = afterAt.search(/[/?#]/);
+  const host = hostEnd < 0 ? afterAt : afterAt.slice(0, hostEnd);
+  const path = hostEnd >= 0 && afterAt[hostEnd] === "/" ? afterAt.slice(hostEnd + 1) : "";
+  const dbEnd = path.search(/[?#]/);
+  const database = dbEnd < 0 ? path : path.slice(0, dbEnd);
+  if (!host || !HOST.test(host) || !DATABASE.test(database)) return UNPARSEABLE;
+  return `${host}/${database}`;
 }
 
 type DbRun = {
@@ -163,7 +172,8 @@ function confirmed(io: CliIo, flags: Set<string>, usage: string): number | null 
   if (flags.has("yes")) return null;
   const target = io.env.DATABASE_URL ? targetOf(io.env.DATABASE_URL) : null;
   if (target) io.out(`database: ${target}`);
-  return fail(io, "this changes the database above: check it, then run the same command with --yes", usage);
+  const which = target && target !== UNPARSEABLE ? "the database above" : "the database DATABASE_URL names";
+  return fail(io, `this changes ${which}: check it, then run the same command with --yes`, usage);
 }
 
 /**

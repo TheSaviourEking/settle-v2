@@ -260,6 +260,33 @@ describe("ops kyc:decide", () => {
     expect([...out, ...err].join("\n")).not.toContain("secretpw");
   });
 
+  it("the target line never carries the user or any part of the password, however odd the URL", async () => {
+    const cases: Array<[string, string]> = [
+      ["postgres://u:sec?retpw@h/d", "h/d"],
+      ["postgres://u:sec#retpw@h:5432/d", "h:5432/d"],
+      ["postgres://u:p@ss@h/d", "h/d"],
+      ["postgres://u:secretpw@h:5x/d", "(unparseable URL)"],
+      ["postgres://h/d?password=se@cret", "(unparseable URL)"],
+    ];
+    for (const [url, shown] of cases) {
+      out = [];
+      err = [];
+      const env = { ...io().env, DATABASE_URL: url };
+      // Without --yes: the target is named and nothing connects.
+      expect(await runUnfreeze(["ada", "--note", "x"], io({ env })), url).toBe(1);
+      expect(out, url).toEqual([`database: ${shown}`]);
+      const all = [...out, ...err].join("\n");
+      for (const secret of ["secretpw", "sec", "retpw", "p@ss", "cret", "u:"]) expect(all, `${url} ${secret}`).not.toContain(secret);
+      if (shown === "(unparseable URL)") expect(err.join("\n"), url).not.toMatch(/database above/);
+    }
+    // No URL at all: no target line, and no talk of one.
+    out = [];
+    err = [];
+    expect(await runIdRelease(["bob", "bvn", "--note", "x"], io({ env: {} }))).toBe(1);
+    expect(out).toEqual([]);
+    expect(err.join("\n")).not.toMatch(/database above/);
+  });
+
   it("an entry that throws prints the error's name only", async () => {
     const boom = async (): Promise<number> => {
       throw new TypeError("postgres://u:secretpw@h/d is broken");
