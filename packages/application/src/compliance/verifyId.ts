@@ -14,6 +14,9 @@ export type ApplyTier2Deps = { uow: UnitOfWork; clock: Clock; log: Logger };
 /** ID lookups (BVN and NIN, Tier 2 and recovery together) per user per Lagos day (D6). Document checks are counted apart. */
 export const ID_LOOKUPS_PER_DAY = 3;
 
+/** One lookup in flight per user: well above the adapter's 10 s deadline, so the daily row count is never raced. */
+export const LOOKUP_GUARD_MS = 30_000;
+
 /** An open case of these kinds means a person is already looking at the user's identity (pre-flight C9). */
 const IN_REVIEW: ReadonlySet<CaseKind> = new Set(["person_screen", "document_review"]);
 
@@ -26,6 +29,7 @@ const unavailable = () => refuse("VERIFICATION_UNAVAILABLE", `We couldn't check 
 const inReview = () => refuse("VERIFICATION_IN_REVIEW", `We're already checking your details and will email you when it's done. ${SAFE}`);
 const rateLimited = () =>
   refuse("RATE_LIMITED", `You've used today's ${ID_LOOKUPS_PER_DAY} tries. You can try again after midnight, Lagos time. ${SAFE} Getting paid is never paused by a limit.`);
+const lookupBusy = () => refuse("RATE_LIMITED", `We're still checking your last try. Wait half a minute and try again. ${SAFE}`);
 const idNotFound = (kind: IdKind) => refuse("ID_NOT_FOUND", `We couldn't find that ${ID_NAMES[kind]}. Check the number and try again. ${SAFE}`);
 const idMismatch = (kind: IdKind) =>
   refuse("ID_MISMATCH", `The name on that ${ID_NAMES[kind]} doesn't match the name on your bank account, so we couldn't verify it. ${SAFE}`);
@@ -58,11 +62,14 @@ async function recordCheck(r: Repos, c: Check, status: CheckStatus, at: Date): P
  *  1. `tier2Enabled` (else TIER_OFF); a user already at Tier 2 or 3 gets `ok({ tier })` and nothing happens;
  *     the number must be 11 digits (VALIDATION).
  *  2. An open person-screen or document-review case answers VERIFICATION_IN_REVIEW, with no lookup.
- *  3. At most `ID_LOOKUPS_PER_DAY` lookups per Lagos day (RATE_LIMITED): each decided check is one row, so an
- *     `unknown` answer, which writes nothing, spends nothing.
- *  4. The lookup: NOT_FOUND is ID_NOT_FOUND; `unknown` is VERIFICATION_UNAVAILABLE.
+ *  3. One lookup in flight per user (`LOOKUP_GUARD_MS`), then at most `ID_LOOKUPS_PER_DAY` lookups per Lagos day
+ *     (both RATE_LIMITED): each answered lookup is one check row, so an `unknown` answer (or a throw), which
+ *     writes nothing, spends nothing.
+ *  4. The lookup: any refusal (NOT_FOUND or another code) is a counted `not_found` check and ID_NOT_FOUND;
+ *     `unknown` or a throw is VERIFICATION_UNAVAILABLE.
  *  5. The ID's name must match one of the user's verified bank account names, else ID_MISMATCH.
- *  6. The person screen: not clear-or-flagged is VERIFICATION_UNAVAILABLE; flagged holds the check for a person
+ *  6. The person screen: not clear-or-flagged is VERIFICATION_UNAVAILABLE (uncounted: no final check status
+ *     fits a matched name with no screen result); flagged holds the check for a person
  *     (`screen_review`, a `person_screen` case and a `verification_review` email) and answers `{ review: true }`.
  *  7. Clear: `applyTier2`'s transaction claims the number, stores it and raises the tier.
  * Provider calls run outside any transaction. Nothing personal is logged: only the check id and the outcome.
@@ -78,6 +85,8 @@ export async function verifyTier2(deps: VerifyIdDeps, userId: string, i: { kind:
       return { stop: refuse("VALIDATION", `A ${ID_NAMES_JOINED} is 11 digits. Check it and try again. ${SAFE}`) };
     }
     if ((await r.compliance.openCasesOf(userId)).some((c) => IN_REVIEW.has(c.kind))) return { stop: inReview() };
+    // Serialises lookups per user (consumeRate holds the bucket's lock), so parallel tries cannot all pass the count below.
+    if (!(await r.identity.consumeRate([{ bucket: `kyc:lookup:${userId}`, limit: 1, windowMs: LOOKUP_GUARD_MS }], now))) return { stop: lookupBusy() };
     if ((await r.compliance.countChecksSince(userId, ["bvn", "nin"], lagosDayStart(now))) >= ID_LOOKUPS_PER_DAY) return { stop: rateLimited() };
     return { accountNames: (await r.accounts.listBankAccountsPublic(userId)).map((a) => a.accountName) };
   });
@@ -89,14 +98,22 @@ export async function verifyTier2(deps: VerifyIdDeps, userId: string, i: { kind:
     deps.log.info("kyc.tier2", { checkId: check.id, outcome: status });
   };
 
-  const found = await deps.kyc.lookupId({ kind: i.kind, number: i.number });
-  if (found.kind === "rejected" && found.code === "NOT_FOUND") {
+  let found: Awaited<ReturnType<KycProvider["lookupId"]>>;
+  try {
+    found = await deps.kyc.lookupId({ kind: i.kind, number: i.number });
+  } catch {
+    // The error is never logged: an adapter's message may carry the number.
+    deps.log.warn("kyc.tier2", { outcome: "lookup_unavailable", result: "throw" });
+    return unavailable();
+  }
+  if (found.kind === "unknown") {
+    deps.log.warn("kyc.tier2", { outcome: "lookup_unavailable", result: "unknown" });
+    return unavailable();
+  }
+  // Any definite refusal was an answered (paid) lookup: it counts, so it cannot be repeated without limit.
+  if (found.kind === "rejected") {
     await record("not_found");
     return idNotFound(i.kind);
-  }
-  if (found.kind !== "ok") {
-    deps.log.warn("kyc.tier2", { outcome: "lookup_unavailable", result: found.kind });
-    return unavailable();
   }
 
   // Any verified account may match (D3): names differ between banks only in order and extras, which the rule allows.
@@ -143,7 +160,11 @@ async function apply(deps: ApplyTier2Deps, c: Check, fresh: boolean): Promise<Ou
       if (!profile) throw new Refused(notFound());
       if (!fresh) {
         const stored = await r.compliance.checkById(c.id);
-        if (stored?.status === "matched") return ok({ tier: raised(profile.tier) });
+        if (stored?.status === "matched") {
+          // Applied before. Answer the tier as it is now; a user since put back below Tier 2 is for ops, not a retry.
+          if (profile.tier < 2) throw new Refused(refuse("CONFLICT", "That check was applied, but the account is no longer above Tier 1."));
+          return ok({ tier: raised(profile.tier) });
+        }
         if (stored?.status !== "screen_review") throw new Refused(refuse("CONFLICT", "That check was already decided."));
       }
       const claim = await r.compliance.claimVerifiedId(c.kind, c.number, c.userId, now);

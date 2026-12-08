@@ -1,7 +1,7 @@
 import { createFakeKyc, createFakeScreening, FixedClock, memoryStore, type FakeKyc, type FakeScreening } from "@settle/fakes";
 import { createUnitOfWork } from "@settle/persistence";
 import { testCipher, useTestDb } from "@settle/persistence/testing";
-import { newId, type Outcome } from "@settle/contracts";
+import { newId, rejected, type Outcome } from "@settle/contracts";
 import type { KycProvider, Logger } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
 import { NOTIFY_COMPLIANCE } from "./notices.js";
@@ -54,6 +54,8 @@ const counted = (k: KycProvider): KycProvider => ({
 const silent: Logger = { info: () => {}, warn: () => {}, error: () => {}, child: () => silent };
 const deps = (over: Partial<VerifyIdDeps> = {}): VerifyIdDeps => ({ uow: t.uow, clock, kyc: counted(kyc), screening, log: silent, ...over });
 const codeOf = (o: Outcome<unknown>) => (o.kind === "rejected" ? o.code : o.kind);
+/** One lookup per user per 30 s (the in-flight guard): sequential tries in a test wait past it. */
+const later = () => clock.advance(31_000);
 
 const tierOf = async (id: string) => (await t.owner<{ tier: number }[]>`select tier from users where id = ${id}`)[0]?.tier;
 const verifiedIds = () => t.owner<{ kind: string; user_id: string }[]>`select kind, user_id from verified_ids order by user_id, kind`;
@@ -129,6 +131,7 @@ describe("verifyTier2", () => {
     // The fake answers unknown for a number ending 99.
     for (let i = 0; i < 4; i++) {
       expect(codeOf(await verifyTier2(deps(), ADA, { kind: "bvn", number: "22345678999" }))).toBe("VERIFICATION_UNAVAILABLE");
+      later();
     }
     expect(lookups).toBe(4);
     expect(await checks()).toEqual([]);
@@ -210,7 +213,10 @@ describe("verifyTier2", () => {
 
   it("a fourth lookup in one Lagos day is RATE_LIMITED", async () => {
     await kyc.setIdentity("bvn", BVN, { first: "Chidi", middle: null, last: "Okafor" });
-    for (let i = 0; i < 3; i++) expect(codeOf(await verifyTier2(deps(), ADA, { kind: "bvn", number: BVN }))).toBe("ID_MISMATCH");
+    for (let i = 0; i < 3; i++) {
+      expect(codeOf(await verifyTier2(deps(), ADA, { kind: "bvn", number: BVN }))).toBe("ID_MISMATCH");
+      later();
+    }
     expect(lookups).toBe(3);
     expect(codeOf(await verifyTier2(deps(), ADA, { kind: "nin", number: NIN }))).toBe("RATE_LIMITED");
     expect(lookups).toBe(3);
@@ -260,12 +266,98 @@ describe("verifyTier2", () => {
     expect(lookups).toBe(0);
   });
 
-  it("two verifications at once raise the tier once", async () => {
-    const [a, b] = await Promise.all([verifyTier2(deps(), ADA, { kind: "bvn", number: BVN }), verifyTier2(deps(), ADA, { kind: "bvn", number: BVN })]);
-    expect([codeOf(a), codeOf(b)]).toEqual(["ok", "ok"]);
+  it("two approvals of one screen_review check at once raise the tier once", async () => {
+    await screening.flagPerson("Okafor", "review");
+    await verifyTier2(deps(), ADA, { kind: "bvn", number: BVN });
+    const [check] = await checks();
+    if (!check) throw new Error("no check");
+    const [a, b] = await Promise.all([applyTier2(deps(), check.id), applyTier2(deps(), check.id)]);
+    expect([a, b]).toEqual([
+      { kind: "ok", value: { tier: 2 } },
+      { kind: "ok", value: { tier: 2 } },
+    ]);
     expect(await verifiedIds()).toEqual([{ kind: "bvn", user_id: ADA }]);
     expect(await tierOf(ADA)).toBe(2);
-    expect((await outbox()).map((m) => m.payload["template"])).toEqual(["identity_verified"]);
+    expect((await outbox()).map((m) => m.payload["template"])).toEqual(["verification_review", "identity_verified"]);
+  });
+
+  it("only one lookup is in flight per user: parallel tries past it are RATE_LIMITED with nothing written", async () => {
+    await kyc.setIdentity("bvn", BVN, { first: "Chidi", middle: null, last: "Okafor" });
+    for (let i = 0; i < 2; i++) {
+      expect(codeOf(await verifyTier2(deps(), ADA, { kind: "bvn", number: BVN }))).toBe("ID_MISMATCH");
+      later();
+    }
+    expect(lookups).toBe(2);
+    const results = await Promise.all(Array.from({ length: 5 }, () => verifyTier2(deps(), ADA, { kind: "bvn", number: BVN })));
+    expect(results.map(codeOf).sort()).toEqual(["ID_MISMATCH", "RATE_LIMITED", "RATE_LIMITED", "RATE_LIMITED", "RATE_LIMITED"]);
+    expect(lookups).toBe(3);
+    expect(await checks()).toHaveLength(3);
+    later();
+    expect(codeOf(await verifyTier2(deps(), ADA, { kind: "bvn", number: BVN }))).toBe("RATE_LIMITED");
+    expect(lookups).toBe(3);
+  });
+
+  it("two tries 31 s apart both reach the provider; inside 30 s the second waits", async () => {
+    expect(codeOf(await verifyTier2(deps(), ADA, { kind: "bvn", number: "33345678901" }))).toBe("ID_NOT_FOUND");
+    clock.advance(29_000);
+    const r = await verifyTier2(deps(), ADA, { kind: "bvn", number: "33345678901" });
+    expect(codeOf(r)).toBe("RATE_LIMITED");
+    expect(r.kind === "rejected" && r.message).toContain("Your balance and limits are unchanged.");
+    expect(lookups).toBe(1);
+    clock.advance(2_000);
+    expect(codeOf(await verifyTier2(deps(), ADA, { kind: "bvn", number: "33345678901" }))).toBe("ID_NOT_FOUND");
+    expect(lookups).toBe(2);
+  });
+
+  it("a lookup refused for any reason counts toward the 3", async () => {
+    const refusing = { ...kyc, lookupId: async () => rejected("INVALID_NUMBER", "nope") };
+    for (let i = 0; i < 3; i++) {
+      expect(codeOf(await verifyTier2(deps({ kyc: counted(refusing) }), ADA, { kind: "nin", number: NIN }))).toBe("ID_NOT_FOUND");
+      later();
+    }
+    expect((await checks()).map((c) => c.status)).toEqual(["not_found", "not_found", "not_found"]);
+    expect(codeOf(await verifyTier2(deps(), ADA, { kind: "bvn", number: BVN }))).toBe("RATE_LIMITED");
+    expect(lookups).toBe(3);
+  });
+
+  it("a lookup that throws is VERIFICATION_UNAVAILABLE and spends nothing", async () => {
+    const throwing = { ...kyc, lookupId: async () => Promise.reject(new Error("socket hang up")) };
+    expect(codeOf(await verifyTier2(deps({ kyc: throwing }), ADA, { kind: "bvn", number: BVN }))).toBe("VERIFICATION_UNAVAILABLE");
+    expect(await checks()).toEqual([]);
+  });
+
+  it("a user already holding a different verified BVN is ID_MISMATCH, and nothing changes", async () => {
+    const OLD = "55545678901";
+    expect(await t.uow.run((r) => r.compliance.claimVerifiedId("bvn", OLD, ADA, NOW))).toBe("claimed");
+    expect(codeOf(await verifyTier2(deps(), ADA, { kind: "bvn", number: BVN }))).toBe("ID_MISMATCH");
+    expect(await t.owner`select user_id from verified_ids`).toEqual([{ user_id: ADA }]);
+    expect(await t.uow.run((r) => r.compliance.idNumberMatches(ADA, "bvn", BVN))).not.toBe("match");
+    expect((await checks()).map((c) => c.status)).toEqual(["mismatch"]);
+    expect(await tierOf(ADA)).toBe(1);
+    expect(await outbox()).toEqual([]);
+  });
+
+  it("a different BVN already stored rolls the claim back: ID_MISMATCH and no verified_ids row", async () => {
+    const OLD = "55545678901";
+    expect(await t.uow.run((r) => r.compliance.setIdNumber(ADA, "bvn", OLD, NOW))).toBe("stored");
+    expect(codeOf(await verifyTier2(deps(), ADA, { kind: "bvn", number: BVN }))).toBe("ID_MISMATCH");
+    expect(await verifiedIds()).toEqual([]);
+    expect(await t.uow.run((r) => r.compliance.idNumberMatches(ADA, "bvn", BVN))).toBe("differs");
+    expect((await checks()).map((c) => c.status)).toEqual(["mismatch"]);
+    expect(await tierOf(ADA)).toBe(1);
+    expect(await outbox()).toEqual([]);
+  });
+
+  it("an applied check answers the real tier, and CONFLICT if the user is no longer above Tier 1", async () => {
+    await screening.flagPerson("Okafor", "review");
+    await verifyTier2(deps(), ADA, { kind: "bvn", number: BVN });
+    const [check] = await checks();
+    if (!check) throw new Error("no check");
+    expect(codeOf(await applyTier2(deps(), check.id))).toBe("ok");
+    await t.owner`update users set tier = 3 where id = ${ADA}`;
+    expect(await applyTier2(deps(), check.id)).toEqual({ kind: "ok", value: { tier: 3 } });
+    await t.owner`update users set tier = 1 where id = ${ADA}`;
+    expect(codeOf(await applyTier2(deps(), check.id))).toBe("CONFLICT");
   });
 
   it("the number never appears in logs", async () => {
@@ -279,7 +371,11 @@ describe("verifyTier2", () => {
     const uow = createUnitOfWork(t.db, { cipher: testCipher(), log });
     const d = deps({ uow, log });
     await verifyTier2(d, ADA, { kind: "bvn", number: "33345678901" }); // not found
+    later();
     await verifyTier2(d, ADA, { kind: "bvn", number: "22345678999" }); // unknown
+    later();
+    await verifyTier2({ ...d, kyc: { ...kyc, lookupId: async ({ number }) => Promise.reject(new Error(`adapter failed for ${number}`)) } }, ADA, { kind: "bvn", number: "44445678901" }); // throws
+    later();
     await screening.flagPerson("Okafor", "review");
     await verifyTier2(d, ADA, { kind: "bvn", number: BVN }); // review: opens a case (alerted)
     const [check] = await checks().then((c) => c.filter((x) => x.status === "screen_review"));
@@ -287,6 +383,6 @@ describe("verifyTier2", () => {
     await verifyTier2(d, BOB, { kind: "bvn", number: BVN }); // in use
     expect(lines.length).toBeGreaterThan(0);
     const text = JSON.stringify(lines);
-    for (const n of [BVN, "33345678901", "22345678999", "Okafor", "OKAFOR"]) expect(text).not.toContain(n);
+    for (const n of [BVN, "33345678901", "22345678999", "44445678901", "Okafor", "OKAFOR"]) expect(text).not.toContain(n);
   });
 });
