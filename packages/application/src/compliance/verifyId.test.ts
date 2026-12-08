@@ -302,7 +302,8 @@ describe("verifyTier2", () => {
     clock.advance(29_000);
     const r = await verifyTier2(deps(), ADA, { kind: "bvn", number: "33345678901" });
     expect(codeOf(r)).toBe("RATE_LIMITED");
-    expect(r.kind === "rejected" && r.message).toContain("Your balance and limits are unchanged.");
+    // Only asks to wait: true whether the last try is still running or already failed.
+    expect(r.kind === "rejected" && r.message).toBe("Wait half a minute and try again. Your balance and limits are unchanged.");
     expect(lookups).toBe(1);
     clock.advance(2_000);
     expect(codeOf(await verifyTier2(deps(), ADA, { kind: "bvn", number: "33345678901" }))).toBe("ID_NOT_FOUND");

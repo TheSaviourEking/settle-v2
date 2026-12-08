@@ -29,7 +29,7 @@ const unavailable = () => refuse("VERIFICATION_UNAVAILABLE", `We couldn't check 
 const inReview = () => refuse("VERIFICATION_IN_REVIEW", `We're already checking your details and will email you when it's done. ${SAFE}`);
 const rateLimited = () =>
   refuse("RATE_LIMITED", `You've used today's ${ID_LOOKUPS_PER_DAY} tries. You can try again after midnight, Lagos time. ${SAFE} Getting paid is never paused by a limit.`);
-const lookupBusy = () => refuse("RATE_LIMITED", `We're still checking your last try. Wait half a minute and try again. ${SAFE}`);
+const lookupBusy = () => refuse("RATE_LIMITED", `Wait half a minute and try again. ${SAFE}`);
 const idNotFound = (kind: IdKind) => refuse("ID_NOT_FOUND", `We couldn't find that ${ID_NAMES[kind]}. Check the number and try again. ${SAFE}`);
 const idMismatch = (kind: IdKind) =>
   refuse("ID_MISMATCH", `The name on that ${ID_NAMES[kind]} doesn't match the name on your bank account, so we couldn't verify it. ${SAFE}`);
