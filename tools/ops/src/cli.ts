@@ -1,6 +1,6 @@
-import { completeRecovery, settleCheck } from "@settle/application";
+import { settleCheck } from "@settle/application";
 import { loadPiiEnv } from "@settle/config";
-import { newId, type Outcome, type RecoveryStep } from "@settle/contracts";
+import { newId } from "@settle/contracts";
 import { createDb, createUnitOfWork, fieldCipherForEnv, type Db, type FieldCipher } from "@settle/persistence";
 import type { Logger, Repos, UnitOfWork } from "@settle/ports";
 
@@ -10,16 +10,9 @@ export type CliIo = {
   /**
    * `DATABASE_URL` is the OWNER connection, as for `config:set`: only the table owner may clear a freeze, lower a
    * tier or delete a verified ID. `SETTLE_ENV` and the PII keys are read only by `kyc:decide`, which opens a
-   * held ID number to apply it. `NOT_ME_TOKEN_SECRET` too: approving a recovery document completes the recovery,
-   * whose contact change stores the not-me token's hash; without it the worker completes it.
+   * held ID number to apply it.
    */
-  env: {
-    DATABASE_URL?: string | undefined;
-    SETTLE_ENV?: string | undefined;
-    PII_KEYS?: string | undefined;
-    PII_KEY_CURRENT?: string | undefined;
-    NOT_ME_TOKEN_SECRET?: string | undefined;
-  };
+  env: { DATABASE_URL?: string | undefined; SETTLE_ENV?: string | undefined; PII_KEYS?: string | undefined; PII_KEY_CURRENT?: string | undefined };
   now(): Date;
   /** The operator's OS user: the audit actor is `ops-cli:{user}`. */
   user: string;
@@ -282,8 +275,8 @@ const DECIDE_USAGE = "usage: pnpm ops:kyc:decide <checkId> approve|reject --note
  * application's `settleCheck` (the same code as the automatic path). Either row of a NIN and BVN pair names the
  * try; before acting on one it prints the BVN's verdict and the try's open case kinds. Only this command applies
  * a pair: `case:close` on one of its cases never does. Needs the PII keys: approving an ID check opens the held
- * numbers to claim them. Approving a recovery document completes the recovery (`completeRecovery`, with
- * `NOT_ME_TOKEN_SECRET`) and prints its step by attempt id; one not completed is retried by the worker's sweep.
+ * numbers to claim them. Approving a recovery document only records the pass (`identity_passed_at`): the worker's
+ * sweep completes the recovery with its own not-me secret, so ops never holds that secret (ATO-2).
  */
 export async function runKycDecide(argv: string[], io: CliIo): Promise<number> {
   const args = parse(argv, ["note"]);
@@ -305,22 +298,9 @@ export async function runKycDecide(argv: string[], io: CliIo): Promise<number> {
     // Before acting on a NIN and BVN pair, what a person is deciding: the BVN's verdict and the try's open cases.
     const pair = UUID.test(checkId) ? await uowOf(db, cipher).run((r) => pairSummary(r, checkId)) : null;
     if (pair) io.out(`pair ${pair.anchorId}: BVN ${pair.verdict ?? "unconfirmed"}; open cases: ${pair.openCases.join(", ") || "none"}`);
-    const uow = uowOf(db, cipher);
-    const clock = { now: io.now };
-    const completions: Array<{ attemptId: string; out: Outcome<{ step: RecoveryStep }> }> = [];
-    const complete = async (attemptId: string) => {
-      const out = await completeRecovery({ uow, clock, log: quiet, notMeTokenSecret: io.env.NOT_ME_TOKEN_SECRET }, attemptId);
-      completions.push({ attemptId, out });
-      return out;
-    };
-    const settled = await settleCheck({ uow, clock, log: quiet, completeRecovery: complete }, checkId, decision, { actor: actorOf(io), note: n.note });
+    const settled = await settleCheck({ uow: uowOf(db, cipher), clock: { now: io.now }, log: quiet }, checkId, decision, { actor: actorOf(io), note: n.note });
     if (settled.kind !== "ok") return fail(io, settled.kind === "rejected" ? `${settled.code}: ${settled.message}` : "unavailable");
     io.out(`check ${checkId} ${settled.value.status}`);
-    for (const { attemptId, out } of completions) {
-      if (out.kind === "ok") io.out(`recovery ${attemptId} ${out.value.step}`);
-      else if (out.kind === "rejected" && out.code === "CONTACT_IN_USE") io.out(`recovery ${attemptId} not completed (CONTACT_IN_USE): the new contact is another account's now; the person picks another`);
-      else io.out(`recovery ${attemptId} not completed (${out.kind === "rejected" ? out.code : "unknown"}): the worker retries it`);
-    }
     return 0;
   });
 }

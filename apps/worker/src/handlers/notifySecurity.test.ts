@@ -242,6 +242,22 @@ describe("notify.security retries and alerts", () => {
     expect(await sentOf("contact_changed")).toEqual([]);
   });
 
+  it("a token made with another secret than the change's is never sent: logged by change id and reported", async () => {
+    const changeId = await queued("contact_changed");
+    h.logs.length = 0;
+    const other = "another-not-me-secret-0123456789abcdef";
+    const action = await notifySecurity(h.deps({ notMeTokenSecret: other, reporter }), security("contact_changed", changeId, "email"));
+    expect(action).toMatchObject({ do: "fail", maxAttempts: SECURITY_RECOVERY_MAX_ATTEMPTS });
+    expect(await sentOf("contact_changed")).toEqual([]);
+    expect(alerts).toEqual([{ message: "not-me token does not match its change", context: { topic: "notify.security", changeId } }]);
+    expect(h.logs.filter((l) => l.event === "recovery.notice_token_mismatch")).toEqual([{ event: "recovery.notice_token_mismatch", changeId }]);
+    const text = JSON.stringify([alerts, h.logs]);
+    const wrong = createHmac("sha256", other).update(changeId).digest("base64url");
+    for (const secret of [EMAIL, NEW_EMAIL, tokenOf(changeId), wrong, other]) expect(text).not.toContain(secret);
+    // The right secret still sends it.
+    expect(await notifySecurity(h.deps({ reporter }), security("contact_changed", changeId, "email"))).toEqual({ do: "complete" });
+  });
+
   it("withdraw_address_added keeps its budget of 5 and raises no alert", async () => {
     alerts.length = 0;
     const userId = await seedUser(h);

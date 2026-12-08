@@ -1,6 +1,6 @@
 import { createFakeKyc, createFakeScreening, FixedClock, memoryStore } from "@settle/fakes";
 import { newId } from "@settle/contracts";
-import { verifyTier2 } from "@settle/application";
+import { completeAwaitingRecoveries, completeRecovery, verifyTier2 } from "@settle/application";
 import { createFieldCipher, createUnitOfWork } from "@settle/persistence";
 import { useTestDb } from "@settle/persistence/testing";
 import type { Logger, UnitOfWork } from "@settle/ports";
@@ -388,33 +388,25 @@ describe("ops kyc:decide", () => {
       });
       return { checkId, attemptId };
     }
-    const stepOf = async (id: string) => (await t.owner<{ step: string }[]>`select step from recovery_attempts where id = ${id}`)[0]?.step;
+    const attemptRow = async (id: string) => (await t.owner<{ step: string; passed: boolean }[]>`select step, identity_passed_at is not null as passed from recovery_attempts where id = ${id}`)[0];
 
-    it("kyc:decide approve completes a pending recovery", async () => {
+    it("kyc:decide approve leaves a pending recovery for the worker's sweep, which completes it", async () => {
       const h = await heldRecovery();
-      expect(await runKycDecide([h.checkId, "approve", "--note", "looked at it"], io({ env: { ...io().env, NOT_ME_TOKEN_SECRET: SECRET } }))).toBe(0);
+      expect(await runKycDecide([h.checkId, "approve", "--note", "looked at it"], io())).toBe(0);
       expect(out).toContain(`check ${h.checkId} approved`);
-      expect(out).toContain(`recovery ${h.attemptId} done`);
-      expect(await stepOf(h.attemptId)).toBe("done");
+      // Ops holds no not-me secret: it records the pass and changes nothing else.
+      expect(await attemptRow(h.attemptId)).toEqual({ step: "awaiting_review", passed: true });
+      expect(await t.owner`select 1 from contact_changes`).toHaveLength(0);
+      // The worker's sweep, with its own secret, completes it.
+      const deps = { uow, clock: new FixedClock(NOW), log: quiet, notMeTokenSecret: SECRET };
+      expect(await completeAwaitingRecoveries({ uow, log: quiet, completeRecovery: (id) => completeRecovery(deps, id) })).toBe(true);
+      expect(await attemptRow(h.attemptId)).toEqual({ step: "done", passed: true });
       expect(await t.owner`select kind, value from contacts where user_id = ${ADA} order by kind`).toEqual([
         { kind: "email", value: "ada@example.com" },
         { kind: "phone", value: "+2348099999999" },
       ]);
       expect(await t.owner`select attempt_id from contact_changes`).toEqual([{ attempt_id: h.attemptId }]);
-      // A re-run is a no-op that answers the same.
-      out = [];
-      expect(await runKycDecide([h.checkId, "approve", "--note", "looked at it"], io({ env: { ...io().env, NOT_ME_TOKEN_SECRET: SECRET } }))).toBe(0);
-      expect(await t.owner`select 1 from contact_changes`).toHaveLength(1);
       expect([...out, ...err].join("\n")).not.toContain("+2348099999999");
-    });
-
-    it("without the not-me secret the decision stands and the worker completes the recovery later", async () => {
-      const h = await heldRecovery();
-      expect(await runKycDecide([h.checkId, "approve", "--note", "looked at it"], io())).toBe(0);
-      expect(out).toContain(`check ${h.checkId} approved`);
-      expect(out).toContain(`recovery ${h.attemptId} not completed (RECOVERY_OFF): the worker retries it`);
-      expect(await stepOf(h.attemptId)).toBe("awaiting_review");
-      expect(await t.owner`select status from identity_checks where id = ${h.checkId}`).toEqual([{ status: "approved" }]);
     });
   });
 });

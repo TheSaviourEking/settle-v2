@@ -1,5 +1,5 @@
 import { newId, ok, type Outcome, type RecoveryStep } from "@settle/contracts";
-import { lagosDayStart, namesMatch } from "@settle/domain";
+import { namesMatch } from "@settle/domain";
 import type { BankDirectory, CheckStatus, Clock, ContactRef, IdKind, KycProvider, Logger, Notifier, RandomSource, RecoveryAttempt, RecoveryAttemptStep, Repos, UnitOfWork } from "@settle/ports";
 import { createHmac } from "node:crypto";
 import { DOCUMENT_NAME, ID_NAMES } from "../compliance/country.js";
@@ -29,11 +29,11 @@ export type RecoveryDeps = {
   notMeTokenSecret: string | undefined;
 };
 
-/** Failed identity tries before an attempt is `dead` (D6: still 3 a day per user across attempts). */
+/** Failed identity tries before an attempt is `dead` (the bank account's own daily cap applies across attempts). */
 export const RECOVERY_IDENTITY_TRIES = 3;
 /** Wrong guesses one code survives (the sign-in code rules). */
 export const RECOVERY_CODE_TRIES = 3;
-const CALLS_WINDOW_MS = 86_400_000;
+const DAY_MS = 86_400_000;
 const MIN = 60_000;
 
 const ELEVEN_DIGITS = /^\d{11}$/;
@@ -59,6 +59,10 @@ const unavailable = (kind?: IdKind) =>
 const uploadInvalid = () => refuse("UPLOAD_INVALID", `Each photo must be a JPEG or PNG of at most 5 MB. Take them again and try once more. ${SAFE}`);
 const unreadable = () => refuse("UPLOAD_INVALID", `We couldn't use those photos. Take them again in good light, with the whole ${DOCUMENT_NAME} in view. ${SAFE}`);
 const codesUsed = () => refuse("RATE_LIMITED", "Too many codes were sent. Wait a few minutes and try again.");
+// COPY: Task 11. A document refusal is honest: its keys are the bank account's, the same whoever holds it.
+const documentWait = () => refuse("RATE_LIMITED", "Wait a minute before you try again.");
+// COPY: Task 11
+const documentsUsed = () => refuse("RATE_LIMITED", "You've tried too many times today. Try again tomorrow.");
 const sendFailed = () => refuse("PROVIDER_UNAVAILABLE", `We couldn't send the code. Try again shortly. ${SAFE}`);
 const codeInvalid = () => refuse("CODE_INVALID", "That code isn't right. Check it, or ask for a new one.");
 const codeExpired = () => refuse("CODE_EXPIRED", "That code has expired. Ask for a new one.");
@@ -72,12 +76,18 @@ const stop = <T>(o: Outcome<T>): Gate<T> => ({ stop: o });
 const isStop = <T, U>(g: Gate<T> | U): g is Gate<T> => typeof g === "object" && g !== null && "stop" in g;
 
 /**
- * Who the D6 limits and comparisons run against: the attempt's user or, with none, the attempt itself (an id no
- * user has: every count is 0 and every comparison `none`). The same queries run for every attempt, so a try's
- * work never depends on whether the bank account belongs to a Settle user.
+ * Who the comparisons run against: the attempt's user or, with none, the attempt itself (an id no user has: every
+ * comparison `none`). The same queries run for every attempt, so a try's work never depends on whether the bank
+ * account belongs to a Settle user.
  */
 const subjectOf = (a: RecoveryAttempt): string => a.userId ?? a.id;
-const bucketOf = (prefix: string, a: RecoveryAttempt): string => (a.userId ? `${prefix}:${a.userId}` : `${prefix}:attempt:${a.id}`);
+/**
+ * Every recovery limit is keyed on the step-1 bank account (`bankKey`, its bank code and blind index), the same for
+ * an attempt that resolved a user and one that did not; the user's own Tier 2/3 counters are never read here. An
+ * attempt past `bank` always has its key; the attempt id only stands in for one that somehow has none.
+ */
+const bankBucket = (prefix: string, a: RecoveryAttempt): string => (a.bankKey !== null ? `${prefix}:bank:${a.bankKey}` : `${prefix}:attempt:${a.id}`);
+type Bucket = { bucket: string; limit: number; windowMs: number };
 
 /**
  * Starts an attempt at the internal step `bank` (never answered: the client shows the bank form next) and
@@ -140,7 +150,7 @@ export async function recoveryBank(deps: RecoveryDeps, token: string, i: { bankC
     const users = new Set(owners.map((o) => o.userId));
     const verified = owners.find((o) => o.verified);
     const resolvedTo = users.size === 1 && verified ? { userId: verified.userId, bankAccountId: verified.bankAccountId } : {};
-    await r.recovery.advanceAttempt(a.id, "bank", { step: "identity", ...resolvedTo });
+    await r.recovery.advanceAttempt(a.id, "bank", { step: "identity", bank: { bankCode: i.bankCode, accountNumber: i.accountNumber }, ...resolvedTo });
     deps.log.info("recovery.bank", { attemptId: a.id });
     return ok({ step: "identity" as const });
   });
@@ -160,7 +170,7 @@ async function passTry(r: Repos, a: RecoveryAttempt, at: Date): Promise<Outcome<
   return ok({ step: "contact" });
 }
 
-/** One unpaired recovery row of the kind given (it counts toward the D6 cap), the user null for a null attempt. */
+/** One unpaired recovery row of the kind given, for audit, the user null for a null attempt. */
 async function recordTry(r: Repos, a: RecoveryAttempt, t: { id: string; kind: IdKind; number: string; status: CheckStatus; at: Date }): Promise<void> {
   await r.compliance.insertCheck({ id: t.id, userId: a.userId, purpose: "recovery", kind: t.kind, number: t.number, providerRef: null, status: t.status, createdAt: t.at, decidedAt: t.at, pairCheckId: null, confirmVerdict: null });
 }
@@ -170,13 +180,15 @@ async function recordTry(r: Repos, a: RecoveryAttempt, t: { id: string; kind: Id
  * is RECOVERY_NO_MATCH (the third ends the attempt), and VERIFICATION_UNAVAILABLE never depends on the user.
  *  1. A kind other than `nin` or `bvn`, or a number that is not 11 digits: VALIDATION, before the attempt is read.
  *     A NIN the provider cannot look up at all: VERIFICATION_UNAVAILABLE (`detail.kind` "nin"), with nothing spent.
- *  2. Under the attempt's row lock (two tries at once run one after the other): the daily try cap (D6) and, for a
- *     NIN, one `kyc:calls` event, then the 60 s in-flight guard (`kyc:lookup:{userId}`, or
- *     `kyc:lookup:attempt:{attemptId}` for a null user). Any refusal is a failed try, with no row and no call.
+ *  2. Under the attempt's row lock (two tries at once run one after the other), keyed on the step-1 bank account
+ *     for every attempt: the daily try cap (`recovery:tries:bank:{k}`) and, for a NIN, the call budget
+ *     (`recovery:calls:bank:{k}`), then the 60 s guard (`recovery:lookup:bank:{k}`). Any refusal is a failed try,
+ *     with no row and no call.
  *  3. A BVN try never calls the provider: it passes only when the user holds that BVN (`idNumberMatches`).
  *  4. A NIN try always looks the number up first, for every attempt (pre-flight C8): no answer is
- *     VERIFICATION_UNAVAILABLE with no try spent. Then a user holding a NIN passes only on that NIN; a user with
- *     no stored ID passes when the name matches the step-1 account; a user holding only a BVN fails.
+ *     VERIFICATION_UNAVAILABLE with no try spent (the cap and guard events are given back; the call stays
+ *     spent). Then a user holding a NIN passes only on that NIN; a user with no stored ID passes when the name
+ *     matches the step-1 account; a user holding only a BVN fails.
  *  5. Every answered try writes one unpaired row (purpose `recovery`). A pass moves to `contact` and records
  *     `identity_passed_at`. Recovery never stores or claims a number and never raises a tier.
  */
@@ -189,23 +201,23 @@ export async function recoveryIdentity(deps: RecoveryDeps, token: string, i: { k
   const sha = sha256Hex(token);
   const checkId = newId();
 
-  const gate = await deps.uow.run(async (r): Promise<Gate<{ step: RecoveryStep }> | { attemptId: string }> => {
+  const gate = await deps.uow.run(async (r): Promise<Gate<{ step: RecoveryStep }> | { attemptId: string; now: Date; refunds: string[] }> => {
     const now = deps.clock.now();
     if (!(await recoveryOn(r, now, deps.notMeTokenSecret))) return stop(recoveryOff());
     const a = await r.recovery.attemptByTokenForUpdate(sha, now);
     if (!a) return stop(recoveryExpired());
     if (a.step !== "identity") return stop(wrongStep(a.step));
     const subject = subjectOf(a);
-    // The cap, the call budget (a NIN try makes one call) and the guard, all before any call. A refusal is a
-    // failed try that answers as a wrong number does: the guard is not RATE_LIMITED here (it would show the account).
-    const capped = (await r.compliance.countChecksSince(subject, ["bvn", "nin"], lagosDayStart(now))) >= ID_LOOKUPS_PER_DAY;
-    const buckets = [{ bucket: bucketOf("kyc:lookup", a), limit: 1, windowMs: LOOKUP_GUARD_MS }];
-    if (kind === "nin") buckets.push({ bucket: bucketOf("kyc:calls", a), limit: ID_CALLS_PER_DAY, windowMs: CALLS_WINDOW_MS });
-    if (capped || !(await r.identity.consumeRate(buckets, now))) {
+    // The cap, the call budget (a NIN try makes one call) and the guard, all before any call, all-or-nothing. A
+    // refusal is a failed try that answers as a wrong number does.
+    const tries: Bucket = { bucket: bankBucket("recovery:tries", a), limit: ID_LOOKUPS_PER_DAY, windowMs: DAY_MS };
+    const guard: Bucket = { bucket: bankBucket("recovery:lookup", a), limit: 1, windowMs: LOOKUP_GUARD_MS };
+    const calls: Bucket[] = kind === "nin" ? [{ bucket: bankBucket("recovery:calls", a), limit: ID_CALLS_PER_DAY, windowMs: DAY_MS }] : [];
+    if (!(await r.identity.consumeRate([tries, ...calls, guard], now))) {
       deps.log.info("recovery.identity", { attemptId: a.id, outcome: "refused" });
       return stop(await failTry(r, a));
     }
-    if (kind === "nin") return { attemptId: a.id };
+    if (kind === "nin") return { attemptId: a.id, now, refunds: [tries.bucket, guard.bucket] };
 
     // A BVN is only ever compared with the one stored, by blind index: no provider call for anyone (D11, R10).
     const held = await r.compliance.idNumberMatches(subject, "bvn", number);
@@ -224,6 +236,8 @@ export async function recoveryIdentity(deps: RecoveryDeps, token: string, i: { k
     found = { kind: "unknown", evidence: "threw" };
   }
   if (found.kind === "unknown") {
+    // No answer: the try is not spent, so its cap and guard events are given back (the call itself stays spent).
+    await refund(deps, gate.refunds, gate.now);
     deps.log.warn("recovery.identity", { attemptId: gate.attemptId, outcome: "lookup_unavailable" });
     return unavailable("nin");
   }
@@ -249,15 +263,24 @@ export async function recoveryIdentity(deps: RecoveryDeps, token: string, i: { k
   });
 }
 
+/** Gives back one event recorded at `at` in each bucket, in its own short transaction. */
+async function refund(deps: Pick<RecoveryDeps, "uow">, buckets: readonly string[], at: Date): Promise<void> {
+  await deps.uow.run(async (r) => {
+    for (const b of buckets) await r.identity.refundRate(b, at);
+  });
+}
+
 /**
  * Step 2, the other route: an ID document and a selfie (D11). The check id is generated first and sent as `ref`
  * (D1); the check is stored `pending` (purpose `recovery`, the user null for a null attempt: the poll rejects it,
  * pre-flight C7) and the attempt moves to `contact`. The poll approves it against the step-1 account's name only.
- *  - The answer is `{ step: "contact" }` for every attempt. A user at the daily document cap, or with a document
- *    in flight (the `kyc:document:{userId}` bucket, as Tier 3), gets it too, and nothing is submitted or stored
- *    (pre-flight C8): that attempt then never completes.
- *  - No answer from the provider is VERIFICATION_UNAVAILABLE and stores nothing; a refusal is a counted
- *    `rejected` check and UPLOAD_INVALID, and the attempt stays at `identity`.
+ *  - The limits are keyed on the step-1 bank account, the same for every attempt: the daily cap
+ *    (`recovery:documents:bank:{k}`, RATE_LIMITED "too many times today") first, then the 30 s guard
+ *    (`recovery:document:bank:{k}`, RATE_LIMITED "wait a minute"). A refusal submits and stores nothing and the
+ *    attempt stays at `identity`.
+ *  - No answer from the provider is VERIFICATION_UNAVAILABLE and stores nothing; a refusal is a stored
+ *    `rejected` check and UPLOAD_INVALID, and the attempt stays at `identity`. Either way the cap and guard
+ *    events are given back.
  * The images go to the provider and nowhere else.
  */
 export async function recoveryDocument(deps: RecoveryDeps, token: string, i: { front: Uint8Array; back?: Uint8Array; selfie: Uint8Array }): Promise<Outcome<{ step: RecoveryStep }>> {
@@ -265,19 +288,24 @@ export async function recoveryDocument(deps: RecoveryDeps, token: string, i: { f
   if (!deps.kyc.manifest.documents) return unavailable();
   const sha = sha256Hex(token);
 
-  const gate = await deps.uow.run(async (r): Promise<Gate<{ step: RecoveryStep }> | { attempt: RecoveryAttempt }> => {
+  const gate = await deps.uow.run(async (r): Promise<Gate<{ step: RecoveryStep }> | { attempt: RecoveryAttempt; now: Date; refunds: string[] }> => {
     const now = deps.clock.now();
     if (!(await recoveryOn(r, now, deps.notMeTokenSecret))) return stop(recoveryOff());
     const a = await r.recovery.attemptByTokenForUpdate(sha, now);
     if (!a) return stop(recoveryExpired());
     if (a.step !== "identity") return stop(wrongStep(a.step));
-    const capped = (await r.compliance.countChecksSince(subjectOf(a), ["document"], lagosDayStart(now))) >= DOCUMENTS_PER_DAY;
-    if (capped || !(await r.identity.consumeRate([{ bucket: bucketOf("kyc:document", a), limit: 1, windowMs: DOCUMENT_GUARD_MS }], now))) {
-      await r.recovery.advanceAttempt(a.id, "identity", { step: "contact" });
-      deps.log.info("recovery.document", { attemptId: a.id, outcome: "refused" });
-      return stop(ok({ step: "contact" as const }));
+    const cap: Bucket = { bucket: bankBucket("recovery:documents", a), limit: DOCUMENTS_PER_DAY, windowMs: DAY_MS };
+    const guard: Bucket = { bucket: bankBucket("recovery:document", a), limit: 1, windowMs: DOCUMENT_GUARD_MS };
+    if (!(await r.identity.consumeRate([cap], now))) {
+      deps.log.info("recovery.document", { attemptId: a.id, outcome: "capped" });
+      return stop(documentsUsed());
     }
-    return { attempt: a };
+    if (!(await r.identity.consumeRate([guard], now))) {
+      await r.identity.refundRate(cap.bucket, now);
+      deps.log.info("recovery.document", { attemptId: a.id, outcome: "guarded" });
+      return stop(documentWait());
+    }
+    return { attempt: a, now, refunds: [cap.bucket, guard.bucket] };
   });
   if (isStop(gate)) return gate.stop;
 
@@ -288,6 +316,7 @@ export async function recoveryDocument(deps: RecoveryDeps, token: string, i: { f
   } catch {
     sent = { kind: "unknown", evidence: "threw" };
   }
+  if (sent.kind !== "ok") await refund(deps, gate.refunds, gate.now);
   if (sent.kind === "unknown") {
     deps.log.warn("recovery.document", { attemptId: gate.attempt.id, checkId, outcome: "submit_unavailable" });
     return unavailable();
@@ -320,12 +349,13 @@ export async function recoveryDocument(deps: RecoveryDeps, token: string, i: { f
 const contactOpen = (a: RecoveryAttempt): boolean => a.step === "contact" || a.step === "verify";
 
 /**
- * Step 3: the new contact (an email or an E.164 phone). It must not belong to another user (CONTACT_IN_USE,
- * worded "This email or phone can't be used. Try another."); before identity is proved (a document still being
- * checked) any held contact is refused, the account's own too, so the answer cannot tell whose account it is.
- * The check runs in its own transaction: `findUserIdByContact` holds the found user's row FOR SHARE until it ends.
- * Then a 6-digit code goes to the contact (10 minutes, 3 tries; at most 3 codes per contact and per attempt in 15
- * minutes) and the attempt moves to `verify`. The answer never echoes the contact (pre-flight C18).
+ * Step 3: the new contact (an email or an E.164 phone). Before identity is proved (a document still being checked)
+ * nothing about who holds the contact is looked at: every contact is answered alike (O3). Once proved, a contact
+ * another user holds is CONTACT_IN_USE (worded "This email or phone can't be used. Try another."), checked in its
+ * own transaction: `findUserIdByContact` holds the found user's row FOR SHARE until it ends. Verify and the
+ * completion check again. Then a 6-digit code goes to the contact (10 minutes, 3 tries; at most 3 codes per
+ * contact and per attempt in 15 minutes) and the attempt moves to `verify`. The answer never echoes the contact
+ * (pre-flight C18).
  */
 export async function recoveryContact(deps: RecoveryDeps, token: string, c: Contact): Promise<Outcome<{ step: RecoveryStep }>> {
   const n = normalizeContact(c);
@@ -334,10 +364,10 @@ export async function recoveryContact(deps: RecoveryDeps, token: string, c: Cont
   const seen = await liveAttempt(deps, token);
   if (!isAttempt(seen)) return seen;
   if (!contactOpen(seen)) return wrongStep(seen.step);
-  // Both reads run for every attempt, whoever holds the contact, so the time taken shows nothing either.
-  const proved = await deps.uow.run((r) => identityProved(r, seen));
-  const holder = await deps.uow.run((r) => r.identity.findUserIdByContact(contact));
-  if (holder !== null && (holder !== seen.userId || !proved)) return contactInUse();
+  if (await deps.uow.run((r) => identityProved(r, seen))) {
+    const holder = await deps.uow.run((r) => r.identity.findUserIdByContact(contact));
+    if (holder !== null && holder !== seen.userId) return contactInUse();
+  }
 
   const code = deps.random.digits(6);
   const now = deps.clock.now();
@@ -377,18 +407,18 @@ export async function recoveryContact(deps: RecoveryDeps, token: string, c: Cont
 
 /**
  * Step 4: the code sent to the new contact. A wrong code spends one of its 3 tries, counted under the attempt's
- * row lock. The right one moves the attempt to `awaiting_review`, and then:
- *  - identity proved (`identity_passed_at`, or the document check already `approved`): the recovery completes
- *    at once (`finishRecovery`) and answers `{ step: "done", session }`, the session for the route's cookie
- *    (pre-flight C6, C24); if the poll completed it first, `{ step: "done" }` with no session;
- *  - otherwise (a document still with the provider or a person, or none at all): `{ step: "awaiting_review" }`,
- *    and the worker completes it once the document is approved. A refused document answers the same, so nothing
- *    tells a null attempt from a real one.
+ * row lock. The right one is consumed, and then:
+ *  - identity proved (`identity_passed_at`, or the document check already `approved`): the contact is checked
+ *    once more in its own transaction (another user holding it now is CONTACT_IN_USE and the attempt goes back to
+ *    `contact`), then the recovery completes straight from `verify` (`finishRecovery`), so no sweep can take it
+ *    first, and answers `{ step: "done", session }`, the session for the route's cookie (pre-flight C6, C24);
+ *  - otherwise (a document still with the provider or a person, or none at all): the attempt moves to
+ *    `awaiting_review` and answers it, and the worker completes it once the document is approved.
  */
 export async function recoveryVerify(deps: RecoveryDeps, token: string, i: { code: string; userAgent: string }): Promise<Outcome<{ step: RecoveryStep; session?: string }>> {
   const code = typeof i.code === "string" ? i.code.trim() : "";
   if (!CODE_RE.test(code)) return codeInvalid();
-  const checked = await deps.uow.run(async (r): Promise<Gate<{ step: RecoveryStep }> | { attemptId: string; proved: boolean }> => {
+  const checked = await deps.uow.run(async (r): Promise<Gate<{ step: RecoveryStep }> | { attemptId: string; userId: string | null; contact: ContactRef }> => {
     const now = deps.clock.now();
     if (!(await recoveryOn(r, now, deps.notMeTokenSecret))) return stop(recoveryOff());
     const a = await r.recovery.attemptByTokenForUpdate(sha256Hex(token), now);
@@ -401,13 +431,25 @@ export async function recoveryVerify(deps: RecoveryDeps, token: string, i: { cod
       await r.recovery.advanceAttempt(a.id, "verify", { codeAttempts: a.codeAttempts + 1 });
       return stop(codeInvalid());
     }
-    await r.recovery.advanceAttempt(a.id, "verify", { step: "awaiting_review", codeHmac: null, codeExpiresAt: null });
-    return { attemptId: a.id, proved: await identityProved(r, a) };
+    if (!(await identityProved(r, a))) {
+      await r.recovery.advanceAttempt(a.id, "verify", { step: "awaiting_review", codeHmac: null, codeExpiresAt: null });
+      deps.log.info("recovery.verify", { attemptId: a.id, outcome: "awaiting_review" });
+      return stop(ok({ step: "awaiting_review" as const }));
+    }
+    // The code is consumed and the attempt stays at `verify`, which only this call completes from.
+    await r.recovery.advanceAttempt(a.id, "verify", { codeHmac: null, codeExpiresAt: null });
+    return { attemptId: a.id, userId: a.userId, contact: a.newContact };
   });
   if (isStop(checked)) return checked.stop;
-  deps.log.info("recovery.verify", { attemptId: checked.attemptId, outcome: checked.proved ? "complete" : "awaiting_review" });
-  if (!checked.proved) return ok({ step: "awaiting_review" });
-  return finishRecovery(deps, checked.attemptId, { random: deps.random, userAgent: i.userAgent });
+  // Identity is proved, so whether the contact is taken may be answered. Its own transaction (the FOR SHARE note).
+  const holder = await deps.uow.run((r) => r.identity.findUserIdByContact(checked.contact));
+  if (holder !== null && holder !== checked.userId) {
+    await deps.uow.run((r) => r.recovery.advanceAttempt(checked.attemptId, "verify", { step: "contact", newContact: null, codeHmac: null, codeExpiresAt: null, codeAttempts: 0 }));
+    deps.log.info("recovery.verify", { attemptId: checked.attemptId, outcome: "contact_in_use" });
+    return contactInUse();
+  }
+  deps.log.info("recovery.verify", { attemptId: checked.attemptId, outcome: "complete" });
+  return finishRecovery(deps, checked.attemptId, { fromSteps: ["verify"], session: { random: deps.random, userAgent: i.userAgent } });
 }
 
 /** Settings > Recovery "They're all still mine": records when the signed-in person confirmed their contacts. */

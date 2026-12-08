@@ -9,7 +9,9 @@ import type { WorkerDeps } from "../types.js";
  * that never resolve cannot starve the ones behind it; a short page starts the next pass from the oldest again.
  *
  * Each pass first retries completions that failed (`completeAwaitingRecoveries`, a bounded batch): the poll only
- * reads pending checks, so a document it approved whose completion threw would otherwise never complete.
+ * reads pending checks, so a document it approved whose completion threw would otherwise never complete. The
+ * sweep's failures are logged at error level by attempt id and never withhold the heartbeat: the heartbeat says
+ * whether the provider answers.
  *
  * One check's or attempt's failure is logged by its id and the pass goes on. Returns whether every check was
  * answered cleanly and nothing threw: an `unknown` answer withholds the heartbeat, so a provider outage shows as a
@@ -21,8 +23,12 @@ export function createKycPoll(
 ): () => Promise<boolean> {
   const cursor: DocumentPollCursor = {};
   return async () => {
-    const swept = await completeAwaitingRecoveries({ uow: deps.uow, log: deps.log, completeRecovery: complete });
-    const polled = await pollDocuments({ ...deps, completeRecovery: complete }, { limit: DOCUMENT_POLL_BATCH, cursor });
-    return swept && polled;
+    try {
+      await completeAwaitingRecoveries({ uow: deps.uow, log: deps.log, completeRecovery: complete });
+    } catch (e) {
+      // The listing itself failed (each attempt's own failure is logged inside, by id).
+      deps.log.error("recovery.sweep", { outcome: "error", errorName: e instanceof Error ? e.name : "Error" });
+    }
+    return pollDocuments({ ...deps, completeRecovery: complete }, { limit: DOCUMENT_POLL_BATCH, cursor });
   };
 }

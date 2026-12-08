@@ -56,7 +56,7 @@ describe("recovery attempts", () => {
   it("a new attempt starts at bank with no user and reads back by token and by id", async () => {
     const a = await attempt();
     const expected = {
-      id: a.id, userId: null, bankAccountId: null, step: "bank", identityTries: 0, identityPassedAt: null, documentCheckId: null, newContact: null,
+      id: a.id, userId: null, bankAccountId: null, bankKey: null, step: "bank", identityTries: 0, identityPassedAt: null, documentCheckId: null, newContact: null,
       codeHmac: null, codeExpiresAt: null, codeAttempts: 0, expiresAt: at(30 * MIN), createdAt: NOW,
     };
     expect(await t.uow.run((r) => r.recovery.attemptByToken(a.sha, NOW))).toEqual(expected);
@@ -162,8 +162,8 @@ describe("recovery attempts", () => {
   });
 
   it("awaitingCompletion lists attempts at awaiting_review that passed identity or hold an approved document, oldest first", async () => {
-    const make = async (o: { createdAt: Date; step: "awaiting_review" | "verify" | "done" | "contact"; passed?: boolean; doc?: "approved" | "pending" | "rejected" }) => {
-      const a = await attempt({ createdAt: o.createdAt });
+    const make = async (o: { createdAt: Date; step: "awaiting_review" | "verify" | "done" | "contact"; passed?: boolean; doc?: "approved" | "pending" | "rejected"; expired?: boolean }) => {
+      const a = await attempt({ createdAt: o.createdAt, ...(o.expired ? { expiresAt: at(-MIN) } : {}) });
       const documentCheckId = o.doc ? newId() : null;
       if (o.doc && documentCheckId) {
         const decidedAt = o.doc === "pending" ? null : NOW;
@@ -177,14 +177,32 @@ describe("recovery attempts", () => {
       return a.id;
     };
     const passed = await make({ createdAt: at(2 * MIN), step: "awaiting_review", passed: true });
+    // Past the cookie's 30 minutes: the normal document case, still listed.
+    const expired = await make({ createdAt: at(-60 * MIN), step: "awaiting_review", doc: "approved", expired: true });
     const approved = await make({ createdAt: at(MIN), step: "awaiting_review", doc: "approved" });
     await make({ createdAt: NOW, step: "awaiting_review", doc: "pending" });
     await make({ createdAt: NOW, step: "awaiting_review", doc: "rejected" });
     await make({ createdAt: NOW, step: "verify", passed: true });
     await make({ createdAt: NOW, step: "contact", doc: "approved" });
     await make({ createdAt: NOW, step: "done", passed: true });
-    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10))).toEqual([approved, passed]);
-    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1))).toEqual([approved]);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10))).toEqual([expired, approved, passed]);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1))).toEqual([expired]);
+  });
+
+  it("the step-1 bank key is the bank code and the number's blind index, set once, never the number", async () => {
+    const a = await attempt();
+    const b = await attempt();
+    const bank = { bankCode: "058", accountNumber: "0123456789" };
+    expect(await t.uow.run((r) => r.recovery.advanceAttempt(a.id, "bank", { step: "identity", bank }))).toBe(true);
+    expect(await t.uow.run((r) => r.recovery.advanceAttempt(b.id, "bank", { step: "identity", bank }))).toBe(true);
+    const key = (await t.uow.run((r) => r.recovery.attemptById(a.id)))?.bankKey;
+    expect(key).toMatch(/^058:/);
+    expect(key).not.toContain("0123456789");
+    expect((await t.uow.run((r) => r.recovery.attemptById(b.id)))?.bankKey).toBe(key);
+    for (const q of [t.owner, t.db.$client]) {
+      await expect(q`update recovery_attempts set bank_key = 'other' where id = ${a.id}`).rejects.toThrow(/set once/);
+      await expect(q`update recovery_attempts set bank_key = null where id = ${a.id}`).rejects.toThrow(/set once/);
+    }
   });
 
   it("the resolved bank account is set once, for the owner and the app role", async () => {
@@ -224,7 +242,7 @@ describe("contact changes", () => {
     expect(await t.uow.run((r) => r.recovery.insertContactChange({ ...c, id: newId(), notMeTokenSha256: "other" }))).toBe(false);
     const expected = {
       id: c.id, userId: ADA, attemptId: c.attemptId, oldContacts: c.oldContacts, newContact: c.newContact,
-      notMeExpiresAt: c.notMeExpiresAt, holdUntil: c.holdUntil, createdAt: NOW, undoneAt: null,
+      notMeTokenSha256: c.notMeTokenSha256, notMeExpiresAt: c.notMeExpiresAt, holdUntil: c.holdUntil, createdAt: NOW, undoneAt: null,
     };
     expect(await t.uow.run((r) => r.recovery.contactChangeByToken(c.notMeTokenSha256))).toEqual(expected);
     expect(await t.uow.run((r) => r.recovery.contactChangeById(c.id))).toEqual(expected);

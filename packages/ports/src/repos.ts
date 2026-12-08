@@ -1027,6 +1027,11 @@ export type RecoveryAttempt = {
   id: string;
   userId: string | null;
   bankAccountId: string | null;
+  /**
+   * The step-1 bank account as `{bankCode}:{blind index of the number}`, set once when the attempt leaves `bank`
+   * (null before). Every recovery limit is keyed on it, for null and resolved attempts alike.
+   */
+  bankKey: string | null;
   step: RecoveryAttemptStep;
   identityTries: number;
   /** When the identity step passed (set once); null until then, and on the document route. */
@@ -1044,6 +1049,8 @@ export type RecoveryAttempt = {
 export type RecoveryAttemptPatch = Partial<{
   userId: string | null;
   bankAccountId: string | null;
+  /** The step-1 bank account in plaintext: persistence stores only its key (`bankKey`). Set once. */
+  bank: { bankCode: string; accountNumber: string };
   step: RecoveryAttemptStep;
   identityTries: number;
   /** Set once: a database trigger refuses changing or clearing it. */
@@ -1070,7 +1077,8 @@ export type NewContactChange = {
   createdAt: Date;
 };
 
-export type ContactChange = Omit<NewContactChange, "notMeTokenSha256"> & { undoneAt: Date | null };
+/** A stored change. `notMeTokenSha256` lets the sender check the token it derives before it sends the link. */
+export type ContactChange = NewContactChange & { undoneAt: Date | null };
 
 /** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
 export interface RecoveryRepo {

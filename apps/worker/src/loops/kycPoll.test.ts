@@ -133,4 +133,16 @@ describe("kyc poll: recovery completions", () => {
     expect(await changes()).toEqual([{ attempt_id: a.attemptId }]);
     expect(calls).toBe(2);
   });
+
+  it("a sweep that fails logs the attempt at error level and does not withhold the heartbeat", async () => {
+    const a = await awaitingRecovery();
+    await h.t.owner`update identity_checks set status = 'approved', decided_at = ${NOW} where id = ${a.checkId}`;
+    h.logs.length = 0;
+    const poll = createKycPoll(h.deps({ clock: new FixedClock(NOW) }), async () => {
+      throw new Error("connection reset");
+    });
+    expect(await poll()).toBe(true);
+    expect(h.logs).toContainEqual({ event: "recovery.sweep", attemptId: a.attemptId, outcome: "error", errorName: "Error" });
+    expect(await stepOf(a.attemptId)).toBe("awaiting_review");
+  });
 });

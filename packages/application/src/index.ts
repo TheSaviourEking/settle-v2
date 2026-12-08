@@ -25,4 +25,4 @@ export {
   startRecovery,
   type RecoveryDeps,
 } from "./recovery/attempt.js";
-export { completeAwaitingRecoveries, completeRecovery, RECOVERY_SWEEP_BATCH, type CompleteRecoveryDeps } from "./recovery/complete.js";
+export { completeAwaitingRecoveries, completeRecovery, RECOVERY_AWAITING_MAX_MS, RECOVERY_SWEEP_BATCH, type CompleteRecoveryDeps } from "./recovery/complete.js";

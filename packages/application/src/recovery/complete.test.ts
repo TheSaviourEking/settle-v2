@@ -7,7 +7,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { pollDocuments, settleCheck } from "../compliance/documentPoll.js";
 import { notMeToken } from "../compliance/notices.js";
 import { recoveryBank, recoveryContact, recoveryDocument, recoveryIdentity, recoveryVerify, startRecovery, type RecoveryDeps } from "./attempt.js";
-import { completeAwaitingRecoveries, completeRecovery, RECOVERY_SWEEP_BATCH } from "./complete.js";
+import { issueSession } from "../identity/issue.js";
+import { resolveSession } from "../identity/sessions.js";
+import { completeAwaitingRecoveries, completeRecovery, RECOVERY_AWAITING_MAX_MS, RECOVERY_SWEEP_BATCH } from "./complete.js";
 
 const t = useTestDb();
 const ADA = "0192f0a0-0000-7000-8000-0000000000a1";
@@ -192,6 +194,34 @@ describe("completeRecovery", () => {
     expect(user?.money_out_locked_until).toBeNull();
   });
 
+  it("a document recovery completes 2 hours after it started, long past the cookie", async () => {
+    const a = await awaitingDocument();
+    clock.advance(2 * 3_600_000);
+    await kyc.setDocumentResult(`doc_${a.checkId}`, "approved", ADA_NAME);
+    expect(await pollDocuments(pollDeps())).toBe(true);
+    expect((await t.owner<{ step: string }[]>`select step from recovery_attempts where id = ${a.id}`)[0]?.step).toBe("done");
+    expect(await contacts()).toEqual([{ kind: "email", value: "ada@example.com" }, { kind: "phone", value: NEW_PHONE.value }]);
+  });
+
+  it("an attempt that already has its change is moved to done, logged, and nothing else changes", async () => {
+    const a = await awaitingDocument();
+    await t.uow.run((r) => r.compliance.decideCheck(a.checkId, "approved", NOW));
+    const old = await t.uow.run((r) => issueSession(r, deps().random, { userId: ADA, userAgent: "old", now: NOW }));
+    const existing = await t.uow.run(async (r) => {
+      const id = crypto.randomUUID();
+      await r.recovery.insertContactChange({ id, userId: ADA, attemptId: a.id, oldContacts: [{ kind: "email", value: "ada@example.com" }], newContact: NEW_PHONE, notMeTokenSha256: sha(notMeToken(SECRET, id)), notMeExpiresAt: NOW, holdUntil: NOW, createdAt: NOW });
+      return id;
+    });
+    logs.length = 0;
+    expect(await completeRecovery(deps(), a.id)).toEqual(ok({ step: "done" }));
+    expect((await attemptOf(a.token))?.step).toBe("done");
+    expect(await changes()).toEqual([{ id: existing, attempt_id: a.id }]);
+    expect(await contacts()).toEqual([{ kind: "email", value: "ada@example.com" }]);
+    expect(await resolveSession(deps(), old)).toMatchObject({ userId: ADA });
+    expect(await t.owner`select 1 from outbox where topic = 'notify.security'`).toEqual([]);
+    expect(logs).toContainEqual({ event: "recovery.complete", attemptId: a.id, outcome: "already_changed" });
+  });
+
   it("logs ids only", async () => {
     logs.length = 0;
     const a = await awaitingDocument();
@@ -203,8 +233,8 @@ describe("completeRecovery", () => {
   });
 });
 
-describe("kyc:decide and the sweep", () => {
-  it("kyc:decide approve completes a pending recovery", async () => {
+describe("a person's decision and the sweep", () => {
+  it("settleCheck given the completion (the api test route) approves and completes a pending recovery", async () => {
     const a = await awaitingDocument();
     await kyc.setDocumentResult(`doc_${a.checkId}`, "review");
     await pollDocuments(pollDeps());
@@ -250,5 +280,20 @@ describe("kyc:decide and the sweep", () => {
     expect(logs).toContainEqual({ event: "recovery.sweep", attemptId: first.id, outcome: "error", errorName: "TypeError" });
     expect(JSON.stringify(logs)).not.toContain(NEW_PHONE.value);
     expect(RECOVERY_SWEEP_BATCH).toBeGreaterThan(0);
+  });
+
+  it("an attempt waiting longer than 7 days is moved to dead by the sweep, logged expired, and never completed", async () => {
+    const a = await awaitingDocument();
+    await t.uow.run((r) => r.compliance.decideCheck(a.checkId, "approved", NOW));
+    expect(RECOVERY_AWAITING_MAX_MS).toBe(7 * 86_400_000);
+    clock.advance(RECOVERY_AWAITING_MAX_MS + 1_000);
+    logs.length = 0;
+    expect(await completeAwaitingRecoveries({ uow: t.uow, log, completeRecovery: (id) => completeRecovery(deps(), id) })).toBe(true);
+    expect((await attemptOf(a.token))?.step).toBe("dead");
+    expect(logs).toContainEqual({ event: "recovery.sweep", attemptId: a.id, outcome: "expired" });
+    expect(await changes()).toEqual([]);
+    expect(await contacts()).toEqual([{ kind: "email", value: "ada@example.com" }]);
+    // Never listed again.
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10))).toEqual([]);
   });
 });

@@ -1,7 +1,8 @@
 import { formatUsd, parseUsd, usd, type FeatureFlags, type NotifyTemplate } from "@settle/contracts";
 import { lagosDayStart, missingTier2Ids, tiersOpenAbove, userAvailable } from "@settle/domain";
-import type { CheckKind, Clock, ContactRef, UnitOfWork } from "@settle/ports";
+import type { CheckKind, Clock, ContactRef, ErrorReporter, Logger, UnitOfWork } from "@settle/ports";
 import { createHmac } from "node:crypto";
+import { sha256Hex } from "../identity/crypto.js";
 import { isId } from "../links/links.js";
 import { moneyOutToday } from "../payouts/options.js";
 import { DOCUMENT_NAME, ID_NAMES, tier2IdsPhrase } from "./country.js";
@@ -111,16 +112,18 @@ export function maskContact(c: ContactRef): string {
 
 export type ContactChangeNotice =
   | { ok: true; recipients: ContactRef[]; data: Record<string, string> }
-  | { ok: false; reason: "no_change" | "no_secret" };
+  | { ok: false; reason: "no_change" | "no_secret" | "token_mismatch" };
 
 /**
  * Who a recovery notice goes to and what it says. Recipients come from the change's own snapshot, never the
  * account's current contacts (after a recovery those are the new one only; pre-flight C3, C4):
  * `contact_changed` and `account_frozen` go to the contacts the change replaced, `recovery_complete` to the new
- * contact. `contact_changed` carries the not-me token, so without the secret it is not built at all.
+ * contact. `contact_changed` carries the not-me token, so without the secret it is not built at all, and a token
+ * whose hash is not the one the change stored (a secret other than the one that completed it, ATO-2) is never
+ * sent: it is logged at error level by change id and reported (`token_mismatch`).
  */
 export async function contactChangeNotice(
-  deps: { uow: UnitOfWork; notMeTokenSecret: string | undefined },
+  deps: { uow: UnitOfWork; notMeTokenSecret: string | undefined; log: Logger; reporter: ErrorReporter },
   template: ContactChangeTemplate,
   changeId: string,
 ): Promise<ContactChangeNotice> {
@@ -130,11 +133,18 @@ export async function contactChangeNotice(
   if (template === "recovery_complete") return { ok: true, recipients: [change.newContact], data: {} };
   if (template === "account_frozen") return { ok: true, recipients: change.oldContacts, data: {} };
   if (!deps.notMeTokenSecret) return { ok: false, reason: "no_secret" };
+  const token = notMeToken(deps.notMeTokenSecret, changeId);
+  if (sha256Hex(token) !== change.notMeTokenSha256) {
+    // A link that would not work: the owner could not stop the change with it. Never the token or its hash.
+    deps.log.error("recovery.notice_token_mismatch", { changeId });
+    deps.reporter.capture(new Error("not-me token does not match its change"), { topic: "notify.security", changeId });
+    return { ok: false, reason: "token_mismatch" };
+  }
   return {
     ok: true,
     recipients: change.oldContacts,
     data: {
-      token: notMeToken(deps.notMeTokenSecret, changeId),
+      token,
       changedAt: change.createdAt.toISOString(),
       until: change.holdUntil.toISOString(),
       what: change.newContact.kind === "email" ? "email" : "phone number",

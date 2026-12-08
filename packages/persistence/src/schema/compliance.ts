@@ -78,6 +78,8 @@ export const recoveryAttempts = pgTable("recovery_attempts", {
   tokenSha256: text("token_sha256").notNull().unique(),
   userId: uuid("user_id").references(() => users.id),
   bankAccountId: uuid("bank_account_id").references(() => bankAccounts.id),
+  /** `{bank_code}:{blind index of the number}`, set once (migration 0030). */
+  bankKey: text("bank_key"),
   step: text("step").$type<RecoveryAttemptStep>().notNull(),
   identityTries: integer("identity_tries").notNull().default(0),
   identityPassedAt: timestamp("identity_passed_at", { withTimezone: true }),

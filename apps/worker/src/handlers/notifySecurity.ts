@@ -40,6 +40,9 @@ async function noticeFor(deps: WorkerDeps, n: SecurityPayload): Promise<Notice |
   const notice = await contactChangeNotice(deps, n.template, n.changeId);
   if (notice.ok) return { to: notice.recipients, data: notice.data };
   if (notice.reason === "no_change") return failWith("contact change not found", 1);
+  // Logged and reported by `contactChangeNotice`. Retried like a missing secret: a worker given the wrong secret
+  // can be fixed within the budget, and when it dies `notifySecurityDead` alerts a person.
+  if (notice.reason === "token_mismatch") return failWith("not-me token does not match its change", SECURITY_RECOVERY_MAX_ATTEMPTS);
   // A not-me notice without its link would leave the owner unable to stop the change: never send it bare.
   // Retried for hours, so fixing the worker's environment within that time still sends it; when it dies,
   // `notifySecurityDead` alerts a person.

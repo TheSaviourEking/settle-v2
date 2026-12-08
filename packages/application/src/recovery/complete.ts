@@ -6,7 +6,7 @@ import { issueSession } from "../identity/issue.js";
 import { refuse } from "../payouts/refusal.js";
 import { NOTIFY_SECURITY, type SecurityPayload } from "../transfers/withdrawAddresses.js";
 
-/** What completing a recovery needs: no provider. The worker, ops `kyc:decide` and the api all run it. */
+/** What completing a recovery needs: no provider. The worker and the api run it (never ops: one secret, ATO-2). */
 export type CompleteRecoveryDeps = { uow: UnitOfWork; clock: Clock; log: Logger; notMeTokenSecret: string | undefined };
 
 /** The most attempts one sweep pass tries to complete. */
@@ -45,15 +45,21 @@ class Stop extends Error {
   }
 }
 
+/** An attempt waiting longer than this (from its start) is never completed: the sweep moves it to `dead`. */
+export const RECOVERY_AWAITING_MAX_MS = 7 * 86_400_000;
+
 /**
  * Completes an attempt (D12), with a fresh session for the person when `session` is given (the immediate route).
- * Only an attempt at `awaiting_review` whose identity is proved and whose new contact was verified completes:
- * `recoveryVerify` moves it there when the code is right, so the poll can never complete an unverified contact
- * (pre-flight C6). One transaction, in this order:
- *  0. the user-row lock first, then the step (`advanceAttempt` from `awaiting_review` to `done`);
+ * Only an attempt at one of `fromSteps` whose identity is proved, whose new contact was verified (its code
+ * consumed) and which started at most `RECOVERY_AWAITING_MAX_MS` ago completes; an older one moves to `dead`.
+ * `recoveryVerify` completes from `verify` (the code just consumed there), everyone else only from
+ * `awaiting_review`, so the poll can never complete an unverified contact (pre-flight C6). One transaction, in
+ * this order:
+ *  0. the user-row lock first, then the step (`advanceAttempt` to `done`), then the attempt read again under
+ *     that row lock: a contact replaced meanwhile (a new code pending) rolls it all back;
  *  1. the old-contacts snapshot (`contactsOf`), and the `contact_changes` row with the new contact sealed, its
  *     blind index, `hold_until` and `not_me_token_sha256` (the change id is generated first; D13). False: the
- *     attempt already completed, and nothing is written;
+ *     attempt already has a change, so the move to `done` commits (logged `already_changed`) and nothing else;
  *  2. `replaceContact` (false: another user holds it now, so it all rolls back, the attempt goes back to
  *     `contact` and the answer is CONTACT_IN_USE);
  *  3. `extendMoneyOutLock` to now + `recoveryHoldSeconds`;
@@ -65,15 +71,16 @@ class Stop extends Error {
 export async function finishRecovery(
   deps: CompleteRecoveryDeps,
   attemptId: string,
-  session?: { random: RandomSource; userAgent: string },
+  opts: { fromSteps: readonly RecoveryAttemptStep[]; session?: { random: RandomSource; userAgent: string } },
 ): Promise<Outcome<{ step: RecoveryStep; session?: string }>> {
   const secret = deps.notMeTokenSecret;
   if (!secret) return recoveryOff();
+  const { fromSteps, session } = opts;
   const seen = await deps.uow.run((r) => r.recovery.attemptById(attemptId));
   if (!seen) return recoveryExpired();
   const userId = seen.userId;
   // A null user never proves identity, so it never completes.
-  if (userId === null || seen.step !== "awaiting_review") return ok({ step: answerStep(seen.step) });
+  if (userId === null || !fromSteps.includes(seen.step)) return ok({ step: answerStep(seen.step) });
   try {
     return await deps.uow.run(async (r) => {
       const now = deps.clock.now();
@@ -81,12 +88,20 @@ export async function finishRecovery(
       const risk = (await r.config.effective("risk_settings", now)).value;
       // The user-row lock first (D12): a sign-in in flight holds it FOR SHARE, so it finishes first.
       await r.accounts.lockCashoutProfile(userId);
-      const a = await r.recovery.attemptById(attemptId);
-      if (!a) throw new Stop(recoveryExpired());
-      if (a.step !== "awaiting_review" || a.newContact === null || !(await identityProved(r, a))) return ok({ step: answerStep(a.step) });
-      if (!(await r.recovery.advanceAttempt(a.id, "awaiting_review", { step: "done" }))) {
-        return ok({ step: answerStep((await r.recovery.attemptById(a.id))?.step ?? a.step) });
+      const before = await r.recovery.attemptById(attemptId);
+      if (!before) throw new Stop(recoveryExpired());
+      if (!fromSteps.includes(before.step)) return ok({ step: answerStep(before.step) });
+      if (now.getTime() - before.createdAt.getTime() > RECOVERY_AWAITING_MAX_MS) {
+        // Too old to trust: never completed (the person starts again).
+        if (await r.recovery.advanceAttempt(before.id, fromSteps, { step: "dead" })) return ok({ step: "dead" as const });
+        return ok({ step: answerStep((await r.recovery.attemptById(before.id))?.step ?? before.step) });
       }
+      if (!(await r.recovery.advanceAttempt(before.id, fromSteps, { step: "done" }))) {
+        return ok({ step: answerStep((await r.recovery.attemptById(before.id))?.step ?? before.step) });
+      }
+      // Read again now this transaction holds the row: what it says is what completes.
+      const a = await r.recovery.attemptById(attemptId);
+      if (!a || a.newContact === null || a.codeHmac !== null || !(await identityProved(r, a))) throw new Stop(ok({ step: answerStep(before.step) }));
       const newContact = a.newContact;
       const oldContacts = await r.accounts.contactsOf(userId);
       const changeId = newId();
@@ -102,7 +117,11 @@ export async function finishRecovery(
         holdUntil,
         createdAt: now,
       });
-      if (!inserted) throw new Stop(ok({ step: "done" }));
+      if (!inserted) {
+        // The attempt already has its change: it is done, and nothing is changed or sent twice.
+        deps.log.warn("recovery.complete", { attemptId: a.id, outcome: "already_changed" });
+        return ok({ step: "done" as const });
+      }
       if (!(await r.accounts.replaceContact(userId, newContact.kind, newContact.value))) throw new Stop(contactInUse(), true);
       await r.accounts.extendMoneyOutLock(userId, holdUntil);
       const revoked = await r.accounts.revokeAllSessions(userId, now);
@@ -118,7 +137,7 @@ export async function finishRecovery(
     if (!(e instanceof Stop)) throw e;
     if (e.contactTaken) {
       // The verified contact is someone else's now: the person picks another (the identity pass is kept).
-      await deps.uow.run((r) => r.recovery.advanceAttempt(attemptId, "awaiting_review", { step: "contact", newContact: null, codeHmac: null, codeExpiresAt: null, codeAttempts: 0 }));
+      await deps.uow.run((r) => r.recovery.advanceAttempt(attemptId, fromSteps, { step: "contact", newContact: null, codeHmac: null, codeExpiresAt: null, codeAttempts: 0 }));
       deps.log.info("recovery.complete", { attemptId, outcome: "contact_in_use" });
     }
     return e.outcome;
@@ -126,22 +145,24 @@ export async function finishRecovery(
 }
 
 /**
- * Completes a recovery whose identity is proved, for the worker (an approved document), ops `kyc:decide` and the
+ * Completes a recovery whose identity is proved, for the worker (an approved document, and its sweep) and the
  * test route (D12, see `finishRecovery`). It reads the attempt by id, so it runs after the cookie's 30 minutes. An
  * attempt anywhere but `awaiting_review` (at `contact`, say: a document approved before the code was verified)
- * changes nothing and answers its step; `recoveryVerify` completes it then. Idempotent per attempt.
+ * changes nothing and answers its step; `recoveryVerify` completes it then. One waiting longer than
+ * `RECOVERY_AWAITING_MAX_MS` moves to `dead` and answers it. Idempotent per attempt.
  * RECOVERY_OFF without the not-me secret or with the flag off; CONTACT_IN_USE if the new contact was taken.
  */
 export async function completeRecovery(deps: CompleteRecoveryDeps, attemptId: string): Promise<Outcome<{ step: RecoveryStep }>> {
-  const out = await finishRecovery(deps, attemptId);
+  const out = await finishRecovery(deps, attemptId, { fromSteps: ["awaiting_review"] });
   return out.kind === "ok" ? ok({ step: out.value.step }) : out;
 }
 
 /**
  * The worker's retry for completions that failed (Task 6 left this open): every pass, up to `limit` attempts at
  * `awaiting_review` whose identity is proved (`awaitingCompletion`) are completed. The poll reads only pending
- * checks, so a poll-approved document whose completion threw is finished here. One failure is logged by attempt
- * id and the sweep goes on; the answer is false if any threw.
+ * checks, so a poll-approved document whose completion threw is finished here. One too old is moved to `dead`
+ * (logged `expired`). One failure is logged at error level by attempt id and the sweep goes on; the answer is
+ * false if any threw.
  */
 export async function completeAwaitingRecoveries(
   deps: { uow: UnitOfWork; log: Logger; completeRecovery: (attemptId: string) => Promise<Outcome<unknown>> },
@@ -153,6 +174,7 @@ export async function completeAwaitingRecoveries(
     try {
       const out = await deps.completeRecovery(attemptId);
       if (out.kind !== "ok") deps.log.warn("recovery.sweep", { attemptId, outcome: out.kind === "rejected" ? out.code : out.kind });
+      else if (stepOf(out.value) === "dead") deps.log.warn("recovery.sweep", { attemptId, outcome: "expired" });
     } catch (e) {
       deps.log.error("recovery.sweep", { attemptId, outcome: "error", errorName: e instanceof Error ? e.name : "Error" });
       clean = false;
@@ -160,3 +182,5 @@ export async function completeAwaitingRecoveries(
   }
   return clean;
 }
+
+const stepOf = (v: unknown): unknown => (typeof v === "object" && v !== null && "step" in v ? (v as { step: unknown }).step : undefined);

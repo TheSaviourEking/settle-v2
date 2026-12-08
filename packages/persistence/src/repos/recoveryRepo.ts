@@ -19,6 +19,7 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
     id: r.id,
     userId: r.userId,
     bankAccountId: r.bankAccountId,
+    bankKey: r.bankKey,
     step: r.step,
     identityTries: r.identityTries,
     identityPassedAt: r.identityPassedAt,
@@ -40,6 +41,7 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
     attemptId: r.attemptId,
     oldContacts: JSON.parse(cipher.open(r.oldContactsSealed, LABEL.oldContacts)) as ContactRef[],
     newContact: { kind: r.newContactKind, value: cipher.open(r.newContactSealed, LABEL.newContact) },
+    notMeTokenSha256: r.notMeTokenSha256,
     notMeExpiresAt: r.notMeExpiresAt,
     holdUntil: r.holdUntil,
     createdAt: r.createdAt,
@@ -92,8 +94,10 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
 
     async advanceAttempt(id, fromStep, patch: RecoveryAttemptPatch) {
       if (!UUID.test(id)) return false;
-      const { newContact, ...rest } = patch;
+      const { newContact, bank, ...rest } = patch;
       const set: Partial<typeof recoveryAttempts.$inferInsert> = { ...rest };
+      // The same keying as bank_accounts (bank code and blind index): the number itself is never stored here.
+      if (bank !== undefined) set.bankKey = `${bank.bankCode}:${cipher.index(bank.accountNumber)}`;
       if (newContact !== undefined) {
         set.newContactKind = newContact?.kind ?? null;
         set.newContactValueSealed = newContact === null ? null : cipher.seal(newContact.value, LABEL.attemptContact);
