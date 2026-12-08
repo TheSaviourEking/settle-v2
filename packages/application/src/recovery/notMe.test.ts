@@ -12,6 +12,7 @@ import { resolveSession } from "../identity/sessions.js";
 import { detailOf } from "../payouts/refusal.js";
 import { NOTIFY_SECURITY } from "../transfers/withdrawAddresses.js";
 import { recoveryBank, recoveryContact, recoveryIdentity, recoveryVerify, startRecovery, type RecoveryDeps } from "./attempt.js";
+import { completeAwaitingRecoveries, completeRecovery } from "./complete.js";
 import { notMe, notMeStatus } from "./notMe.js";
 
 const t = useTestDb();
@@ -29,6 +30,8 @@ const LIMITS = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDaily
 const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90, sanctionsMinAddresses: 1000, sanctionsMaxDropPct: 20 };
 const FLAGS = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: true, tier2Enabled: true, tier3Enabled: true, recoveryEnabled: true, tier2RequiresBvn: true };
 const TTL_MS = RISK.notMeTokenTtlSeconds * 1000;
+/** Past the 24 h hold a change sets: only then may another recovery change the contacts. */
+const PAST_HOLD_MS = RISK.recoveryHoldSeconds * 1000 + 61_000;
 
 let clock: FixedClock;
 let kyc: FakeKyc;
@@ -76,8 +79,8 @@ const frozenNotices = () =>
   t.owner<{ key: string; payload: Record<string, unknown> }[]>`select key, payload from outbox where topic = ${NOTIFY_SECURITY} and key like 'account_frozen:%' order by key`;
 const oldSession = (userId = ADA) => t.uow.run((r) => issueSession(r, random, { userId, userAgent: "old", now: clock.now() }));
 
-/** A full BVN recovery of Ada's account onto `contact`: the change id, its not-me token and the new session. */
-async function recover(contact: ContactRef): Promise<{ changeId: string; token: string; session: string }> {
+/** A BVN recovery of Ada's account up to `verify` for `contact`, with the code sent: the attempt's token and the code. */
+async function toVerify(contact: ContactRef): Promise<{ attempt: string; code: string }> {
   const s = await startRecovery(recoveryDeps());
   if (s.kind !== "ok") throw new Error("no start");
   const attempt = s.value.token;
@@ -86,9 +89,17 @@ async function recover(contact: ContactRef): Promise<{ changeId: string; token: 
   expect(await recoveryContact(recoveryDeps(), attempt, contact)).toEqual(ok({ step: "verify" }));
   const code = await notifier.lastCode(contact.value);
   if (!code) throw new Error("no code");
+  return { attempt, code };
+}
+const attemptStep = async (attempt: string) => (await t.owner<{ step: string }[]>`select step from recovery_attempts where token_sha256 = ${sha(attempt)}`)[0]?.step;
+const sweep = () => completeAwaitingRecoveries({ uow: t.uow, log, completeRecovery: (id) => completeRecovery({ uow: t.uow, clock, log, notMeTokenSecret: SECRET }, id) });
+
+/** A full BVN recovery of Ada's account onto `contact`: the change id, its not-me token and the new session. */
+async function recover(contact: ContactRef): Promise<{ changeId: string; token: string; session: string }> {
+  const { attempt, code } = await toVerify(contact);
   const done = await recoveryVerify(recoveryDeps(), attempt, { code, userAgent: "thief" });
   if (done.kind !== "ok" || done.value.step !== "done" || !done.value.session) throw new Error(`not done: ${JSON.stringify(done)}`);
-  const [change] = await t.owner<{ id: string }[]>`select id from contact_changes where user_id = ${ADA} order by created_at desc, id desc limit 1`;
+  const [change] = await t.owner<{ id: string }[]>`select id from contact_changes where user_id = ${ADA} order by id desc limit 1`;
   if (!change) throw new Error("no change");
   return { changeId: change.id, token: notMeToken(SECRET, change.id), session: done.value.session };
 }
@@ -132,17 +143,38 @@ describe("notMe", () => {
   });
 
   it("two presses at once: one freezes, the other is used", async () => {
-    const { token } = await recover(NEW_EMAIL);
-    const both = await Promise.all([notMe(deps(), { token }), notMe(deps(), { token })]);
-    expect(both.map(used).sort((a, b) => String(a.code).localeCompare(String(b.code)))).toEqual([{ code: "NOT_ME_USED", state: "used" }, { code: "ok", state: undefined }]);
-    expect(await cases()).toHaveLength(1);
-    expect(await frozenNotices()).toHaveLength(2);
+    const { changeId, token } = await recover(NEW_EMAIL);
+    // Hold Ada's row from another transaction, so both presses read the change and then queue for the lock. It
+    // runs on the app pool: the test's owner connection (one) is needed to watch the lock waits.
+    let release = () => {};
+    const released = new Promise<void>((res) => (release = res));
+    let locked = () => {};
+    const isLocked = new Promise<void>((res) => (locked = res));
+    const holder = t.uow.run(async (r) => {
+      await r.accounts.lockCashoutProfile(ADA);
+      locked();
+      await released;
+    });
+    await isLocked;
+    const both = Promise.all([notMe(deps(), { token }), notMe(deps(), { token })]);
+    try {
+      await waitForLockWaits(2);
+    } finally {
+      release();
+      await holder;
+    }
+    const answers = await both;
+    expect(answers.map(used).sort((a, b) => String(a.code).localeCompare(String(b.code)))).toEqual([{ code: "NOT_ME_USED", state: "used" }, { code: "ok", state: undefined }]);
+    expect(await cases()).toEqual([{ user_id: ADA, kind: "not_me", subject_id: changeId, status: "open" }]);
+    expect((await frozenNotices()).map((n) => n.key)).toEqual([`account_frozen:${changeId}:email`, `account_frozen:${changeId}:sms`]);
     expect(await contacts()).toEqual([ADA_EMAIL, ADA_PHONE]);
+    expect(await frozenAt()).toEqual(clock.now());
+    expect(await undoneAt(changeId)).toEqual(clock.now());
   });
 
   it("an older change's token freezes but restores nothing newer", async () => {
     const first = await recover(NEW_EMAIL);
-    clock.advance(61_000);
+    clock.advance(PAST_HOLD_MS);
     const second = await recover(NEW_PHONE);
     expect(await contacts()).toEqual([NEW_EMAIL, NEW_PHONE]);
     expect(await notMe(deps(), { token: first.token })).toEqual(ok({ frozen: true }));
@@ -164,7 +196,7 @@ describe("notMe", () => {
 
   it("an older change's token sends account_frozen to that change's old contacts", async () => {
     const first = await recover(NEW_EMAIL);
-    clock.advance(61_000);
+    clock.advance(PAST_HOLD_MS);
     await recover(NEW_PHONE);
     expect(await notMe(deps(), { token: first.token })).toEqual(ok({ frozen: true }));
     expect(await frozenNotices()).toEqual([
@@ -190,6 +222,22 @@ describe("notMe", () => {
     // One millisecond before, it was live.
     clock.advance(-1);
     expect(await notMeStatus(deps(), token)).toBe("live");
+  });
+
+  it("a pressed token is used even past its expiry", async () => {
+    const { token } = await recover(NEW_EMAIL);
+    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    clock.advance(TTL_MS);
+    expect(await notMeStatus(deps(), token)).toBe("used");
+    expect(used(await notMe(deps(), { token }))).toEqual({ code: "NOT_ME_USED", state: "used" });
+  });
+
+  it("a press freezes with recovery switched off too", async () => {
+    const { token } = await recover(NEW_EMAIL);
+    await config("feature_flags", 2, { ...FLAGS, recoveryEnabled: false });
+    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await frozenAt()).toEqual(clock.now());
+    expect(await contacts()).toEqual([ADA_EMAIL, ADA_PHONE]);
   });
 
   it("an unknown token's status is expired", async () => {
@@ -245,3 +293,116 @@ describe("notMe", () => {
     expect(await t.uow.run((r) => r.ledger.balance(userAvailable(ADA)))).toBe(parseUsd("25"));
   });
 });
+
+describe("a press ends recoveries in progress", () => {
+  it("a recovery in progress at verify when the owner presses is dead afterwards, and its next verify answers as a dead attempt does", async () => {
+    const { token } = await recover(NEW_EMAIL);
+    clock.advance(PAST_HOLD_MS);
+    const pending = await toVerify(NEW_PHONE);
+    logs.length = 0;
+    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await attemptStep(pending.attempt)).toBe("dead");
+    expect(logs).toContainEqual(expect.objectContaining({ event: "recovery.not_me", endedAttempts: 1 }));
+    const next = await recoveryVerify(recoveryDeps(), pending.attempt, { code: pending.code, userAgent: "thief" });
+    expect(next.kind === "rejected" ? next.code : next.kind).toBe("RECOVERY_EXPIRED");
+    expect(await contacts()).toEqual([ADA_EMAIL, ADA_PHONE]);
+  });
+
+  it("a held recovery waiting at awaiting_review is ended by the press and never completed", async () => {
+    const { token } = await recover(NEW_EMAIL);
+    clock.advance(61_000);
+    const second = await toVerify(NEW_PHONE);
+    expect(await recoveryVerify(recoveryDeps(), second.attempt, { code: second.code, userAgent: "thief" })).toEqual(ok({ step: "awaiting_review" }));
+    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await attemptStep(second.attempt)).toBe("dead");
+    clock.advance(PAST_HOLD_MS);
+    expect(await sweep()).toBe(true);
+    expect(await attemptStep(second.attempt)).toBe("dead");
+    expect(await contacts()).toEqual([ADA_EMAIL, ADA_PHONE]);
+  });
+});
+
+describe("one recovery change per hold period", () => {
+  it("a second recovery within 24 h of the first is held, and the contacts are unchanged", async () => {
+    const first = await recover(NEW_EMAIL);
+    clock.advance(61_000);
+    const second = await toVerify(NEW_PHONE);
+    logs.length = 0;
+    expect(await recoveryVerify(recoveryDeps(), second.attempt, { code: second.code, userAgent: "thief" })).toEqual(ok({ step: "awaiting_review" }));
+    expect(await attemptStep(second.attempt)).toBe("awaiting_review");
+    expect(await contacts()).toEqual([NEW_EMAIL, ADA_PHONE]);
+    expect(await t.owner`select id from contact_changes`).toEqual([{ id: first.changeId }]);
+    expect(await resolveSession(recoveryDeps(), first.session)).toMatchObject({ userId: ADA });
+    const held = logs.filter((l) => l.event === "recovery.held_recent_change");
+    expect(held).toHaveLength(1);
+    // Later passes are quiet: nothing is written or logged while the hold runs.
+    logs.length = 0;
+    expect(await sweep()).toBe(true);
+    expect(logs).toEqual([]);
+    expect(await contacts()).toEqual([NEW_EMAIL, ADA_PHONE]);
+    // The first press stays the latest live change, so it restores the owner's contacts.
+    expect((await t.uow.run((r) => r.recovery.latestContactChange(ADA, { live: true })))?.id).toBe(first.changeId);
+  });
+
+  it("once the hold period has ended, the sweep completes a held second recovery", async () => {
+    await recover(NEW_EMAIL);
+    clock.advance(61_000);
+    const second = await toVerify(NEW_PHONE);
+    expect(await recoveryVerify(recoveryDeps(), second.attempt, { code: second.code, userAgent: "thief" })).toEqual(ok({ step: "awaiting_review" }));
+    clock.advance(RISK.recoveryHoldSeconds * 1000);
+    expect(await sweep()).toBe(true);
+    expect(await attemptStep(second.attempt)).toBe("done");
+    expect(await contacts()).toEqual([NEW_EMAIL, NEW_PHONE]);
+  });
+
+  it("the attacker presses their own second change's token, then the owner presses theirs: the owner's contacts are restored", async () => {
+    const owners = await recover(NEW_EMAIL); // T1 goes to the owner's ada@example.com and phone
+    clock.advance(PAST_HOLD_MS);
+    const attackers = await recover(NEW_PHONE); // T2 goes to the attacker's thief@new.example (and the owner's phone)
+    expect(await contacts()).toEqual([NEW_EMAIL, NEW_PHONE]);
+    expect(await notMe(deps(), { token: attackers.token })).toEqual(ok({ frozen: true }));
+    expect(await contacts()).toEqual([NEW_EMAIL, ADA_PHONE]);
+    // The undone change is not "latest" any more: the owner's press is, and it restores the owner's contacts.
+    expect(await notMe(deps(), { token: owners.token })).toEqual(ok({ frozen: true }));
+    expect(await contacts()).toEqual([ADA_EMAIL, ADA_PHONE]);
+    expect((await cases()).map((c) => c.subject_id)).toEqual([attackers.changeId, owners.changeId]);
+  });
+
+  it("pressing the newer token, then the older one, restores the older snapshot and nothing more", async () => {
+    const first = await recover(NEW_EMAIL);
+    clock.advance(PAST_HOLD_MS);
+    const second = await recover(NEW_PHONE);
+    expect(await notMe(deps(), { token: second.token })).toEqual(ok({ frozen: true }));
+    expect(await contacts()).toEqual([NEW_EMAIL, ADA_PHONE]);
+    expect(await notMe(deps(), { token: first.token })).toEqual(ok({ frozen: true }));
+    // Both changes undone: the account is back as it was before the first, and no further press changes it.
+    expect(await contacts()).toEqual([ADA_EMAIL, ADA_PHONE]);
+    for (const token of [first.token, second.token]) expect(used(await notMe(deps(), { token }))).toEqual({ code: "NOT_ME_USED", state: "used" });
+    expect(await contacts()).toEqual([ADA_EMAIL, ADA_PHONE]);
+    expect(await contacts(BOB)).toEqual([{ kind: "email", value: "bob@example.com" }]);
+  });
+});
+
+describe("account_frozen goes only to contacts that were put back", () => {
+  it("a snapshot contact another user now holds is skipped, unchanged, and gets no account_frozen", async () => {
+    const { changeId, token } = await recover(NEW_PHONE); // replaces Ada's phone: the snapshot holds it
+    // Bob takes Ada's old phone meanwhile.
+    await t.owner`insert into contacts (kind, value, user_id) values ('phone', ${ADA_PHONE.value}, ${BOB})`;
+    logs.length = 0;
+    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await contacts()).toEqual([ADA_EMAIL]);
+    expect(await contacts(BOB)).toEqual([{ kind: "email", value: "bob@example.com" }, ADA_PHONE]);
+    expect((await frozenNotices()).map((n) => n.key)).toEqual([`account_frozen:${changeId}:email`]);
+    expect(logs).toContainEqual(expect.objectContaining({ event: "recovery.not_me", changeId, restored: "partial" }));
+  });
+});
+
+/** Resolves once `n` backends of this database wait on a lock, so the interleaving is real, not timed. */
+async function waitForLockWaits(n: number): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    const [row] = await t.owner<{ n: number }[]>`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`;
+    if ((row?.n ?? 0) >= n) return;
+    await new Promise((res) => setTimeout(res, 25));
+  }
+  throw new Error(`fewer than ${n} transactions ever waited on a lock`);
+}

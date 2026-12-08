@@ -261,14 +261,14 @@ describe("recovery and freezing", () => {
     expect(await contacts(BOB)).toEqual([{ kind: "email", value: "bob@example.com" }]);
   });
 
-  it("restoreContacts puts back the snapshot and removes the rest, skipping a contact another user now holds", async () => {
+  it("restoreContacts puts back the snapshot and removes the rest, skipping (and naming the kind of) a contact another user now holds", async () => {
     await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@new.example', ${ADA}), ('phone', '+2348011111111', ${ADA})`;
     const phone = { kind: "phone" as const, value: "+2348011111111" };
     const snapshot = [{ kind: "email" as const, value: "ada@old.example" }, phone];
-    expect(await t.uow.run((r) => r.accounts.restoreContacts(ADA, snapshot))).toBe(true);
+    expect(await t.uow.run((r) => r.accounts.restoreContacts(ADA, snapshot))).toEqual([]);
     expect(await contacts(ADA)).toEqual([{ kind: "email", value: "ada@old.example" }, { kind: "phone", value: "+2348011111111" }]);
     await t.owner`insert into contacts (kind, value, user_id) values ('email', 'taken@example.com', ${BOB})`;
-    expect(await t.uow.run((r) => r.accounts.restoreContacts(ADA, [{ kind: "email", value: "taken@example.com" }, phone]))).toBe(false);
+    expect(await t.uow.run((r) => r.accounts.restoreContacts(ADA, [{ kind: "email", value: "taken@example.com" }, phone]))).toEqual(["email"]);
     expect(await contacts(ADA)).toEqual([{ kind: "phone", value: "+2348011111111" }]);
     expect(await contacts(BOB)).toEqual([{ kind: "email", value: "taken@example.com" }]);
   });

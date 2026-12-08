@@ -2,7 +2,7 @@ import { settleCheck } from "@settle/application";
 import { loadPiiEnv } from "@settle/config";
 import { newId } from "@settle/contracts";
 import { createDb, createUnitOfWork, fieldCipherForEnv, type Db, type FieldCipher } from "@settle/persistence";
-import type { Logger, Repos, UnitOfWork } from "@settle/ports";
+import type { Logger, RecoveryAttemptStep, RecoveryAttemptSummary, Repos, UnitOfWork } from "@settle/ports";
 
 export type CliIo = {
   out(line: string): void;
@@ -305,39 +305,68 @@ export async function runKycDecide(argv: string[], io: CliIo): Promise<number> {
   });
 }
 
-const UNFREEZE_USAGE = "usage: pnpm ops:unfreeze <username> --note <text> --yes";
+const UNFREEZE_USAGE = "usage: pnpm ops:unfreeze <username> --note <text> [--release-recoveries] --yes";
+
+/** The steps a recovery is held at while its account is frozen. */
+const HELD: readonly RecoveryAttemptStep[] = ["awaiting_review"];
+
+/** One line per held recovery: id, when it started and its route. Never a contact. */
+function printHeld(io: CliIo, held: RecoveryAttemptSummary[]): void {
+  for (const a of held) io.out(`held recovery ${a.id} since ${a.createdAt.toISOString()} via ${a.route}`);
+  if (held.length > 0) io.out(`${held.length} held recovery(ies): --yes ends them; --release-recoveries leaves them for the sweep to complete`);
+}
 
 /**
- * `pnpm ops:unfreeze <username> --note <text> --yes`: clears `frozen_at` and closes the user's open `not_me` cases, with
- * one audit row, in one transaction. Only the owner connection can: the app role is refused by a trigger.
+ * `pnpm ops:unfreeze <username> --note <text> [--release-recoveries] --yes`: clears `frozen_at`, closes the user's
+ * open `not_me` cases and ends (moves to `dead`) the user's recoveries held at `awaiting_review`, with one audit
+ * row, in one transaction. A recovery held while the account was frozen may be the very attacker the freeze
+ * stopped, so by default it is never completed; `--release-recoveries` leaves them for the worker's sweep to
+ * complete (only when the owner confirmed they started it). Before asking for `--yes` it lists the held
+ * recoveries (id, start, route). Only the owner connection can: the app role is refused by a trigger.
  */
 export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
-  const args = parse(argv, ["note"], ["yes"]);
+  const args = parse(argv, ["note"], ["yes", "release-recoveries"]);
   if ("error" in args) return fail(io, args.error, UNFREEZE_USAGE);
   const [username, ...extra] = args.positional;
   if (username === undefined || extra.length > 0) return fail(io, "expected one username", UNFREEZE_USAGE);
   const n = noteOf(args.values);
   if ("error" in n) return fail(io, n.error, UNFREEZE_USAGE);
-  const refused = confirmed(io, args.flags, UNFREEZE_USAGE);
-  if (refused !== null) return refused;
+  if (!args.flags.has("yes")) {
+    // What --yes would end, before asking for it (read only).
+    const url = io.env.DATABASE_URL;
+    if (url && POSTGRES_URL.test(url.trim())) {
+      await withDb(io, { what: "read the user's held recoveries" }, async (db) => {
+        const userId = await userIdOf(db, username);
+        if (userId) printHeld(io, await uowOf(db).run((r) => r.recovery.attemptSummariesOf(userId, HELD)));
+        return 0;
+      });
+    }
+    const refused = confirmed(io, args.flags, UNFREEZE_USAGE);
+    if (refused !== null) return refused;
+  }
+  const release = args.flags.has("release-recoveries");
   return withDb(io, { what: "unfreeze", mutates: true }, async (db) => {
     const userId = await userIdOf(db, username);
     if (!userId) return fail(io, "no such user");
     const at = io.now();
     const actor = actorOf(io);
-    const closed = await uowOf(db).run(async (r) => {
+    const done = await uowOf(db).run(async (r) => {
       const profile = await r.accounts.lockCashoutProfile(userId);
       if (!profile?.frozenAt) return null;
+      const held = await r.recovery.attemptSummariesOf(userId, HELD);
+      printHeld(io, held);
       await r.accounts.setFrozen(userId, null);
-      let count = 0;
+      let closed = 0;
       for (const c of await r.compliance.openCasesOf(userId)) {
-        if (c.kind === "not_me" && (await r.compliance.closeCase(c.id, actor, n.note, at))) count++;
+        if (c.kind === "not_me" && (await r.compliance.closeCase(c.id, actor, n.note, at))) closed++;
       }
-      await r.compliance.audit({ at, actor, action: "unfreeze", subjectId: userId, note: n.note });
-      return count;
+      const ended = release ? 0 : await r.recovery.endAttemptsOf(userId, HELD);
+      await r.compliance.audit({ at, actor, action: release ? "unfreeze:release-recoveries" : "unfreeze", subjectId: userId, note: n.note });
+      return { closed, held: held.length, ended };
     });
-    if (closed === null) return fail(io, `user ${userId} is not frozen; nothing was changed`);
-    io.out(`user ${userId} unfrozen; ${closed} not_me case(s) closed`);
+    if (done === null) return fail(io, `user ${userId} is not frozen; nothing was changed`);
+    const recoveries = release ? `${done.held} held recovery(ies) left for the sweep` : `${done.ended} held recovery(ies) ended`;
+    io.out(`user ${userId} unfrozen; ${done.closed} not_me case(s) closed; ${recoveries}`);
     return 0;
   });
 }

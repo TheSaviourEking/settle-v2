@@ -143,6 +143,68 @@ describe("ops unfreeze", () => {
     expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "unfreeze", subject_id: ADA, note: "spoke to the owner on a call" }]);
   });
 
+  describe("held recoveries", () => {
+    const SECRET = "not-me-token-secret-0123456789abcdef";
+    const NEW_PHONE = "+2348099999999";
+    /** A frozen Ada with a recovery held at awaiting_review: identity proved, new contact verified. */
+    async function frozenWithHeld(doc = false): Promise<string> {
+      await t.owner`update users set frozen_at = ${NOW.toISOString()} where id = ${ADA}`;
+      const attemptId = newId();
+      const checkId = doc ? newId() : null;
+      await uow.run(async (r) => {
+        const [account] = await r.accounts.listBankAccountsPublic(ADA);
+        if (checkId) {
+          await r.compliance.insertCheck({ id: checkId, userId: ADA, purpose: "recovery", kind: "document", number: null, providerRef: `doc_${checkId}`, status: "approved", createdAt: NOW, decidedAt: NOW, pairCheckId: null, confirmVerdict: null });
+        }
+        await r.recovery.insertAttempt({ id: attemptId, tokenSha256: attemptId.replace(/-/g, "").padEnd(64, "0"), expiresAt: new Date(NOW.getTime() + 1_800_000), createdAt: NOW });
+        await r.recovery.advanceAttempt(attemptId, "bank", { userId: ADA, bankAccountId: account?.id ?? null, step: "awaiting_review", identityPassedAt: NOW, documentCheckId: checkId, newContact: { kind: "phone", value: NEW_PHONE } });
+      });
+      return attemptId;
+    }
+    const stepOf = async (id: string) => (await t.owner<{ step: string }[]>`select step from recovery_attempts where id = ${id}`)[0]?.step;
+    const sweep = () =>
+      completeAwaitingRecoveries({ uow, log: quiet, completeRecovery: (id) => completeRecovery({ uow, clock: new FixedClock(NOW), log: quiet, notMeTokenSecret: SECRET }, id) });
+
+    it("before asking for --yes it lists the held recoveries, and changes nothing", async () => {
+      const ident = await frozenWithHeld();
+      const doc = await frozenWithHeld(true);
+      expect(await runUnfreeze(["ada", "--note", "spoke to the owner on a call"], io())).toBe(1);
+      const text = out.join("\n");
+      expect(text).toContain(`held recovery ${ident} since ${NOW.toISOString()} via identity`);
+      expect(text).toContain(`held recovery ${doc} since ${NOW.toISOString()} via document`);
+      expect(text).toMatch(/--release-recoveries/);
+      expect(err.join("\n")).toMatch(/--yes/);
+      expect([await stepOf(ident), await stepOf(doc)]).toEqual(["awaiting_review", "awaiting_review"]);
+      expect((await userRow(ADA))?.frozen_at).toEqual(NOW);
+      expect([...out, ...err].join("\n")).not.toContain(NEW_PHONE);
+    });
+
+    it("after an unfreeze the held attempt is dead, and the sweep completes nothing", async () => {
+      const held = await frozenWithHeld();
+      expect(await runUnfreeze(["ada", "--note", "spoke to the owner on a call", "--yes"], io())).toBe(0);
+      expect(out).toContain(`user ${ADA} unfrozen; 0 not_me case(s) closed; 1 held recovery(ies) ended`);
+      expect((await userRow(ADA))?.frozen_at).toBeNull();
+      expect(await stepOf(held)).toBe("dead");
+      expect(await sweep()).toBe(true);
+      expect(await stepOf(held)).toBe("dead");
+      expect(await t.owner`select 1 from contact_changes`).toEqual([]);
+      expect(await t.owner`select value from contacts where user_id = ${ADA}`).toEqual([{ value: "ada@example.com" }]);
+    });
+
+    it("with --release-recoveries the held attempt is left, and the sweep completes it", async () => {
+      const held = await frozenWithHeld();
+      expect(await runUnfreeze(["ada", "--note", "the owner asked for it on a call", "--release-recoveries", "--yes"], io())).toBe(0);
+      expect(out).toContain(`user ${ADA} unfrozen; 0 not_me case(s) closed; 1 held recovery(ies) left for the sweep`);
+      expect(await stepOf(held)).toBe("awaiting_review");
+      expect(await sweep()).toBe(true);
+      expect(await stepOf(held)).toBe("done");
+      expect(await t.owner`select kind, value from contacts where user_id = ${ADA} order by kind`).toEqual([
+        { kind: "email", value: "ada@example.com" },
+        { kind: "phone", value: NEW_PHONE },
+      ]);
+    });
+  });
+
   it("refuses an unknown or unfrozen user and writes nothing", async () => {
     expect(await runUnfreeze(["nobody", "--note", "x", "--yes"], io())).toBe(1);
     expect(await runUnfreeze(["ada", "--note", "x", "--yes"], io())).toBe(1);

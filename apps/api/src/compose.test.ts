@@ -51,6 +51,8 @@ const REAL: Record<string, string> = {
 const PROD = { ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" };
 
 const t = useTestDb();
+/** handleNotFound's body: what an unregistered path answers. */
+const NOT_FOUND_BODY = { error: { code: "NOT_FOUND", message: "Not found" } };
 const realEnv = (over: Record<string, string> = {}): Env => testEnv(t.ownerUrl, { ...REAL, ...over });
 
 beforeAll(async () => {
@@ -121,13 +123,18 @@ describe("compose with PROVIDERS=real", () => {
   });
 
   it("the freeze test route is absent when PROVIDERS=real", async () => {
+    // A real user, so a live route would answer 204: the generic not-found body proves the route is absent.
+    await t.owner`insert into users (id, username, display_name) values ('0192f0a0-0000-7000-8000-0000000000f2', 'ada', 'Ada')`;
     for (const e of [realEnv(), { ...realEnv(), enableTestRoutes: true, testRoutesKey: KEY }]) {
       await withComposed(e, async (c) => {
         const body = { json: { username: "ada" } };
-        expect((await req(c, "POST", "/v1/_test/users/frozen", body)).status).toBe(404);
-        expect((await req(c, "POST", "/v1/_test/users/frozen", { ...body, headers: { "x-settle-test-key": KEY } })).status).toBe(404);
+        for (const res of [await req(c, "POST", "/v1/_test/users/frozen", body), await req(c, "POST", "/v1/_test/users/frozen", { ...body, headers: { "x-settle-test-key": KEY } })]) {
+          expect(res.status).toBe(404);
+          expect(await res.json()).toEqual(NOT_FOUND_BODY);
+        }
       });
     }
+    expect(await t.owner`select frozen_at from users where username = 'ada'`).toEqual([{ frozen_at: null }]);
   });
 
   it("the real-mode composition root screens addresses against the sanctions list", async () => {

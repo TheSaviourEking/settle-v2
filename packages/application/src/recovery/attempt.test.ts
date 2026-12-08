@@ -835,16 +835,16 @@ describe("logs", () => {
     const first = await contactAndVerify(bvn, d);
     if (first.kind !== "ok" || !first.value.session) throw new Error("bvn not done");
     secrets.push(bvn, first.value.session);
-    // NIN, to a new phone.
-    later();
+    // NIN, to a new phone, once the first change's 24 h hold has ended (one recovery change per hold period).
+    clock.advance(86_400_000 + 61_000);
     const nin = await atIdentity(ADA_BANK, d);
     expect(await recoveryIdentity(d, nin, { kind: "nin", number: NIN })).toEqual(ok({ step: "contact" }));
     const phone = { kind: "phone" as const, value: "+2348077777777" };
     const second = await contactAndVerify(nin, d, phone);
     if (second.kind !== "ok" || !second.value.session) throw new Error("nin not done");
     secrets.push(nin, second.value.session, phone.value);
-    // A document, completed by the worker.
-    later();
+    // A document, completed by the worker, past the second change's hold.
+    clock.advance(86_400_000 + 61_000);
     const doc = await atIdentity(ADA_BANK, d);
     await recoveryDocument(d, doc, { front: JPEG, selfie: JPEG });
     const third = { kind: "email" as const, value: "third@new.example" };

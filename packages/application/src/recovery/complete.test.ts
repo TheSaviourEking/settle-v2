@@ -321,17 +321,16 @@ describe("a frozen account's recovery is held for ops", () => {
     expect(await resolveSession(deps(), old)).toMatchObject({ userId: ADA });
     expect(await lockedUntil()).toBeNull();
     expect(await securityNotices()).toEqual([]);
-    // The worker's completion and the sweep hold it too, with no error and a clean heartbeat.
-    expect(await completeRecovery(deps(), a.id)).toEqual(ok({ step: "awaiting_review" }));
+    // The worker's completion and the sweep hold it too: no error, a clean heartbeat, and (already held) no log.
     logs.length = 0;
+    expect(await completeRecovery(deps(), a.id)).toEqual(ok({ step: "awaiting_review" }));
     expect(await sweep()).toBe(true);
-    expect(logs.filter((l) => l.event === "recovery.sweep")).toEqual([]);
-    expect(logs).toContainEqual({ event: "recovery.held_frozen", attemptId: a.id });
+    expect(logs).toEqual([]);
     expect((await attemptOf(a.token))?.step).toBe("awaiting_review");
     expect(await changes()).toEqual([]);
   });
 
-  it("after an owner-role unfreeze the sweep completes it", async () => {
+  it("once the freeze is cleared and the attempt left in place (ops unfreeze --release-recoveries), the sweep completes it", async () => {
     await freeze();
     const a = await at("contact");
     const code = await sendCode(a.token);

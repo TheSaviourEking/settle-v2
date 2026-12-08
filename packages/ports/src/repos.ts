@@ -177,10 +177,11 @@ export interface AccountRepo {
   replaceContact(userId: string, kind: ContactRef["kind"], value: string): Promise<boolean>;
   /**
    * Makes `contacts` the user's contacts: every other contact of the user is removed. A contact another user
-   * holds by now is skipped, and the answer is false; true when every one was restored.
+   * holds by now is skipped. Answers the kinds of the contacts it skipped (empty: every one was restored), so a
+   * caller never writes to a contact that is someone else's now.
    * Takes the user's row lock (`FOR UPDATE`) first; call it before `revokeAllSessions` (see `replaceContact`).
    */
-  restoreContacts(userId: string, contacts: ContactRef[]): Promise<boolean>;
+  restoreContacts(userId: string, contacts: ContactRef[]): Promise<Array<ContactRef["kind"]>>;
   /** Revokes every session of the user that is not revoked yet, at `at`. Returns how many. Call it after the contact change, under the user's row lock. */
   revokeAllSessions(userId: string, at: Date): Promise<number>;
   /**
@@ -1078,6 +1079,9 @@ export type NewContactChange = {
   createdAt: Date;
 };
 
+/** An attempt as ops may list it: `route` is `document` when it submitted a document, else `identity`. */
+export type RecoveryAttemptSummary = { id: string; step: RecoveryAttemptStep; createdAt: Date; route: "identity" | "document" };
+
 /** A stored change. `notMeTokenSha256` lets the sender check the token it derives before it sends the link. */
 export type ContactChange = NewContactChange & { undoneAt: Date | null };
 
@@ -1106,6 +1110,10 @@ export interface RecoveryRepo {
    * all the others. No lock: the worker's retry sweep for completions that failed after the check was decided.
    */
   awaitingCompletion(limit: number): Promise<string[]>;
+  /** The user's attempts at one of `steps`, oldest first: ids, step, start and route only (nothing sealed is opened). */
+  attemptSummariesOf(userId: string, steps: readonly RecoveryAttemptStep[]): Promise<RecoveryAttemptSummary[]>;
+  /** Moves the user's attempts at one of `steps` to `dead` (they are never completed). Returns how many. */
+  endAttemptsOf(userId: string, steps: readonly RecoveryAttemptStep[]): Promise<number>;
   /** Applies `patch` only if the attempt is at `fromStep` (or one of them). False otherwise: nothing changes. */
   advanceAttempt(id: string, fromStep: RecoveryAttemptStep | readonly RecoveryAttemptStep[], patch: RecoveryAttemptPatch): Promise<boolean>;
   /** Every user with an account of `bankCode` and `accountNumber` (looked up by blind index), verified or not. */
@@ -1115,8 +1123,11 @@ export interface RecoveryRepo {
   /** By the not-me token's hash, whatever its expiry or undone state (the caller tells them apart). */
   contactChangeByToken(notMeTokenSha256: string): Promise<ContactChange | null>;
   contactChangeById(id: string): Promise<ContactChange | null>;
-  /** The user's newest change, or null. */
-  latestContactChange(userId: string): Promise<ContactChange | null>;
+  /**
+   * The user's newest change, or null; with `live`, the newest that is not undone. Newest by id (a uuidv7 made
+   * under the user-row lock), not by `createdAt`.
+   */
+  latestContactChange(userId: string, opts?: { live?: boolean }): Promise<ContactChange | null>;
   /** Sets `undone_at` once. False if unknown or already undone. */
   markUndone(id: string, at: Date): Promise<boolean>;
 }

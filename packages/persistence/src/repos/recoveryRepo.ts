@@ -95,6 +95,26 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
       return rows.map((r) => r.id);
     },
 
+    async attemptSummariesOf(userId, steps) {
+      if (!UUID.test(userId) || steps.length === 0) return [];
+      const rows = await tx
+        .select({ id: recoveryAttempts.id, step: recoveryAttempts.step, createdAt: recoveryAttempts.createdAt, documentCheckId: recoveryAttempts.documentCheckId })
+        .from(recoveryAttempts)
+        .where(and(eq(recoveryAttempts.userId, userId), inArray(recoveryAttempts.step, [...steps])))
+        .orderBy(asc(recoveryAttempts.createdAt), asc(recoveryAttempts.id));
+      return rows.map((r) => ({ id: r.id, step: r.step, createdAt: r.createdAt, route: r.documentCheckId === null ? ("identity" as const) : ("document" as const) }));
+    },
+
+    async endAttemptsOf(userId, steps) {
+      if (!UUID.test(userId) || steps.length === 0) return 0;
+      const rows = await tx
+        .update(recoveryAttempts)
+        .set({ step: "dead" })
+        .where(and(eq(recoveryAttempts.userId, userId), inArray(recoveryAttempts.step, [...steps])))
+        .returning({ id: recoveryAttempts.id });
+      return rows.length;
+    },
+
     async advanceAttempt(id, fromStep, patch: RecoveryAttemptPatch) {
       if (!UUID.test(id)) return false;
       const { newContact, bank, ...rest } = patch;
@@ -161,12 +181,13 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
       return row ? toChange(row) : null;
     },
 
-    async latestContactChange(userId) {
+    async latestContactChange(userId, opts) {
+      const mine = eq(contactChanges.userId, userId);
       const [row] = await tx
         .select()
         .from(contactChanges)
-        .where(eq(contactChanges.userId, userId))
-        .orderBy(desc(contactChanges.createdAt), desc(contactChanges.id))
+        .where(opts?.live ? and(mine, isNull(contactChanges.undoneAt)) : mine)
+        .orderBy(desc(contactChanges.id))
         .limit(1);
       return row ? toChange(row) : null;
     },

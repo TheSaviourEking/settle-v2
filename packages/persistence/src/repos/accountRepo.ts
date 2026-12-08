@@ -294,13 +294,13 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
     async restoreContacts(userId, list) {
       await lockUser(userId);
       await tx.delete(contacts).where(eq(contacts.userId, userId));
-      let all = true;
+      const skipped: Array<(typeof list)[number]["kind"]> = [];
       for (const c of list) {
         await tx.insert(contacts).values({ kind: c.kind, value: c.value, userId }).onConflictDoNothing();
         const [held] = await tx.select({ userId: contacts.userId }).from(contacts).where(and(eq(contacts.kind, c.kind), eq(contacts.value, c.value)));
-        if (held?.userId !== userId) all = false;
+        if (held?.userId !== userId) skipped.push(c.kind);
       }
-      return all;
+      return skipped;
     },
 
     async revokeAllSessions(userId, at) {

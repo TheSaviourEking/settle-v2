@@ -204,6 +204,31 @@ describe("recovery attempts", () => {
     expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1))).toEqual([bob]);
   });
 
+  it("attemptSummariesOf lists a user's attempts at the given steps with their route; endAttemptsOf moves them to dead", async () => {
+    const make = async (userId: string, step: "identity" | "contact" | "verify" | "awaiting_review" | "done", createdAt: Date, doc = false) => {
+      const a = await attempt({ createdAt });
+      const documentCheckId = doc ? await documentCheck("pending") : null;
+      expect(await t.uow.run((r) => r.recovery.advanceAttempt(a.id, "bank", { userId, step, documentCheckId }))).toBe(true);
+      return a.id;
+    };
+    const verify = await make(ADA, "verify", NOW);
+    const doc = await make(ADA, "awaiting_review", at(MIN), true);
+    const ident = await make(ADA, "awaiting_review", at(-MIN));
+    const done = await make(ADA, "done", NOW);
+    const bobs = await make(BOB, "awaiting_review", NOW);
+    expect(await t.uow.run((r) => r.recovery.attemptSummariesOf(ADA, ["awaiting_review"]))).toEqual([
+      { id: ident, step: "awaiting_review", createdAt: at(-MIN), route: "identity" },
+      { id: doc, step: "awaiting_review", createdAt: at(MIN), route: "document" },
+    ]);
+    expect(await t.uow.run((r) => r.recovery.attemptSummariesOf(ADA, []))).toEqual([]);
+    expect(await t.uow.run((r) => r.recovery.endAttemptsOf(ADA, ["identity", "contact", "verify", "awaiting_review"]))).toBe(3);
+    const steps = await t.owner<{ id: string; step: string }[]>`select id, step from recovery_attempts`;
+    const stepOf = (id: string) => steps.find((s) => s.id === id)?.step;
+    expect([verify, doc, ident].map(stepOf)).toEqual(["dead", "dead", "dead"]);
+    expect([done, bobs].map(stepOf)).toEqual(["done", "awaiting_review"]);
+    expect(await t.uow.run((r) => r.recovery.endAttemptsOf(ADA, ["awaiting_review"]))).toBe(0);
+  });
+
   it("the step-1 bank key is the bank code and the number's blind index, set once, never the number", async () => {
     const a = await attempt();
     const b = await attempt();
@@ -284,5 +309,21 @@ describe("contact changes", () => {
       await r.recovery.insertContactChange(bobs);
     });
     expect((await t.uow.run((r) => r.recovery.latestContactChange(ADA)))?.id).toBe(second.id);
+  });
+
+  it("latestContactChange is newest by id, and with live skips undone changes", async () => {
+    // The newer id wins even with an older createdAt: ids are made under the user-row lock.
+    const older = change({ createdAt: at(MIN) });
+    const newer = change({ createdAt: NOW });
+    await t.uow.run(async (r) => {
+      await r.recovery.insertContactChange(older);
+      await r.recovery.insertContactChange(newer);
+    });
+    expect((await t.uow.run((r) => r.recovery.latestContactChange(ADA)))?.id).toBe(newer.id);
+    expect(await t.uow.run((r) => r.recovery.markUndone(newer.id, NOW))).toBe(true);
+    expect((await t.uow.run((r) => r.recovery.latestContactChange(ADA)))?.id).toBe(newer.id);
+    expect((await t.uow.run((r) => r.recovery.latestContactChange(ADA, { live: true })))?.id).toBe(older.id);
+    expect(await t.uow.run((r) => r.recovery.markUndone(older.id, NOW))).toBe(true);
+    expect(await t.uow.run((r) => r.recovery.latestContactChange(ADA, { live: true }))).toBeNull();
   });
 });

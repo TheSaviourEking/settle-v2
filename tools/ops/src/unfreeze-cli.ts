@@ -1,7 +1,7 @@
 import { userInfo } from "node:os";
 import { main, runUnfreeze } from "./cli.js";
 
-// `pnpm ops:unfreeze <username> --note <text> --yes`
+// `pnpm ops:unfreeze <username> --note <text> [--release-recoveries] --yes`
 process.exitCode = await main(runUnfreeze, process.argv.slice(2), {
   out: (l) => process.stdout.write(`${l}\n`),
   err: (l) => process.stderr.write(`${l}\n`),
