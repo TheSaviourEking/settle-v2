@@ -397,7 +397,7 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   - `packages/application/src/compliance/verifyDocument.ts`
   - `packages/application/src/compliance/documentPoll.ts`
   - `apps/worker/src/loops/kycPoll.ts`
-  - `tools/ops/` (package `@settle/tool-ops`: `cases`, `case:close`, `kyc:decide`, `unfreeze`; root scripts `ops:*`), all with tests
+  - `tools/ops/` (package `@settle/tool-ops`: `cases`, `case:close`, `kyc:decide`, `unfreeze`, `id:release`; root scripts `ops:*`), all with tests
 - Modify: `apps/worker/src/worker.ts`, `apps/worker/src/compose.ts` (wire `kyc` and `screening.screenPerson`: fake for `PROVIDERS=fake`, unconfigured for `real`; pre-flight C1), `apps/api/src/routes/testing.ts` and `packages/contracts/src/api.ts` (`POST /v1/_test/kyc/decide`, below), `apps/worker/src/health.ts` (add `"kyc"` to `HealthLoop`), `apps/worker/src/types.ts` (`kycPollIntervalMs`, default 60 000, and the `kyc` dep), `package.json` (root scripts `ops:*` and the `depcruise` path list, which names `tools/escrow tools/config` explicitly), `pnpm-workspace.yaml` (lists each tool: add `tools/ops`)
 
 **Interfaces:**
@@ -428,6 +428,7 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
 - **Test route** (fake-only, the rules of Task 2's test routes; pre-flight C14): `POST /v1/_test/kyc/decide {checkId, decision: "approve" | "reject"}` calls the same `settleCheck` with actor `test`.
 - `ops unfreeze <username> --note` clears `frozen_at` and closes the `not_me` case. It works only because the tool connects as the table owner: the app role cannot clear `frozen_at` (`users_money_out_guard`).
 - `ops cases [--open]` lists cases, ids only, with no PII.
+- `ops id:release <username> <bvn|nin> --note` settles a proven ID_IN_USE dispute (an impersonator verified someone else's number; Task 5 review F3): as the owner, in one transaction, it deletes that user's `verified_ids` row for the kind, clears the matching `users_kyc` number, sets the user's tier back to 1, freezes the user (`frozen_at = now`), and writes an audit row (ids and kind only, never the number). The real owner can then verify. Test: `id:release frees the number, drops the holder to tier 1 and freezes them`.
 
 - [ ] **Step 1: Write failing tests:**
   - `tier 3 needs tier 2 first`
