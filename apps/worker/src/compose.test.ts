@@ -283,10 +283,15 @@ describe("composeWorker feature-flag overlay", () => {
       await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values (${kind}, 1, ${value}::jsonb, '1970-01-01', 'seed', 'seed')`;
     }
     await t.owner`insert into fake.kv (ns, key, value) values ('config-overlay', 'feature_flags', '{"payoutsPaused": true}'::jsonb)`;
-    const fake = await composeWorker(env(BASE), { log, db: t.db, fetch: providerFetch().fetch });
-    expect(await paused(fake.deps.uow)).toBe(true);
-    const real = await composeWorker(env(REAL), { log, db: t.db, fetch: providerFetch().fetch });
-    expect(await paused(real.deps.uow)).toBe(false);
-    expect(await t.owner`select 1 from config_versions where kind = 'feature_flags'`).toHaveLength(1);
+    try {
+      const fake = await composeWorker(env(BASE), { log, db: t.db, fetch: providerFetch().fetch });
+      expect(await paused(fake.deps.uow)).toBe(true);
+      const real = await composeWorker(env(REAL), { log, db: t.db, fetch: providerFetch().fetch });
+      expect(await paused(real.deps.uow)).toBe(false);
+      expect(await t.owner`select 1 from config_versions where kind = 'feature_flags'`).toHaveLength(1);
+    } finally {
+      // The fake store is not truncated between tests.
+      await t.owner`delete from fake.kv where ns = 'config-overlay' and key = 'feature_flags'`;
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { MeResponse, PrivacyResponse } from "@settle/contracts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { json, signUpUser, useApi } from "../testing/harness.js";
 import { seedMoneyConfig } from "../testing/money.js";
 
@@ -7,6 +7,10 @@ const api = useApi();
 beforeEach(async () => {
   await seedMoneyConfig(api);
   await api.composed.services.fakes?.flags.set({ withdrawalsEnabled: false });
+});
+// The overlay outlives a test: cleared even when one fails.
+afterEach(async () => {
+  await api.composed.services.fakes?.flags.reset();
 });
 
 describe("GET /v1/me canWithdraw", () => {

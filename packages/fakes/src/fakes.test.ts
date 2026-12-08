@@ -191,6 +191,9 @@ for (const mode of ["memory", "postgres"] as const) {
         expect(await screening.screenAddress({ chain: "base", address: to })).toEqual({ kind: "ok", value: { result: "clear" } });
         // A second instance on the same store sees the block (api and worker share it).
         expect(await createFakeScreening(s).screenAddress({ chain: "base", address: addr1 })).toEqual({ kind: "ok", value: { result: "blocked" } });
+        // Tests undo their blocks: the store outlives a test.
+        await screening.unblock(addr1.toLowerCase());
+        expect(await createFakeScreening(s).screenAddress({ chain: "base", address: addr1 })).toEqual({ kind: "ok", value: { result: "clear" } });
       });
     });
 
@@ -467,6 +470,10 @@ for (const mode of ["memory", "postgres"] as const) {
         expect(await o.flags()).toEqual({ payoutsPaused: false, offrampFromAccount: false });
         // A second handle on the same store (the worker's) sees it.
         if (mode === "postgres") expect(await createFakeFlagOverlay(opts()).flags()).toEqual({ payoutsPaused: false, offrampFromAccount: false });
+        // reset clears it, for every handle on the store.
+        await o.reset();
+        expect(await o.flags()).toEqual({});
+        if (mode === "postgres") expect(await createFakeFlagOverlay(opts()).flags()).toEqual({});
       });
       it("FakeWallet is stable per account and retry-safe", async () => {
         const w = createFakeWallet(opts());

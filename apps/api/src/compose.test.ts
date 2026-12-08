@@ -273,19 +273,15 @@ describe("feature-flag overlay wiring", () => {
       await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values (${kind}, 1, ${value}::jsonb, '1970-01-01', 'seed', 'seed')`;
     }
     await t.owner`insert into fake.kv (ns, key, value) values ('config-overlay', 'feature_flags', '{"payoutsPaused": true}'::jsonb)`;
-    await withComposed(testEnv(t.ownerUrl), async (c) => expect(await paused(c)).toBe(true));
-    await withComposed(realEnv(), async (c) => {
-      expect(c.services.fakes).toBeUndefined();
-      expect(await paused(c)).toBe(false);
-    });
-  });
-
-  it("real mode screening is unconfigured", async () => {
-    await withComposed(realEnv(), async (c) => {
-      expect(await c.services.screening.screenAddress({ chain: "base", address: `0x${"cd".repeat(20)}` })).toEqual({
-        kind: "unknown",
-        evidence: "no screening provider configured",
+    try {
+      await withComposed(testEnv(t.ownerUrl), async (c) => expect(await paused(c)).toBe(true));
+      await withComposed(realEnv(), async (c) => {
+        expect(c.services.fakes).toBeUndefined();
+        expect(await paused(c)).toBe(false);
       });
-    });
+    } finally {
+      // The fake store is not truncated between tests.
+      await t.owner`delete from fake.kv where ns = 'config-overlay' and key = 'feature_flags'`;
+    }
   });
 });

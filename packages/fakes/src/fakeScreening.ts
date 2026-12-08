@@ -8,6 +8,8 @@ export const FAKE_SCREENING_NS = "screening-blocked";
 export type FakeScreening = ScreeningProvider & {
   /** Test hook: from now on `screenAddress` answers blocked for this address. */
   block(address: string, chain?: Chain): Promise<void>;
+  /** Test hook: undoes `block` (the store keeps every entry, so it is set to not blocked). */
+  unblock(address: string, chain?: Chain): Promise<void>;
 };
 
 const keyOf = (chain: Chain, address: string): string => `${chain}:${normalizeAddress(chain, address)}`;
@@ -23,6 +25,9 @@ export function createFakeScreening(opts: { db?: Db; store?: FakeStore } = {}): 
     },
     async block(address, chain = "base") {
       await store.put(FAKE_SCREENING_NS, keyOf(chain, address), true);
+    },
+    async unblock(address, chain = "base") {
+      await store.put(FAKE_SCREENING_NS, keyOf(chain, address), false);
     },
   };
 }

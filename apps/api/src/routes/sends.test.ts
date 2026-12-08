@@ -1,5 +1,5 @@
 import { SendQuoteResponse, TransferConfirmResponse, TransferResponse } from "@settle/contracts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { giveWallet, json, signUpUser, useApi, type User } from "../testing/harness.js";
 import { fund, seedMoneyConfig, stepUpCode } from "../testing/money.js";
 
@@ -17,6 +17,11 @@ beforeEach(async () => {
   bobAddress = await giveWallet(api, bob.userId);
   await api.t.owner`update users set display_name = 'Tunde Bakare' where id = ${bob.userId}`;
   await fund(api, ada.userId, "1000");
+});
+
+// The overlay lives in the fake store, which outlives a test: whatever a test set is cleared, even when it fails.
+afterEach(async () => {
+  await api.composed.services.fakes?.flags.reset();
 });
 
 const quote = (body: Record<string, unknown> = {}, who = ada) => api.call("POST", "/v1/sends/quotes", { cookie: who.token, json: { username: "bob", amount: "50000000", ...body } });
@@ -89,8 +94,11 @@ describe("send routes", () => {
     expect(await status({ amount: "500000" })).toEqual([422, "AMOUNT_TOO_SMALL"]);
     expect(await status({ amount: "5000000", linkId: "0192f0a0-0000-7000-8000-000000000009" })).toEqual([404, "REQUEST_NOT_FOUND"]);
     await api.composed.services.fakes?.flags.set({ sendsPaused: true });
-    expect(await status({})).toEqual([503, "SENDS_PAUSED"]);
-    await api.composed.services.fakes?.flags.set({ sendsPaused: false });
+    try {
+      expect(await status({})).toEqual([503, "SENDS_PAUSED"]);
+    } finally {
+      await api.composed.services.fakes?.flags.set({ sendsPaused: false });
+    }
   });
 
   it("the over-the-limit refusal says the limit is for money out", async () => {

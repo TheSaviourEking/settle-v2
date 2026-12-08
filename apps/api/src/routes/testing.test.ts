@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { json, useApi } from "../testing/harness.js";
 
 const TEST_ROUTES: Array<["GET" | "POST", string]> = [
@@ -37,6 +37,10 @@ describe("POST /v1/_test/config/flags", () => {
   const api = useApi();
   const post = (body: unknown) => api.call("POST", "/v1/_test/config/flags", { json: body });
   const stored = () => api.composed.services.fakes?.flags.flags();
+  // The overlay lives in the fake store, which outlives a test: each test starts from an empty one.
+  afterEach(async () => {
+    await api.composed.services.fakes?.flags.reset();
+  });
 
   it("sets a flag in the overlay, never in config_versions", async () => {
     const before = await api.t.owner`select 1 from config_versions`;
@@ -63,7 +67,6 @@ describe("POST /v1/_test/config/flags", () => {
     expect(await stored()).toEqual({ payoutsPaused: false, offrampFromAccount: false });
   });
 
-  // Last in the block: the overlay lives in the fake store and the earlier tests compare it whole.
   it("sets the phase 4 flags in the overlay", async () => {
     const res = await post({ sendsPaused: true, withdrawalsEnabled: true });
     expect(res.status).toBe(200);
@@ -78,9 +81,13 @@ describe("POST /v1/_test/screening/block and /v1/_test/users/tier", () => {
   it("blocks an address on the fake screening provider", async () => {
     const screening = api.composed.services.screening;
     expect(await screening.screenAddress({ chain: "base", address })).toEqual({ kind: "ok", value: { result: "clear" } });
-    expect((await api.call("POST", "/v1/_test/screening/block", { json: { address } })).status).toBe(200);
-    expect(await screening.screenAddress({ chain: "base", address })).toEqual({ kind: "ok", value: { result: "blocked" } });
-    expect((await api.call("POST", "/v1/_test/screening/block", { json: {} })).status).toBe(400);
+    try {
+      expect((await api.call("POST", "/v1/_test/screening/block", { json: { address } })).status).toBe(200);
+      expect(await screening.screenAddress({ chain: "base", address })).toEqual({ kind: "ok", value: { result: "blocked" } });
+      expect((await api.call("POST", "/v1/_test/screening/block", { json: {} })).status).toBe(400);
+    } finally {
+      await api.composed.services.fakes?.screening.unblock(address); // the fake store outlives the test
+    }
   });
   it("sets users.tier by username; an unknown username is 404 and a bad tier is 400", async () => {
     await api.t.owner`insert into users (id, username, display_name) values ('0192f0a0-0000-7000-8000-0000000000aa', 'tiered', 'Tia')`;

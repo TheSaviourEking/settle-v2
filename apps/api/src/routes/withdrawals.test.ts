@@ -1,6 +1,6 @@
 import { CheckAddressResponse, TransferConfirmResponse, WithdrawAddressesResponse, WithdrawQuoteResponse } from "@settle/contracts";
 import { createLogger } from "@settle/observability";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { giveWallet, json, signUpUser, useApi, type User } from "../testing/harness.js";
 import { fund, seedMoneyConfig, stepUpCode } from "../testing/money.js";
 
@@ -17,6 +17,15 @@ beforeEach(async () => {
   ada = await signUpUser(api, "ada");
   await giveWallet(api, ada.userId);
   await fund(api, ada.userId, "1000");
+});
+
+/** Addresses a test blocked on the fake screening provider; unblocked after it. */
+const blockedByTest: string[] = [];
+// The overlay and the screening blocks live in the fake store, which outlives a test: cleared even when a test fails.
+afterEach(async () => {
+  const f = api.composed.services.fakes;
+  await f?.flags.reset();
+  for (const a of blockedByTest.splice(0)) await f?.screening.unblock(a);
 });
 
 const fakes = () => {
@@ -135,8 +144,9 @@ describe("withdrawal routes", () => {
     const bobAddr = await giveWallet(api, bob.userId);
     const settle = await api.call("POST", "/v1/withdraw-addresses/check", { cookie: ada.token, json: { address: bobAddr } });
     expect([settle.status, await errorCode(settle)]).toEqual([422, "ADDRESS_IS_SETTLE_USER"]);
-    // The fake store outlives a test: block an address no other test uses.
+    // The fake store outlives a test: block an address no other test uses, and unblock it after (afterEach).
     const listed = `0x${"cd34".repeat(10)}`;
+    blockedByTest.push(listed);
     await fakes().screening.block(listed);
     const blocked = await api.call("POST", "/v1/withdraw-addresses/check", { cookie: ada.token, json: { address: listed } });
     expect([blocked.status, await errorCode(blocked)]).toEqual([422, "ADDRESS_BLOCKED"]);
