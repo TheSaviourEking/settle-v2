@@ -327,6 +327,23 @@ describe("sendTransfer: the one wallet call", () => {
   });
 });
 
+describe("the receive threshold (D8)", () => {
+  it("a confirmed send linked to its deposit opens no case, even over the threshold", async () => {
+    await t.uow.run((r) =>
+      r.ledger.post(depositEntry({ userId: ADA, provider: "fake", providerAccountId: "acct-ada", asset: "USDC", chain: "base", txHash: `0x${"b".repeat(64)}`, logIndex: 0, amount: parseUsd("1500") })),
+    );
+    const tr = await confirmSend("1500");
+    await sendTransfer(sendDeps(), tr.id);
+    await poll();
+    const done = await get(tr.id);
+    expect(done.txHash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(await hint(done.txHash ?? "")).toBe("credited");
+    expect((await depositOf(tr.id)).rows.map((d) => d.transfer_id)).toEqual([tr.id]);
+    expect(await available(TUNDE)).toBe(parseUsd("1500"));
+    expect(await t.owner`select 1 from compliance_cases`).toHaveLength(0);
+  });
+});
+
 describe("resolveTransfers: unknowns from the chain alone (D5)", () => {
   it("send_unknown with a matching chain transfer resolves to sent and completes with the measured fee", async () => {
     const tr = await confirmSend("50.77"); // the fake moves the money and answers unknown

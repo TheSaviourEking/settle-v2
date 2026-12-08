@@ -152,7 +152,8 @@ export async function handleDepositHint(deps: DepositDeps, h: DepositHint): Prom
 /**
  * One confirmed transfer to a known address, in its own transaction. Returns the stored status. A credit from
  * outside Settle (not a send, not a cash-out's refund) is then checked against the day's money-in threshold, in a
- * transaction of its own that can never touch the credit (D8, D20).
+ * transaction of its own that can never touch the credit (D8, D20); again on every redelivery, which heals a
+ * check that failed after the credit committed.
  */
 async function recordTransfer(
   deps: DepositDeps,
@@ -183,7 +184,7 @@ async function recordTransfer(
   const depositId = newId();
 
   // Set by the transaction only when it credited money received from outside Settle.
-  const credit: { received: { userId: string; amount: Usd } | null } = { received: null };
+  const credit: { received: { userId: string; depositId: string; amount: Usd; at: Date } | null } = { received: null };
   const status = await payoutTx(deps, async (r, alerts): Promise<DepositStatus> => {
     credit.received = null;
     // 0. Paid from a Settle user's own wallet? Only a send moves money between them (D7). Fixed on the row.
@@ -205,7 +206,13 @@ async function recordTransfer(
       fromSettle,
       createdAt: at.now,
     });
-    if (!inserted.created) return inserted.status;
+    if (!inserted.created) {
+      // Already recorded (a redelivered hint). If it was money received, check the threshold again after this
+      // transaction: a first check that failed is made good, and a repeat is a no-op (`markReceiveNotice`).
+      const stored = await r.deposits.receivedCredit(chain, x.txHash, x.logIndex);
+      if (stored) credit.received = { userId: stored.userId, depositId: stored.id, amount: stored.amount, at: stored.createdAt };
+      return inserted.status;
+    }
     if (!entry || !asset || amount === null) return "unsupported";
 
     // 2. Post. The accounts are created at sign-up and provisioning; ensuring them here keeps a
@@ -232,7 +239,7 @@ async function recordTransfer(
     // The send has not recorded its transaction yet: no receipt and no notice until it says which send it is
     // (`linkSendDeposit`). One no send ever explains is receipted by the poll and goes to a person.
     if (fromSettle) return "credited";
-    credit.received = { userId: owner.userId, amount };
+    credit.received = { userId: owner.userId, depositId, amount, at: at.now };
     if (amount < RECEIPT_MIN_MICROS) return "credited"; // dust: credited, never shown
 
     // 3. Match the oldest open intent for exactly this amount whose window contains the payment.
@@ -275,7 +282,7 @@ async function recordTransfer(
     });
     return "credited";
   });
-  if (credit.received) await noteReceived(deps, { ...credit.received, depositId, at: at.now });
+  if (credit.received) await noteReceived(deps, credit.received);
   return status;
 }
 

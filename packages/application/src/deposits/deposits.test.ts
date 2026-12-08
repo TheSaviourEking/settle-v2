@@ -539,6 +539,67 @@ describe("the receive threshold (D8, D20): flagged, never held", () => {
     expect(await cases()).toEqual([]);
   });
 
+  it("a redelivered hint opens the case a failed first try missed, once", async () => {
+    const broken: UnitOfWork = {
+      run: (fn) =>
+        t.uow.run((r) => fn({ ...r, compliance: { ...r.compliance, markReceiveNotice: async () => Promise.reject(new Error("down")) } })),
+    };
+    const e = await confirmed(ADA_ADDR, parseUsd("1500"));
+    expect(await handleDepositHint(deps({ uow: broken }), hint(e.txHash))).toBe("credited");
+    expect(await cases()).toEqual([]);
+    // The same hint again: nothing is credited twice, and the check runs again.
+    await handleDepositHint(deps(), hint(e.txHash));
+    await handleDepositHint(deps(), hint(e.txHash));
+    expect(await balance(ADA)).toBe(parseUsd("1500"));
+    expect(await cases()).toHaveLength(1);
+    expect(await count("receive_notices")).toBe(1);
+  });
+
+  it("a redelivered hint for a send credit still opens nothing", async () => {
+    const e = await confirmed(ADA_ADDR, parseUsd("1500"), { from: BOB_ADDR });
+    await handleDepositHint(deps(), hint(e.txHash));
+    await handleDepositHint(deps(), hint(e.txHash));
+    expect(await cases()).toEqual([]);
+  });
+
+  it.each([
+    [2, "9999", "2"],
+    [3, "49999", "2"],
+  ] as const)("a tier %i user is flagged only past that tier's threshold, once", async (tier, first, second) => {
+    await t.owner`update users set tier = ${tier} where id = ${ADA}`;
+    await receive(first);
+    expect(await cases()).toEqual([]);
+    await receive(second);
+    await receive("5000");
+    expect(await cases()).toHaveLength(1);
+  });
+
+  it("the threshold is the tier's at the time of the credit", async () => {
+    await receive("900");
+    await t.owner`update users set tier = 2 where id = ${ADA}`;
+    await receive("200");
+    expect(await cases()).toEqual([]);
+  });
+
+  it("receipts count by Lagos day: 22:30Z and 23:30Z fall on two days", async () => {
+    clock = new FixedClock(new Date("2026-11-16T22:30:00Z"));
+    await receive("600");
+    clock = new FixedClock(new Date("2026-11-16T23:30:00Z"));
+    await receive("600");
+    expect(await cases()).toEqual([]);
+    await receive("500");
+    expect((await cases()).map((c) => c.subject_id)).toEqual(["2026-11-17"]);
+  });
+
+  it("credits handled side by side open one case", async () => {
+    const txs = [];
+    for (let i = 0; i < 3; i++) txs.push((await confirmed(ADA_ADDR, parseUsd("600"))).txHash);
+    expect(await Promise.all(txs.map((x) => handleDepositHint(deps(), hint(x))))).toEqual(["credited", "credited", "credited"]);
+    expect(await balance(ADA)).toBe(parseUsd("1800"));
+    expect(await cases()).toHaveLength(1);
+    expect(await count("receive_notices")).toBe(1);
+  });
+
   it("a failure to open the case never undoes or delays the credit", async () => {
     const broken: UnitOfWork = {
       run: (fn) =>

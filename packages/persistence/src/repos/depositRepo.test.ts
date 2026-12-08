@@ -58,6 +58,21 @@ describe("deposits schema", () => {
     });
   });
 
+  it("receivedCredit finds a credit from outside Settle, and nothing else", async () => {
+    await t.uow.run(async (r) => {
+      await r.deposits.insertDeposit(record());
+      await r.ledger.post(entry());
+      await r.deposits.insertDeposit(record({ id: "0192f0a0-0000-7000-8000-0000000000d2", logIndex: 1, entryKey: `deposit:base:${TX}:1`, fromSettle: true }));
+      await r.ledger.post(entry(1));
+      await r.deposits.insertDeposit(record({ id: "0192f0a0-0000-7000-8000-0000000000d3", logIndex: 2, status: "unsupported", entryKey: null }));
+    });
+    const found = (logIndex: number) => t.uow.run((r) => r.deposits.receivedCredit("base", TX, logIndex));
+    expect(await found(0)).toEqual({ id: "0192f0a0-0000-7000-8000-0000000000d1", userId: ADA, amount: usd(5_000_000n), createdAt: new Date("2026-11-16T10:00:00Z") });
+    expect(await found(1)).toBeNull(); // a send from another Settle wallet
+    expect(await found(2)).toBeNull(); // not credited
+    expect(await found(3)).toBeNull(); // unknown
+  });
+
   it("the entry key must be the deposit's own key, and status and key go together", async () => {
     for (const bad of [
       record({ entryKey: `deposit:base:${TX}:1` }),

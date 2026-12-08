@@ -176,18 +176,19 @@ describe("refund link (D7)", () => {
   });
 
   it("a cash-out refund linked to its payout does not count toward the receive threshold", async () => {
-    // Tier 1's money-in threshold is $60 here: the $50 refund and a $20 payment would cross it together.
-    const limits = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "60.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } };
+    // Tier 1's money-in threshold is $40 here: the $50 refund alone is over it, and with a $20 payment more so.
+    const limits = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "40.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } };
     await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
       values ('limit_tiers', 1, ${t.owner.json(limits)}, '1970-01-01', 'seed', 'test')`;
     await returning();
     await deposit(AMOUNT);
     expect((await read()).state).toBe("returned");
+    expect(await t.owner`select 1 from compliance_cases`).toHaveLength(0);
     await deposit(parseUsd("20"));
     expect(await available()).toBe(parseUsd("120"));
     expect(await t.owner`select 1 from compliance_cases`).toHaveLength(0);
     // A third payment that crosses it on its own account opens the case.
-    await deposit(parseUsd("41"));
+    await deposit(parseUsd("21"));
     expect(await t.owner`select kind from compliance_cases`).toEqual([{ kind: "receive_over_threshold" }]);
   });
 

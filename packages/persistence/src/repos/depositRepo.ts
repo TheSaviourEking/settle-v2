@@ -54,6 +54,24 @@ export function createDepositRepo(tx: Tx): DepositRepo {
       return { created: false, status: stored.status };
     },
 
+    async receivedCredit(chain, txHash, logIndex) {
+      const [row] = await tx
+        .select({ id: deposits.id, userId: deposits.userId, amount: deposits.amount, createdAt: deposits.createdAt })
+        .from(deposits)
+        .where(
+          and(
+            eq(deposits.chain, chain),
+            eq(deposits.txHash, txHash),
+            eq(deposits.logIndex, logIndex),
+            eq(deposits.status, "credited"),
+            eq(deposits.fromSettle, false),
+            isNull(deposits.transferId),
+            isNull(deposits.payoutId),
+          ),
+        );
+      return row && row.amount !== null ? { id: row.id, userId: row.userId, amount: usd(row.amount), createdAt: row.createdAt } : null;
+    },
+
     async openIntents(userId, amount) {
       const rows = await tx
         .select({

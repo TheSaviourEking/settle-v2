@@ -383,6 +383,11 @@ export interface DepositRepo {
    * A credited row commits only together with the journal entry named by `entryKey`.
    */
   insertDeposit(d: DepositRecord): Promise<{ created: boolean; status: DepositStatus }>;
+  /**
+   * The deposit of this chain transfer if it is money received from outside Settle, as `receivedSince` counts it:
+   * credited, not from a Settle wallet, linked to no send and no payout. Null otherwise, or if unknown.
+   */
+  receivedCredit(chain: Chain, txHash: string, logIndex: number): Promise<{ id: string; userId: string; amount: Usd; createdAt: Date } | null>;
   /** The user's open intents for exactly `amount`, excluding those on a link that is not open (any window: the caller applies matchIntent). */
   openIntents(userId: string, amount: Usd): Promise<MatchCandidate[]>;
   /**
