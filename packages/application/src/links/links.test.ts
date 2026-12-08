@@ -190,12 +190,38 @@ describe("requests addressed to a user", () => {
 
   it("at most 20 open requests from one requester", async () => {
     await addUsers();
-    for (let i = 0; i < 20; i++) expect((await createLink(deps(), U1, { amount: parseUsd("5"), requestFrom: "bob" })).kind).toBe("ok");
-    expect(await createLink(deps(), U1, { amount: parseUsd("5"), requestFrom: "bob" })).toMatchObject({ kind: "rejected", code: "VALIDATION" });
+    // Three a day to one person (the per-pair cap), so the 20 are made over seven days.
+    const on = (day: number) => deps({ clock: new FixedClock(new Date(NOW.getTime() + day * 86_400_000)) });
+    for (let i = 0; i < 20; i++) expect((await createLink(on(Math.floor(i / 3)), U1, { amount: parseUsd("5"), requestFrom: "bob" })).kind).toBe("ok");
+    expect(await createLink(on(7), U1, { amount: parseUsd("5"), requestFrom: "bob" })).toMatchObject({ kind: "rejected", code: "VALIDATION" });
     // A closed one frees a slot.
     const [first] = await listLinks(deps(), U1);
     await closeLink(deps(), U1, first?.id ?? "");
-    expect((await createLink(deps(), U1, { amount: parseUsd("5"), requestFrom: "bob" })).kind).toBe("ok");
+    expect((await createLink(on(7), U1, { amount: parseUsd("5"), requestFrom: "bob" })).kind).toBe("ok");
+  });
+
+  it("at most 3 requests a Lagos day from one requester to one person; the 4th is refused and notifies no one", async () => {
+    await addUsers();
+    await t.owner`insert into users (id, username, display_name) values ('0192f0a0-0000-7000-8000-000000000003', 'chidi', 'Chidi')`;
+    const late = deps({ clock: new FixedClock(new Date("2026-11-16T22:59:00Z")) }); // 23:59 in Lagos
+    for (let i = 0; i < 3; i++) expect((await createLink(late, U1, { amount: parseUsd("5"), requestFrom: "bob" })).kind).toBe("ok");
+    expect(await createLink(late, U1, { amount: parseUsd("5"), requestFrom: "@Bob" })).toEqual({
+      kind: "rejected",
+      code: "RATE_LIMITED",
+      message: "You've asked Bob a few times today. Try again tomorrow.",
+    });
+    expect(await rows(REQ)).toHaveLength(3);
+    expect(await listLinks(deps(), U1)).toHaveLength(3);
+    // Closing one does not free the day's asks.
+    const [first] = await listLinks(deps(), U1);
+    await closeLink(deps(), U1, first?.id ?? "");
+    expect((await createLink(late, U1, { amount: parseUsd("5"), requestFrom: "bob" })).kind).toBe("rejected");
+    // Someone else is a different pair; a plain link is not a request.
+    expect((await createLink(late, U1, { amount: parseUsd("5"), requestFrom: "chidi" })).kind).toBe("ok");
+    expect((await createLink(late, U1, { amount: parseUsd("5") })).kind).toBe("ok");
+    // The Lagos day turns at 23:00 UTC.
+    const tomorrow = deps({ clock: new FixedClock(new Date("2026-11-16T23:00:00Z")) });
+    expect((await createLink(tomorrow, U1, { amount: parseUsd("5"), requestFrom: "bob" })).kind).toBe("ok");
   });
 
   it("forYou excludes expired, paid and dismissed requests, and sent shows each status", async () => {

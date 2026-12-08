@@ -1,5 +1,5 @@
 import { newId, ok, rejected, type Outcome, type Usd } from "@settle/contracts";
-import { validateUsername } from "@settle/domain";
+import { lagosDayStart, validateUsername } from "@settle/domain";
 import { cleanText } from "./text.js";
 import type { Clock, PaymentLink, RandomSource, UnitOfWork } from "@settle/ports";
 
@@ -14,6 +14,8 @@ export const CENT = 10_000n;
 export const NOTE_MAX = 80;
 /** Open requests one person may have out at a time (P4 D8): a request notifies someone, so it is capped. */
 export const OPEN_REQUESTS_MAX = 20;
+/** Requests from one person to one other person per Lagos day: past this, the ask is refused and no one is notified. */
+export const REQUESTS_PER_PAIR_PER_DAY = 3;
 export const REQUEST_TOPIC = "notify.request_received";
 const SLUG_ATTEMPTS = 5;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -48,8 +50,9 @@ const usernameOf = (raw: string): string | null => {
 
 /**
  * Creates a payment link. With `requestFrom` (a Settle username) it is a request addressed to that person: it
- * needs an amount, cannot be to yourself, and is capped at 20 open per requester. The person is notified once
- * (outbox key `link:{id}`, payload the link id only: the worker reads the name when it sends).
+ * needs an amount, cannot be to yourself, and is capped at 20 open per requester and 3 per Lagos day to the same
+ * person (RATE_LIMITED, nothing created). The person is notified once (outbox key `link:{id}`, payload the link id
+ * only: the worker reads the name when it sends).
  */
 export async function createLink(
   deps: LinkDeps,
@@ -70,6 +73,7 @@ export async function createLink(
   }
 
   let requestedFrom: string | null = null;
+  let requesteeName = "";
   if (i.requestFrom !== undefined) {
     if (i.amount === undefined) return rejected("VALIDATION", "A request needs an amount");
     const username = usernameOf(i.requestFrom);
@@ -77,6 +81,7 @@ export async function createLink(
     if (!who) return rejected("VALIDATION", "There is no one on Settle with that username");
     if (who.userId === userId) return rejected("VALIDATION", "You can't request money from yourself");
     requestedFrom = who.userId;
+    requesteeName = who.displayName;
   }
 
   for (let attempt = 0; attempt < SLUG_ATTEMPTS; attempt++) {
@@ -87,6 +92,7 @@ export async function createLink(
         // Serialised per requester, so two at once cannot both take the last slot.
         await r.links.lockRequests(userId);
         if ((await r.links.countOpenRequests(userId, now)) >= OPEN_REQUESTS_MAX) return "cap" as const;
+        if ((await r.links.countRequestsTo(userId, requestedFrom, lagosDayStart(now))) >= REQUESTS_PER_PAIR_PER_DAY) return "pair" as const;
       }
       const inserted = await r.links.insertLink({
         id,
@@ -104,6 +110,7 @@ export async function createLink(
       return "created" as const;
     });
     if (created === "cap") return rejected("VALIDATION", `You have ${OPEN_REQUESTS_MAX} open requests. Close one to make another`);
+    if (created === "pair") return rejected("RATE_LIMITED", `You've asked ${requesteeName} a few times today. Try again tomorrow.`);
     if (created === "created") return ok({ linkId: id, slug });
   }
   return rejected("CONFLICT", "Could not allocate a link. Try again.");

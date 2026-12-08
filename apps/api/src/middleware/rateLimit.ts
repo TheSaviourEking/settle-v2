@@ -15,6 +15,8 @@ export const RATE = {
   send: { name: "send", limit: 20, windowMs: 10 * 60_000 },
   /** Username lookups, per user: a lookup says whether a username exists, so it is limited against enumeration. */
   people: { name: "people", limit: 30, windowMs: 60_000 },
+  /** Creating links and requests, per user: a request notifies someone, so links are limited against spam. */
+  links: { name: "links", limit: 30, windowMs: 60 * 60_000 },
   signup: { name: "signup", limit: 10, windowMs: 60 * 60_000 },
 } as const satisfies Record<string, RateRule>;
 
@@ -36,14 +38,18 @@ export const limitByIp =
     await next();
   };
 
+/** Spends one of the user's `rule` budget (the same bucket `limitByUser` uses), or throws RATE_LIMITED. Rejecting records nothing. */
+export async function consumeUserRate(deps: Pick<AppDeps, "uow" | "clock">, userId: string, rule: RateRule): Promise<void> {
+  const allowed = await deps.uow.run((r) =>
+    r.identity.consumeRate([{ bucket: `route:${rule.name}:user:${userId}`, limit: rule.limit, windowMs: rule.windowMs }], deps.clock.now()),
+  );
+  if (!allowed) throw new ApiError("RATE_LIMITED", "Too many requests. Try again later.");
+}
+
 /** Per-user limit for a signed-in route (put it after `requireSession`). Rejecting records nothing. */
 export const limitByUser =
   (deps: Pick<AppDeps, "uow" | "clock">, rule: RateRule): MiddlewareHandler =>
   async (c, next) => {
-    const userId = c.get("userId") as string;
-    const allowed = await deps.uow.run((r) =>
-      r.identity.consumeRate([{ bucket: `route:${rule.name}:user:${userId}`, limit: rule.limit, windowMs: rule.windowMs }], deps.clock.now()),
-    );
-    if (!allowed) throw new ApiError("RATE_LIMITED", "Too many requests. Try again later.");
+    await consumeUserRate(deps, c.get("userId") as string, rule);
     await next();
   };

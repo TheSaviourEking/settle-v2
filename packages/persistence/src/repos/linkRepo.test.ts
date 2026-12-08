@@ -49,6 +49,18 @@ describe("requests at rest", () => {
     expect(await t.uow.run((r) => r.links.countOpenRequests(ADA, now))).toBe(0);
   });
 
+  it("countRequestsTo counts one requester's requests to one person since a time, whatever their status", async () => {
+    const at = (h: number) => new Date(`2026-11-20T${String(h).padStart(2, "0")}:00:00Z`);
+    const ids = ["0192f0a0-0000-7000-8000-0000000000b1", "0192f0a0-0000-7000-8000-0000000000b2", "0192f0a0-0000-7000-8000-0000000000b3"];
+    await t.owner`insert into payment_links (id, user_id, slug, amount, requested_from, status, created_at) values
+      (${ids[0] ?? ""}, ${ADA}, 'bbbbbbb1', 5000000, ${BOB}, 'closed', ${at(8)}),
+      (${ids[1] ?? ""}, ${ADA}, 'bbbbbbb2', 5000000, ${BOB}, 'open', ${at(12)}),
+      (${ids[2] ?? ""}, ${ADA}, 'bbbbbbb3', 5000000, null, 'open', ${at(12)})`;
+    expect(await t.uow.run((r) => r.links.countRequestsTo(ADA, BOB, at(0)))).toBe(2);
+    expect(await t.uow.run((r) => r.links.countRequestsTo(ADA, BOB, at(9)))).toBe(1);
+    expect(await t.uow.run((r) => r.links.countRequestsTo(BOB, ADA, at(0)))).toBe(0);
+  });
+
   it("listSentRequests names the requested user, and paidAt is null until a receipt exists", async () => {
     await t.owner`insert into payment_links (id, user_id, slug, amount, requested_from) values (${LINK}, ${ADA}, 'aaaaaaaa', 5000000, ${BOB})`;
     const [row] = await t.uow.run((r) => r.links.listSentRequests(ADA));

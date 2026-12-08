@@ -74,3 +74,36 @@ describe("links", () => {
     expect((await api.call("GET", "/v1/activity")).status).toBe(401);
   });
 });
+
+describe("POST /links rate limits", () => {
+  it("creating links is limited per user", async () => {
+    const ada = await signUpUser(api, "ada");
+    const bob = await signUpUser(api, "bob");
+    for (let i = 0; i < 30; i++) expect((await api.call("POST", "/v1/links", { cookie: ada.token, json: { amount: "5000000" } })).status).toBe(200);
+    const res = await api.call("POST", "/v1/links", { cookie: ada.token, json: { amount: "5000000" } });
+    expect([res.status, ((await json(res))["error"] as { code: string }).code]).toEqual([429, "RATE_LIMITED"]);
+    expect((await api.call("POST", "/v1/links", { cookie: bob.token, json: { amount: "5000000" } })).status).toBe(200); // per user
+  });
+
+  it("a request names a username, so it spends the same per-user lookup budget as /people", async () => {
+    const ada = await signUpUser(api, "ada");
+    await signUpUser(api, "bob");
+    for (let i = 0; i < 30; i++) expect((await api.call("GET", `/v1/people/nobody${i}`, { cookie: ada.token })).status).toBe(404);
+    const res = await api.call("POST", "/v1/links", { cookie: ada.token, json: { amount: "5000000", requestFrom: "bob" } });
+    expect(res.status).toBe(429);
+    expect(await api.t.owner`select 1 from payment_links`).toHaveLength(0);
+    // A link that names no one does not look anyone up.
+    expect((await api.call("POST", "/v1/links", { cookie: ada.token, json: { amount: "5000000" } })).status).toBe(200);
+  });
+
+  it("a fourth request to the same person in a day is refused with a clear message", async () => {
+    const ada = await signUpUser(api, "ada");
+    await signUpUser(api, "bob");
+    await api.t.owner`update users set display_name = 'Bob Okafor' where username = 'bob'`;
+    for (let i = 0; i < 3; i++) expect((await api.call("POST", "/v1/links", { cookie: ada.token, json: { amount: "5000000", requestFrom: "bob" } })).status).toBe(200);
+    const res = await api.call("POST", "/v1/links", { cookie: ada.token, json: { amount: "5000000", requestFrom: "bob" } });
+    expect(res.status).toBe(429);
+    expect((await json(res))["error"]).toMatchObject({ code: "RATE_LIMITED", message: "You've asked Bob Okafor a few times today. Try again tomorrow." });
+    expect(await api.t.owner`select 1 from outbox where topic = 'notify.request_received'`).toHaveLength(3);
+  });
+});

@@ -1,7 +1,7 @@
 import type { Chain, ChainAddress } from "@settle/contracts";
 import { usd } from "@settle/contracts";
 import type { LinkRepo, PaymentLink } from "@settle/ports";
-import { and, count, desc, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, gte, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { paymentLinks, payerIntents, receipts, users, walletAddresses } from "../schema/index.js";
 import { alias } from "drizzle-orm/pg-core";
@@ -110,6 +110,14 @@ export function createLinkRepo(tx: Tx): LinkRepo {
 
     async lockRequests(userId) {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"requests:" + userId}, 0))`);
+    },
+
+    async countRequestsTo(requesterId, requesteeId, since) {
+      const [row] = await tx
+        .select({ n: count() })
+        .from(paymentLinks)
+        .where(and(eq(paymentLinks.userId, requesterId), eq(paymentLinks.requestedFrom, requesteeId), gte(paymentLinks.createdAt, since)));
+      return row?.n ?? 0;
     },
 
     async countOpenRequests(requesterId, now) {

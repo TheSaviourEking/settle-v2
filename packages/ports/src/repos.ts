@@ -230,6 +230,8 @@ export interface LinkRepo {
   lockRequests(userId: string): Promise<void>;
   /** The requester's requests that are still open and unexpired at `now`. */
   countOpenRequests(requesterId: string, now: Date): Promise<number>;
+  /** The requester's requests to one person made at or after `since`, in any status (closing one does not undo the ask). */
+  countRequestsTo(requesterId: string, requesteeId: string, since: Date): Promise<number>;
   /** The user's fixed-amount links (requests), newest first, with the requested user and when each was paid. */
   listSentRequests(userId: string): Promise<SentRequestRow[]>;
   /** Requests addressed to the user that are open, unexpired at `now` and not dismissed, newest first. */
