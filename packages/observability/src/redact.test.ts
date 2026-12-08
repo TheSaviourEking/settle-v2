@@ -70,12 +70,21 @@ describe("redact", () => {
     expect(redact({ note: "lookup 058/0123456789 timed out" })).toEqual({ note: "lookup 058/******6789 timed out" });
     expect(redact(new Error("bad acct 0123456789")) as { message: string }).toMatchObject({ message: "bad acct ******6789" });
     // Longer or shorter runs, and digits inside hex or other identifiers, are left alone.
-    expect(redact("ref 01234567890 and 012345678")).toBe("ref 01234567890 and 012345678");
+    expect(redact("ref 012345678901 and 012345678")).toBe("ref 012345678901 and 012345678");
     expect(redact("addr 0xab0123456789cd")).toBe("addr 0xab0123456789cd");
     const hex = "0123456789".repeat(6) + "abcd";
     expect(redact(`key ${hex} leaked`)).toBe("key [redacted-hex] leaked");
     expect(redact({ txHash: `0x${hex}` })).toEqual({ txHash: `0x${hex}` });
     expect(redact("call +2348031234417")).toBe("call +234******4417");
+  });
+
+  it("masks bare 11-digit runs (BVN and NIN) in free text to the last four", () => {
+    expect(redact("bvn 22345678901 not found")).toBe("bvn *******8901 not found");
+    expect(redact({ note: "nin=12345678902" })).toEqual({ note: "nin=*******8902" });
+    expect(redact(new Error("lookup failed for 22345678901")) as { message: string }).toMatchObject({ message: "lookup failed for *******8901" });
+    // A Nigerian phone number keeps its own mask; longer runs and digits inside identifiers are left alone.
+    expect(redact("call 08031234417")).toBe("call +234******4417");
+    expect(redact("ref 223456789012 id a22345678901")).toBe("ref 223456789012 id a22345678901");
   });
 
   it("never throws: an unredactable value becomes [unredactable]", () => {

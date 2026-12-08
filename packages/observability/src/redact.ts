@@ -13,13 +13,16 @@ const EMAIL = /([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9-]+(?:\.[A-Za-z0-9
 const NG_PHONE = /(?<![\d+])(?:\+234|0)[789][01]\d[\s-]?\d{3}[\s-]?(\d{4})(?!\d)/g;
 /** A bare 10-digit run (a NUBAN account number). Digits inside hex or other identifiers are left alone. */
 const NUBAN = /(?<![0-9A-Za-z])\d{6}(\d{4})(?![0-9A-Za-z])/g;
+/** A bare 11-digit run (a BVN or NIN). Nigerian phone numbers are masked first, by NG_PHONE. */
+const NATIONAL_ID = /(?<![0-9A-Za-z])\d{7}(\d{4})(?![0-9A-Za-z])/g;
 
 function redactString(s: string): string {
   return s
     .replace(HEX_64, "[redacted-hex]")
     .replace(EMAIL, "$1***@$2")
     .replace(NG_PHONE, "+234******$1")
-    .replace(NUBAN, "******$1");
+    .replace(NUBAN, "******$1")
+    .replace(NATIONAL_ID, "*******$1");
 }
 
 const isSecretHandoff = (v: object): boolean => "reveal" in v && typeof (v as { reveal: unknown }).reveal === "function";
