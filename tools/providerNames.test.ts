@@ -15,7 +15,8 @@ function files(dir: string): string[] {
 }
 
 // "ses" is too short a token to search for, so the Amazon SES adapter is covered by the dependency rule only.
-const NAMES = /onswitch|alchemy|zeptomail|brevo/i;
+// "resend" is left out even with word boundaries: it is ordinary English and code ("Resend code", `resend()`).
+const NAMES = /onswitch|alchemy|zeptomail|brevo|dojah|chainalysis|termii|twilio/i;
 
 /**
  * The provider's name may appear in env key names (config) and in its webhook route path (the api),
