@@ -2,7 +2,8 @@ import { newId, renderNotification } from "@settle/contracts";
 import { FixedClock } from "@settle/fakes";
 import type { OutboxMessage } from "@settle/persistence";
 import { beforeEach, describe, expect, it } from "vitest";
-import { EMAIL, seedUser, useWorker } from "../testing/harness.js";
+import { runOutboxOnce } from "../loops/outbox.js";
+import { EMAIL, enqueue, outboxRows, seedUser, useWorker } from "../testing/harness.js";
 import { seedConfig, seedPayout } from "../testing/payouts.js";
 import { notifyCompliance } from "./notifyCompliance.js";
 
@@ -116,5 +117,15 @@ describe("notify.compliance", () => {
     const userId = await seedUser(h);
     const unsure = h.deps({ notifier: { send: async () => ({ kind: "unknown", evidence: "timeout" }) } });
     expect(await notifyCompliance(unsure, msg({ template: "verification_review", userId, checkId: newId() }))).toMatchObject({ do: "fail", maxAttempts: 5 });
+  });
+
+  it("the outbox loop routes notify.compliance to this handler", async () => {
+    await seedConfig(h);
+    const userId = await seedUser(h);
+    await h.t.owner`delete from outbox`;
+    await enqueue(h, "notify.compliance", "verification_review:x", { template: "verification_review", userId, checkId: newId() });
+    expect(await runOutboxOnce(h.deps())).toBe(1);
+    expect((await outboxRows(h))[0]).toMatchObject({ topic: "notify.compliance", status: "done" });
+    expect((await sentOf("verification_review")).map((m) => m.to)).toEqual([EMAIL]);
   });
 });

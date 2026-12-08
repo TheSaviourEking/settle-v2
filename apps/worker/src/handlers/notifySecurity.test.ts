@@ -3,8 +3,9 @@ import type { OutboxMessage } from "@settle/persistence";
 import type { ContactRef } from "@settle/ports";
 import { createHash, createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { EMAIL, NOT_ME_SECRET, seedUser, useWorker } from "../testing/harness.js";
-import { notifySecurity } from "./notifySecurity.js";
+import { runOutboxOnce } from "../loops/outbox.js";
+import { EMAIL, enqueue, NOT_ME_SECRET, outboxRows, seedUser, useWorker } from "../testing/harness.js";
+import { notifySecurity, SECURITY_RECOVERY_MAX_ATTEMPTS } from "./notifySecurity.js";
 
 const h = useWorker();
 const PHONE = "+2348030000000";
@@ -137,6 +138,8 @@ describe("notify.security for recovery", () => {
   it("recovery_complete reaches the new contact", async () => {
     const userId = await seedUser(h);
     const changeId = await seedChange(userId, [{ kind: "email", value: EMAIL }, { kind: "phone", value: PHONE }], { kind: "email", value: NEW_EMAIL });
+    // The account's email has moved on since: the notice still goes to the change's new contact, never to whatever is current.
+    await h.deps().uow.run((r) => r.accounts.replaceContact(userId, "email", "later@example.org"));
     for (const channel of ["email", "sms"]) {
       expect(await notifySecurity(h.deps(), security("recovery_complete", changeId, channel))).toEqual({ do: "complete" });
     }
@@ -177,5 +180,77 @@ describe("notify.security for recovery", () => {
       expect(await notifySecurity(h.deps(), msg(bad)), JSON.stringify(bad)).toMatchObject({ do: "fail", maxAttempts: 1 });
     }
     expect(await notifySecurity(h.deps(), security("contact_changed", newId(), "email"))).toMatchObject({ do: "fail", maxAttempts: 1 });
+  });
+
+  it("every snapshot contact of the channel's kind is reached", async () => {
+    const userId = await seedUser(h);
+    const changeId = await seedChange(userId, [{ kind: "email", value: EMAIL }, { kind: "email", value: "second@example.com" }], { kind: "email", value: NEW_EMAIL });
+    expect(await notifySecurity(h.deps(), security("contact_changed", changeId, "email"))).toEqual({ do: "complete" });
+    expect((await sentOf("contact_changed")).map((m) => m.to)).toEqual([EMAIL, "second@example.com"]);
+  });
+});
+
+describe("notify.security retries and alerts", () => {
+  const alerts: Array<{ message: string; context: Record<string, unknown> | undefined }> = [];
+  const reporter = { capture: (e: unknown, context?: Record<string, unknown>) => void alerts.push({ message: (e as Error).message, context }) };
+  const unsure = { send: async () => ({ kind: "unknown" as const, evidence: "timeout" }) };
+  beforeEach(async () => {
+    seen = (await h.notifier.sent()).length;
+  });
+
+  async function queued(template: string): Promise<string> {
+    alerts.length = 0;
+    const userId = await seedUser(h);
+    const changeId = await seedChange(userId, [{ kind: "email", value: EMAIL }], { kind: "email", value: NEW_EMAIL });
+    await h.t.owner`delete from outbox`;
+    await enqueue(h, "notify.security", `${template}:${changeId}:email`, { template, changeId, channel: "email" });
+    return changeId;
+  }
+
+  it("a contact_changed that keeps failing is retried past the 5th attempt, for hours, and alerts with ids only when it dies", async () => {
+    expect(SECURITY_RECOVERY_MAX_ATTEMPTS).toBeGreaterThanOrEqual(20);
+    const changeId = await queued("contact_changed");
+    const deps = h.deps({ notifier: unsure, reporter });
+    await h.t.owner`update outbox set attempts = 5`;
+    await runOutboxOnce(deps);
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "pending", attempts: 6 });
+    await h.t.owner`update outbox set attempts = ${SECURITY_RECOVERY_MAX_ATTEMPTS - 1}, available_at = now()`;
+    await runOutboxOnce(deps);
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "dead", attempts: SECURITY_RECOVERY_MAX_ATTEMPTS });
+    expect(alerts).toEqual([{ message: "security notice dead-lettered", context: { topic: "notify.security", template: "contact_changed", changeId } }]);
+    const text = JSON.stringify(alerts);
+    for (const secret of [EMAIL, NEW_EMAIL, tokenOf(changeId)]) expect(text).not.toContain(secret);
+  });
+
+  it("a handler that throws on a recovery notice also gets the long budget", async () => {
+    await queued("account_frozen");
+    const boom = { send: async () => Promise.reject(new Error("smtp down")) };
+    await h.t.owner`update outbox set attempts = 5`;
+    await runOutboxOnce(h.deps({ notifier: boom, reporter }));
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "pending", attempts: 6 });
+  });
+
+  it("the missing-secret branch is retried, and alerts when it dies", async () => {
+    const changeId = await queued("contact_changed");
+    const deps = h.deps({ notMeTokenSecret: undefined, reporter });
+    await runOutboxOnce(deps);
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "pending", attempts: 1 });
+    await h.t.owner`update outbox set attempts = ${SECURITY_RECOVERY_MAX_ATTEMPTS - 1}, available_at = now()`;
+    await runOutboxOnce(deps);
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "dead" });
+    expect(alerts.map((a) => a.context)).toEqual([{ topic: "notify.security", template: "contact_changed", changeId }]);
+    expect(await sentOf("contact_changed")).toEqual([]);
+  });
+
+  it("withdraw_address_added keeps its budget of 5 and raises no alert", async () => {
+    alerts.length = 0;
+    const userId = await seedUser(h);
+    const addressId = await savedAddress(userId);
+    await h.t.owner`delete from outbox`;
+    await enqueue(h, "notify.security", `withdraw_address_added:${addressId}:email`, { template: "withdraw_address_added", userId, addressId, channel: "email" });
+    await h.t.owner`update outbox set attempts = 4`;
+    await runOutboxOnce(h.deps({ notifier: unsure, reporter }));
+    expect((await outboxRows(h))[0]).toMatchObject({ status: "dead", attempts: 5 });
+    expect(alerts).toEqual([]);
   });
 });
