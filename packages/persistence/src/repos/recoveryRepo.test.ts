@@ -161,6 +161,32 @@ describe("recovery attempts", () => {
     }
   });
 
+  it("awaitingCompletion lists attempts at awaiting_review that passed identity or hold an approved document, oldest first", async () => {
+    const make = async (o: { createdAt: Date; step: "awaiting_review" | "verify" | "done" | "contact"; passed?: boolean; doc?: "approved" | "pending" | "rejected" }) => {
+      const a = await attempt({ createdAt: o.createdAt });
+      const documentCheckId = o.doc ? newId() : null;
+      if (o.doc && documentCheckId) {
+        const decidedAt = o.doc === "pending" ? null : NOW;
+        await t.uow.run((r) => r.compliance.insertCheck({
+          id: documentCheckId, userId: ADA, purpose: "recovery", kind: "document", number: null, providerRef: `doc_${documentCheckId}`, status: o.doc ?? "pending",
+          createdAt: NOW, decidedAt, pairCheckId: null, confirmVerdict: null,
+        }));
+      }
+      const patch = { userId: ADA, step: o.step, documentCheckId, ...(o.passed ? { identityPassedAt: NOW } : {}) };
+      expect(await t.uow.run((r) => r.recovery.advanceAttempt(a.id, "bank", patch))).toBe(true);
+      return a.id;
+    };
+    const passed = await make({ createdAt: at(2 * MIN), step: "awaiting_review", passed: true });
+    const approved = await make({ createdAt: at(MIN), step: "awaiting_review", doc: "approved" });
+    await make({ createdAt: NOW, step: "awaiting_review", doc: "pending" });
+    await make({ createdAt: NOW, step: "awaiting_review", doc: "rejected" });
+    await make({ createdAt: NOW, step: "verify", passed: true });
+    await make({ createdAt: NOW, step: "contact", doc: "approved" });
+    await make({ createdAt: NOW, step: "done", passed: true });
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10))).toEqual([approved, passed]);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1))).toEqual([approved]);
+  });
+
   it("the resolved bank account is set once, for the owner and the app role", async () => {
     const a = await attempt();
     await t.uow.run((r) => r.accounts.insertBankAccount({ userId: ADA, bankCode: "058", accountNumber: "0123456789", accountName: "ADA", verified: true, now: NOW }));

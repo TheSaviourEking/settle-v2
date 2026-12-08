@@ -27,6 +27,11 @@ export type AppDeps = {
   offramp: OfframpProvider;
   screening: ScreeningProvider;
   kyc: KycProvider;
+  /**
+   * Env NOT_ME_TOKEN_SECRET: recovery stores the "It wasn't me" token's hash with each contact change. Unset
+   * (allowed outside production) means recovery is off. Never logged.
+   */
+  notMeTokenSecret: string | undefined;
   /** Network-cost estimates for sends and withdrawals. */
   wallet: WalletProvider;
   payable: ReadonlyArray<{ chain: Chain; asset: Asset }>;

@@ -1,4 +1,4 @@
-import { settleCheck } from "@settle/application";
+import { completeRecovery, settleCheck } from "@settle/application";
 import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, TestKycDecideBody, TestKycDocumentResultBody, TestKycIdentityBody, TestRipenBody, TestScreeningBlockBody, TestScreeningPersonBody, TestTierBody, usd } from "@settle/contracts";
 import { Hono } from "hono";
 import type { Logger } from "@settle/ports";
@@ -9,7 +9,7 @@ import type { AppDeps, AppEnv, Fakes } from "../types.js";
 const quiet: Logger = { info: () => {}, warn: () => {}, error: () => {}, child: () => quiet };
 
 /** Test-only. app.ts registers this only when PROVIDERS=fake and SETTLE_ENV !== "production". */
-export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env" | "uow" | "clock" | "logger">): Hono<AppEnv> {
+export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env" | "uow" | "clock" | "logger" | "notMeTokenSecret">): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   app.post("/_test/chain/emit", async (c) => {
@@ -70,10 +70,15 @@ export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env" | "uow" | "cl
     return c.json({ status: body.status });
   });
 
-  /** A person's decision on a check: the same `settleCheck` as `ops kyc:decide`, audited with actor `test` (pre-flight C14). */
+  /**
+   * A person's decision on a check: the same `settleCheck` as `ops kyc:decide`, audited with actor `test` (pre-flight
+   * C14). Approving a recovery document completes the recovery, as the worker and ops do.
+   */
   app.post("/_test/kyc/decide", async (c) => {
     const body = await parseJson(c, TestKycDecideBody);
-    const settled = await settleCheck({ uow: deps.uow, clock: deps.clock, log: deps.logger ?? quiet }, body.checkId, body.decision, { actor: "test", note: null });
+    const log = deps.logger ?? quiet;
+    const completeOne = (attemptId: string) => completeRecovery({ uow: deps.uow, clock: deps.clock, log, notMeTokenSecret: deps.notMeTokenSecret }, attemptId);
+    const settled = await settleCheck({ uow: deps.uow, clock: deps.clock, log, completeRecovery: completeOne }, body.checkId, body.decision, { actor: "test", note: null });
     return c.json(unwrap(settled));
   });
 

@@ -214,6 +214,7 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
     offramp,
     screening,
     kyc,
+    notMeTokenSecret: env.notMeTokenSecret,
     wallet,
     payable,
     hooks: {

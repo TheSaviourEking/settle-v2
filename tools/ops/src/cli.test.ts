@@ -373,5 +373,48 @@ describe("ops kyc:decide", () => {
     expect(err.join("\n")).toMatch(/nothing was changed/);
   });
 
-  it.todo("kyc:decide approve completes a pending recovery");
+  describe("kyc:decide on a recovery document", () => {
+    const SECRET = "not-me-token-secret-0123456789abcdef";
+    /** A recovery waiting on a document a person must decide (`review`), its new contact verified. */
+    async function heldRecovery(): Promise<{ checkId: string; attemptId: string }> {
+      const checkId = newId();
+      const attemptId = newId();
+      await uow.run(async (r) => {
+        const [account] = await r.accounts.listBankAccountsPublic(ADA);
+        await r.compliance.insertCheck({ id: checkId, userId: ADA, purpose: "recovery", kind: "document", number: null, providerRef: `doc_${checkId}`, status: "review", createdAt: NOW, decidedAt: null, pairCheckId: null, confirmVerdict: null });
+        await r.compliance.openCase({ id: newId(), userId: ADA, kind: "document_review", subjectId: checkId, openedAt: NOW });
+        await r.recovery.insertAttempt({ id: attemptId, tokenSha256: attemptId.replace(/-/g, "").padEnd(64, "0"), expiresAt: new Date(NOW.getTime() + 1_800_000), createdAt: NOW });
+        await r.recovery.advanceAttempt(attemptId, "bank", { userId: ADA, bankAccountId: account?.id ?? null, step: "awaiting_review", documentCheckId: checkId, newContact: { kind: "phone", value: "+2348099999999" } });
+      });
+      return { checkId, attemptId };
+    }
+    const stepOf = async (id: string) => (await t.owner<{ step: string }[]>`select step from recovery_attempts where id = ${id}`)[0]?.step;
+
+    it("kyc:decide approve completes a pending recovery", async () => {
+      const h = await heldRecovery();
+      expect(await runKycDecide([h.checkId, "approve", "--note", "looked at it"], io({ env: { ...io().env, NOT_ME_TOKEN_SECRET: SECRET } }))).toBe(0);
+      expect(out).toContain(`check ${h.checkId} approved`);
+      expect(out).toContain(`recovery ${h.attemptId} done`);
+      expect(await stepOf(h.attemptId)).toBe("done");
+      expect(await t.owner`select kind, value from contacts where user_id = ${ADA} order by kind`).toEqual([
+        { kind: "email", value: "ada@example.com" },
+        { kind: "phone", value: "+2348099999999" },
+      ]);
+      expect(await t.owner`select attempt_id from contact_changes`).toEqual([{ attempt_id: h.attemptId }]);
+      // A re-run is a no-op that answers the same.
+      out = [];
+      expect(await runKycDecide([h.checkId, "approve", "--note", "looked at it"], io({ env: { ...io().env, NOT_ME_TOKEN_SECRET: SECRET } }))).toBe(0);
+      expect(await t.owner`select 1 from contact_changes`).toHaveLength(1);
+      expect([...out, ...err].join("\n")).not.toContain("+2348099999999");
+    });
+
+    it("without the not-me secret the decision stands and the worker completes the recovery later", async () => {
+      const h = await heldRecovery();
+      expect(await runKycDecide([h.checkId, "approve", "--note", "looked at it"], io())).toBe(0);
+      expect(out).toContain(`check ${h.checkId} approved`);
+      expect(out).toContain(`recovery ${h.attemptId} not completed (RECOVERY_OFF): the worker retries it`);
+      expect(await stepOf(h.attemptId)).toBe("awaiting_review");
+      expect(await t.owner`select status from identity_checks where id = ${h.checkId}`).toEqual([{ status: "approved" }]);
+    });
+  });
 });

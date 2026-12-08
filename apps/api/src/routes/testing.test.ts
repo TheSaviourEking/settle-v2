@@ -1,6 +1,7 @@
 import { newId } from "@settle/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { json, useApi } from "../testing/harness.js";
+import { seedMoneyConfig } from "../testing/money.js";
 
 const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["POST", "/v1/_test/chain/emit"],
@@ -183,6 +184,32 @@ describe("POST /v1/_test/kyc/decide", () => {
     expect((await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId: newId(), decision: "approve" } })).status).toBe(404);
     expect((await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId: id, decision: "maybe" } })).status).toBe(400);
     expect((await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId: id, decision: "approve", actor: "me" } })).status).toBe(400);
+  });
+});
+
+describe("POST /v1/_test/kyc/decide on a recovery document", () => {
+  const api = useApi({ NOT_ME_TOKEN_SECRET: "not-me-token-secret-0123456789abcdef" });
+  const USER = "0192f0a0-0000-7000-8000-0000000000d2";
+
+  it("approving it completes the recovery, as ops kyc:decide does", async () => {
+    const checkId = newId();
+    const attemptId = newId();
+    await seedMoneyConfig(api);
+    await api.t.owner`insert into users (id, username, display_name, tier) values (${USER}, 'recovering', 'Rec', 1)`;
+    await api.t.owner`insert into contacts (kind, value, user_id) values ('email', 'rec@example.com', ${USER})`;
+    const { uow } = api.composed.services;
+    await uow.run(async (r) => {
+      await r.accounts.insertBankAccount({ userId: USER, bankCode: "058", accountNumber: "0123456789", accountName: "REC", verified: true, now: new Date() });
+      const [account] = await r.accounts.listBankAccountsPublic(USER);
+      await r.compliance.insertCheck({ id: checkId, userId: USER, purpose: "recovery", kind: "document", number: null, providerRef: `doc_${checkId}`, status: "pending", createdAt: new Date(), decidedAt: null, pairCheckId: null, confirmVerdict: null });
+      await r.recovery.insertAttempt({ id: attemptId, tokenSha256: attemptId.replace(/-/g, "").padEnd(64, "0"), expiresAt: new Date(Date.now() + 1_800_000), createdAt: new Date() });
+      await r.recovery.advanceAttempt(attemptId, "bank", { userId: USER, bankAccountId: account?.id ?? null, step: "awaiting_review", documentCheckId: checkId, newContact: { kind: "email", value: "rec@new.example" } });
+    });
+    const res = await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId, decision: "approve" } });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ status: "approved" });
+    expect(await api.t.owner`select step from recovery_attempts where id = ${attemptId}`).toEqual([{ step: "done" }]);
+    expect(await api.t.owner`select value from contacts where user_id = ${USER}`).toEqual([{ value: "rec@new.example" }]);
   });
 });
 

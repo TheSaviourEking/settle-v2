@@ -1,8 +1,8 @@
 import type { ContactChange, ContactRef, RecoveryAttempt, RecoveryAttemptPatch, RecoveryRepo } from "@settle/ports";
-import { and, desc, eq, gt, inArray, isNull, ne } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 import type { FieldCipher } from "../crypto/fieldCipher.js";
 import type { Tx } from "../db.js";
-import { bankAccounts, contactChanges, recoveryAttempts } from "../schema/index.js";
+import { bankAccounts, contactChanges, identityChecks, recoveryAttempts } from "../schema/index.js";
 
 /** FieldCipher labels (bound as AAD: a value opens only under its own label). */
 const LABEL = {
@@ -74,6 +74,20 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
       if (!UUID.test(checkId)) return null;
       const [row] = await tx.select().from(recoveryAttempts).where(eq(recoveryAttempts.documentCheckId, checkId));
       return row ? toAttempt(row) : null;
+    },
+
+    async awaitingCompletion(limit) {
+      const approved = tx
+        .select({ id: identityChecks.id })
+        .from(identityChecks)
+        .where(and(eq(identityChecks.id, recoveryAttempts.documentCheckId), eq(identityChecks.status, "approved")));
+      const rows = await tx
+        .select({ id: recoveryAttempts.id })
+        .from(recoveryAttempts)
+        .where(and(eq(recoveryAttempts.step, "awaiting_review"), or(isNotNull(recoveryAttempts.identityPassedAt), exists(approved))))
+        .orderBy(asc(recoveryAttempts.createdAt), asc(recoveryAttempts.id))
+        .limit(limit);
+      return rows.map((r) => r.id);
     },
 
     async advanceAttempt(id, fromStep, patch: RecoveryAttemptPatch) {

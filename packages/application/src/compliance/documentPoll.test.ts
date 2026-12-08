@@ -5,6 +5,7 @@ import type { KycProvider, Logger, UnitOfWork } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
 import { DOCUMENT_REVIEW_AFTER_MS, pollDocuments, settleCheck, type DocumentPollDeps } from "./documentPoll.js";
 import { NOTIFY_COMPLIANCE } from "./notices.js";
+import { completeRecovery } from "../recovery/complete.js";
 import { applyTier2, verifyTier2 } from "./verifyId.js";
 
 const t = useTestDb();
@@ -294,8 +295,6 @@ describe("pollDocuments", () => {
     expect((await outbox()).map((m) => m.payload["refusedKind"])).toEqual(["document"]);
   });
 
-  it.todo("an approved recovery document with no user is rejected and never completes");
-  it.todo("a recovery document approved before the contact step leaves the attempt at contact");
 });
 
 describe("pollDocuments: recovery documents", () => {
@@ -385,6 +384,35 @@ describe("pollDocuments: recovery documents", () => {
     expect(await pollDocuments(deps({ clock: later, completeRecovery: spy }))).toBe(true);
     expect(completed).toEqual([doc.attemptId]);
     expect((await attempt(doc.attemptId))?.identity_passed_at).toEqual(NOW);
+  });
+
+  /** The real completion (Task 8), as the worker wires it. */
+  const complete = (id: string) => completeRecovery({ uow: t.uow, clock, log, notMeTokenSecret: "not-me-token-secret-0123456789abcdef" }, id);
+  const contactChanges = () => t.owner`select 1 from contact_changes`;
+
+  it("an approved recovery document with no user is rejected and never completes", async () => {
+    const doc = await pendingDocument({ userId: null, purpose: "recovery" });
+    const attemptId = newId();
+    await t.uow.run(async (r) => {
+      await r.recovery.insertAttempt({ id: attemptId, tokenSha256: attemptId.replace(/-/g, "").padEnd(64, "0"), expiresAt: new Date(NOW.getTime() + 3_600_000), createdAt: NOW });
+      await r.recovery.advanceAttempt(attemptId, "bank", { step: "awaiting_review", documentCheckId: doc.id, newContact: { kind: "email", value: "ada@new.example" } });
+    });
+    await kyc.setDocumentResult(doc.ref, "approved", ADA_NAME);
+    expect(await pollDocuments(deps({ completeRecovery: complete }))).toBe(true);
+    expect(await statusOf(doc.id)).toBe("rejected");
+    expect(await attempt(attemptId)).toEqual({ step: "awaiting_review", identity_passed_at: null });
+    expect(await complete(attemptId)).toEqual({ kind: "ok", value: { step: "awaiting_review" } });
+    expect(await contactChanges()).toEqual([]);
+  });
+
+  it("a recovery document approved before the contact step leaves the attempt at contact", async () => {
+    const doc = await recoveryDocument();
+    await kyc.setDocumentResult(doc.ref, "approved", ADA_NAME);
+    expect(await pollDocuments(deps({ completeRecovery: complete }))).toBe(true);
+    expect(await statusOf(doc.id)).toBe("approved");
+    expect(await attempt(doc.attemptId)).toEqual({ step: "contact", identity_passed_at: NOW });
+    expect(await contactChanges()).toEqual([]);
+    expect(await t.owner`select value from contacts where user_id = ${ADA}`).toEqual([{ value: "ada@example.com" }]);
   });
 
   it("(e) a second approval does not overwrite an identity_passed_at already recorded", async () => {
@@ -673,5 +701,5 @@ describe("settleCheck (kyc:decide)", () => {
     expect((await outbox()).filter((m) => m.payload["template"] === "identity_verified")).toEqual([]);
   });
 
-  // "kyc:decide approve completes a pending recovery" is in tools/ops (it.todo until Task 8).
+  // "kyc:decide approve completes a pending recovery" is in tools/ops (and recovery/complete.test.ts).
 });
