@@ -91,7 +91,7 @@ People are screened at every tier raise, and every outside check fails closed.
   - "Getting paid is never paused by a limit."
   - In other markets the national ID names change: copy takes the ID names from the country config (only `NG`: "BVN", "NIN") and never hard-codes them in components.
 - Use test-driven development: a failing test before code, for every task.
-- Commit messages end with `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`.
+- Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Review Focus
 
