@@ -1,6 +1,7 @@
 import { parseUsd, usd, type LimitTiers } from "@settle/contracts";
 import { describe, expect, it } from "vitest";
-import { checkLimits, lagosDayStart } from "./limits.js";
+import fc from "fast-check";
+import { checkLimits, lagosDayStart, receiveCrossesThreshold } from "./limits.js";
 
 const limits: LimitTiers = {
   tiers: {
@@ -76,5 +77,34 @@ describe("checkLimits", () => {
   it("uses the user's tier, and refuses a tier the config does not define", () => {
     expect(check("1000", { tier: 2 })).toEqual({ ok: true });
     expect(() => check("10", { tier: 4 })).toThrow(RangeError);
+  });
+});
+
+describe("receiveCrossesThreshold", () => {
+  const cross = (tier: number, before: bigint, amount: bigint) => receiveCrossesThreshold({ tier, limits, receivedBefore: usd(before), amount: usd(amount) });
+  it("is true only for the deposit that takes the day from at or below the threshold to above it", () => {
+    expect(cross(1, 900_000_000n, 200_000_000n)).toBe(true);
+    expect(cross(1, 1_100_000_000n, 1n)).toBe(false);
+    expect(cross(1, 1_000_000_000n, 1n)).toBe(true);
+    expect(cross(1, 999_999_999n, 1n)).toBe(false);
+    expect(cross(1, 0n, 1_000_000_000n)).toBe(false);
+    expect(cross(2, 0n, 1_000_000_000n)).toBe(false);
+    expect(cross(3, 49_999_000_000n, 2_000_000n)).toBe(true);
+  });
+  it("throws for a tier the config does not define", () => {
+    expect(() => cross(4, 0n, 1n)).toThrow(RangeError);
+  });
+  it("property: across any run of deposits, exactly one crosses, and only when the total ends above the threshold", () => {
+    fc.assert(
+      fc.property(fc.array(fc.bigInt({ min: 1n, max: 600_000_000n }), { maxLength: 12 }), (deposits) => {
+        let total = 0n;
+        let crossings = 0;
+        for (const d of deposits) {
+          if (cross(1, total, d)) crossings += 1;
+          total += d;
+        }
+        expect(crossings).toBe(total > 1_000_000_000n ? 1 : 0);
+      }),
+    );
   });
 });
