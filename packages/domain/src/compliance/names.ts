@@ -4,9 +4,9 @@ import type { PersonName } from "@settle/contracts";
 function tokens(s: string): string[] {
   return s
     .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/\p{M}/gu, "")
     .toLowerCase()
-    .replace(/['‘’ʼ`´]/g, "")
+    .replace(/['\u2018\u2019\u02bc`\u00b4]/g, "")
     .split(/[^\p{L}\p{N}]+/u)
     .filter((t) => t.length > 0);
 }
@@ -21,18 +21,18 @@ function take(pool: string[], t: string): boolean {
 
 /**
  * Whether the name an ID provider returned and the bank account's name are the same person (D3). Words
- * are compared whole and in any order. Every word of the ID's first and last name must appear on the
- * bank name; the bank name may add or drop only the ID's middle names. Initials, titles, other extra
- * or missing words, a shared surname alone, and a name with no first or last word are all a mismatch:
- * when in doubt the answer is "mismatch", because a match lets someone raise a tier or recover an account.
+ * are compared whole and in any order, ignoring case, diacritics and apostrophes (a hyphen splits a word).
+ * It is a match when every word of the ID's first and last name appears among the bank name's words
+ * (a repeated word must appear as often); extra bank words such as titles or middle names are allowed.
+ * An initial for a name, a missing first or last word, a bank name of one word, or an ID with no first or
+ * last word is a mismatch: when in doubt the answer is "mismatch", because a match lets someone raise a
+ * tier or recover an account.
  */
 export function namesMatch(id: PersonName, bankName: string): "match" | "mismatch" {
   const first = tokens(id.first);
   const last = tokens(id.last);
-  const middle = id.middle === null ? [] : tokens(id.middle);
   const bank = tokens(bankName);
   if (first.length === 0 || last.length === 0 || bank.length < 2) return "mismatch";
   for (const t of [...first, ...last]) if (!take(bank, t)) return "mismatch";
-  for (const t of bank) if (!take(middle, t)) return "mismatch";
   return "match";
 }

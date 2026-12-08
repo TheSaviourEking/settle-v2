@@ -28,12 +28,21 @@ describe("namesMatch", () => {
     expect(namesMatch(ada, "Ada Eze")).toBe("mismatch");
     expect(namesMatch({ first: "Ada", middle: null, last: "Okafor-Eze" }, "Ada Okafor")).toBe("mismatch");
   });
-  it("is a mismatch when the bank name has an initial, a title or any word the ID does not", () => {
+  it("allows extra bank words: a title, a middle initial or an extra middle name", () => {
+    expect(namesMatch(ada, "Mrs Ada Okafor")).toBe("match");
+    expect(namesMatch(adaC, "Ada C Okafor")).toBe("match");
+    expect(namesMatch(ada, "Ada Chioma Okafor")).toBe("match");
+    expect(namesMatch(adaC, "Ada Chioma Chioma Okafor")).toBe("match");
+  });
+  it("is a mismatch when a first or last word is missing or only an initial", () => {
     expect(namesMatch(ada, "A Okafor")).toBe("mismatch");
-    expect(namesMatch(adaC, "Ada C Okafor")).toBe("mismatch");
-    expect(namesMatch(ada, "Mrs Ada Okafor")).toBe("mismatch");
-    expect(namesMatch(ada, "Ada Chioma Okafor")).toBe("mismatch");
-    expect(namesMatch(adaC, "Ada Chioma Chioma Okafor")).toBe("mismatch");
+    expect(namesMatch(ada, "Ada O")).toBe("mismatch");
+    expect(namesMatch(ada, "Mrs Okafor")).toBe("mismatch");
+  });
+  it("keeps a word whole when it carries a combining mark outside U+0300-U+036F", () => {
+    expect(namesMatch({ first: "Ada", middle: null, last: "Oka\u1ab0for" }, "Ada Okafor")).toBe("match");
+    expect(namesMatch({ first: "Ada", middle: null, last: "Okafor" }, "Ada Oka\u20d0for")).toBe("match");
+    expect(namesMatch({ first: "Ada", middle: null, last: "Oka\u1ab0for" }, "Ada Oka")).toBe("mismatch");
   });
   it("needs both first and last: empty and one-word names never match", () => {
     expect(namesMatch(ada, "OKAFOR")).toBe("mismatch");
@@ -63,14 +72,25 @@ describe("namesMatch", () => {
       }),
     );
   });
-  it("property: dropping the first or last word never matches", () => {
+  it("property: extra bank words keep a match", () => {
     fc.assert(
-      fc.property(word, word, word, (first, last, other) => {
-        fc.pre(other !== first && other !== last && first !== last);
-        const id = { first, middle: null, last };
-        expect(namesMatch(id, `${first} ${other}`)).toBe("mismatch");
-        expect(namesMatch(id, `${other} ${last}`)).toBe("mismatch");
-        expect(namesMatch(id, first)).toBe("mismatch");
+      fc.property(word, word, fc.array(word, { maxLength: 4 }), fc.nat(5), (first, last, extra, at) => {
+        const parts = [first, last];
+        parts.splice(Math.min(at, parts.length), 0, ...extra);
+        expect(namesMatch({ first, middle: null, last }, parts.join(" "))).toBe("match");
+      }),
+    );
+  });
+  it("property: dropping any first-name or last-name word never matches", () => {
+    fc.assert(
+      fc.property(word, word, word, word, (f1, f2, l1, l2) => {
+        const id = { first: `${f1} ${f2}`, middle: null, last: `${l1}-${l2}` };
+        const all = [f1, f2, l1, l2];
+        fc.pre(new Set(all).size === 4);
+        expect(namesMatch(id, all.join(" "))).toBe("match");
+        for (let i = 0; i < all.length; i++) {
+          expect(namesMatch(id, all.filter((_, j) => j !== i).join(" "))).toBe("mismatch");
+        }
       }),
     );
   });

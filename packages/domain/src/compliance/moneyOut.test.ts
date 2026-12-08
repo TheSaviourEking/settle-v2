@@ -19,4 +19,11 @@ describe("moneyOutBlock", () => {
   it("nothing set means no block", () => {
     expect(moneyOutBlock({ frozenAt: null, moneyOutLockedUntil: null }, now)).toBeNull();
   });
+  it("fails closed on an invalid time", () => {
+    const bad = new Date("not a date");
+    expect(moneyOutBlock({ frozenAt: null, moneyOutLockedUntil: bad }, now)).toEqual({ code: "MONEY_OUT_LOCKED", unlockAt: bad });
+    expect(moneyOutBlock({ frozenAt: null, moneyOutLockedUntil: later }, bad)).toEqual({ code: "MONEY_OUT_LOCKED", unlockAt: later });
+    expect(moneyOutBlock({ frozenAt: null, moneyOutLockedUntil: null }, bad)?.code).toBe("MONEY_OUT_LOCKED");
+    expect(moneyOutBlock({ frozenAt: t0, moneyOutLockedUntil: bad }, bad)).toEqual({ code: "ACCOUNT_FROZEN" });
+  });
 });
