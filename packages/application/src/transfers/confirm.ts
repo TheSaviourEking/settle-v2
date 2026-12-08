@@ -90,6 +90,9 @@ async function gates(
     const live = link && link.status === "open" && (link.expiresAt === null || link.expiresAt.getTime() > now.getTime()) && !(await r.transfers.linkInFlight(quote.linkId));
     if (!live) return refuse("REQUEST_NOT_FOUND", "That request was not found, or is no longer open. Your balance is unchanged.");
   }
+  // A frozen or locked account hears that first, whatever its tier (D9).
+  const blocked = moneyOutRefusal(profile, now, "Sending is");
+  if (blocked) return blocked;
   if (quote.kind === "withdraw") {
     const allowed = withdrawalsAllowed(flags, profile, (await r.config.effective("limit_tiers", now)).value);
     if (allowed) return allowed;
@@ -98,8 +101,6 @@ async function gates(
     // The quote carries its destination; it must still be the saved address (both lowercased).
     if (address.value.address !== quote.toAddress) throw new Error(`transfer quote ${quote.id} does not match its saved address`);
   }
-  const blocked = moneyOutRefusal(profile, now, "Sending is");
-  if (blocked) return blocked;
   if (profile.walletStatus !== "ready") return refuse("WALLET_NOT_READY", "Your wallet is still being set up.");
   return { quote, flags };
 }

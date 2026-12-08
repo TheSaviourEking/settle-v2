@@ -229,7 +229,7 @@ describe("limits across directions", () => {
     await credit(ADA, parseUsd("100"));
     const want = { verifyTier: "2", verifyDailyUsd: "2000000000" };
     const quoted = await quoteWithdraw(sendDeps(), ADA, { addressId: newId(), amount: parseUsd("20") });
-    expect(codeOf(quoted)).toBe("TIER_REQUIRED");
+    expect(quoted).toMatchObject({ kind: "rejected", code: "TIER_REQUIRED", message: expect.stringMatching(LIMIT_TAIL) });
     expect(detailOf(quoted)).toEqual(want);
     const checked = await checkWithdrawAddress(sendDeps(), ADA, { address: LEDGER });
     expect(detailOf(checked)).toEqual(want);
@@ -268,6 +268,17 @@ describe("limits across directions", () => {
       await credit(ADA, parseUsd("100"));
       const addressId = await savedAddress();
       const quoteId = await withdrawQuote(addressId);
+      await freeze();
+      await refusedFrozen(await confirmWithdraw(quoteId));
+      await refusedFrozen(await quoteWithdraw(sendDeps(), ADA, { addressId, amount: parseUsd("20") }));
+    });
+
+    it("a frozen Tier 1 user who withdraws gets ACCOUNT_FROZEN, not TIER_REQUIRED", async () => {
+      await t.owner`update users set tier = 2 where id = ${ADA}`;
+      await credit(ADA, parseUsd("100"));
+      const addressId = await savedAddress();
+      const quoteId = await withdrawQuote(addressId);
+      await t.owner`update users set tier = 1 where id = ${ADA}`;
       await freeze();
       await refusedFrozen(await confirmWithdraw(quoteId));
       await refusedFrozen(await quoteWithdraw(sendDeps(), ADA, { addressId, amount: parseUsd("20") }));

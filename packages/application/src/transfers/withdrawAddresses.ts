@@ -1,7 +1,7 @@
 import { lagosTime, newId, ok, usd, type FeatureFlags, type LimitTiers, type Outcome } from "@settle/contracts";
 import { parseEvmAddress } from "@settle/domain";
 import type { CashoutProfile, Clock, Repos, ScreeningProvider, UnitOfWork, WithdrawAddressRecord } from "@settle/ports";
-import { verifyHint } from "../compliance/limits.js";
+import { LIMIT_REFUSAL_TAIL, verifyHint } from "../compliance/limits.js";
 import { consumeStepUp, verifyStepUpCode } from "../identity/stepUp.js";
 import { isId } from "../links/links.js";
 import { cleanText } from "../links/text.js";
@@ -42,7 +42,7 @@ export function withdrawalsAllowed(flags: FeatureFlags, profile: Pick<CashoutPro
   if (!flags.withdrawalsEnabled) return withdrawalsOff();
   if (profile.tier < 2) {
     const hint = verifyHint({ tier: profile.tier, limits, flags, amount: usd(0n), usedToday: usd(0n) });
-    return refuse("TIER_REQUIRED", "Sending to a crypto wallet needs Tier 2. Your balance is unchanged.", Object.keys(hint).length > 0 ? hint : undefined);
+    return refuse("TIER_REQUIRED", `Sending to a crypto wallet needs Tier 2. ${LIMIT_REFUSAL_TAIL}`, Object.keys(hint).length > 0 ? hint : undefined);
   }
   return null;
 }

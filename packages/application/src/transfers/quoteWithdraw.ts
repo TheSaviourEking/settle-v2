@@ -1,4 +1,5 @@
 import { ok, usd, type Outcome, type Usd } from "@settle/contracts";
+import { moneyOutRefusal } from "../compliance/limits.js";
 import { resolveConfig } from "../config/resolve.js";
 import { refuse } from "../payouts/refusal.js";
 import { priceAndStore, senderState, type SendDeps } from "./quote.js";
@@ -30,6 +31,9 @@ export async function quoteWithdraw(deps: SendDeps, userId: string, i: { address
   const state = await deps.uow.run(async (r) => {
     const sender = await senderState(r, userId, now);
     if (sender.kind !== "ok") return sender;
+    // A frozen or locked account hears that first, whatever its tier (D9).
+    const blocked = moneyOutRefusal(sender.value.profile, now, "Sending is");
+    if (blocked) return blocked;
     const allowed = withdrawalsAllowed(config.flags.value, sender.value.profile, config.limits.value);
     if (allowed) return allowed;
     const address = await usableAddress(r, userId, i.addressId, now);

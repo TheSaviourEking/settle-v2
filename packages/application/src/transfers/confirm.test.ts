@@ -643,7 +643,11 @@ describe("confirmTransfer: withdrawals", () => {
     const quoteId = await withdrawQuote(await saved());
     const code = await codeFor(quoteId, "withdraw");
     await t.owner`update users set tier = 1 where id = ${ADA}`;
-    expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId, code }))).toBe("TIER_REQUIRED");
+    expect(await confirmTransfer(deps(), ADA, { quoteId, code })).toMatchObject({
+      kind: "rejected",
+      code: "TIER_REQUIRED",
+      message: "Sending to a crypto wallet needs Tier 2. Your balance is unchanged. Getting paid is never paused by a limit.",
+    });
     await t.owner`update users set tier = 2 where id = ${ADA}`;
     await config("feature_flags", 3, { ...FLAGS, withdrawalsEnabled: false }, NOW.toISOString());
     expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId, code }))).toBe("WITHDRAWALS_OFF");
