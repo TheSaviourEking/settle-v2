@@ -4,8 +4,17 @@ import { expectWellFormedOutcome } from "./outcome.js";
 
 const IMAGE = new Uint8Array([0xff, 0xd8, 0xff]);
 
+export interface KycControls {
+  /** Makes an identity exist at the provider and returns the lookup input for it. */
+  seedIdentity?(): Promise<{ kind: "bvn" | "nin"; number: string }>;
+  /** Returns a lookup input whose lookup the provider cannot answer (it times out). */
+  setLookupTimeout?(): Promise<{ kind: "bvn" | "nin"; number: string }>;
+  /** Makes an existing document check report a status this system does not recognise. */
+  setUnrecognisedDocumentStatus?(providerRef: string): Promise<void>;
+}
+
 /** What every KycProvider (fake or real) must do. Real adapters run it against their recorded fixtures. */
-export function kycConformance(make: () => KycProvider | Promise<KycProvider>, name = "KycProvider"): void {
+export function kycConformance(make: () => KycProvider | Promise<KycProvider>, name = "KycProvider", controls: KycControls = {}): void {
   describe(`KycProvider conformance: ${name}`, () => {
     it("manifest names a provider and its capabilities", async () => {
       const p = await make();
@@ -39,5 +48,33 @@ export function kycConformance(make: () => KycProvider | Promise<KycProvider>, n
       expectWellFormedOutcome(r);
       expect(["rejected", "unknown"]).toContain(r.kind);
     });
+
+    const { seedIdentity, setLookupTimeout, setUnrecognisedDocumentStatus } = controls;
+    if (seedIdentity) {
+      it("an existing identity is ok with a non-empty first and last name", async () => {
+        const p = await make();
+        const r = await p.lookupId(await seedIdentity());
+        expect(r.kind).toBe("ok");
+        if (r.kind === "ok") {
+          expect(r.value.name.first).toMatch(/\S/);
+          expect(r.value.name.last).toMatch(/\S/);
+        }
+      });
+    }
+    if (setLookupTimeout) {
+      it("a lookup that times out is unknown, never ok", async () => {
+        const p = await make();
+        expect((await p.lookupId(await setLookupTimeout())).kind).toBe("unknown");
+      });
+    }
+    if (setUnrecognisedDocumentStatus) {
+      it("an unrecognised document status is unknown, never ok", async () => {
+        const p = await make();
+        const sub = await p.submitDocument({ ref: "conformance-unrecognised", front: IMAGE, selfie: IMAGE });
+        if (sub.kind !== "ok") throw new Error("expected the submission to be ok");
+        await setUnrecognisedDocumentStatus(sub.value.providerRef);
+        expect((await p.documentResult(sub.value.providerRef)).kind).toBe("unknown");
+      });
+    }
   });
 }

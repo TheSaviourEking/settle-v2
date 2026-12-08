@@ -100,9 +100,26 @@ for (const mode of ["memory", "postgres"] as const) {
       unknownAccount: () => ({ bankCode: "058", accountNumber: "0000000000" }),
     });
     describeWalletProviderConformance(`FakeWallet ${mode}`, () => createFakeWallet(opts()));
-    kycConformance(() => createFakeKyc(opts()), `FakeKyc ${mode}`);
-    screenPersonConformance(() => createFakeScreening(opts()), `FakeScreening ${mode}`);
-    screenAddressConformance(() => createFakeScreening(opts()), `FakeScreening ${mode}`);
+    {
+      // One store per test (memory), or the truncated fake.kv (postgres): nothing set here outlives the test.
+      let kyc: ReturnType<typeof createFakeKyc>;
+      let screening: ReturnType<typeof createFakeScreening>;
+      const fresh = () => (mode === "postgres" ? { db: ctx.db } : { store: memoryStore() });
+      kycConformance(() => (kyc = createFakeKyc(fresh())), `FakeKyc ${mode}`, {
+        seedIdentity: async () => {
+          await kyc.setIdentity("bvn", "00000000001", { first: "Ada", middle: null, last: "Okonkwo" });
+          return { kind: "bvn", number: "00000000001" };
+        },
+        setLookupTimeout: async () => ({ kind: "bvn", number: "00000000099" }),
+        setUnrecognisedDocumentStatus: (ref) => kyc.setUnrecognisedDocumentStatus(ref),
+      });
+      screenPersonConformance(() => (screening = createFakeScreening(fresh())), `FakeScreening ${mode}`, {
+        setUnrecognisedResult: (last) => screening.setUnrecognisedPersonResult(last),
+      });
+      screenAddressConformance(() => (screening = createFakeScreening(fresh())), `FakeScreening ${mode}`, {
+        setUnrecognisedResult: (address) => screening.setUnrecognisedAddressResult(address),
+      });
+    }
 
     describe("FakeKyc and person screening", () => {
       const shared = () => (mode === "postgres" ? { db: ctx.db } : { store: memoryStore() });
@@ -155,6 +172,16 @@ for (const mode of ["memory", "postgres"] as const) {
         // Submitting again keeps the decided result.
         await kyc.submitDocument({ ref: "chk-2", front: img, selfie: img });
         expect((await kyc.documentResult("doc_chk-2"))).toMatchObject({ value: { status: "rejected" } });
+      });
+
+      it("clearDocument removes the check, and a later submission starts pending again", async () => {
+        const kyc = createFakeKyc(shared());
+        const img = new Uint8Array([1]);
+        await kyc.setDocumentResult("doc_chk-3", "approved", ada);
+        await kyc.clearDocument("doc_chk-3");
+        expect(await kyc.documentResult("doc_chk-3")).toMatchObject({ kind: "rejected", code: "NOT_FOUND" });
+        await kyc.submitDocument({ ref: "chk-3", front: img, selfie: img });
+        expect(await kyc.documentResult("doc_chk-3")).toEqual({ kind: "ok", value: { status: "pending", name: null } });
       });
 
       it("a flagged surname screens as review or blocked, and unflagPerson undoes it", async () => {

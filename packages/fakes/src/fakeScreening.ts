@@ -1,4 +1,4 @@
-import { normalizeAddress, ok, type Chain } from "@settle/contracts";
+import { normalizeAddress, ok, unknown, type Chain } from "@settle/contracts";
 import type { Db } from "@settle/persistence";
 import type { ScreeningProvider } from "@settle/ports";
 import { storeFor, type FakeStore } from "./store.js";
@@ -15,8 +15,13 @@ export type FakeScreening = ScreeningProvider & {
   flagPerson(lastName: string, result: "review" | "blocked"): Promise<void>;
   /** Test hook: undoes `flagPerson` (the store keeps every entry, so it is set to clear). */
   unflagPerson(lastName: string): Promise<void>;
+  /** Test hook: the next `screenPerson` for this last name sees a result this system does not recognise (answers unknown). */
+  setUnrecognisedPersonResult(lastName: string): Promise<void>;
+  /** Test hook: the next `screenAddress` for this address sees a result this system does not recognise (answers unknown). */
+  setUnrecognisedAddressResult(address: string, chain?: Chain): Promise<void>;
 };
 
+const UNRECOGNISED = "mystery_state";
 const surnameKey = (lastName: string): string => lastName.trim().toLowerCase();
 const keyOf = (chain: Chain, address: string): string => `${chain}:${normalizeAddress(chain, address)}`;
 
@@ -26,11 +31,13 @@ export function createFakeScreening(opts: { db?: Db; store?: FakeStore } = {}): 
   return {
     manifest: { provider: "fake", chains: ["base"] },
     async screenAddress({ chain, address }) {
-      const blocked = await store.get<boolean>(FAKE_SCREENING_NS, keyOf(chain, address));
+      const blocked = await store.get<boolean | string>(FAKE_SCREENING_NS, keyOf(chain, address));
+      if (typeof blocked === "string") return unknown("fake screening: unrecognised result");
       return ok({ result: blocked ? ("blocked" as const) : ("clear" as const) });
     },
     async screenPerson({ name }) {
-      const flagged = await store.get<"review" | "blocked">(FAKE_SCREENING_PEOPLE_NS, surnameKey(name.last));
+      const flagged = await store.get<"clear" | "review" | "blocked" | typeof UNRECOGNISED>(FAKE_SCREENING_PEOPLE_NS, surnameKey(name.last));
+      if (flagged === UNRECOGNISED) return unknown("fake screening: unrecognised result");
       return ok({ result: flagged ?? ("clear" as const) });
     },
     async block(address, chain = "base") {
@@ -44,6 +51,12 @@ export function createFakeScreening(opts: { db?: Db; store?: FakeStore } = {}): 
     },
     async unflagPerson(lastName) {
       await store.put(FAKE_SCREENING_PEOPLE_NS, surnameKey(lastName), "clear");
+    },
+    async setUnrecognisedPersonResult(lastName) {
+      await store.put(FAKE_SCREENING_PEOPLE_NS, surnameKey(lastName), UNRECOGNISED);
+    },
+    async setUnrecognisedAddressResult(address, chain = "base") {
+      await store.put(FAKE_SCREENING_NS, keyOf(chain, address), UNRECOGNISED);
     },
   };
 }

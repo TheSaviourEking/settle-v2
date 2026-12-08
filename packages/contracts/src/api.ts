@@ -123,7 +123,7 @@ const TestPersonName = z.object({ first: z.string().min(1).max(64), middle: z.st
 export const TestKycIdentityBody = z.object({ kind: z.enum(["bvn", "nin"]), number: z.string().min(1).max(32), name: TestPersonName }).strict();
 /** Fake surface only: what the next document-result read returns. */
 export const TestKycDocumentResultBody = z
-  .object({ providerRef: z.string().min(1).max(128), status: z.enum(["pending", "approved", "rejected"]), name: TestPersonName.optional() })
+  .object({ providerRef: z.string().min(1).max(128), status: z.enum(["pending", "approved", "rejected", "review"]), name: TestPersonName.optional() })
   .strict();
 /** Fake surface only: how a person with this last name screens. */
 export const TestScreeningPersonBody = z.object({ lastName: z.string().min(1).max(64), result: z.enum(["clear", "review", "blocked"]) }).strict();

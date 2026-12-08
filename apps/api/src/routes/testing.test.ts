@@ -119,6 +119,7 @@ describe("fake kyc and person screening routes", () => {
   afterEach(async () => {
     await kyc().clearIdentity("bvn", "22222222203");
     await screening().unflagPerson("Routetest");
+    await kyc().clearDocument("doc_route-chk");
   });
 
   it("sets the identity a fake lookup returns; a bad body is 400", async () => {
@@ -136,8 +137,10 @@ describe("fake kyc and person screening routes", () => {
     const res = await api.call("POST", "/v1/_test/kyc/document-result", { json: { providerRef: "doc_route-chk", status: "approved", name: ada } });
     expect(res.status).toBe(200);
     expect(await api.composed.services.kyc.documentResult("doc_route-chk")).toEqual({ kind: "ok", value: { status: "approved", name: ada } });
-    expect((await api.call("POST", "/v1/_test/kyc/document-result", { json: { providerRef: "doc_x", status: "review" } })).status).toBe(400);
-    await api.call("POST", "/v1/_test/kyc/document-result", { json: { providerRef: "doc_route-chk", status: "pending" } });
+    const review = await api.call("POST", "/v1/_test/kyc/document-result", { json: { providerRef: "doc_route-chk", status: "review" } });
+    expect(review.status).toBe(200);
+    expect(await api.composed.services.kyc.documentResult("doc_route-chk")).toEqual({ kind: "ok", value: { status: "review", name: null } });
+    expect((await api.call("POST", "/v1/_test/kyc/document-result", { json: { providerRef: "doc_route-chk", status: "done" } })).status).toBe(400);
   });
 
   it("flags a surname for person screening, and clear undoes it", async () => {
