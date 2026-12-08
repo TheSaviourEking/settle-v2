@@ -108,7 +108,7 @@ describe("ops case:close", () => {
   it("a note may name things by id, but never a spaced ID number, a date of birth or a phone number", async () => {
     const id = await openCase(ADA, "receive_over_threshold", "2026-12-08");
     const checkId = "0192f0a0-0000-7000-8000-0000000000a1"; // a UUID: its zero run is not a number
-    for (const note of ["BVN 223 4567 8901 checked", "BVN 223-4567-8901", "BVN 223.4567.8901", "born 1990-03-12", "dob 12/03/1990", "born 12 March 1990", "called +2348031234567", "called + 234 803", "called 0803 123 4567"]) {
+    for (const note of ["BVN 223 4567 8901 checked", "BVN 223-4567-8901", "BVN 223.4567.8901", "born 1990-03-12", "dob 12/03/1990", "born 12 March 1990", "called +2348031234567", "called + 234 803", "called 0803 123 4567", "222  333  444  55", "222 - 333 - 444 - 55", "222_333_444_55", "222 / 333 / 444 / 55"]) {
       expect(await runCaseClose([id, "--note", note], io()), note).toBe(1);
     }
     expect(await audits()).toEqual([]);

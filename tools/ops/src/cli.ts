@@ -98,7 +98,9 @@ function noteOf(values: Record<string, string>): { note: string } | { error: str
   if (!note) return { error: "--note is required: why" };
   if (note.length > 500) return { error: "--note is at most 500 characters" };
   const rest = note.replace(UUID_TOKEN, " ");
-  if (NUMBER_RUN.test(rest) || PHONE.test(rest)) return { error: "--note must not carry an ID, account or phone number: name things by id" };
+  // For the digit runs, every run of separators counts as one, so "222 - 333 - 444 - 55" is still a run.
+  const collapsed = rest.replace(/[\s\-._/]+/g, " ");
+  if (NUMBER_RUN.test(collapsed) || PHONE.test(rest)) return { error: "--note must not carry an ID, account or phone number: name things by id" };
   if (DATES.some((d) => d.test(rest))) return { error: "--note must not carry a date (it could be a date of birth): name things by id" };
   if (/\S+@\S+\.\S+/.test(rest)) return { error: "--note must not carry an email address: name things by id" };
   return { note };
