@@ -74,16 +74,33 @@ function fail(io: CliIo, message: string, usage?: string): number {
   return 1;
 }
 
+const UUID_TOKEN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+/** 10 or more digits, single spaces, dashes or dots between them allowed: an ID, account or phone number. */
+const NUMBER_RUN = /\d(?:[\s\-.]?\d){9,}/;
+/** An international phone number: `+` then digits. */
+const PHONE = /\+\s*\d/;
+const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?";
+/** A date: `1990-03-12`, `12/03/1990`, `12.03.90`, `12 March 1990`, `March 12, 1990`. A date of birth is personal data. */
+const DATES = [
+  /\b\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}\b/,
+  new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}\\s*,?\\s*\\d{2,4}\\b`, "i"),
+  new RegExp(`\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\s*,?\\s*\\d{2,4}\\b`, "i"),
+];
+
 /**
- * The reason for an ops action, as written to `ops_audit`. Required, and it must not carry personal data: no
- * run of 10 or more digits (an ID, account or phone number) and no email address. Say what was checked, by ids.
+ * The reason for an ops action, as written to `ops_audit`. Required, and it must not carry personal data. Ids
+ * (UUIDs) are allowed and set aside first; then it refuses a run of 10 or more digits even with spaces, dashes or
+ * dots between them (an ID, account or phone number), `+` and digits (a phone number), a date (a date of birth)
+ * and an email address. Say what was checked, by ids.
  */
 function noteOf(values: Record<string, string>): { note: string } | { error: string } {
   const note = values["note"]?.trim();
   if (!note) return { error: "--note is required: why" };
   if (note.length > 500) return { error: "--note is at most 500 characters" };
-  if (/\d{10,}/.test(note.replace(/[\s-]/g, ""))) return { error: "--note must not carry an ID, account or phone number: name things by id" };
-  if (/\S+@\S+\.\S+/.test(note)) return { error: "--note must not carry an email address: name things by id" };
+  const rest = note.replace(UUID_TOKEN, " ");
+  if (NUMBER_RUN.test(rest) || PHONE.test(rest)) return { error: "--note must not carry an ID, account or phone number: name things by id" };
+  if (DATES.some((d) => d.test(rest))) return { error: "--note must not carry a date (it could be a date of birth): name things by id" };
+  if (/\S+@\S+\.\S+/.test(rest)) return { error: "--note must not carry an email address: name things by id" };
   return { note };
 }
 
@@ -91,17 +108,74 @@ const actorOf = (io: CliIo): string => `ops-cli:${io.user}`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Opens the owner connection, runs `fn`, and always closes it. Database errors are reported by code only. */
-async function withDb(io: CliIo, what: string, fn: (db: Db) => Promise<number>): Promise<number> {
+/**
+ * `host[:port]/database` of a postgres URL, never its user, password or options; null if it is not one. Read
+ * by hand, not with `new URL`, whose error carries the whole input.
+ */
+function targetOf(url: string): string | null {
+  const m = /^postgres(?:ql)?:\/\/(.*)$/i.exec(url.trim());
+  if (!m) return null;
+  const rest = m[1] ?? "";
+  const end = rest.search(/[?#]/);
+  const main = end < 0 ? rest : rest.slice(0, end);
+  const hostPath = main.slice(main.lastIndexOf("@") + 1);
+  const slash = hostPath.indexOf("/");
+  const host = slash < 0 ? hostPath : hostPath.slice(0, slash);
+  const database = slash < 0 ? "" : hostPath.slice(slash + 1);
+  return host ? `${host}/${database}` : null;
+}
+
+type DbRun = {
+  /** What failed, for the error: `could not {what}`. */
+  what: string;
+  /** What a failure leaves behind, after the code. One transaction: nothing. */
+  ifFailed?: string;
+  /** A command that changes the database names it (`database: host/db`) before it runs. */
+  mutates?: boolean;
+};
+
+/**
+ * Opens the owner connection, runs `fn`, and always closes it. Errors, opening included, are reported by
+ * SQLSTATE or class only: a message can carry the URL and its password.
+ */
+async function withDb(io: CliIo, run: DbRun, fn: (db: Db) => Promise<number>): Promise<number> {
   const url = io.env.DATABASE_URL;
   if (!url) return fail(io, "DATABASE_URL (the owner connection) is not set");
-  const db = createDb(url, { max: 1 });
+  const target = targetOf(url);
+  if (!target) return fail(io, "DATABASE_URL is not a postgres:// URL");
+  if (run.mutates) io.out(`database: ${target}`);
+  let db: Db | undefined;
   try {
+    db = createDb(url, { max: 1 });
     return await fn(db);
   } catch (e) {
-    return fail(io, `could not ${what} (${errorCode(e)}); nothing was changed`);
+    return fail(io, `could not ${run.what} (${errorCode(e)}); ${run.ifFailed ?? "nothing was changed"}`);
   } finally {
-    await db.$client.end().catch(() => undefined);
+    await db?.$client.end().catch(() => undefined);
+  }
+}
+
+/**
+ * A command that cannot be undone by running another (`unfreeze`, `id:release`) names its database and needs
+ * `--yes`. Null: go on.
+ */
+function confirmed(io: CliIo, flags: Set<string>, usage: string): number | null {
+  if (flags.has("yes")) return null;
+  const target = io.env.DATABASE_URL ? targetOf(io.env.DATABASE_URL) : null;
+  if (target) io.out(`database: ${target}`);
+  return fail(io, "this changes the database above: check it, then run the same command with --yes", usage);
+}
+
+/**
+ * Runs an entry and turns anything it throws into the error's class name: never its message or stack, which
+ * can carry the connection URL.
+ */
+export async function main(run: (argv: string[], io: CliIo) => Promise<number>, argv: string[], io: CliIo): Promise<number> {
+  try {
+    return await run(argv, io);
+  } catch (e) {
+    io.err(`error: ${e instanceof Error ? e.name : "unknown"}`);
+    return 1;
   }
 }
 
@@ -121,7 +195,7 @@ export async function runCases(argv: string[], io: CliIo): Promise<number> {
   const args = parse(argv, [], ["open"]);
   if ("error" in args) return fail(io, args.error, CASES_USAGE);
   if (args.positional.length > 0) return fail(io, "ops:cases takes no arguments", CASES_USAGE);
-  return withDb(io, "read cases", async (db) => {
+  return withDb(io, { what: "read cases" }, async (db) => {
     const cases = await uowOf(db).run((r) => r.compliance.listCases(args.flags.has("open") ? "open" : undefined));
     for (const c of cases) {
       const closed = c.status === "closed" ? ` closed=${iso(c.closedAt)} by=${c.closedBy ?? ""}` : "";
@@ -142,7 +216,7 @@ export async function runCaseClose(argv: string[], io: CliIo): Promise<number> {
   if (caseId === undefined || extra.length > 0 || !UUID.test(caseId)) return fail(io, "expected one case id", CLOSE_USAGE);
   const n = noteOf(args.values);
   if ("error" in n) return fail(io, n.error, CLOSE_USAGE);
-  return withDb(io, "close the case", async (db) => {
+  return withDb(io, { what: "close the case", mutates: true }, async (db) => {
     const at = io.now();
     const closed = await uowOf(db).run(async (r) => {
       if (!(await r.compliance.closeCase(caseId, actorOf(io), n.note, at))) return false;
@@ -176,7 +250,9 @@ export async function runKycDecide(argv: string[], io: CliIo): Promise<number> {
   } catch (e) {
     return fail(io, e instanceof Error ? e.message.replace(/^Invalid environment:\s*/, "") : "the PII keys are not set");
   }
-  return withDb(io, "decide the check", async (db) => {
+  // settleCheck runs more than one transaction (an ID approval applies, then audits): a failure can fall between.
+  const run = { what: "decide the check", ifFailed: "the decision may be partly applied; run the same command again to finish it", mutates: true };
+  return withDb(io, run, async (db) => {
     const settled = await settleCheck({ uow: uowOf(db, cipher), clock: { now: io.now }, log: quiet }, checkId, decision, { actor: actorOf(io), note: n.note });
     if (settled.kind !== "ok") return fail(io, settled.kind === "rejected" ? `${settled.code}: ${settled.message}` : "unavailable");
     io.out(`check ${checkId} ${settled.value.status}`);
@@ -184,20 +260,22 @@ export async function runKycDecide(argv: string[], io: CliIo): Promise<number> {
   });
 }
 
-const UNFREEZE_USAGE = "usage: pnpm ops:unfreeze <username> --note <text>";
+const UNFREEZE_USAGE = "usage: pnpm ops:unfreeze <username> --note <text> --yes";
 
 /**
- * `pnpm ops:unfreeze <username> --note <text>`: clears `frozen_at` and closes the user's open `not_me` cases, with
+ * `pnpm ops:unfreeze <username> --note <text> --yes`: clears `frozen_at` and closes the user's open `not_me` cases, with
  * one audit row, in one transaction. Only the owner connection can: the app role is refused by a trigger.
  */
 export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
-  const args = parse(argv, ["note"]);
+  const args = parse(argv, ["note"], ["yes"]);
   if ("error" in args) return fail(io, args.error, UNFREEZE_USAGE);
   const [username, ...extra] = args.positional;
   if (username === undefined || extra.length > 0) return fail(io, "expected one username", UNFREEZE_USAGE);
   const n = noteOf(args.values);
   if ("error" in n) return fail(io, n.error, UNFREEZE_USAGE);
-  return withDb(io, "unfreeze", async (db) => {
+  const refused = confirmed(io, args.flags, UNFREEZE_USAGE);
+  if (refused !== null) return refused;
+  return withDb(io, { what: "unfreeze", mutates: true }, async (db) => {
     const userId = await userIdOf(db, username);
     if (!userId) return fail(io, "no such user");
     const at = io.now();
@@ -219,10 +297,10 @@ export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
   });
 }
 
-const RELEASE_USAGE = "usage: pnpm ops:id:release <username> <bvn|nin> --note <text>";
+const RELEASE_USAGE = "usage: pnpm ops:id:release <username> <bvn|nin> --note <text> --yes";
 
 /**
- * `pnpm ops:id:release <username> <bvn|nin> --note <text>`: settles a proven ID_IN_USE dispute (someone verified
+ * `pnpm ops:id:release <username> <bvn|nin> --note <text> --yes`: settles a proven ID_IN_USE dispute (someone verified
  * another person's number). In one transaction, as the owner: deletes the user's `verified_ids` row of that kind,
  * clears the matching `users_kyc` number, puts the user back to Tier 1, freezes them and audits it (ids and kind
  * only, never the number). The number's owner can then verify it.
@@ -231,14 +309,16 @@ const RELEASE_USAGE = "usage: pnpm ops:id:release <username> <bvn|nin> --note <t
  * the row and writing back what else it held (the other kind's number and the address, still sealed).
  */
 export async function runIdRelease(argv: string[], io: CliIo): Promise<number> {
-  const args = parse(argv, ["note"]);
+  const args = parse(argv, ["note"], ["yes"]);
   if ("error" in args) return fail(io, args.error, RELEASE_USAGE);
   const [username, kind, ...extra] = args.positional;
   if (username === undefined || kind === undefined || extra.length > 0) return fail(io, "expected a username and a kind", RELEASE_USAGE);
   if (kind !== "bvn" && kind !== "nin") return fail(io, "the kind is bvn or nin", RELEASE_USAGE);
   const n = noteOf(args.values);
   if ("error" in n) return fail(io, n.error, RELEASE_USAGE);
-  return withDb(io, "release the ID", async (db) => {
+  const refused = confirmed(io, args.flags, RELEASE_USAGE);
+  if (refused !== null) return refused;
+  return withDb(io, { what: "release the ID", mutates: true }, async (db) => {
     const userId = await userIdOf(db, username);
     if (!userId) return fail(io, "no such user");
     const at = io.now().toISOString();

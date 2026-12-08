@@ -5,7 +5,7 @@ import { createFieldCipher, createUnitOfWork } from "@settle/persistence";
 import { useTestDb } from "@settle/persistence/testing";
 import type { Logger, UnitOfWork } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
-import { runCaseClose, runCases, runIdRelease, runKycDecide, runUnfreeze, type CliIo } from "./cli.js";
+import { main, runCaseClose, runCases, runIdRelease, runKycDecide, runUnfreeze, type CliIo } from "./cli.js";
 
 const t = useTestDb();
 const NOW = new Date("2026-12-08T10:00:00Z");
@@ -47,6 +47,12 @@ beforeEach(async () => {
   await config("limit_tiers", LIMITS);
   await config("feature_flags", FLAGS);
 });
+
+/** What a mutating command names before it runs: host and database, never the credentials. */
+const target = (): string => {
+  const u = new URL(t.ownerUrl);
+  return `${u.host}${u.pathname}`;
+};
 
 const audits = () => t.owner<{ actor: string; action: string; subject_id: string; note: string | null }[]>`select actor, action, subject_id, note from ops_audit order by at, id`;
 const userRow = async (id: string) => (await t.owner<{ tier: number; frozen_at: Date | null }[]>`select tier, frozen_at from users where id = ${id}`)[0];
@@ -98,6 +104,17 @@ describe("ops case:close", () => {
     expect(err.join("\n")).not.toContain(BVN);
     expect(await audits()).toEqual([]);
   });
+
+  it("a note may name things by id, but never a spaced ID number, a date of birth or a phone number", async () => {
+    const id = await openCase(ADA, "receive_over_threshold", "2026-12-08");
+    const checkId = "0192f0a0-0000-7000-8000-0000000000a1"; // a UUID: its zero run is not a number
+    for (const note of ["BVN 223 4567 8901 checked", "BVN 223-4567-8901", "BVN 223.4567.8901", "born 1990-03-12", "dob 12/03/1990", "born 12 March 1990", "called +2348031234567", "called + 234 803", "called 0803 123 4567"]) {
+      expect(await runCaseClose([id, "--note", note], io()), note).toBe(1);
+    }
+    expect(await audits()).toEqual([]);
+    expect(await runCaseClose([id, "--note", `check ${checkId} was a namesake`], io())).toBe(0);
+    expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "case:close", subject_id: id, note: `check ${checkId} was a namesake` }]);
+  });
 });
 
 describe("ops unfreeze", () => {
@@ -107,7 +124,13 @@ describe("ops unfreeze", () => {
     const other = await openCase(ADA, "receive_over_threshold", "2026-12-08");
     // The app role cannot (users_money_out_guard): only the owner connection the CLI uses.
     await expect(uow.run((r) => r.accounts.setFrozen(ADA, null))).rejects.toThrow();
-    expect(await runUnfreeze(["ada", "--note", "spoke to the owner on a call"], io())).toBe(0);
+    // Without --yes: the target is named and nothing changes.
+    expect(await runUnfreeze(["ada", "--note", "spoke to the owner on a call"], io())).toBe(1);
+    expect(err.join("\n")).toMatch(/--yes/);
+    expect((await userRow(ADA))?.frozen_at).toEqual(NOW);
+    out = [];
+    expect(await runUnfreeze(["ada", "--note", "spoke to the owner on a call", "--yes"], io())).toBe(0);
+    expect(out[0]).toBe(`database: ${target()}`);
     expect((await userRow(ADA))?.frozen_at).toBeNull();
     expect(await t.owner`select id, status from compliance_cases where user_id = ${ADA} order by opened_at, id`).toEqual(
       expect.arrayContaining([
@@ -119,8 +142,8 @@ describe("ops unfreeze", () => {
   });
 
   it("refuses an unknown or unfrozen user and writes nothing", async () => {
-    expect(await runUnfreeze(["nobody", "--note", "x"], io())).toBe(1);
-    expect(await runUnfreeze(["ada", "--note", "x"], io())).toBe(1);
+    expect(await runUnfreeze(["nobody", "--note", "x", "--yes"], io())).toBe(1);
+    expect(await runUnfreeze(["ada", "--note", "x", "--yes"], io())).toBe(1);
     expect(await audits()).toEqual([]);
   });
 });
@@ -136,7 +159,13 @@ describe("ops id:release", () => {
       await r.compliance.setAddress(BOB, { line1: "1 Marina", city: "Lagos", state: "Lagos", country: "NG" }, NOW);
     });
     await t.owner`update users set tier = 3 where id = ${BOB}`;
-    expect(await runIdRelease(["bob", "bvn", "--note", "ID_IN_USE dispute, owner proved it"], io())).toBe(0);
+    expect(await runIdRelease(["bob", "bvn", "--note", "ID_IN_USE dispute, owner proved it"], io())).toBe(1);
+    expect(err.join("\n")).toMatch(/--yes/);
+    expect(out).toEqual([`database: ${target()}`]);
+    expect(await t.owner`select kind from verified_ids order by kind`).toEqual([{ kind: "bvn" }, { kind: "nin" }]);
+    out = [];
+    err = [];
+    expect(await runIdRelease(["bob", "bvn", "--note", "ID_IN_USE dispute, owner proved it", "--yes"], io())).toBe(0);
 
     expect(await t.owner`select kind, user_id from verified_ids order by kind`).toEqual([{ kind: "nin", user_id: BOB }]);
     expect(await uow.run((r) => r.compliance.kycStatus(BOB))).toEqual({ hasBvn: false, hasNin: true, hasAddress: true });
@@ -147,14 +176,42 @@ describe("ops id:release", () => {
     expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "id:release:bvn", subject_id: BOB, note: "ID_IN_USE dispute, owner proved it" }]);
     expect(JSON.stringify([out, err, await audits()])).not.toContain(BVN);
 
+    // What else the row held survives, still sealed under the same key.
+    expect((await uow.run((r) => r.compliance.getKyc(BOB)))?.address).toEqual({ line1: "1 Marina", city: "Lagos", state: "Lagos", country: "NG" });
+
     // The real owner can now claim it.
     expect(await uow.run((r) => r.compliance.claimVerifiedId("bvn", BVN, ADA, NOW))).toBe("claimed");
   });
 
+  it("id:release of the only thing the row held leaves no users_kyc row", async () => {
+    await uow.run(async (r) => {
+      await r.compliance.claimVerifiedId("bvn", BVN, BOB, NOW);
+      await r.compliance.setIdNumber(BOB, "bvn", BVN, NOW);
+    });
+    expect(await runIdRelease(["bob", "bvn", "--note", "ID_IN_USE dispute", "--yes"], io())).toBe(0);
+    expect(await t.owner`select 1 from users_kyc where user_id = ${BOB}`).toEqual([]);
+    expect(await uow.run((r) => r.compliance.kycStatus(BOB))).toEqual({ hasBvn: false, hasNin: false, hasAddress: false });
+    expect(await t.owner`select 1 from verified_ids`).toEqual([]);
+  });
+
+  it("id:release of the NIN keeps the BVN matching", async () => {
+    await uow.run(async (r) => {
+      await r.compliance.claimVerifiedId("bvn", BVN, BOB, NOW);
+      await r.compliance.setIdNumber(BOB, "bvn", BVN, NOW);
+      await r.compliance.claimVerifiedId("nin", NIN, BOB, NOW);
+      await r.compliance.setIdNumber(BOB, "nin", NIN, NOW);
+    });
+    expect(await runIdRelease(["bob", "nin", "--note", "ID_IN_USE dispute", "--yes"], io())).toBe(0);
+    expect(await uow.run((r) => r.compliance.idNumberMatches(BOB, "bvn", BVN))).toBe("match");
+    expect(await uow.run((r) => r.compliance.kycStatus(BOB))).toEqual({ hasBvn: true, hasNin: false, hasAddress: false });
+    expect(await t.owner`select kind, user_id from verified_ids`).toEqual([{ kind: "bvn", user_id: BOB }]);
+    expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "id:release:nin", subject_id: BOB, note: "ID_IN_USE dispute" }]);
+  });
+
   it("refuses a user without that verified kind, a bad kind, or an unknown user, and writes nothing", async () => {
-    expect(await runIdRelease(["bob", "bvn", "--note", "x"], io())).toBe(1);
-    expect(await runIdRelease(["bob", "passport", "--note", "x"], io())).toBe(1);
-    expect(await runIdRelease(["nobody", "nin", "--note", "x"], io())).toBe(1);
+    expect(await runIdRelease(["bob", "bvn", "--note", "x", "--yes"], io())).toBe(1);
+    expect(await runIdRelease(["bob", "passport", "--note", "x", "--yes"], io())).toBe(1);
+    expect(await runIdRelease(["nobody", "nin", "--note", "x", "--yes"], io())).toBe(1);
     expect((await userRow(BOB))?.frozen_at).toBeNull();
     expect(await audits()).toEqual([]);
   });
@@ -171,7 +228,7 @@ describe("ops kyc:decide", () => {
     if (!check) throw new Error("no check");
 
     expect(await runKycDecide([check.id, "approve", "--note", "a namesake, not the listed person"], io())).toBe(0);
-    expect(out.join("\n")).toContain(`${check.id} matched`);
+    expect(out).toEqual([`database: ${target()}`, `check ${check.id} matched`]);
     expect((await userRow(ADA))?.tier).toBe(2);
     expect(await t.owner`select status, closed_by from compliance_cases where user_id = ${ADA}`).toEqual([{ status: "closed", closed_by: "ops-cli:tester" }]);
     expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "kyc:decide:approve", subject_id: check.id, note: "a namesake, not the listed person" }]);
@@ -189,10 +246,36 @@ describe("ops kyc:decide", () => {
     expect(await audits()).toEqual([]);
   });
 
-  it("never prints the connection URL on a database failure", async () => {
-    const code = await runCases([], io({ env: { DATABASE_URL: "postgres://u:secretpw@127.0.0.1:1/none", SETTLE_ENV: "ci" } }));
-    expect(code).toBe(1);
+  it("never prints the connection URL or its password on a database failure, even a malformed one", async () => {
+    const id = newId();
+    for (const url of ["postgres://u:secretpw@127.0.0.1:1/none", "postgres://u:secretpw@h:5x/d", "postgres://u:secretpw@[bad/d", "not a url secretpw"]) {
+      const env = { ...io().env, DATABASE_URL: url };
+      expect(await runCases([], io({ env })), url).toBe(1);
+      expect(await runCaseClose([id, "--note", "x"], io({ env })), url).toBe(1);
+      expect(await runUnfreeze(["ada", "--note", "x", "--yes"], io({ env })), url).toBe(1);
+      expect(await runIdRelease(["bob", "bvn", "--note", "x", "--yes"], io({ env })), url).toBe(1);
+      expect(await runKycDecide([id, "approve", "--note", "x"], io({ env })), url).toBe(1);
+    }
+    expect(err.length).toBeGreaterThan(0);
     expect([...out, ...err].join("\n")).not.toContain("secretpw");
+  });
+
+  it("an entry that throws prints the error's name only", async () => {
+    const boom = async (): Promise<number> => {
+      throw new TypeError("postgres://u:secretpw@h/d is broken");
+    };
+    expect(await main(boom, [], io())).toBe(1);
+    expect(err).toEqual(["error: TypeError"]);
+  });
+
+  it("a failure after kyc:decide may have committed says to run it again, not that nothing changed", async () => {
+    const env = { ...io().env, DATABASE_URL: "postgres://u:secretpw@127.0.0.1:1/none" };
+    expect(await runKycDecide([newId(), "approve", "--note", "x"], io({ env }))).toBe(1);
+    expect(err.join("\n")).toMatch(/may be partly applied; run the same command again to finish it/);
+    expect(err.join("\n")).not.toMatch(/nothing was changed/);
+    err = [];
+    expect(await runCaseClose([newId(), "--note", "x"], io({ env }))).toBe(1);
+    expect(err.join("\n")).toMatch(/nothing was changed/);
   });
 
   it.todo("kyc:decide approve completes a pending recovery");

@@ -1,8 +1,8 @@
 import { userInfo } from "node:os";
-import { runIdRelease } from "./cli.js";
+import { main, runIdRelease } from "./cli.js";
 
-// `pnpm ops:id:release <username> <bvn|nin> --note <text>`
-process.exitCode = await runIdRelease(process.argv.slice(2), {
+// `pnpm ops:id:release <username> <bvn|nin> --note <text> --yes`
+process.exitCode = await main(runIdRelease, process.argv.slice(2), {
   out: (l) => process.stdout.write(`${l}\n`),
   err: (l) => process.stderr.write(`${l}\n`),
   env: { DATABASE_URL: process.env.DATABASE_URL, SETTLE_ENV: process.env.SETTLE_ENV, PII_KEYS: process.env.PII_KEYS, PII_KEY_CURRENT: process.env.PII_KEY_CURRENT },
