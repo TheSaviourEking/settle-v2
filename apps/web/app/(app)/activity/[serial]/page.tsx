@@ -3,33 +3,34 @@
 import { Amount, Mark, Screen } from "@settle/ui";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { TopBar } from "../../../../components/TopBar";
 import { api, ApiError } from "../../../../lib/api";
 import { arrivedLine, ngnText, rateText, SETTLED, statusNote, usdText, type Payout } from "../../../../lib/cashout";
 import { SEND } from "../../../../lib/copy";
 import { toUsd } from "../../../../lib/money";
-import { firstName, SEND_SETTLED, sendStatusNote, totalMicros, type Transfer } from "../../../../lib/send";
+import { SEND_SETTLED, totalMicros, transferWords, type Transfer } from "../../../../lib/send";
 
 const POLL_MS = 2_000;
+const SOURCES: readonly Source[] = ["cashouts", "sends", "withdrawals"];
 const GIVE_UP_MS = 5 * 60_000;
 
 const when = (iso: string): string => new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-function SendStatusScreen({ transfer: t, left, paused, error, again }: { transfer: Transfer; left: string | undefined; paused: boolean; error: string | undefined; again: () => void }) {
-  const to = "username" in t.recipient ? t.recipient : undefined;
-  const first = firstName(to?.displayName ?? "");
+/** A send's or a withdrawal's status. A withdrawal is named by what the person called the address: no crypto words here. */
+function TransferStatusScreen({ transfer: t, left, paused, error, again }: { transfer: Transfer; left: string | undefined; paused: boolean; error: string | undefined; again: () => void }) {
+  const words = transferWords(t);
   const arrived = t.status === "arrived";
   const back = t.status === "back_in_balance";
   const checking = t.status === "checking";
-  // A failed send totals 0; the attempted amount plus its cost is what came back.
+  // A failed transfer totals 0; the attempted amount plus its cost is what came back.
   const attempted = totalMicros(t.amount, t.networkCost);
-  const note = back ? SEND.backNothingLost(first) : sendStatusNote(t.status, attempted);
+  const note = back ? words.back : checking ? SEND.checking : undefined;
   return (
     <Screen className="app-col">
       <TopBar back="/home" />
       <div className="app-viewin">
-        <div className="co-status" aria-live="polite" data-testid="send-status" data-state={t.status}>
+        <div className="co-status" aria-live="polite" data-testid={t.kind === "send" ? "send-status" : "withdrawal-status"} data-state={t.status}>
           {back ? (
             <>
               <p className="l1">This send didn't go through.</p>
@@ -40,7 +41,7 @@ function SendStatusScreen({ transfer: t, left, paused, error, again }: { transfe
             </>
           ) : (
             <>
-              <p className="l1">{checking ? `Your send to ${to?.displayName ?? "them"} is being checked.` : arrived ? SEND.arrived(first) : SEND.onItsWay(first)}</p>
+              <p className="l1">{checking ? words.checking : arrived ? words.arrived : words.onItsWay}</p>
               <p className="co-big">
                 <Amount value={toUsd(t.amount)} size="hero" />
               </p>
@@ -65,7 +66,7 @@ function SendStatusScreen({ transfer: t, left, paused, error, again }: { transfe
             </p>
           ) : null}
         </div>
-        {arrived ? (
+        {arrived && words.sameMark ? (
           <div className="seal">
             <span role="img" aria-label={`Payment mark for ${t.serial}`}>
               <Mark seed={t.serial} size={64} />
@@ -74,17 +75,15 @@ function SendStatusScreen({ transfer: t, left, paused, error, again }: { transfe
               <p className="sn" data-testid="send-serial">
                 {t.serial}
               </p>
-              <p className="why">{SEND.sameMark(first)}</p>
+              <p className="why">{words.sameMark}</p>
             </div>
           </div>
         ) : null}
         <dl className="kv">
-          {to ? (
-            <div>
-              <dt>To</dt>
-              <dd>@{to.username}</dd>
-            </div>
-          ) : null}
+          <div>
+            <dt>To</dt>
+            <dd>{words.to}</dd>
+          </div>
           {checking ? (
             <div>
               <dt>Held for this send</dt>
@@ -102,7 +101,7 @@ function SendStatusScreen({ transfer: t, left, paused, error, again }: { transfe
               </div>
             </>
           ) : null}
-          {!arrived ? (
+          {!(arrived && words.sameMark) ? (
             <div>
               <dt>Receipt</dt>
               <dd data-testid="send-serial">{t.serial}</dd>
@@ -116,10 +115,10 @@ function SendStatusScreen({ transfer: t, left, paused, error, again }: { transfe
           ) : null}
         </dl>
         {back ? <p className="small">{SEND.backSmall}</p> : null}
-        {checking ? <p className="small">{SEND.checkingSmall(first)}</p> : null}
+        {checking ? <p className="small">{words.checkingSmall}</p> : null}
         <div className="btns">
-          {back && to ? (
-            <Link href={`/send?to=${encodeURIComponent(to.username)}`} className="stl-btn stl-btn-line">
+          {back ? (
+            <Link href={words.retry} className="stl-btn stl-btn-line">
               Try again
             </Link>
           ) : null}
@@ -132,8 +131,11 @@ function SendStatusScreen({ transfer: t, left, paused, error, again }: { transfe
   );
 }
 
-/** A cash-out's status and receipt. Polls every 2 s for up to 5 minutes, or until it has settled. */
-export default function PayoutStatusPage() {
+/** Where a serial was found, so each later poll asks only there. */
+type Source = "cashouts" | "sends" | "withdrawals";
+
+/** A cash-out's, send's or withdrawal's status and receipt. Polls every 2 s for up to 5 minutes, or until it has settled. */
+export default function ActivityStatusPage() {
   const router = useRouter();
   const { serial } = useParams<{ serial: string }>();
   const [payout, setPayout] = useState<Payout>();
@@ -142,34 +144,40 @@ export default function PayoutStatusPage() {
   const [error, setError] = useState<string>();
   const [paused, setPaused] = useState(false); // polling stopped at the 5 minute mark
   const [round, setRound] = useState(0); // bumped to start polling again
+  const source = useRef<Source | undefined>(undefined);
 
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const started = Date.now();
 
+    /** The serial is a cash-out, a send or a withdrawal: asked in that order until one knows it, then only there. */
+    async function find(): Promise<Payout | Transfer> {
+      for (const s of source.current ? [source.current] : SOURCES) {
+        try {
+          const found = await api<Payout | Transfer>(`/${s}/${encodeURIComponent(serial)}`);
+          source.current = s;
+          return found;
+        } catch (e) {
+          if (!(e instanceof ApiError && e.code === "NOT_FOUND") || source.current) throw e;
+        }
+      }
+      throw new ApiError("NOT_FOUND", "We couldn't find that.", 404);
+    }
+
     async function poll(): Promise<void> {
       try {
-        let p: Payout | undefined;
-        try {
-          p = await api<Payout>(`/cashouts/${encodeURIComponent(serial)}`);
-        } catch (e) {
-          // Not a cash-out: it may be a send.
-          if (!(e instanceof ApiError && e.code === "NOT_FOUND")) throw e;
-        }
+        const found = await find();
         if (stopped) return;
-        if (p) {
+        setError(undefined);
+        setPaused(false);
+        if (source.current === "cashouts") {
+          const p = found as Payout;
           setPayout(p);
-          setError(undefined);
-          setPaused(false);
           if (SETTLED.includes(p.state)) return;
         } else {
-          const t = await api<Transfer>(`/sends/${encodeURIComponent(serial)}`);
-          if (stopped) return;
-          if (t.kind !== "send") throw new ApiError("NOT_FOUND", "We couldn't find that.", 404);
+          const t = found as Transfer;
           setTransfer(t);
-          setError(undefined);
-          setPaused(false);
           if (SEND_SETTLED.includes(t.status)) {
             api<{ balance: string }>("/me")
               .then((m) => !stopped && setLeft(m.balance))
@@ -180,7 +188,7 @@ export default function PayoutStatusPage() {
       } catch (e) {
         if (stopped) return;
         if (e instanceof ApiError && e.code === "UNAUTHENTICATED") return router.replace("/signin");
-        if (e instanceof ApiError && e.code === "NOT_FOUND") return setError("We couldn't find that cash out.");
+        if (e instanceof ApiError && e.code === "NOT_FOUND") return setError("We couldn't find that.");
         setError(e instanceof ApiError ? e.message : "Something went wrong. Try again.");
       }
       if (Date.now() - started >= GIVE_UP_MS) return setPaused(true);
@@ -195,7 +203,7 @@ export default function PayoutStatusPage() {
 
   const again = useCallback(() => setRound((n) => n + 1), []);
 
-  if (transfer) return <SendStatusScreen transfer={transfer} left={left} paused={paused} error={error} again={again} />;
+  if (transfer) return <TransferStatusScreen transfer={transfer} left={left} paused={paused} error={error} again={again} />;
 
   if (!payout) {
     return (

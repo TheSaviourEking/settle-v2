@@ -119,7 +119,7 @@ export const ActivityItemJson = z
     /** "$10.00" for money received, "−$50.00" for money out (no minus once it is back in the balance). For a send or withdrawal the amount is what was paid, or the attempted amount once it failed. */
     display: z.string(),
     payerName: z.string().nullable(),
-    /** "Cash out to GTBank ···6789", "Sent to Tunde", "To your wallet ···ab34", or "From @ada" for a received send; null for any other payment. */
+    /** "Cash out to GTBank ···6789", "Sent to Tunde", "Sent to a saved address ···ab34", or "From @ada" for a received send; null for any other payment. */
     label: z.string().nullable(),
     /** Money out's outcome for display; null for money received. `back_in_balance` was never a deduction. */
     status: z.enum(["on_its_way", "delayed", "arrived", "coming_back", "back_in_balance", "checking"]).nullable(),

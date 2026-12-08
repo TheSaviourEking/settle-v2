@@ -231,10 +231,10 @@ describe("listActivity", () => {
       expect(byState).toEqual([["checking", usd(50_100_000n)], ["checking", usd(50_100_000n)], ["checking", usd(50_100_000n)], ["back_in_balance", usd(50_000_000n)]]);
     });
 
-    it("a withdrawal reads 'To your wallet ···{last4}' and carries no address", async () => {
+    it("a withdrawal reads 'Sent to a saved address ···{last4}' and carries no address", async () => {
       await transfer({ serial: "STL-WDRW-0001", kind: "withdraw", state: "reserved", at: NOW, to: ADDR });
       const [w] = await listActivity({ uow: t.uow }, ADA);
-      expect(w).toMatchObject({ kind: "withdrawal", label: "To your wallet ···ab34", payerName: null, status: "on_its_way" });
+      expect(w).toMatchObject({ kind: "withdrawal", label: "Sent to a saved address ···ab34", payerName: null, status: "on_its_way" });
       expect(Object.values(w ?? {}).map(String).join("|")).not.toContain(ADDR.slice(2, 30));
     });
 

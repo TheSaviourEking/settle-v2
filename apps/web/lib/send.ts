@@ -1,4 +1,4 @@
-import { SEND } from "./copy";
+import { SEND, WITHDRAW } from "./copy";
 import { usdText } from "./cashout";
 
 /** The API's display status for a send. */
@@ -61,13 +61,6 @@ export function whenRecent(iso: string, now: Date = new Date()): string {
   return d.toDateString() === now.toDateString() ? "Today" : d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-/** The line under the headline for a send that is checking or came back; nothing otherwise. */
-export function sendStatusNote(status: SendStatus, attemptedMicros: string): string | undefined {
-  if (status === "checking") return SEND.checking;
-  if (status === "back_in_balance") return SEND.backInBalance(usdText(attemptedMicros));
-  return undefined;
-}
-
 export interface SendActivityLine {
   who: string;
   sign: "−" | "";
@@ -111,4 +104,46 @@ export function sendErrorMessage(code: string, detail: Record<string, string> | 
     default:
       return fallback;
   }
+}
+
+/** A send's or a withdrawal's status in words. A withdrawal is named by what the person called the address, never in crypto words. */
+export interface TransferWords {
+  onItsWay: string;
+  arrived: string;
+  checking: string;
+  checkingSmall: string;
+  back: string;
+  /** The To row. */
+  to: string;
+  /** Only a send: the recipient holds a receipt with the same mark. */
+  sameMark?: string;
+  retry: string;
+}
+
+export function transferWords(t: Pick<Transfer, "kind" | "recipient">): TransferWords {
+  if ("username" in t.recipient) {
+    const { username, displayName } = t.recipient;
+    const first = firstName(displayName);
+    return {
+      onItsWay: SEND.onItsWay(first),
+      arrived: SEND.arrived(first),
+      checking: `Your send to ${displayName} is being checked.`,
+      checkingSmall: SEND.checkingSmall(first),
+      back: SEND.backNothingLost(first),
+      to: `@${username}`,
+      sameMark: SEND.sameMark(first),
+      retry: `/send?to=${encodeURIComponent(username)}`,
+    };
+  }
+  const last4 = t.recipient.address.slice(-4);
+  const name = t.recipient.label ?? `your saved address ···${last4}`;
+  return {
+    onItsWay: WITHDRAW.onItsWay(name),
+    arrived: WITHDRAW.arrived(name),
+    checking: WITHDRAW.checking(name),
+    checkingSmall: WITHDRAW.checkingSmall(name),
+    back: WITHDRAW.backNothingLost(name),
+    to: `${t.recipient.label ?? "Saved address"} ···${last4}`,
+    retry: "/settings/crypto",
+  };
 }

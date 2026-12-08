@@ -6,10 +6,22 @@ export function memberSince(value: string): string {
   return m ? `${MONTHS[Number(m[2]) - 1]} ${m[1]}` : "";
 }
 
-/** The trust lines under a name: only what is true and shown. Payments received is not shown here yet. */
-export function trustLines(p: { verifiedBank: boolean; memberSince: string | null }): string[] {
+export interface TrustRow {
+  label: string;
+  value: string;
+}
+
+/**
+ * The "You're paying" block under a name: only what is true and shown. Hidden fields come back null from the
+ * API and are left out, as is a name that is not verified.
+ */
+export function trustRows(p: { verifiedBank: boolean; memberSince: string | null; paymentsReceived: number | null }): TrustRow[] {
   const since = p.memberSince === null ? "" : memberSince(p.memberSince);
-  return [...(p.verifiedBank ? ["Verified bank"] : []), ...(since ? [`Member since ${since}`] : [])];
+  return [
+    ...(p.verifiedBank ? [{ label: "Name", value: "Verified with their bank" }] : []),
+    ...(since ? [{ label: "On Settle since", value: since }] : []),
+    ...(p.paymentsReceived !== null ? [{ label: "Payments received", value: String(p.paymentsReceived) }] : []),
+  ];
 }
 
 export const SERIAL = /^STL-[0-9A-HJKMNP-TV-Z]{4}-[0-9]{4}$/;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PAYER_NOT_STATED, PAYER_SOMEONE, SEND, payerField, payerInSentence, walletNotice } from "./copy";
+import { PAYER_NOT_STATED, PAYER_SOMEONE, SEND, REQUESTS, WITHDRAW, CRYPTO, payerField, payerInSentence, walletNotice } from "./copy";
 
 describe("a payer who gave no name", () => {
   it("is 'Someone' in a sentence and 'Not stated' in the receipt's From field", () => {
@@ -38,6 +38,23 @@ describe("send copy", () => {
     for (const v of Object.values(SEND)) {
       const text = typeof v === "function" ? v("Tunde") : v;
       expect(text).not.toMatch(/usdc|base|0x|wallet|gas|chain/i);
+    }
+  });
+});
+
+describe("requests and crypto copy", () => {
+  it("requests: the designed small print", () => {
+    expect(REQUESTS.small).toBe("Requests also show in your activity on Home. We'll tell you the moment one is paid.");
+    expect(REQUESTS.notNow("Tunde", "$35.00")).toBe("You said not now to Tunde's $35.00 request. Nothing was paid.");
+  });
+  it("crypto words stay inside the crypto copy, and the rest of the copy has none", () => {
+    expect(CRYPTO.lede).toBe(
+      "Send dollars as USDC on Base to a wallet you own. Settle checks every address, and a new address can receive money 24 hours after you add it.",
+    );
+    expect(CRYPTO.disclosure).toBe("Sending to a crypto wallet?");
+    for (const v of [...Object.values(SEND), ...Object.values(REQUESTS), ...Object.values(WITHDRAW)]) {
+      const text = typeof v === "string" ? v : v("Savings", "$1.00");
+      expect(text).not.toMatch(/USDC|wallet|\bBase\b|0x/i);
     }
   });
 });

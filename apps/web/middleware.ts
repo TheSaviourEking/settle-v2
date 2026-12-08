@@ -15,4 +15,4 @@ export function middleware(req: NextRequest): NextResponse {
   return NextResponse.redirect(url);
 }
 
-export const config = { matcher: ["/home/:path*", "/links/:path*"] };
+export const config = { matcher: ["/home/:path*", "/links/:path*", "/requests/:path*", "/settings/:path*"] };

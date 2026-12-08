@@ -9,7 +9,7 @@ export type { ActivityCursor, PublicReceipt } from "@settle/ports";
 
 /**
  * One line of the user's activity: money received (a receipt), a cash-out ("Cash out to GTBank ···6789"), a send
- * ("Sent to Tunde") or a withdrawal ("To your wallet ···ab34"); the last three are shown as a minus. `serial`
+ * ("Sent to Tunde") or a withdrawal ("Sent to a saved address ···ab34"); the last three are shown as a minus. `serial`
  * is the receipt's, the payout's or the transfer's.
  */
 export type ActivityItem = {
@@ -91,7 +91,7 @@ export async function listActivity(
         // A failed transfer shows the amount that was attempted (it cost nothing: `back_in_balance`); otherwise what was paid.
         amount: i.state === "failed" ? i.amountUsd : transferTotal(i),
         payerName: null,
-        label: i.kind === "send" ? `Sent to ${i.recipientDisplayName ?? ""}`.trimEnd() : `To your wallet ···${i.toAddress.slice(-4)}`,
+        label: i.kind === "send" ? `Sent to ${i.recipientDisplayName ?? ""}`.trimEnd() : `Sent to a saved address ···${i.toAddress.slice(-4)}`,
         status: transferStatus(i.state),
         createdAt: i.createdAt,
       }),

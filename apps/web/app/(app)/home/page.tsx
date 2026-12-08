@@ -12,7 +12,7 @@ import { api } from "../../../lib/api";
 import { cashoutLine, unlockTime, type CashoutOptions } from "../../../lib/cashout";
 import { sentLine } from "../../../lib/send";
 import { toUsd } from "../../../lib/money";
-import { hasHadFirstPayment, type ActivityItem } from "../../../lib/useActivity";
+import { firstPaymentGate, type ActivityItem } from "../../../lib/useActivity";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -106,7 +106,8 @@ function useCashoutState(): Pick<CashoutOptions, "paused" | "moneyOutLockedUntil
 export default function Home() {
   const { me, items, error, retry } = useAppActivity();
   const cashout = useCashoutState();
-  const opened = me && items ? hasHadFirstPayment(items, me.balance) : false;
+  // Only a loaded account with no payment yet is gated: nothing is claimed while it loads.
+  const opened = !firstPaymentGate(me, items);
   const [canShare, setCanShare] = useState(false);
   useEffect(() => setCanShare(typeof navigator.share === "function"), []);
 
@@ -203,7 +204,7 @@ export default function Home() {
                   Share
                 </button>
               ) : null}
-              <Link href="/links/new" className="stl-btn stl-btn-line">
+              <Link href="/requests/new" className="stl-btn stl-btn-line">
                 Ask for an amount
               </Link>
             </div>
@@ -212,8 +213,8 @@ export default function Home() {
           <section data-testid="activity" aria-label="Activity">
             <div className="sect">
               <h2 className="sect-h">Activity</h2>
-              <Link href="/links" className="stl-btn stl-btn-quiet">
-                Links
+              <Link href="/requests" className="stl-btn stl-btn-quiet">
+                Requests
               </Link>
             </div>
             {items.length === 0 ? (
@@ -229,6 +230,11 @@ export default function Home() {
               </ul>
             )}
           </section>
+          <p className="home-foot">
+            <Link href="/settings" className="stl-btn stl-btn-quiet">
+              Settings
+            </Link>
+          </p>
         </div>
       )}
     </Screen>

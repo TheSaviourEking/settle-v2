@@ -41,5 +41,32 @@ export const SEND = {
   backSmall: "You can try again now. If it happens again, we'll look into it and message you.",
   checkingSmall: (first: string): string =>
     `Most checks finish within a few minutes. When it's done, either ${first} has it, or it's all back in your balance. You don't need to do anything.`,
-  backInBalance: (total: string): string => `This send didn't go through. ${total} is back in your balance.`,
+} as const;
+
+/** Requests, in the designed words. */
+export const REQUESTS = {
+  small: "Requests also show in your activity on Home. We'll tell you the moment one is paid.",
+  /** What a request set aside with "Not now" turns into. `amount` is already formatted. */
+  notNow: (first: string, amount: string): string => `You said not now to ${first}'s ${amount} request. Nothing was paid.`,
+  askedOnly: "It shows in their requests.",
+} as const;
+
+/** A withdrawal's status, outside the crypto screens: no crypto words. `name` is what the person called the address. */
+export const WITHDRAW = {
+  onItsWay: (name: string): string => `On its way to ${name}.`,
+  arrived: (name: string): string => `${name.charAt(0).toUpperCase()}${name.slice(1)} has it now.`,
+  checking: (name: string): string => `Your send to ${name} is being checked.`,
+  checkingSmall: (name: string): string =>
+    `Most checks finish within a few minutes. When it's done, either it's with ${name}, or it's all back in your balance. You don't need to do anything.`,
+  backNothingLost: (name: string): string => `Nothing reached ${name}, and the network cost came back too. Nothing is lost.`,
+} as const;
+
+/** The crypto withdrawal screens. These are the only words with crypto in them, and they live behind Settings. */
+export const CRYPTO = {
+  disclosure: "Sending to a crypto wallet?",
+  disclosureBody: "You can send your dollars as USDC on Base to a wallet you own. This is open to you at Tier 2.",
+  lede: "Send dollars as USDC on Base to a wallet you own. Settle checks every address, and a new address can receive money 24 hours after you add it.",
+  empty: "Add the address of a wallet you own. Once it's ready, you can send to it from here.",
+  coolingNote: "The wait gives you time to stop an address you didn't add. We'll tell you when it's ready.",
+  confirmNote: "Money sent to a wallet can't be pulled back, so check this address is yours. The network cost goes to the network that carries the money, not to Settle.",
 } as const;

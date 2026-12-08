@@ -125,7 +125,7 @@ test("Home says calmly when the account cannot receive payments yet", async ({ p
 
 test("creating a $400 link shows settleme.cash/ada/<slug>", async ({ page }) => {
   const username = await signedIn(page);
-  await page.goto("/links/new");
+  await page.goto("/requests/new");
   await page.getByLabel("Amount").fill("400");
   await page.getByLabel("What's it for?").fill("Logo design");
   await page.getByRole("button", { name: "7 days" }).click();
@@ -135,18 +135,19 @@ test("creating a $400 link shows settleme.cash/ada/<slug>", async ({ page }) => 
   await expect(shown).toHaveText(new RegExp(`^settleme\\.cash/${username}/[a-z0-9]+`));
   await expect(shown).not.toContainText("localhost");
 
-  await page.goto("/links");
-  const row = page.getByTestId("link-row").first();
-  await expect(row).toContainText(`settleme.cash/${username}/`);
+  await page.goto("/requests");
+  const row = page.getByTestId("sent-request").first();
+  await expect(row).toContainText("Anyone");
   await expect(row.getByRole("img", { name: "$400.00" })).toBeVisible();
   await expect(row).toContainText("Logo design");
+  await expect(row).toContainText("Waiting");
   await row.getByRole("button", { name: "Close" }).click();
-  await expect(page.getByTestId("link-row").first()).toContainText("Closed");
+  await expect(page.getByTestId("sent-request").first()).toContainText("Expired");
 });
 
 test("an invalid link says what is wrong", async ({ page }) => {
   await signedIn(page);
-  await page.goto("/links/new");
+  await page.goto("/requests/new");
   await page.getByLabel("Amount").fill("abc");
   await page.getByRole("button", { name: "Create link" }).click();
   await expect(page.getByRole("alert").filter({ hasText: /amount/i })).toBeVisible();
@@ -158,11 +159,11 @@ test("an invalid link says what is wrong", async ({ page }) => {
   await page.getByLabel("Amount").fill("0.5");
   await page.getByRole("button", { name: "Create link" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Amount must be at least $1" })).toBeVisible();
-  await expect(page).toHaveURL(/\/links\/new$/);
+  await expect(page).toHaveURL(/\/requests\/new$/);
 });
 
 test("app pages send a visitor without a session to sign in", async ({ page }) => {
-  for (const path of ["/home", "/links", "/links/new"]) {
+  for (const path of ["/home", "/requests", "/requests/new", "/settings", "/settings/privacy", "/settings/crypto", "/links"]) {
     await page.goto(path);
     await expect(page).toHaveURL(/\/signin$/);
   }
@@ -208,15 +209,15 @@ for (const theme of ["light", "dark"] as const) {
     await moment.getByRole("button", { name: "Done" }).click();
     await expect(page.getByTestId("activity").getByText("Hans Becker")).toBeVisible();
     await check("home");
-    await page.goto("/links/new");
+    await page.goto("/requests/new");
     await page.getByLabel("Amount").fill("400");
     await page.getByLabel("What's it for?").fill("Logo design");
     await check("links-new");
     await page.getByRole("button", { name: "Create link" }).click();
     await expect(page.getByTestId("created-link")).toBeVisible();
     await check("links-created");
-    await page.goto("/links");
-    await expect(page.getByTestId("link-row")).toHaveCount(1);
+    await page.goto("/requests");
+    await expect(page.getByTestId("sent-request")).toHaveCount(1);
     await check("links");
     await context.close();
   });

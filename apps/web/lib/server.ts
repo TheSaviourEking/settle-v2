@@ -9,7 +9,7 @@ export interface PublicProfile {
   verifiedBank: boolean;
   /** `YYYY-MM`, or null when the person hides it. */
   memberSince: string | null;
-  /** Receipts counted, or null when hidden. Not shown yet (the full "You're paying" block is a later task). */
+  /** Receipts counted, or null when hidden. */
   paymentsReceived: number | null;
 }
 

@@ -1,8 +1,9 @@
 import { Mark, Screen } from "@settle/ui";
 import { PUBLIC_LINK_HOST } from "../lib/config";
-import { linkState, trustLines, type LinkState } from "../lib/pay";
+import { linkState, type LinkState } from "../lib/pay";
 import type { PublicLink, PublicProfile } from "../lib/server";
 import { PayForm } from "./PayForm";
+import { TrustBlock } from "./TrustBlock";
 import { TopBar } from "./TopBar";
 
 const firstWord = (name: string): string => name.trim().split(/\s+/)[0] || "them";
@@ -32,16 +33,14 @@ export function PayPage({ profile, link, slug, now, prefill }: { profile: Public
         <span data-testid="owner-mark" role="img" aria-label={`${profile.displayName}'s mark`}>
           <Mark seed={profile.username} size={72} framed />
         </span>
+        <p className="small pay-lbl">You're paying</p>
         <h1 className="pay-name">{profile.displayName}</h1>
-        {trustLines(profile).map((line) => (
-          <p key={line} className="pay-meta">
-            {line}
-          </p>
-        ))}
+        <p className="pay-meta">@{profile.username}</p>
         <p className="pay-url">
           {PUBLIC_LINK_HOST}/{profile.username}
         </p>
       </header>
+      <TrustBlock profile={profile} />
 
       {link?.note && !closed ? <p className="pay-for">For {link.note}</p> : null}
 

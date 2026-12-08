@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Field } from "@settle/ui";
+import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, requestStepUpCode, type StepUpPurpose } from "../lib/api";
 
@@ -10,11 +11,14 @@ export interface StepUpCodeProps {
   /** The submit button's label, such as "Send $50.00". */
   submitLabel: string;
   /**
-   * Called with the 6 digits. Return the message to show when it failed (the code stays in the field), or
-   * nothing when the flow has moved on or handled it elsewhere.
+   * Called with the 6 digits. Return the message to show when it failed: the code stays in the field and the
+   * button comes back. Return nothing when the flow has moved on (a new page, or another step): the button
+   * stays disabled until this screen goes away, so a second tap cannot submit again.
    */
   onSubmit: (code: string) => Promise<string | undefined>;
   onBack: () => void;
+  /** The line above the field. Defaults to "Enter the 6-digit code we just sent you." */
+  lede?: ReactNode;
   /** Extra lines under the field, such as a cash-out's rate hold clock. */
   children?: ReactNode;
 }
@@ -23,7 +27,8 @@ export interface StepUpCodeProps {
  * The step-up step shared by every money-out confirm: "Confirm it's you", the 6-digit code field, the
  * submit button and "Send a new code". The code was requested on the screen before (`requestStepUpCode`).
  */
-export function StepUpCode({ purpose, subjectId, submitLabel, onSubmit, onBack, children }: StepUpCodeProps) {
+export function StepUpCode({ purpose, subjectId, submitLabel, onSubmit, onBack, lede, children }: StepUpCodeProps) {
+  const router = useRouter();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -35,7 +40,9 @@ export function StepUpCode({ purpose, subjectId, submitLabel, onSubmit, onBack, 
     if (code.length !== 6) return setError("Enter the 6 digits we sent you.");
     setBusy(true);
     setError(undefined);
-    setError(await onSubmit(code));
+    const message = await onSubmit(code);
+    if (message === undefined) return; // moved on: stays disabled while the screen changes
+    setError(message);
     setBusy(false);
   }
 
@@ -47,6 +54,7 @@ export function StepUpCode({ purpose, subjectId, submitLabel, onSubmit, onBack, 
       await requestStepUpCode(purpose, subjectId);
       setNotice("Sent again.");
     } catch (e) {
+      if (e instanceof ApiError && e.code === "UNAUTHENTICATED") return router.replace("/signin");
       setError(e instanceof ApiError ? e.message : "Something went wrong. Try again.");
     } finally {
       setBusy(false);
@@ -61,7 +69,7 @@ export function StepUpCode({ purpose, subjectId, submitLabel, onSubmit, onBack, 
           Back
         </button>
       </div>
-      <p className="lede">Enter the 6-digit code we just sent you.</p>
+      <p className="lede">{lede ?? "Enter the 6-digit code we just sent you."}</p>
       <Field
         className="app-code"
         label="6-digit code"

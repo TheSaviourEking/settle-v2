@@ -32,6 +32,13 @@ export const isMoneyOut = (i: ActivityItem): boolean => i.kind === "cash_out" ||
 /** Whether money has ever come in: any item that is not money out, or a balance above zero. Cash out and Send open after that. */
 export const hasHadFirstPayment = (items: ActivityItem[], balance: string): boolean => items.some((i) => !isMoneyOut(i)) || BigInt(balance) > 0n;
 
+/**
+ * Whether Home shows Cash out and Send as not open yet. Only once the account and its activity have both
+ * loaded and no money has ever come in: while loading, nothing is claimed, so an existing user never sees it flash.
+ */
+export const firstPaymentGate = (me: Me | undefined, items: ActivityItem[] | undefined): boolean =>
+  me !== undefined && items !== undefined && !hasHadFirstPayment(items, me.balance);
+
 /** A cash-out that has not settled yet: its row (and the balance) can still change. */
 export const isOpenMoneyOut = (i: ActivityItem): boolean =>
   isMoneyOut(i) && (i.status === "on_its_way" || i.status === "delayed" || i.status === "coming_back" || i.status === "checking");

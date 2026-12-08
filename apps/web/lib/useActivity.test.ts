@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { balancesAfter, hasHadFirstPayment, OPEN_WATCH_MS, reconcileOpen, retryDelay, type ActivityItem, type OpenWatch } from "./useActivity";
+import { balancesAfter, firstPaymentGate, hasHadFirstPayment, OPEN_WATCH_MS, reconcileOpen, retryDelay, type ActivityItem, type OpenWatch } from "./useActivity";
 
 describe("retryDelay", () => {
   it("backs off 1 s, 2 s, 4 s and stops growing at 30 s", () => {
@@ -61,5 +61,18 @@ describe("hasHadFirstPayment", () => {
     expect(hasHadFirstPayment([item("received")], "1000000")).toBe(true);
     expect(hasHadFirstPayment([item("sent")], "0")).toBe(false);
     expect(hasHadFirstPayment([item("cash_out")], "5000000")).toBe(true);
+  });
+});
+
+describe("firstPaymentGate", () => {
+  const me = { username: "ada", displayName: "Ada", balance: "0", walletStatus: "ready" as const };
+  it("is not shown while anything is still loading", () => {
+    expect(firstPaymentGate(undefined, undefined)).toBe(false);
+    expect(firstPaymentGate(me, undefined)).toBe(false);
+    expect(firstPaymentGate(undefined, [])).toBe(false);
+  });
+  it("is shown only for a loaded account that has had no payment", () => {
+    expect(firstPaymentGate(me, [])).toBe(true);
+    expect(firstPaymentGate({ ...me, balance: "1000000" }, [])).toBe(false);
   });
 });

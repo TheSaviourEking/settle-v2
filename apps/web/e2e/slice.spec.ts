@@ -34,7 +34,7 @@ test("slice: Ada signs up, Hans pays her $400 link, both hold the same receipt, 
     .toBe("ready");
 
   // 2. She creates a $400 "Logo" link.
-  await page.goto("/links/new");
+  await page.goto("/requests/new");
   await page.getByLabel("Amount").fill("400");
   await page.getByLabel("What's it for?").fill("Logo");
   await page.getByRole("button", { name: "Create link" }).click();

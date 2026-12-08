@@ -110,7 +110,7 @@ describe("withdrawal routes", () => {
     everything.push(await read.text());
     const activity = await (await api.call("GET", "/v1/activity", { cookie: ada.token })).text();
     everything.push(activity, await (await api.call("GET", "/v1/me", { cookie: ada.token })).text());
-    expect(JSON.parse(activity).items[0]).toMatchObject({ kind: "withdrawal", label: "To your wallet ···ab12", payerName: null, status: "on_its_way" });
+    expect(JSON.parse(activity).items[0]).toMatchObject({ kind: "withdrawal", label: "Sent to a saved address ···ab12", payerName: null, status: "on_its_way" });
     expect(JSON.parse(everything[2] ?? "{}")).toMatchObject({ kind: "withdraw", recipient: { address: "0xab…ab12", label: "Cold" } });
     for (const text of everything) expect(text).not.toContain(ADDR.slice(2));
     expect(lines.join("\n")).not.toContain(ADDR.slice(2, 30));
