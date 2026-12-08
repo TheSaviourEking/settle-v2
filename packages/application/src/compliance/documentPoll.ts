@@ -114,11 +114,15 @@ async function holdForReview(deps: DocumentPollDeps, d: PendingDocument, caseId:
   if (held) deps.log.info("kyc.document", { checkId: d.id, outcome: "review" });
 }
 
-/** A document still pending after `DOCUMENT_REVIEW_AFTER_MS` gets one `document_review` case, ever. A check with no user gets none. */
+/**
+ * A document still pending after `DOCUMENT_REVIEW_AFTER_MS` gets one `document_review` case, ever. A check with
+ * no user gets none, and nor does one decided since the pass read it (re-read in the same transaction).
+ */
 async function caseIfStale(deps: DocumentPollDeps, d: PendingDocument, caseId: string): Promise<void> {
   const userId = d.userId;
   if (userId === null || deps.clock.now().getTime() - d.createdAt.getTime() < DOCUMENT_REVIEW_AFTER_MS) return;
   const opened = await deps.uow.run(async (r) => {
+    if ((await r.compliance.checkById(d.id))?.status !== "pending") return false;
     if (await r.compliance.caseExists(userId, "document_review", d.id)) return false;
     return r.compliance.openCase({ id: caseId, userId, kind: "document_review", subjectId: d.id, openedAt: deps.clock.now() });
   });

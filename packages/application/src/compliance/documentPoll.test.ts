@@ -223,6 +223,21 @@ describe("pollDocuments", () => {
     expect(JSON.stringify(logs)).not.toMatch(/Okafor|Chioma|Admiralty/);
   });
 
+  it("a check a person decides while the poll is asking about it gets no stale case", async () => {
+    const doc = await pendingDocument({ createdAt: new Date(NOW.getTime() - DOCUMENT_REVIEW_AFTER_MS - 1) });
+    // The provider still says pending; meanwhile ops rejects the check (kyc:decide), between the poll's read and its case.
+    const racing: KycProvider = {
+      ...kyc,
+      documentResult: async (ref) => {
+        expect(codeOf(await settleCheck(deps(), doc.id, "reject", BY))).toBe("ok");
+        return kyc.documentResult(ref);
+      },
+    };
+    expect(await pollDocuments(deps({ kyc: racing }))).toBe(true);
+    expect(await statusOf(doc.id)).toBe("rejected");
+    expect(await cases()).toEqual([]);
+  });
+
   it.todo("an approved recovery document with no user is rejected and never completes");
   it.todo("a recovery document approved before the contact step leaves the attempt at contact");
 });
