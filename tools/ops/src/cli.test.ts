@@ -261,23 +261,41 @@ describe("ops kyc:decide", () => {
   });
 
   it("the target line never carries the user or any part of the password, however odd the URL", async () => {
-    const cases: Array<[string, string]> = [
-      ["postgres://u:sec?retpw@h/d", "h/d"],
-      ["postgres://u:sec#retpw@h:5432/d", "h:5432/d"],
-      ["postgres://u:p@ss@h/d", "h/d"],
-      ["postgres://u:secretpw@h:5x/d", "(unparseable URL)"],
-      ["postgres://h/d?password=se@cret", "(unparseable URL)"],
+    const U = "(unparseable URL)";
+    // [DATABASE_URL, the target shown, the credentials in it (user and password, wherever they sit)]
+    const table: Array<[string, string, string[]]> = [
+      // Rounds 1 and 2.
+      ["postgres://u:secretpw@127.0.0.1:1/none", "127.0.0.1:1/none", ["u", "secretpw"]],
+      ["postgres://u:secretpw@h:5x/d", U, ["u", "secretpw"]],
+      ["postgres://u:secretpw@[bad/d", U, ["u", "secretpw"]],
+      ["not a url secretpw", U, ["secretpw"]],
+      ["postgres://u:sec?retpw@h/d", U, ["u", "sec?retpw"]],
+      ["postgres://u:sec#retpw@h:5432/d", U, ["u", "sec#retpw"]],
+      ["postgres://u:p@ss@h/d", U, ["u", "p@ss"]],
+      ["postgres://h/d?password=se@cret", U, ["se@cret"]],
+      // Round 3: no path, and a password in the options.
+      ["postgres://h?password=se@cret", U, ["se@cret"]],
+      ["postgres://u@h:5432?password=sec@retpw", U, ["u", "sec@retpw"]],
+      ["postgres://u:pw@h?sslmode=require&password=x@secretpw", U, ["u", "pw", "x@secretpw"]],
+      ["postgres://u:pw@h:5432/db?sslmode=require", "h:5432/db", ["u", "pw"]],
+      ["postgres://h/d", "h/d", []],
+      ["postgres://u:pw@[::1]:5432/d", "[::1]:5432/d", ["u", "pw"]],
     ];
-    for (const [url, shown] of cases) {
+    /** Every substring of 3 or more characters. */
+    const pieces = (x: string) => {
+      const all: string[] = [];
+      for (let i = 0; i < x.length; i++) for (let j = i + 3; j <= x.length; j++) all.push(x.slice(i, j));
+      return all;
+    };
+    for (const [url, shown, credentials] of table) {
       out = [];
       err = [];
-      const env = { ...io().env, DATABASE_URL: url };
       // Without --yes: the target is named and nothing connects.
-      expect(await runUnfreeze(["ada", "--note", "x"], io({ env })), url).toBe(1);
+      expect(await runUnfreeze(["ada", "--note", "x"], io({ env: { ...io().env, DATABASE_URL: url } })), url).toBe(1);
       expect(out, url).toEqual([`database: ${shown}`]);
-      const all = [...out, ...err].join("\n");
-      for (const secret of ["secretpw", "sec", "retpw", "p@ss", "cret", "u:"]) expect(all, `${url} ${secret}`).not.toContain(secret);
-      if (shown === "(unparseable URL)") expect(err.join("\n"), url).not.toMatch(/database above/);
+      const printed = [...out, ...err].join("\n");
+      for (const piece of credentials.flatMap(pieces)) expect(printed, `${url}: ${piece}`).not.toContain(piece);
+      if (shown === U) expect(err.join("\n"), url).not.toMatch(/database above/);
     }
     // No URL at all: no target line, and no talk of one.
     out = [];

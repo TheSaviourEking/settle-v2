@@ -115,26 +115,39 @@ const HOST = /^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:.]+\])(?::\d{1,5})?
 const DATABASE = /^[a-z0-9_$.-]*$/i;
 
 /**
- * `host[:port]/database` of a postgres URL, never its user, password or options; null if it is not a postgres
- * URL at all. Read by hand, not with `new URL`, whose error carries the whole input. The userinfo ends at the
- * LAST `@` (a raw password may hold `@`, `?` or `#`). Anything ambiguous is `(unparseable URL)`: a `/` before
- * that `@` (the `@` could be in the path or the options), or a host or database name that is not plainly one.
+ * `host[:port]/database` of a postgres URL, never its user, password or options. Read by hand, not with
+ * `new URL`, whose error carries the whole input. A strict rule that never guesses; anything it does not
+ * cover is `(unparseable URL)`:
+ *  1. `rest` is the text after `postgres://` (or `postgresql://`).
+ *  2. More than one `@` in `rest`: unparseable. Exactly one: the userinfo before it must hold no `/`, `?` or
+ *     `#`, and the authority is the text after it up to the first `/`, `?` or `#`. None: the authority is
+ *     `rest` up to the first `/`, `?` or `#`.
+ *  3. The database is what follows a `/` right after the authority, cut at the first `?` or `#`; it may be empty.
+ *  4. The host and the database must pass `HOST` and `DATABASE`.
  */
-function targetOf(url: string): string | null {
+function targetOf(url: string): string {
   const m = /^postgres(?:ql)?:\/\/(.*)$/is.exec(url.trim());
-  if (!m) return null;
+  if (!m) return UNPARSEABLE;
   const rest = m[1] ?? "";
-  const at = rest.lastIndexOf("@");
-  if (at >= 0 && rest.slice(0, at).includes("/")) return UNPARSEABLE;
-  const afterAt = rest.slice(at + 1);
-  const hostEnd = afterAt.search(/[/?#]/);
-  const host = hostEnd < 0 ? afterAt : afterAt.slice(0, hostEnd);
-  const path = hostEnd >= 0 && afterAt[hostEnd] === "/" ? afterAt.slice(hostEnd + 1) : "";
-  const dbEnd = path.search(/[?#]/);
-  const database = dbEnd < 0 ? path : path.slice(0, dbEnd);
-  if (!host || !HOST.test(host) || !DATABASE.test(database)) return UNPARSEABLE;
+  const ats = rest.split("@").length - 1;
+  if (ats > 1) return UNPARSEABLE;
+  let afterUser = rest;
+  if (ats === 1) {
+    const at = rest.indexOf("@");
+    if (/[/?#]/.test(rest.slice(0, at))) return UNPARSEABLE;
+    afterUser = rest.slice(at + 1);
+  }
+  const end = afterUser.search(/[/?#]/);
+  const host = end < 0 ? afterUser : afterUser.slice(0, end);
+  const path = end >= 0 && afterUser[end] === "/" ? afterUser.slice(end + 1) : "";
+  const cut = path.search(/[?#]/);
+  const database = cut < 0 ? path : path.slice(0, cut);
+  if (!HOST.test(host) || !DATABASE.test(database)) return UNPARSEABLE;
   return `${host}/${database}`;
 }
+
+/** Only a postgres URL is ever opened. */
+const POSTGRES_URL = /^postgres(?:ql)?:\/\//i;
 
 type DbRun = {
   /** What failed, for the error: `could not {what}`. */
@@ -152,9 +165,8 @@ type DbRun = {
 async function withDb(io: CliIo, run: DbRun, fn: (db: Db) => Promise<number>): Promise<number> {
   const url = io.env.DATABASE_URL;
   if (!url) return fail(io, "DATABASE_URL (the owner connection) is not set");
-  const target = targetOf(url);
-  if (!target) return fail(io, "DATABASE_URL is not a postgres:// URL");
-  if (run.mutates) io.out(`database: ${target}`);
+  if (!POSTGRES_URL.test(url.trim())) return fail(io, "DATABASE_URL is not a postgres:// URL");
+  if (run.mutates) io.out(`database: ${targetOf(url)}`);
   let db: Db | undefined;
   try {
     db = createDb(url, { max: 1 });
