@@ -474,9 +474,11 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
   - `packages/application/src/deposits/recordDeposit.ts` (+ tests)
   - `packages/application/src/transfers/withdrawAddresses.ts` (`withdrawalsAllowed`: the verify hint on `TIER_REQUIRED`)
   - `packages/contracts/src/api.ts` (`CashoutOptions` gains `frozen`, pre-flight C26)
+  - `packages/domain/src/compliance/moneyOut.ts` (+ test): `unlockAt: Date | null` (see Interfaces)
 
 **Interfaces:**
 - Every inline `moneyOutLockedUntil` check is replaced by `moneyOutBlock` (D9): `payouts/quote.ts`, `payouts/confirm.ts`, `transfers/quote.ts` (`priceAndStore`) and `transfers/confirm.ts` (`gates`). `payouts/options.ts` reads the lock for display: `CashoutOptions` gains `frozen: boolean` there, and the Home banner reads it (Task 12). `ACCOUNT_FROZEN` carries no detail; `MONEY_OUT_LOCKED` keeps `{ unlockAt }`.
+- **`moneyOutBlock` returns a safe time (controller ruling after Task 3's review, 2026-12-08).** Task 3 made the block fail closed when `now` or `moneyOutLockedUntil` is an Invalid Date, which left `unlockAt` possibly invalid (`toISOString()` would throw and turn a 423 into a 500). This task changes the locked result in `packages/domain/src/compliance/moneyOut.ts` (+ test) to `{ code: "MONEY_OUT_LOCKED"; unlockAt: Date | null }`, with `null` whenever the unlock time is not a valid date. The four gates build the refusal from it: with a time, the existing words and `{ unlockAt }` detail; with `null`, "Money can't leave your account right now. Your balance is safe." and no detail. Tests: `an invalid lock time refuses with MONEY_OUT_LOCKED and no time` (domain) and `a corrupt lock time still refuses the confirm` (application, cash-out and send).
 - `limitsView(deps, userId): Promise<LimitsView>`:
   - `LimitsView = { tier; out: { dailyUsd; perTxUsd; usedTodayUsd; remainingUsd; resetsAt }; tiers: Array<{ tier; dailyUsd; label }>; next: { tier; dailyUsd } | null; moneyOut: { frozen: boolean; lockedUntil: string | null } }`
   - Amounts are micro-USD strings, as in the Phase 3 options.
