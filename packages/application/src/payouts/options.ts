@@ -1,11 +1,12 @@
 import { parseUsd, usd, type RiskSettings, type Usd } from "@settle/contracts";
 import { lagosDayStart, moneyOutStatus } from "@settle/domain";
-import type { BankDirectory, Clock, OfframpProvider, Repos, UnitOfWork } from "@settle/ports";
+import type { BankDirectory, Clock, Logger, OfframpProvider, Repos, UnitOfWork } from "@settle/ports";
 import { resolveConfig } from "../config/resolve.js";
 import { refuse } from "./refusal.js";
 import type { Outcome } from "@settle/contracts";
 
-export type CashoutDeps = { uow: UnitOfWork; clock: Clock; banks: BankDirectory; offramp: OfframpProvider };
+/** `logger` hears only of a limit notice that could not be recorded; no answer ever depends on it. */
+export type CashoutDeps = { uow: UnitOfWork; clock: Clock; banks: BankDirectory; offramp: OfframpProvider; logger?: Logger | undefined };
 
 export type CashoutOptions = {
   bankAccounts: Array<{ id: string; bankName: string; last4: string; accountName: string }>;

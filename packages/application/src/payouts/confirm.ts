@@ -1,15 +1,14 @@
 import { newId, ok, parseUsd, usd, type FeatureFlags, type Outcome, type PayoutState } from "@settle/contracts";
 import { checkLimits, newSerial, payoutReserveEntry, userAvailable, userReserved, type SerialRandom } from "@settle/domain";
-import type { CashoutProfile, FundingMode, Logger, PayoutQuoteRecord, PayoutRecord, Repos, StepUpKey } from "@settle/ports";
-import { moneyOutRefusal, noteLimitReached } from "../compliance/limits.js";
+import type { CashoutProfile, FundingMode, PayoutQuoteRecord, PayoutRecord, Repos, StepUpKey } from "@settle/ports";
+import { moneyOutRefusal, noteLimitIfReached, noteLimitReached } from "../compliance/limits.js";
 import { consumeStepUp, verifyStepUpCode } from "../identity/stepUp.js";
 import { isId } from "../links/links.js";
 import { bankNames, corridorOf, minCashout, moneyOutToday, type CashoutDeps } from "./options.js";
 import { cashoutHint, limitRefusal } from "./quote.js";
 import { refuse } from "./refusal.js";
 
-/** `logger` hears only of a limit notice that could not be recorded; the confirm's answer never depends on it. */
-export type ConfirmDeps = CashoutDeps & { pepper: string; random: SerialRandom; logger?: Logger | undefined };
+export type ConfirmDeps = CashoutDeps & { pepper: string; random: SerialRandom };
 export type Confirmed = { payoutId: string; serial: string; state: PayoutState };
 
 /** The worker topic that starts a reserved payout with the provider. */
@@ -68,7 +67,8 @@ const isRefusal = (g: Awaited<ReturnType<typeof gates>>): g is Outcome<never> =>
  * carries the D20 verify hint.
  *
  * D17: a confirm that takes the day's money out to the daily limit, or is refused LIMIT_EXCEEDED, then records
- * the day's limit notice (`noteLimitReached`), in a transaction of its own.
+ * the day's limit notice (`noteLimitReached`), in a transaction of its own. A repeated confirm answered with its
+ * payout makes good a notice the first one lost (`noteLimitIfReached`).
  */
 export async function confirmCashout(deps: ConfirmDeps, userId: string, i: { quoteId: string; code: string }): Promise<Outcome<Confirmed>> {
   if (!isId(i.quoteId)) return refuse("NOT_FOUND", QUOTE_NOT_FOUND);
@@ -78,22 +78,27 @@ export async function confirmCashout(deps: ConfirmDeps, userId: string, i: { quo
 
   // Pre-flight, without the lock: refuse before the code is tried (and an attempt spent), and answer a
   // repeat confirm without needing a code that is already used. Re-checked under the lock below.
-  const pre = await deps.uow.run(async (r): Promise<Outcome<Confirmed> | null> => {
+  // A repeat of a confirm that committed: answered with its payout, after the limit notice is made good.
+  const replay = async (p: PayoutRecord): Promise<Outcome<Confirmed>> => {
+    await noteLimitIfReached(deps, userId, deps.clock.now());
+    return ok(confirmed(p));
+  };
+  const pre = await deps.uow.run(async (r): Promise<PayoutRecord | Outcome<never> | null> => {
     const profile = await r.accounts.getCashoutProfile(userId);
     if (!profile) return refuse("NOT_FOUND", QUOTE_NOT_FOUND);
     const existing = await r.payouts.findByQuote(userId, i.quoteId);
-    if (existing) return ok(confirmed(existing));
+    if (existing) return existing;
     const g = await gates(r, userId, i.quoteId, profile, now);
     return isRefusal(g) ? g : null;
   });
-  if (pre) return pre;
+  if (pre) return "kind" in pre ? pre : replay(pre);
 
   const key: StepUpKey = { userId, purpose: "cash_out", subjectId: i.quoteId };
   const proof = await verifyStepUpCode(deps, { ...key, code: i.code });
   if (proof.kind !== "ok") {
     // A double tap whose twin committed first has used the code: the answer is the twin's payout.
     const existing = await deps.uow.run((r) => r.payouts.findByQuote(userId, i.quoteId));
-    return existing ? ok(confirmed(existing)) : proof;
+    return existing ? replay(existing) : proof;
   }
   // The bank directory is a provider call: never inside the transaction.
   const nameOf = await bankNames(deps.banks);
@@ -101,6 +106,7 @@ export async function confirmCashout(deps: ConfirmDeps, userId: string, i: { quo
   // When the decision was made, and whether it took the day's money out to the limit: set inside, used after commit.
   let decidedAt = now;
   let reached = false;
+  const replayed: { payout: PayoutRecord | null } = { payout: null };
   let outcome: Outcome<Confirmed>;
   try {
     outcome = await deps.uow.run(async (r): Promise<Outcome<Confirmed>> => {
@@ -112,7 +118,10 @@ export async function confirmCashout(deps: ConfirmDeps, userId: string, i: { quo
       const at = deps.clock.now();
       decidedAt = at;
       const existing = await r.payouts.findByQuote(userId, i.quoteId);
-      if (existing) return ok(confirmed(existing));
+      if (existing) {
+        replayed.payout = existing;
+        return ok(confirmed(existing));
+      }
       const g = await gates(r, userId, i.quoteId, profile, at);
       if (isRefusal(g)) throw new Refused(g);
       const { quote, bank } = g;
@@ -184,6 +193,7 @@ export async function confirmCashout(deps: ConfirmDeps, userId: string, i: { quo
     outcome = e.outcome;
     reached = outcome.kind === "rejected" && outcome.code === "LIMIT_EXCEEDED";
   }
+  if (replayed.payout) return replay(replayed.payout);
   if (reached) await noteLimitReached(deps, userId, decidedAt);
   return outcome;
 }

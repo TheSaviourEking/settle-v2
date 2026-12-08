@@ -65,6 +65,26 @@ export async function noteLimitReached(deps: { uow: UnitOfWork; logger?: Logger 
 }
 
 /**
+ * `noteLimitReached`, if the day's money out has reached the person's daily limit now (today's config, their tier).
+ * For an answer that decided nothing new, such as a repeated confirm: a notice an earlier try lost is made good,
+ * and a marked one is never sent again.
+ */
+export async function noteLimitIfReached(deps: { uow: UnitOfWork; logger?: Logger | undefined }, userId: string, at: Date): Promise<void> {
+  let reached = false;
+  try {
+    reached = await deps.uow.run(async (r) => {
+      const profile = await r.accounts.getCashoutProfile(userId);
+      const own = profile ? tierLimits((await r.config.effective("limit_tiers", at)).value, profile.tier) : undefined;
+      return own !== undefined && (await moneyOutToday(r, userId, at)) >= parseUsd(own.dailyUsd);
+    });
+  } catch (e) {
+    deps.logger?.error("limits.notice_failed", {}, e);
+    return;
+  }
+  if (reached) await noteLimitReached(deps, userId, at);
+}
+
+/**
  * D8, D20: after a credit from outside Settle (never a send, never a cash-out's refund), opens the day's
  * `receive_over_threshold` case if the day's receipts are now over the tier's `inDailyUsd`: once per user and
  * Lagos day, subject the day as `YYYY-MM-DD`. A flag for ops and nothing else: it runs after the credit has

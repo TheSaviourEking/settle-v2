@@ -1,7 +1,7 @@
 import { newId, ok, parseUsd, usd, type FeatureFlags, type Outcome, type TransferState } from "@settle/contracts";
 import { checkLimits, newSerial, transferReserveEntry, userAvailable, userReserved, type SerialRandom } from "@settle/domain";
-import type { CashoutProfile, Logger, NewTransfer, Repos, ScreeningProvider, StepUpKey, TransferKind, TransferQuoteRecord, TransferRecord } from "@settle/ports";
-import { moneyOutRefusal, noteLimitReached, verifyHint } from "../compliance/limits.js";
+import type { CashoutProfile, NewTransfer, Repos, ScreeningProvider, StepUpKey, TransferKind, TransferQuoteRecord, TransferRecord } from "@settle/ports";
+import { moneyOutRefusal, noteLimitIfReached, noteLimitReached, verifyHint } from "../compliance/limits.js";
 import { consumeStepUp, verifyStepUpCode } from "../identity/stepUp.js";
 import { isId } from "../links/links.js";
 import { moneyOutToday } from "../payouts/options.js";
@@ -9,11 +9,8 @@ import { refuse } from "../payouts/refusal.js";
 import { perTxOf, sendLimitRefusal, type SendDeps } from "./quote.js";
 import { screenRefusal, usableAddress, withdrawalsAllowed } from "./withdrawAddresses.js";
 
-/**
- * `screening` re-checks a withdrawal's address at every confirm (P4 D10). `logger` hears only of a limit notice
- * that could not be recorded; the confirm's answer never depends on it.
- */
-export type ConfirmTransferDeps = SendDeps & { pepper: string; random: SerialRandom; screening: ScreeningProvider; logger?: Logger | undefined };
+/** `screening` re-checks a withdrawal's address at every confirm (P4 D10). */
+export type ConfirmTransferDeps = SendDeps & { pepper: string; random: SerialRandom; screening: ScreeningProvider };
 export type ConfirmedTransfer = { transferId: string; serial: string; state: TransferState };
 
 /** The worker topic that makes the one, never-retried `WalletProvider.transfer` call (P4 D4). */
@@ -116,7 +113,8 @@ const isRefusal = (g: Awaited<ReturnType<typeof gates>>): g is Outcome<never> =>
  * `transfer.send`. Any refusal or failure leaves none of it. A quote that already has a transfer returns it.
  *
  * D17: a confirm that takes the day's money out to the daily limit, or is refused LIMIT_EXCEEDED, then records
- * the day's limit notice (`noteLimitReached`), in a transaction of its own. A limit refusal carries the D20 verify hint.
+ * the day's limit notice (`noteLimitReached`), in a transaction of its own; a repeated confirm answered with its
+ * transfer makes good a notice the first one lost (`noteLimitIfReached`). A limit refusal carries the D20 verify hint.
  *
  * A withdrawal re-screens its address on every confirm (an address can be listed after it was saved). The call
  * is made after the pre-flight and before the code is tried, outside any transaction; anything but `clear`
@@ -131,17 +129,24 @@ export async function confirmTransfer(
   const now = deps.clock.now();
   /** A transfer this confirm may answer with: the asked kind only (any, when no kind is given). */
   const answer = (x: TransferRecord): Outcome<ConfirmedTransfer> => (i.kind === undefined || x.kind === i.kind ? ok(confirmed(x)) : refuse("NOT_FOUND", QUOTE_NOT_FOUND));
+  /** A repeat of a confirm that committed: its answer, after the limit notice a first try lost is made good. */
+  const replay = async (x: TransferRecord): Promise<Outcome<ConfirmedTransfer>> => {
+    const a = answer(x);
+    if (a.kind === "ok") await noteLimitIfReached(deps, userId, deps.clock.now());
+    return a;
+  };
 
   // Pre-flight, without the lock: refuse before the code is tried (and an attempt spent), and answer a
   // repeat confirm without needing a code that is already used. Re-checked under the lock below.
-  const pre = await deps.uow.run(async (r): Promise<Outcome<ConfirmedTransfer> | { quote: Quote }> => {
+  const pre = await deps.uow.run(async (r): Promise<Outcome<never> | { quote: Quote } | { existing: TransferRecord }> => {
     const profile = await r.accounts.getCashoutProfile(userId);
     if (!profile) return refuse("NOT_FOUND", QUOTE_NOT_FOUND);
     const existing = await r.transfers.findByQuote(userId, i.quoteId);
-    if (existing) return answer(existing);
+    if (existing) return { existing };
     return gates(r, userId, i.quoteId, i.kind, profile, now);
   });
   if ("kind" in pre) return pre;
+  if ("existing" in pre) return replay(pre.existing);
 
   // Screening never runs inside a transaction (a slow provider must not hold the user lock). Its verdict is
   // carried into the locked section, which refuses to reserve for a withdrawal without a `clear` one.
@@ -158,12 +163,13 @@ export async function confirmTransfer(
   if (proof.kind !== "ok") {
     // A double tap whose twin committed first has used the code: the answer is the twin's transfer.
     const existing = await deps.uow.run((r) => r.transfers.findByQuote(userId, i.quoteId));
-    return existing ? answer(existing) : proof;
+    return existing ? replay(existing) : proof;
   }
 
   // When the decision was made, and whether it took the day's money out to the limit: set inside, used after commit.
   let decidedAt = now;
   let reached = false;
+  const replayed: { transfer: TransferRecord | null } = { transfer: null };
   let outcome: Outcome<ConfirmedTransfer>;
   try {
     outcome = await deps.uow.run(async (r): Promise<Outcome<ConfirmedTransfer>> => {
@@ -173,7 +179,10 @@ export async function confirmTransfer(
       const at = deps.clock.now();
       decidedAt = at;
       const existing = await r.transfers.findByQuote(userId, i.quoteId);
-      if (existing) return answer(existing);
+      if (existing) {
+        replayed.transfer = existing;
+        return answer(existing);
+      }
       const g = await gates(r, userId, i.quoteId, i.kind, profile, at, true);
       if (isRefusal(g)) throw new Refused(g);
       const { quote } = g;
@@ -240,6 +249,7 @@ export async function confirmTransfer(
     outcome = e.outcome;
     reached = outcome.kind === "rejected" && outcome.code === "LIMIT_EXCEEDED";
   }
+  if (replayed.transfer) return replay(replayed.transfer);
   if (reached) await noteLimitReached(deps, userId, decidedAt);
   return outcome;
 }

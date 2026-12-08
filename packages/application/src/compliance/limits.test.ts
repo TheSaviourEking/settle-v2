@@ -2,7 +2,7 @@ import { newId, parseUsd, type FeatureFlags, type LimitTiers, type Outcome, type
 import { depositEntry, holder, userAvailable, userReserved } from "@settle/domain";
 import { createFakeBanks, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeWallet, FixedClock, memoryStore } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
-import type { Repos, StepUpPurpose } from "@settle/ports";
+import type { Logger, Repos, StepUpPurpose, UnitOfWork } from "@settle/ports";
 import { randomBytes, randomInt } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { requestStepUp } from "../identity/stepUp.js";
@@ -114,8 +114,33 @@ const must = <T>(o: Outcome<T>): T => {
 
 const cashQuote = async (amount: string) => must(await createQuote(cashDeps(), ADA, { amountUsd: parseUsd(amount), bankAccountId: adaBank })).id;
 const sendQuote = async (amount: string) => must(await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd(amount) })).quoteId;
-const confirmCash = async (quoteId: string) => confirmCashout(cashDeps(), ADA, { quoteId, code: await codeFor(quoteId, "cash_out") });
-const confirmSend = async (quoteId: string) => confirmTransfer(sendDeps(), ADA, { quoteId, code: await codeFor(quoteId, "send"), kind: "send" });
+const confirmCash = async (quoteId: string, over: Partial<ConfirmDeps> = {}) =>
+  confirmCashout({ ...cashDeps(), ...over }, ADA, { quoteId, code: await codeFor(quoteId, "cash_out") });
+const confirmSend = async (quoteId: string, over: Partial<ConfirmTransferDeps> = {}) =>
+  confirmTransfer({ ...sendDeps(), ...over }, ADA, { quoteId, code: await codeFor(quoteId, "send"), kind: "send" });
+
+/** A unit of work whose limit notice cannot be marked (the database refuses it). */
+const noticeDown: UnitOfWork = {
+  run: (fn) => t.uow.run((r) => fn({ ...r, compliance: { ...r.compliance, markLimitNotice: async () => Promise.reject(new Error("down")) } })),
+};
+/** A unit of work that counts the `notify.compliance` messages it is asked to enqueue. */
+function countingNotices(): { uow: UnitOfWork; enqueued: () => number } {
+  let n = 0;
+  return {
+    uow: {
+      run: (fn) =>
+        t.uow.run((r) =>
+          fn({ ...r, outbox: { ...r.outbox, enqueue: async (m) => ((n += m.topic === "notify.compliance" ? 1 : 0), r.outbox.enqueue(m)) } }),
+        ),
+    },
+    enqueued: () => n,
+  };
+}
+function capturingLog(): { logger: Logger; events: string[] } {
+  const events: string[] = [];
+  const logger: Logger = { info: (e) => void events.push(e), warn: (e) => void events.push(e), error: (e) => void events.push(e), child: () => logger };
+  return { logger, events };
+}
 
 /** An address saved a day ago, past its cooling-off. */
 async function savedAddress(): Promise<string> {
@@ -345,6 +370,53 @@ describe("limits across directions", () => {
     expect(codeOf(await confirmSend(late))).toBe("LIMIT_EXCEEDED");
     expect(await limitNotices()).toEqual([{ user_id: ADA, lagos_day: "2026-11-19", kind: "reached" }]);
     expect(await complianceMail()).toHaveLength(1);
+  });
+
+  it.each(["cash-out", "send"] as const)("a lost limit notice is recorded by a retried %s confirm, once", async (kind) => {
+    await credit(ADA, parseUsd("1000"));
+    const quoteId = kind === "cash-out" ? await cashQuote("200") : await sendQuote("200");
+    const confirm = kind === "cash-out" ? confirmCash : confirmSend;
+    const { logger, events } = capturingLog();
+    // The confirm commits; its notice does not.
+    const first = await confirm(quoteId, { uow: noticeDown, logger });
+    expect(first.kind).toBe("ok");
+    expect(await moved()).toBe(1);
+    expect(events).toContain("limits.notice_failed");
+    expect(await limitNotices()).toEqual([]);
+    // The person taps again: the same answer, and the notice is made good.
+    expect(await confirm(quoteId)).toEqual(first);
+    expect(await limitNotices()).toHaveLength(1);
+    expect(await complianceMail()).toHaveLength(1);
+    // Once marked, no confirm enqueues it again.
+    const counted = countingNotices();
+    expect(await confirm(quoteId, { uow: counted.uow })).toEqual(first);
+    expect(counted.enqueued()).toBe(0);
+    expect(await complianceMail()).toHaveLength(1);
+  });
+
+  it("a quote refused for the limit records the notice, once a day", async () => {
+    await credit(ADA, parseUsd("1000"));
+    must(await confirmCash(await cashQuote("150")));
+    expect(await limitNotices()).toHaveLength(0);
+    expect(codeOf(await createQuote(cashDeps(), ADA, { amountUsd: parseUsd("100"), bankAccountId: adaBank }))).toBe("LIMIT_EXCEEDED");
+    expect(await limitNotices()).toEqual([{ user_id: ADA, lagos_day: "2026-11-19", kind: "reached" }]);
+    expect(codeOf(await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd("100") }))).toBe("LIMIT_EXCEEDED");
+    expect(await complianceMail()).toHaveLength(1);
+  });
+
+  it("a send quote refused for the limit records the notice", async () => {
+    await credit(ADA, parseUsd("1000"));
+    must(await confirmCash(await cashQuote("150")));
+    expect(codeOf(await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd("100") }))).toBe("LIMIT_EXCEEDED");
+    expect(await complianceMail()).toEqual([{ key: `limit_reached:${ADA}:2026-11-19`, payload: { template: "limit_reached", userId: ADA, day: "2026-11-19" } }]);
+  });
+
+  it("a confirm at 23:10Z reaches the limit of the next Lagos day", async () => {
+    clock = new FixedClock(new Date("2026-11-19T23:10:00Z"));
+    await credit(ADA, parseUsd("1000"));
+    must(await confirmCash(await cashQuote("200")));
+    expect(await limitNotices()).toEqual([{ user_id: ADA, lagos_day: "2026-11-20", kind: "reached" }]);
+    expect((await complianceMail()).map((m) => m.key)).toEqual([`limit_reached:${ADA}:2026-11-20`]);
   });
 
   it("limitsView shows remaining and the next tier", async () => {
