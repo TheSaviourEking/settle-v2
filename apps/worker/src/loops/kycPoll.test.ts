@@ -44,3 +44,35 @@ describe("kyc poll", () => {
     expect(await createKycPoll(h.deps({ clock: new FixedClock(NOW), kyc: unsure }))()).toBe(false);
   });
 });
+
+describe("kyc poll cursor", () => {
+  it("checks that never resolve cannot starve the rest: the 51st is polled within two passes and gets its case", async () => {
+    const userId = await seedUser(h);
+    const docs: { id: string; ref: string }[] = [];
+    for (let i = 0; i < 51; i++) docs.push(await pendingDocument(userId));
+    const asked: string[] = [];
+    const base = h.deps().kyc;
+    const counting: KycProvider = {
+      ...base,
+      documentResult: async (ref) => {
+        asked.push(ref);
+        return base.documentResult(ref);
+      },
+    };
+    const poll = createKycPoll(h.deps({ clock: new FixedClock(new Date(NOW.getTime() + 73 * 3600_000)), kyc: counting }));
+    const order = await h.t.owner<{ id: string }[]>`select id from identity_checks where kind = 'document' order by created_at, id`;
+    const lastId = order.at(-1)?.id;
+    const lastRef = docs.find((d) => d.id === lastId)?.ref;
+    expect(await poll()).toBe(true);
+    expect(asked).toHaveLength(50);
+    expect(asked).not.toContain(lastRef);
+    expect(await poll()).toBe(true);
+    expect(asked.slice(50)).toEqual([lastRef]);
+    const cases = await h.t.owner<{ subject_id: string }[]>`select subject_id from compliance_cases where kind = 'document_review' and status = 'open'`;
+    expect(cases.map((c) => c.subject_id)).toContain(lastId);
+    expect(cases).toHaveLength(51);
+    // The short page wraps the cursor: the next pass starts from the oldest again.
+    expect(await poll()).toBe(true);
+    expect(asked[51]).toBe(docs.find((d) => d.id === order[0]?.id)?.ref);
+  });
+});

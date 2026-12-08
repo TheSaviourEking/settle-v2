@@ -1,6 +1,6 @@
 import { newId, ok, type Outcome } from "@settle/contracts";
 import { namesMatch, tierFor } from "@settle/domain";
-import type { Clock, IdentityCheck, KycProvider, Logger, PendingDocument, RecoveryAttempt, Repos, ScreeningProvider, UnitOfWork } from "@settle/ports";
+import type { Clock, DocumentCursor, IdentityCheck, KycProvider, Logger, PendingDocument, RecoveryAttempt, Repos, ScreeningProvider, UnitOfWork } from "@settle/ports";
 import { isId } from "../links/links.js";
 import { refuse } from "../payouts/refusal.js";
 import { NOTIFY_COMPLIANCE, type CompliancePayload } from "./notices.js";
@@ -190,6 +190,10 @@ async function pollOne(deps: DocumentPollDeps, d: PendingDocument, newCaseId: ()
   return true;
 }
 
+/** Where the next pass starts; `pollDocuments` moves it. */
+export type DocumentPollCursor = { after?: DocumentCursor | undefined };
+export type DocumentPollOptions = { limit?: number; cursor?: DocumentPollCursor };
+
 /**
  * One pass of the document poll (worker loop `kycPoll`), for at most `limit` pending document checks, oldest
  * first. For each, the provider's result:
@@ -202,12 +206,19 @@ async function pollOne(deps: DocumentPollDeps, d: PendingDocument, newCaseId: ()
  * A recovery check with no user, no attempt (none, or purged), a dead attempt, or an attempt whose account is
  * not one verified account of that user is rejected at once and never completes (pre-flight C7).
  *
+ * With `opts.cursor`, each pass reads the page after the last check of the previous one, and a short page starts
+ * the next pass from the oldest again, so checks that never resolve cannot starve the ones behind them; the
+ * caller keeps the cursor between passes (`createKycPoll`).
+ *
  * Follows the poll contract: one check's failure is logged (ids only) and the pass goes on, and the answer is
  * false if any check threw, came back `unknown`, or had no screen answer, so only a clean pass beats the
  * heartbeat and a provider outage shows as a stale `kyc` loop.
  */
-export async function pollDocuments(deps: DocumentPollDeps, limit: number = DOCUMENT_POLL_BATCH): Promise<boolean> {
-  const pending = await deps.uow.run((r) => r.compliance.pendingDocuments(limit));
+export async function pollDocuments(deps: DocumentPollDeps, opts: DocumentPollOptions = {}): Promise<boolean> {
+  const limit = opts.limit ?? DOCUMENT_POLL_BATCH;
+  const pending = await deps.uow.run((r) => r.compliance.pendingDocuments(limit, opts.cursor?.after));
+  const last = pending.at(-1);
+  if (opts.cursor) opts.cursor.after = last && pending.length === limit ? { createdAt: last.createdAt, id: last.id } : undefined;
   let clean = true;
   for (const d of pending) {
     try {

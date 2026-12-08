@@ -147,11 +147,18 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
       return rows.length === 1;
     },
 
-    async pendingDocuments(limit) {
+    async pendingDocuments(limit, after) {
+      if (after && !UUID.test(after.id)) return [];
       return tx
         .select({ id: identityChecks.id, userId: identityChecks.userId, purpose: identityChecks.purpose, providerRef: identityChecks.providerRef, createdAt: identityChecks.createdAt })
         .from(identityChecks)
-        .where(and(eq(identityChecks.kind, "document"), eq(identityChecks.status, "pending")))
+        .where(
+          and(
+            eq(identityChecks.kind, "document"),
+            eq(identityChecks.status, "pending"),
+            after ? sql`(${identityChecks.createdAt}, ${identityChecks.id}) > (${after.createdAt.toISOString()}::timestamptz, ${after.id}::uuid)` : undefined,
+          ),
+        )
         .orderBy(asc(identityChecks.createdAt), asc(identityChecks.id))
         .limit(limit);
     },

@@ -201,6 +201,28 @@ describe("identity checks", () => {
     await t.uow.run((r) => r.compliance.insertCheck(check({ kind: "document", number: null, purpose: "recovery", status: "pending", decidedAt: null, createdAt: new Date(NOW.getTime() + 1000) })));
     expect(await t.uow.run((r) => r.compliance.pendingCheckOf(ADA))).toEqual({ checkId: newer.id, since: NOW });
   });
+
+  it("pendingDocuments pages after a (created_at, id) cursor, so checks that never resolve cannot starve the rest", async () => {
+    const made = [0, 1, 2].map((i) =>
+      check({ kind: "document", number: null, purpose: "tier3", status: "pending", decidedAt: null, providerRef: `doc_page_${i}`, createdAt: new Date(NOW.getTime() + 1000 * i) }),
+    );
+    await t.uow.run(async (r) => {
+      for (const c of made) await r.compliance.insertCheck(c);
+    });
+    const first = await t.uow.run((r) => r.compliance.pendingDocuments(2));
+    expect(first.map((d) => d.id)).toEqual([made[0]?.id, made[1]?.id]);
+    const last = first.at(-1);
+    if (!last) throw new Error("empty page");
+    const next = await t.uow.run((r) => r.compliance.pendingDocuments(2, { createdAt: last.createdAt, id: last.id }));
+    expect(next.map((d) => d.id)).toEqual([made[2]?.id]);
+    // The same instant: the id breaks the tie.
+    const at = new Date(NOW.getTime() + 2000);
+    const twin = check({ kind: "document", number: null, purpose: "tier3", status: "pending", decidedAt: null, providerRef: "doc_page_twin", createdAt: at });
+    await t.uow.run((r) => r.compliance.insertCheck(twin));
+    const [lo, hi] = [made[2]?.id ?? "", twin.id].sort();
+    const tail = await t.uow.run((r) => r.compliance.pendingDocuments(5, { createdAt: at, id: lo ?? "" }));
+    expect(tail.map((d) => d.id)).toEqual([hi]);
+  });
 });
 
 describe("cases", () => {

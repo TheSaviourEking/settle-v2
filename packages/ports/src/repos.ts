@@ -870,6 +870,8 @@ export type ComplianceCase = {
 
 /** A document check the poll should ask the provider about. */
 export type PendingDocument = { id: string; userId: string | null; purpose: CheckPurpose; providerRef: string | null; createdAt: Date };
+/** Where the document poll left off: the last check it read. */
+export type DocumentCursor = { createdAt: Date; id: string };
 
 /**
  * Identity checks, one ID per account, compliance cases, the ops audit and the once-a-day notices. Numbers,
@@ -907,8 +909,11 @@ export interface ComplianceRepo {
    * (set once), null otherwise. False if it is unknown or already final.
    */
   decideCheck(id: string, status: CheckStatus, at: Date): Promise<boolean>;
-  /** Document checks still `pending`, oldest first. */
-  pendingDocuments(limit: number): Promise<PendingDocument[]>;
+  /**
+   * Document checks still `pending`, oldest first (`created_at`, then id). With `after`, only those strictly after
+   * it, so a page of checks that never resolve cannot hide the ones behind it.
+   */
+  pendingDocuments(limit: number, after?: DocumentCursor): Promise<PendingDocument[]>;
   /** The check with its number opened. Null if unknown. */
   checkById(id: string): Promise<IdentityCheck | null>;
   /** The user's checks of the given kinds created at or after `since` (any purpose and status): the D6 caps. */
