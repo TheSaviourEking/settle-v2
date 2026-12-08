@@ -658,7 +658,7 @@ expect(receiveCrossesThreshold({ tier: 1, limits, receivedBefore: usd(1_100_000_
 - **Unconfigured:** `confirmId` → `unknown`, and `confirmKinds: []`.
 - **Conformance:**
   - `kycConformance` adds "confirmId is a well-formed Outcome, and an ok has boolean firstName.match and lastName.match".
-  - It adds the optional control `setConfirmTimeout?(number)` → "a confirmation that times out is unknown, never ok".
+  - It adds the optional control `setConfirmTimeout?(): Promise<string>` (returns a BVN whose confirmation times out) → "a confirmation that times out is unknown, never ok".
   - It adds "manifest.confirmKinds is a subset of ["bvn"]".
 - **Existing Tier 2 users with one ID** keep their tier, and no migration touches `users.tier`. `GET /v1/verify` reports `missing` (Task 10). Settings › Verify and the recovery check-up show "Add your {missing}". Completing it runs the same `verifyTier2` and leaves the tier unchanged, unless an approved Tier 3 document is on file: then the tier rises to 3 (R3). Tier 3 users missing an ID keep Tier 3 the same way (R2).
 
