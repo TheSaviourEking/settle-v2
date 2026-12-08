@@ -370,6 +370,35 @@ describe("settleCheck (kyc:decide)", () => {
     expect(await outbox()).toHaveLength(2);
   });
 
+  it("a reject that lands while an approval is being refused is not audited as the approval's outcome", async () => {
+    const checkId = await screenReview();
+    const BOB = "0192f0a0-0000-7000-8000-0000000000b2";
+    await t.owner`insert into users (id, username, display_name, tier) values (${BOB}, 'bob', 'Bob', 2)`;
+    await t.uow.run((r) => r.compliance.claimVerifiedId("bvn", BVN, BOB, NOW));
+    // Between the approval's failed claim and its `mismatch` write, a second operator rejects the check.
+    const racing: UnitOfWork = {
+      run: (fn) =>
+        t.uow.run((r) =>
+          fn({
+            ...r,
+            compliance: {
+              ...r.compliance,
+              decideCheck: async (id, status, at) => {
+                if (status === "mismatch") expect(codeOf(await settleCheck(deps(), id, "reject", { actor: "ops-cli:other", note: "other" }))).toBe("ok");
+                return r.compliance.decideCheck(id, status, at);
+              },
+            },
+          }),
+        ),
+    };
+    const r = await settleCheck(deps({ uow: racing }), checkId, "approve", BY);
+    expect(codeOf(r)).toBe("CONFLICT");
+    expect(r.kind === "rejected" && r.message).toMatch(/rejected/);
+    expect(await statusOf(checkId)).toBe("rejected");
+    expect((await audits()).map((a) => a.action)).toEqual(["kyc:decide:reject"]);
+    expect((await outbox()).filter((m) => m.key === `verification_review:${checkId}:refused`)).toHaveLength(1);
+  });
+
   it("a re-run after a crash between the tier and the audit closes the case and audits exactly once", async () => {
     const checkId = await screenReview();
     // The first run applied the tier, then died before its second transaction.
