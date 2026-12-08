@@ -9,7 +9,7 @@ export const HEAD_DEADLINE_MS = 10_000;
 /** The whole download (about 30 MB), headers and body: the one exception to the 10 s adapter deadline. */
 export const DOWNLOAD_DEADLINE_MS = 120_000;
 
-type FetchListResult = Outcome<{ changed: false; version: SanctionsListVersion } | { changed: true; version: SanctionsListVersion; entries: SanctionsEntry[] }>;
+type FetchListResult = Outcome<{ changed: false; version: SanctionsListVersion } | { changed: true; version: SanctionsListVersion; entries: SanctionsEntry[]; unrecognisedIds: number }>;
 
 /**
  * The published SDN list, from the sanctions list service.
@@ -18,7 +18,8 @@ type FetchListResult = Outcome<{ changed: false; version: SanctionsListVersion }
  *    A HEAD with no `Last-Modified`, or one that fails, goes on to the download.
  *  - Then a GET that follows the redirect, within 120 s in all, streamed through one UTF-8 decoder into the parser.
  *  - The version stored with a changed list is the HEAD's. When the HEAD carried a sha-256 `Digest`, the bytes are
- *    hashed; on a mismatch the entries come back with no `lastModified` or `digest`, so the next pass downloads again.
+ *    hashed; on a mismatch, or a GET in a content encoding other than identity (the bytes on the wire were not the
+ *    ones hashed), the entries come back with no `lastModified` or `digest`, so the next pass downloads again.
  *  - A non-2xx answer, a timeout, an abort, a throw or a list that never closes is `unknown`; never `rejected`.
  *  - An aborted `signal` (the worker stopping) ends the call at once.
  * `fetch` defaults to the global one, read at call time.
@@ -54,11 +55,13 @@ export function createOfacSdnSource(c: { fetch?: typeof fetch; userAgent?: strin
       const hash = expected ? createHash("sha256") : null;
       const parsed = await extractDigitalCurrencyAddresses(decodeUtf8(res.body, hash));
       if (!parsed.complete) return unknown("incomplete list");
-      const verified = !hash || !expected || matches(hash, expected);
+      // A body in a content encoding was decoded before it was hashed: it cannot be checked against the HEAD's digest.
+      const encoding = res.headers.get("content-encoding")?.trim().toLowerCase() || "identity";
+      const verified = !expected || (encoding === "identity" && hash !== null && matches(hash, expected));
       const version: SanctionsListVersion = verified
         ? { lastModified: validators?.lastModified ?? null, digest: validators?.digest ?? null, publishDate: parsed.publishDate }
         : { lastModified: null, digest: null, publishDate: parsed.publishDate };
-      return ok({ changed: true, version, entries: parsed.entries });
+      return ok({ changed: true, version, entries: parsed.entries, unrecognisedIds: parsed.unrecognisedIds });
     };
     try {
       return await untilAborted(work(), deadline);

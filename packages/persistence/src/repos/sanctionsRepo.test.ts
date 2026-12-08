@@ -129,7 +129,7 @@ describe("SanctionsRepo", () => {
     let firstHolds: () => void = () => {};
     const firstLocked = new Promise<void>((r) => (firstHolds = r));
     const first = t.uow.run(async (r) => {
-      await r.sanctions.lockForRefresh();
+      await r.sanctions.lockForRefresh(30_000);
       order.push("first locked");
       firstHolds();
       await held;
@@ -137,7 +137,7 @@ describe("SanctionsRepo", () => {
     });
     await firstLocked;
     const second = t.uow.run(async (r) => {
-      await r.sanctions.lockForRefresh();
+      await r.sanctions.lockForRefresh(30_000);
       order.push("second locked");
     });
     // The second is parked on the lock until the first transaction ends.
@@ -154,6 +154,42 @@ describe("SanctionsRepo", () => {
     release();
     await Promise.all([first, second]);
     expect(order).toEqual(["first locked", "first commits", "second locked"]);
+  });
+
+  it("lockForRefresh waits at most waitMs, then answers false with the transaction still usable", async () => {
+    // The wait is set for this transaction only: 30 s in production.
+    const timeout = async (tx: Parameters<typeof createSanctionsRepo>[0]) => (await tx.execute<{ t: string }>(sql`select current_setting('lock_timeout') as t`))[0]?.t;
+    const inside = await t.db.transaction(async (tx) => {
+      expect(await createSanctionsRepo(tx).lockForRefresh(30_000)).toBe(true);
+      return timeout(tx);
+    });
+    expect(inside).toBe("30s");
+    expect(await t.db.transaction(timeout)).toBe("0");
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let holds: () => void = () => {};
+    const holding = new Promise<void>((r) => (holds = r));
+    const holder = t.owner.begin(async (q) => {
+      await q`select pg_advisory_xact_lock(${SANCTIONS_REFRESH_LOCK_ID}::bigint)`;
+      holds();
+      await held;
+    });
+    await holding;
+    try {
+      const started = Date.now();
+      const out = await t.uow.run(async (r) => {
+        const got = await r.sanctions.lockForRefresh(200);
+        // The transaction goes on after the timeout: a read still works.
+        return { got, state: await r.sanctions.state() };
+      });
+      expect(out).toEqual({ got: false, state: null });
+      expect(Date.now() - started).toBeLessThan(5_000);
+    } finally {
+      release();
+      await holder;
+    }
+    await expect(t.uow.run((r) => r.sanctions.lockForRefresh(0))).rejects.toThrow(/waitMs/);
+    await expect(t.uow.run((r) => r.sanctions.lockForRefresh(1.5))).rejects.toThrow(/waitMs/);
   });
 
   it("the app role can read and replace the list", async () => {

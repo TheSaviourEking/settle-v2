@@ -87,8 +87,9 @@ describe("configRepo", () => {
     await t.owner.unsafe(readFileSync(fileURLToPath(new URL("../../migrations/0026_config_compliance.sql", import.meta.url)), "utf8"));
     // And 0028 version 4 of risk_settings and feature_flags (bvnMinConfidence, tier2RequiresBvn); its DDL is idempotent.
     await t.owner.unsafe(readFileSync(fileURLToPath(new URL("../../migrations/0028_tier2_nin_bvn.sql", import.meta.url)), "utf8"));
-    // And 0029 version 5 of risk_settings (the sanctions list guards); its DDL is idempotent too.
-    await t.owner.unsafe(readFileSync(fileURLToPath(new URL("../../migrations/0029_sanctions_list.sql", import.meta.url)), "utf8"));
+    // And 0029 version 5 of risk_settings (the sanctions list guards): its config part only, as for 0014.
+    const sanctions = readFileSync(fileURLToPath(new URL("../../migrations/0029_sanctions_list.sql", import.meta.url)), "utf8");
+    await t.owner.unsafe(sanctions.slice(sanctions.indexOf("INSERT INTO config_versions")));
     const effective = <K extends ConfigKind>(k: K) => t.uow.run((r) => r.config.effective(k, new Date(Date.now() + 1_000))); // the migrations take effect at their run time
     expect(await effective("fee_schedule")).toEqual({ version: 1, value: { cashoutFeeBps: 80 } });
     expect((await effective("limit_tiers")).value).toEqual({

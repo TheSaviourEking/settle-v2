@@ -1,6 +1,7 @@
 import type { SanctionsEntry } from "@settle/ports";
 
-export type ParsedList = { entries: SanctionsEntry[]; publishDate: string | null; complete: boolean };
+/** `unrecognisedIds`: ids whose type names a digital currency but does not start with the exact prefix (not parsed). */
+export type ParsedList = { entries: SanctionsEntry[]; publishDate: string | null; complete: boolean; unrecognisedIds: number };
 
 const PREFIX = "Digital Currency Address - ";
 const ROOT = "sdnList";
@@ -12,7 +13,8 @@ const LONGEST_OPENER = "<![CDATA[".length;
  * `<idType>` starts "Digital Currency Address - " gives the rest of the idType (trimmed) as `symbol`, its
  * `<idNumber>` (trimmed) as `address`, and the entry's own `<uid>` as `sdnUid`. Elements are matched by local name,
  * whatever their namespace prefix. The answer is the same whatever the chunk boundaries, even inside a tag, an
- * attribute, an entity or a value. `complete` is false unless the closing root tag came. A malformed document (end
+ * attribute, an entity or a value. `complete` is false unless the closing root tag came. Ids whose type names a
+ * digital currency in any other form are counted in `unrecognisedIds`, not parsed. A malformed document (end
  * tags that do not match, an entry with addresses and no whole-number uid) throws. No XML dependency.
  */
 export async function extractDigitalCurrencyAddresses(chunks: AsyncIterable<string>): Promise<ParsedList> {
@@ -34,6 +36,7 @@ class SdnParser {
   private readonly entries: SanctionsEntry[] = [];
   private publishDate: string | null = null;
   private complete = false;
+  private unrecognisedIds = 0;
 
   write(chunk: string): void {
     this.buf += chunk;
@@ -42,7 +45,7 @@ class SdnParser {
 
   end(): ParsedList {
     this.drain();
-    return { entries: this.entries, publishDate: this.publishDate, complete: this.complete };
+    return { entries: this.entries, publishDate: this.publishDate, complete: this.complete, unrecognisedIds: this.unrecognisedIds };
   }
 
   /** Consumes every whole construct in the buffer; a construct cut off by the chunk's end waits for the next chunk. */
@@ -155,7 +158,10 @@ class SdnParser {
   private finishEntry(e: Entry): void {
     for (const id of e.ids) {
       const type = (id.type ?? "").trim();
-      if (!type.startsWith(PREFIX)) continue;
+      if (!type.startsWith(PREFIX)) {
+        if (/digital currency/i.test(type)) this.unrecognisedIds += 1;
+        continue;
+      }
       const symbol = type.slice(PREFIX.length).trim();
       const address = (id.number ?? "").trim();
       if (!symbol || !address) continue;

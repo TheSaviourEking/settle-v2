@@ -101,8 +101,13 @@ export interface SanctionsListSource {
   fetchList(i: {
     since: SanctionsListVersion | null;
     signal?: AbortSignal;
-  }): Promise<Outcome<{ changed: false; version: SanctionsListVersion } | { changed: true; version: SanctionsListVersion; entries: SanctionsEntry[] }>>;
+  }): Promise<Outcome<{ changed: false; version: SanctionsListVersion } | ({ changed: true; version: SanctionsListVersion; entries: SanctionsEntry[] } & SanctionsListSkipped)>>;
 }
+/**
+ * What a source saw but could not turn into entries. `unrecognisedIds`: ids whose type names a digital currency
+ * but not in the exact "Digital Currency Address - " form. Absent means none.
+ */
+export type SanctionsListSkipped = { unrecognisedIds?: number };
 
 export interface KycManifest {
   provider: string;

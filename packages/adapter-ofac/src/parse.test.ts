@@ -39,7 +39,7 @@ const EXPECTED = [
   { sdnUid: 990001, symbol: "TRX", address: "TPrefixTronAddressFixture111111111" },
   { sdnUid: 990001, symbol: "SOL", address: "PrefixSo1anaAddressFixture1111111111111111" },
   { sdnUid: 990001, symbol: "USDT", address: "0x00000000000000000000000000000000000Fe7c4" },
-  { sdnUid: 990002, symbol: "XBT", address: "bc1qmultibytefixture0000000000000000000000" },
+  { sdnUid: 990002, symbol: "ŁTC", address: "bc1qmultibytefixture0000000000000000000000" },
 ];
 
 describe("extractDigitalCurrencyAddresses", () => {
@@ -64,7 +64,7 @@ describe("extractDigitalCurrencyAddresses", () => {
   it("reads the publish date", async () => {
     expect((await whole(FIXTURE)).publishDate).toBe("12/07/2026");
     const none = await whole('<sdnList xmlns="urn:x"><sdnEntry><uid>1</uid></sdnEntry></sdnList>');
-    expect(none).toEqual({ entries: [], publishDate: null, complete: true });
+    expect(none).toEqual({ entries: [], publishDate: null, complete: true, unrecognisedIds: 0 });
   });
 
   it("the fixture parsed one character per chunk gives the same entries as one chunk", async () => {
@@ -96,15 +96,41 @@ describe("extractDigitalCurrencyAddresses", () => {
 <x:sdnList xmlns:x="urn:a" attr="a > b"><x:publshInformation><x:Publish_Date>01/02/2026</x:Publish_Date></x:publshInformation>
 <y:sdnEntry xmlns:y="urn:a"><y:uid> 7 </y:uid><y:idList><y:id><y:uid>70</y:uid>
 <y:idType>Digital Currency Address - XBT </y:idType><y:idNumber><![CDATA[bc1q&amp;]]></y:idNumber></y:id>
-<y:id><y:idType>Digital Currency Address - ETH</y:idType><y:idNumber>0x&#x41;&#66;</y:idNumber><y:empty/></y:id></y:idList></y:sdnEntry></x:sdnList>`;
-    expect(await whole(xml)).toEqual({
+<y:id><y:idType>Digital Currency Address - ETH</y:idType><y:idNumber>0x&#x41;&#66;</y:idNumber><y:empty/></y:id>
+<y:id><y:idType>Digital Currency Address - TRX</y:idType><y:idNumber>T&amp;1&lt;2</y:idNumber></y:id></y:idList></y:sdnEntry></x:sdnList>`;
+    const expected = {
       entries: [
         { sdnUid: 7, symbol: "XBT", address: "bc1q&amp;" },
         { sdnUid: 7, symbol: "ETH", address: "0xAB" },
+        { sdnUid: 7, symbol: "TRX", address: "T&1<2" },
       ],
       publishDate: "01/02/2026",
       complete: true,
-    });
+      unrecognisedIds: 0,
+    };
+    expect(await whole(xml)).toEqual(expected);
+    // The same whatever the chunks, an entity split across two included.
+    expect(await extractDigitalCurrencyAddresses(chunked(xml, () => 1))).toEqual(expected);
+    for (const seed of [1, 2, 3, 42, 2026]) {
+      const rnd = seeded(seed);
+      expect(await extractDigitalCurrencyAddresses(chunked(xml, () => 1 + Math.floor(rnd() * 16))), `seed ${seed}`).toEqual(expected);
+    }
+  });
+
+  it("counts ids that name a digital currency but not in the exact form", async () => {
+    const xml = `<sdnList><sdnEntry><uid>9</uid><idList>
+<id><idType>Digital Currency Address - ETH</idType><idNumber>0x1</idNumber></id>
+<id><idType>Digital Currency Address-ETH</idType><idNumber>0x2</idNumber></id>
+<id><idType>digital currency address - XBT</idType><idNumber>bc1q</idNumber></id>
+<id><idType>Digital Currency Wallet - TRX</idType><idNumber>Tabc</idNumber></id>
+<id><idType>Passport</idType><idNumber>X1</idNumber></id>
+<id><idType>Digital Currency Address - </idType><idNumber>abc</idNumber></id>
+</idList></sdnEntry></sdnList>`;
+    const r = await whole(xml);
+    expect(r.entries).toEqual([{ sdnUid: 9, symbol: "ETH", address: "0x1" }]);
+    // The three misspelt forms, and the one with no symbol (its type trims to "Digital Currency Address -").
+    expect(r.unrecognisedIds).toBe(4);
+    expect((await whole(FIXTURE)).unrecognisedIds).toBe(0);
   });
 
   it("an id with an empty address or symbol, or nested uids, gives no wrong entry", async () => {

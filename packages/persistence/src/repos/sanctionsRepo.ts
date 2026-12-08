@@ -6,6 +6,17 @@ import { sanctionedAddresses, sanctionsListState } from "../schema/index.js";
 /** The refresh's advisory lock: next to the migration lock (7_401_031) and the test template lock (7_401_032). */
 export const SANCTIONS_REFRESH_LOCK_ID = 7_401_033;
 
+/** Postgres's lock_not_available: a `lock_timeout` ran out. */
+const LOCK_NOT_AVAILABLE = "55P03";
+
+/** The Postgres error code, on the error or on the driver error it wraps. */
+function pgCode(e: unknown): string | undefined {
+  const own = (e as { code?: unknown } | null)?.code;
+  if (typeof own === "string") return own;
+  const cause = (e as { cause?: { code?: unknown } } | null)?.cause?.code;
+  return typeof cause === "string" ? cause : undefined;
+}
+
 /** Rows per INSERT: well under Postgres's 65,535 bind parameters (three per row). */
 const INSERT_BATCH = 1_000;
 
@@ -47,8 +58,20 @@ export function createSanctionsRepo(tx: Tx): SanctionsRepo {
       return row !== undefined;
     },
 
-    async lockForRefresh() {
-      await tx.execute(sql`select pg_advisory_xact_lock(${SANCTIONS_REFRESH_LOCK_ID}::bigint)`);
+    async lockForRefresh(waitMs) {
+      if (!Number.isInteger(waitMs) || waitMs < 1) throw new Error(`sanctions lockForRefresh: waitMs must be a positive whole number, got ${waitMs}`);
+      // SET LOCAL takes no bind parameter; waitMs is checked to be a whole number above.
+      await tx.execute(sql.raw(`SET LOCAL lock_timeout = '${waitMs}ms'`));
+      try {
+        // In a savepoint, so a lock wait that runs out leaves the caller's transaction usable.
+        await tx.transaction(async (sp) => {
+          await sp.execute(sql`select pg_advisory_xact_lock(${SANCTIONS_REFRESH_LOCK_ID}::bigint)`);
+        });
+        return true;
+      } catch (e) {
+        if (pgCode(e) === LOCK_NOT_AVAILABLE) return false;
+        throw e;
+      }
     },
 
     async replaceList(rows, version, counts) {

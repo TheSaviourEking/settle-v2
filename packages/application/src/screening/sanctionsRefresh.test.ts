@@ -3,7 +3,7 @@ import { useTestDb } from "@settle/persistence/testing";
 import type { ErrorReporter, Logger, SanctionsEntry, SanctionsListSource, SanctionsListVersion } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createSanctionsListScreening } from "./sanctionsList.js";
-import { addressFamily, normalizeSanctionedAddress, refreshSanctionsList } from "./sanctionsRefresh.js";
+import { addressFamily, normalizeSanctionedAddress, refreshSanctionsList, SANCTIONS_LOCK_WAIT_MS } from "./sanctionsRefresh.js";
 
 const t = useTestDb();
 
@@ -39,11 +39,11 @@ beforeEach(async () => {
   await risk();
 });
 
-const deps = (over: { source?: SanctionsListSource } = {}) => ({ uow: t.uow, log, reporter, source: over.source ?? source });
+const deps = (over: { source?: SanctionsListSource; lockWaitMs?: number } = {}) => ({ uow: t.uow, log, reporter, source: over.source ?? source, ...(over.lockWaitMs ? { lockWaitMs: over.lockWaitMs } : {}) });
 const evm = (n: number, from = 1): SanctionsEntry[] => Array.from({ length: n }, (_, i) => ({ address: `0x${(from + i).toString(16).padStart(40, "0")}`, symbol: "ETH", sdnUid: from + i }));
 const tron = (n: number, from = 1): SanctionsEntry[] => Array.from({ length: n }, (_, i) => ({ address: `T${String(from + i).padStart(33, "x")}`, symbol: "TRX", sdnUid: 100_000 + from + i }));
 let versionSeq = 0;
-const version = (): SanctionsListVersion => ({ lastModified: `v${++versionSeq}`, digest: null, publishDate: "12/08/2026" });
+const version = (publishDate = "12/08/2026"): SanctionsListVersion => ({ lastModified: `v${++versionSeq}`, digest: null, publishDate });
 const stored = async () => (await t.owner<{ address: string }[]>`select address from sanctioned_addresses order by address`).map((r) => r.address);
 const state = () => t.uow.run((r) => r.sanctions.state());
 const events = (event: string) => logs.filter((l) => l.event === event);
@@ -81,7 +81,7 @@ describe("refreshSanctionsList", () => {
     expect(await refreshSanctionsList(deps())).toBe(true);
     expect(await stored()).toHaveLength(1000);
     expect(await state()).toMatchObject({ version: { lastModified: "fake-1", digest: null, publishDate: "12/07/2026" }, addressCount: 1000, evmCount: 1000 });
-    expect(events("sanctions.loaded")).toEqual([{ level: "info", event: "sanctions.loaded", fields: { count: 1000, evm: 1000, publishDate: "12/07/2026" } }]);
+    expect(events("sanctions.loaded")).toEqual([{ level: "info", event: "sanctions.loaded", fields: { count: 1000, evm: 1000, publishDate: "12/07/2026", unrecognisedIds: 0, oddHex: 0 } }]);
     expect(captured).toEqual([]);
   });
 
@@ -113,7 +113,7 @@ describe("refreshSanctionsList", () => {
     expect(captured).toHaveLength(1);
     expect(captured[0]?.err).toEqual(new Error("sanctions list refused"));
     expect(captured[0]?.context).toEqual({ count: 999, previous: 1000, evm: 999, previousEvm: 1000 });
-    expect(events("sanctions.list_refused").map((l) => l.fields)).toEqual([{ count: 999, previous: 1000, evm: 999, previousEvm: 1000 }]);
+    expect(events("sanctions.list_refused").map((l) => l.fields)).toEqual([{ count: 999, previous: 1000, evm: 999, previousEvm: 1000, unrecognisedIds: 0, oddHex: 0 }]);
 
     // With nothing stored yet the floor holds too.
     await t.owner`delete from sanctioned_addresses`;
@@ -131,23 +131,25 @@ describe("refreshSanctionsList", () => {
     expect(captured[0]?.context).toMatchObject({ count: 999 });
   });
 
-  it("a drop over sanctionsMaxDropPct is refused", async () => {
-    await seed(evm(2000));
-    await source.setList(evm(1599), version());
+  it("a drop over sanctionsMaxDropPct is refused on the total alone, with the EVM count steady", async () => {
+    await seed([...tron(1850), ...evm(150)]);
+    await source.setList([...tron(1449), ...evm(150)], version());
     expect(await refreshSanctionsList(deps())).toBe(false);
+    expect(captured.at(-1)?.context).toEqual({ count: 1599, previous: 2000, evm: 150, previousEvm: 150 });
     expect(await stored()).toHaveLength(2000);
-    await source.setList(evm(1600), version());
+    await source.setList([...tron(1450), ...evm(150)], version());
     expect(await refreshSanctionsList(deps())).toBe(true);
-    expect(await stored()).toHaveLength(1600);
+    expect(await state()).toMatchObject({ addressCount: 1600, evmCount: 150 });
   });
 
   it("raising sanctionsMaxDropPct lets a large drop through", async () => {
-    await seed(evm(2000));
-    await source.setList(evm(1200), version());
+    await seed([...tron(1850), ...evm(150)]);
+    await source.setList([...tron(1050), ...evm(150)], version());
     expect(await refreshSanctionsList(deps())).toBe(false);
+    expect(captured.at(-1)?.context).toEqual({ count: 1200, previous: 2000, evm: 150, previousEvm: 150 });
     await risk({ sanctionsMaxDropPct: 50 });
     expect(await refreshSanctionsList(deps())).toBe(true);
-    expect(await stored()).toHaveLength(1200);
+    expect(await state()).toMatchObject({ addressCount: 1200, evmCount: 150 });
   });
 
   it("lowering sanctionsMinAddresses lets a smaller list through", async () => {
@@ -170,6 +172,33 @@ describe("refreshSanctionsList", () => {
     await source.setList([...tron(1780), ...evm(120)], version());
     expect(await refreshSanctionsList(deps())).toBe(true);
     expect(await state()).toMatchObject({ addressCount: 1900, evmCount: 120 });
+  });
+
+  it("losing every EVM address is refused even when no drop limit applies", async () => {
+    await risk({ sanctionsMaxDropPct: 100 });
+    await seed([...tron(1850), ...evm(150)]);
+    await source.setList(tron(1900), version());
+    expect(await refreshSanctionsList(deps())).toBe(false);
+    expect(captured.at(-1)?.context).toEqual({ count: 1900, previous: 2000, evm: 0, previousEvm: 150 });
+    expect(await state()).toMatchObject({ addressCount: 2000, evmCount: 150 });
+  });
+
+  it("the EVM floor rounds down: 151 at 20% allows 120, not 119", async () => {
+    await seed([...tron(1849), ...evm(151)]);
+    await source.setList([...tron(1781), ...evm(119)], version());
+    expect(await refreshSanctionsList(deps())).toBe(false);
+    expect(captured.at(-1)?.context).toEqual({ count: 1900, previous: 2000, evm: 119, previousEvm: 151 });
+    await source.setList([...tron(1780), ...evm(120)], version());
+    expect(await refreshSanctionsList(deps())).toBe(true);
+    expect(await state()).toMatchObject({ addressCount: 1900, evmCount: 120 });
+  });
+
+  it("a list with no EVM address is refused, on a first load too", async () => {
+    await source.setList(tron(1200), version());
+    expect(await refreshSanctionsList(deps())).toBe(false);
+    expect(await state()).toBeNull();
+    expect(captured).toEqual([{ err: new Error("sanctions list refused"), context: { count: 1200, previous: 0, evm: 0, previousEvm: 0 } }]);
+    expect(events("sanctions.list_refused")).toHaveLength(1);
   });
 
   it("a fetch that fails keeps the list and withholds the beat", async () => {
@@ -227,6 +256,102 @@ describe("refreshSanctionsList", () => {
     // One pass loaded it; the other found that version already stored and only marked it checked.
     expect(events("sanctions.loaded")).toHaveLength(1);
     expect(logs.filter((l) => l.level === "error")).toEqual([]);
+  });
+
+  it("a list published before the stored one never replaces it", async () => {
+    // Two passes: the newer list's pass commits first, the older one's download finishes after it.
+    const newer: SanctionsListSource = { manifest: source.manifest, fetchList: async () => ({ kind: "ok", value: { changed: true, version: version("12/08/2026"), entries: evm(1000) } }) };
+    let release: () => void = () => {};
+    const slowDone = new Promise<void>((r) => (release = r));
+    let fetched: () => void = () => {};
+    const slowFetched = new Promise<void>((r) => (fetched = r));
+    const older: SanctionsListSource = {
+      manifest: source.manifest,
+      fetchList: async () => {
+        fetched();
+        await slowDone;
+        return { kind: "ok", value: { changed: true, version: version("11/30/2026"), entries: evm(1000, 5000) } };
+      },
+    };
+    const slow = refreshSanctionsList(deps({ source: older }));
+    await slowFetched;
+    expect(await refreshSanctionsList(deps({ source: newer }))).toBe(true);
+    const loaded = await stored();
+    await t.owner`update sanctions_list_state set loaded_at = now() - interval '3 hours', checked_at = now() - interval '2 hours'`;
+    release();
+    expect(await slow).toBe(true);
+    expect(await stored()).toEqual(loaded);
+    expect((await state())?.version.publishDate).toBe("12/08/2026");
+    // The newer list was confirmed by the skipped pass.
+    expect((await state())?.ageMs).toBeLessThan(60_000);
+    expect(events("sanctions.loaded")).toHaveLength(1);
+    expect(events("sanctions.older_list_skipped").map((l) => l.fields)).toEqual([{ publishDate: "11/30/2026", storedPublishDate: "12/08/2026" }]);
+    expect(captured).toEqual([]);
+
+    // A date that is missing or not a date skips the check: the list is judged as any other.
+    for (const publishDate of [null, "2026-11-30", "13/45/2026"]) {
+      await source.setList(evm(1000, 9000), { lastModified: `x${publishDate}`, digest: null, publishDate });
+      expect(await refreshSanctionsList(deps()), String(publishDate)).toBe(true);
+      expect((await state())?.version.publishDate).toBe(publishDate);
+      await source.setList(evm(1000), version("12/08/2026"));
+      expect(await refreshSanctionsList(deps())).toBe(true);
+    }
+    expect(events("sanctions.older_list_skipped")).toHaveLength(1);
+  });
+
+  it("a pass that cannot get the refresh lock in time writes nothing and reports nothing", async () => {
+    expect(SANCTIONS_LOCK_WAIT_MS).toBe(30_000);
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let holds: () => void = () => {};
+    const holding = new Promise<void>((r) => (holds = r));
+    const holder = t.owner.begin(async (q) => {
+      await q`select pg_advisory_xact_lock(7401033::bigint)`;
+      holds();
+      await held;
+    });
+    await holding;
+    try {
+      expect(await refreshSanctionsList(deps({ lockWaitMs: 200 }))).toBe(false);
+    } finally {
+      release();
+      await holder;
+    }
+    expect(await state()).toBeNull();
+    expect(events("sanctions.lock_busy")).toEqual([{ level: "warn", event: "sanctions.lock_busy", fields: undefined }]);
+    expect(captured).toEqual([]);
+    // The next pass gets it.
+    expect(await refreshSanctionsList(deps({ lockWaitMs: 200 }))).toBe(true);
+  });
+
+  it("counts ids it could not read and 0x addresses outside the EVM family, and still loads", async () => {
+    const odd = [
+      { address: "0xdeadbeef", symbol: "ETH", sdnUid: 1 },
+      { address: "0x12345", symbol: "BSC", sdnUid: 2 },
+    ];
+    const v1 = version("12/07/2026");
+    const withSkips = (v: SanctionsListVersion): SanctionsListSource => ({
+      manifest: source.manifest,
+      fetchList: async () => ({ kind: "ok", value: { changed: true, version: v, entries: [...evm(1000), ...odd], unrecognisedIds: 3 } }),
+    });
+    expect(await refreshSanctionsList(deps({ source: withSkips(v1) }))).toBe(true);
+    expect(await stored()).toContain("0xdeadbeef");
+    expect(events("sanctions.loaded").at(-1)?.fields).toEqual({ count: 1002, evm: 1000, publishDate: "12/07/2026", unrecognisedIds: 3, oddHex: 2 });
+    expect(captured).toEqual([{ err: new Error("sanctions list has unrecognised entries"), context: { unrecognisedIds: 3, oddHex: 2 } }]);
+    // The same publish date downloaded again (no validators): loaded, not reported again.
+    expect(await refreshSanctionsList(deps({ source: withSkips({ ...v1, lastModified: null }) }))).toBe(true);
+    expect(events("sanctions.loaded")).toHaveLength(2);
+    expect(captured).toHaveLength(1);
+    // A new publish date with the same oddities is reported once more.
+    expect(await refreshSanctionsList(deps({ source: withSkips(version("12/09/2026")) }))).toBe(true);
+    expect(captured).toHaveLength(2);
+    // A clean list reports nothing; a refused one carries the counts in its log line.
+    expect(await refreshSanctionsList(deps({ source: { manifest: source.manifest, fetchList: async () => ({ kind: "ok", value: { changed: true, version: version("12/10/2026"), entries: evm(1000) } }) } }))).toBe(true);
+    expect(captured).toHaveLength(2);
+    const refusing: SanctionsListSource = { manifest: source.manifest, fetchList: async () => ({ kind: "ok", value: { changed: true, version: version("12/11/2026"), entries: [...evm(10), ...odd], unrecognisedIds: 1 } }) };
+    expect(await refreshSanctionsList(deps({ source: refusing }))).toBe(false);
+    expect(events("sanctions.list_refused").at(-1)?.fields).toEqual({ count: 12, previous: 1000, evm: 10, previousEvm: 1000, unrecognisedIds: 1, oddHex: 2 });
+    expect(captured.at(-1)?.context).toEqual({ count: 12, previous: 1000, evm: 10, previousEvm: 1000 });
   });
 
   it("the refresh writes no worker time", async () => {

@@ -168,11 +168,13 @@ describe("createOfacSdnSource", () => {
     }
   });
 
-  it("a multi-byte name next to an id survives any chunk split", async () => {
+  it("a multi-byte name next to an id, or in an id's symbol, survives any chunk split", async () => {
     const text = new TextDecoder().decode(BYTES);
     const one = await okChanged(await createOfacSdnSource({ fetch: stub().fetch }).fetchList({ since: null }));
-    for (const ch of ["Ł", "東", "λ", "🚀"]) {
-      const at = Buffer.byteLength(text.slice(0, text.indexOf(ch)), "utf8");
+    // The hand-added entry's symbol is multi-byte, so a corrupt decode changes the entries, not just a name.
+    expect(one.entries.find((e) => e.sdnUid === 990002)).toEqual({ sdnUid: 990002, symbol: "ŁTC", address: "bc1qmultibytefixture0000000000000000000000" });
+    for (const [marker, ch] of [["Ł", "Ł"], ["東", "東"], ["λ", "λ"], ["🚀", "🚀"], ["- ŁTC", "Ł"]] as const) {
+      const at = Buffer.byteLength(text.slice(0, text.indexOf(marker) + marker.indexOf(ch)), "utf8");
       const width = Buffer.byteLength(ch, "utf8");
       expect(width).toBeGreaterThan(1);
       for (let cut = at + 1; cut < at + width; cut++) {
@@ -186,6 +188,19 @@ describe("createOfacSdnSource", () => {
         expect(out).toBe(text);
       }
     }
+  });
+
+  it("a GET body in a content encoding is never stored with the HEAD's digest", async () => {
+    const digest = `sha-256=${SHA}`;
+    for (const encoding of ["gzip", "br, gzip"]) {
+      const s = stub({ head: headAnswer({ "last-modified": LM, digest }), get: () => body([BYTES], { "content-encoding": encoding }) });
+      const v = await okChanged(await createOfacSdnSource({ fetch: s.fetch }).fetchList({ since: null }));
+      expect(v.entries).toHaveLength(16);
+      expect(v.version, encoding).toEqual({ lastModified: null, digest: null, publishDate: "12/07/2026" });
+    }
+    // identity is the bytes themselves: checked as usual.
+    const plain = stub({ head: headAnswer({ "last-modified": LM, digest }), get: () => body([BYTES], { "content-encoding": "identity" }) });
+    expect((await okChanged(await createOfacSdnSource({ fetch: plain.fetch }).fetchList({ since: null }))).version).toEqual({ lastModified: LM, digest, publishDate: "12/07/2026" });
   });
 
   it("every request sends the User-Agent", async () => {
@@ -275,6 +290,36 @@ describe("createOfacSdnSource", () => {
     expect((await createOfacSdnSource({ fetch: s.fetch }).fetchList({ since: null, signal: AbortSignal.abort() })).kind).toBe("unknown");
     expect(s.calls).toEqual([]);
   });
+});
+
+describe("an abort while the list downloads", () => {
+  for (const deaf of [false, true]) {
+    it(deaf ? "ends the call at once even when the body ignores the abort" : "ends the call at once and aborts the GET", async () => {
+      // The HEAD answers at once; the GET's body sends some bytes and then stalls.
+      const s = stub({
+        get: (call) =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(c) {
+                c.enqueue(BYTES.slice(0, 1000));
+                if (!deaf) call.signal?.addEventListener("abort", () => c.error(call.signal?.reason));
+              },
+            }),
+          ),
+      });
+      const ac = new AbortController();
+      const p = createOfacSdnSource({ fetch: s.fetch }).fetchList({ since: null, signal: ac.signal });
+      const until = Date.now() + 2_000;
+      while (!s.calls.some((c) => c.method === "GET") && Date.now() < until) await new Promise((r) => setTimeout(r, 5));
+      expect(s.calls.map((c) => c.method)).toEqual(["HEAD", "GET"]);
+      await new Promise((r) => setTimeout(r, 20));
+      const at = Date.now();
+      ac.abort();
+      expect(await p).toEqual({ kind: "unknown", evidence: "aborted" });
+      expect(Date.now() - at).toBeLessThan(100);
+      expect(s.calls[1]?.signal?.aborted).toBe(true);
+    });
+  }
 });
 
 sanctionsSourceConformance(() => createOfacSdnSource({ fetch: stub().fetch }), "OFAC SDN source (stubbed fetch)");

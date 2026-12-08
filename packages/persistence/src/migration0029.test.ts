@@ -15,7 +15,11 @@ async function put(kind: string, version: number, value: object, effectiveFrom: 
   await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
     values (${kind}, ${version}, ${t.owner.json(value as never)}, ${effectiveFrom}, 'test', 'setup')`;
 }
-const runMigration = async () => t.owner.unsafe(await readFile(new URL("../migrations/0029_sanctions_list.sql", import.meta.url), "utf8"));
+/** The migration's config part: the test database already ran every migration, and the tables are created once. */
+const runMigration = async () => {
+  const sql = await readFile(new URL("../migrations/0029_sanctions_list.sql", import.meta.url), "utf8");
+  await t.owner.unsafe(sql.slice(sql.indexOf("INSERT INTO config_versions")));
+};
 const latest = async (kind: string) =>
   (await t.owner<{ version: number; value: Record<string, unknown>; actor: string; effective_from: Date }[]>`
     select version, value, actor, effective_from from config_versions where kind = ${kind} order by version desc limit 1`)[0];
@@ -24,7 +28,6 @@ describe("migration 0029", () => {
   it("the migration adds sanctionsMinAddresses and sanctionsMaxDropPct and keeps owner-set values", async () => {
     await put("risk_settings", 1, RISK, "1970-01-01");
     await put("risk_settings", 2, { ...RISK, driftToleranceBps: 75, bvnMinConfidence: 80 }, "2999-01-01");
-    // The test database already ran every migration; the file is written to run again safely.
     await runMigration();
 
     const risk = await latest("risk_settings");
@@ -42,7 +45,6 @@ describe("migration 0029", () => {
   });
 
   it("creates the list tables empty, with the app role's grants only", async () => {
-    await runMigration();
     expect(await t.owner`select count(*)::int as n from sanctioned_addresses`).toEqual([{ n: 0 }]);
     expect(await t.owner`select count(*)::int as n from sanctions_list_state`).toEqual([{ n: 0 }]);
     const grants = await t.owner<{ table_name: string; privilege_type: string }[]>`

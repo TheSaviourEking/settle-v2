@@ -859,8 +859,12 @@ export interface SanctionsRepo {
   state(): Promise<SanctionsListState | null>;
   /** Whether `address` is listed: an exact match on the stored (normalised) form. */
   isListed(address: string): Promise<boolean>;
-  /** Takes the refresh's transaction-level advisory lock (`SANCTIONS_REFRESH_LOCK_ID`); released when the transaction ends. */
-  lockForRefresh(): Promise<void>;
+  /**
+   * Takes the refresh's transaction-level advisory lock (`SANCTIONS_REFRESH_LOCK_ID`), released when the transaction
+   * ends. It waits at most `waitMs` (`SET LOCAL lock_timeout`): false when another holder kept it that long, with the
+   * caller's transaction still usable and nothing written.
+   */
+  lockForRefresh(waitMs: number): Promise<boolean>;
   /**
    * Replaces every row with `rows` and upserts the state row (`loaded_at = checked_at = now()`), inside the caller's
    * transaction: a failure leaves the old list whole.

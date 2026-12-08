@@ -3,7 +3,7 @@ import { screenAddressConformance } from "@settle/fakes/conformance";
 import { sanctionsFixture, useTestDb } from "@settle/persistence/testing";
 import type { Logger, UnitOfWork } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createSanctionsListScreening, joinScreening, SANCTIONS_LIST_EMPTY, SANCTIONS_LIST_STALE, SANCTIONS_MAX_AGE_MS } from "./sanctionsList.js";
+import { createSanctionsListScreening, joinScreening, SANCTIONS_CLOCK_SKEW_MS, SANCTIONS_LIST_EMPTY, SANCTIONS_LIST_STALE, SANCTIONS_MAX_AGE_MS } from "./sanctionsList.js";
 import { createUnconfiguredScreening } from "./unconfigured.js";
 
 const t = useTestDb();
@@ -70,6 +70,28 @@ describe("createSanctionsListScreening", () => {
     await t.owner`update sanctions_list_state set loaded_at = now() - interval '47 hours', checked_at = now() - interval '47 hours'`;
     expect(await screening().screenAddress({ chain: "base", address: LISTED_EVM })).toEqual({ kind: "ok", value: { result: "blocked" } });
     expect(await screening().screenAddress({ chain: "base", address: `0x${"7".repeat(40)}` })).toEqual({ kind: "ok", value: { result: "clear" } });
+  });
+
+  it("a list checked in the future, or of no readable age, is stale", async () => {
+    expect(SANCTIONS_CLOCK_SKEW_MS).toBe(5 * 60_000);
+    await t.owner`update sanctions_list_state set loaded_at = now() + interval '1 day', checked_at = now() + interval '1 day'`;
+    expect(await screening().screenAddress({ chain: "base", address: `0x${"7".repeat(40)}` })).toEqual({ kind: "unknown", evidence: SANCTIONS_LIST_STALE });
+    // A few minutes ahead (a database clock that stepped back) still answers.
+    await t.owner`update sanctions_list_state set loaded_at = now() + interval '4 minutes', checked_at = now() + interval '4 minutes'`;
+    expect(await screening().screenAddress({ chain: "base", address: LISTED_EVM })).toEqual({ kind: "ok", value: { result: "blocked" } });
+    // An age that is not a number never passes.
+    const nanAge: UnitOfWork = {
+      run: (fn) =>
+        t.uow.run((r) => {
+          const state = async () => {
+            const real = await r.sanctions.state();
+            if (!real) throw new Error("no list seeded");
+            return { ...real, ageMs: Number.NaN };
+          };
+          return fn({ ...r, sanctions: { ...r.sanctions, state } });
+        }),
+    };
+    expect(await createSanctionsListScreening({ uow: nanAge, log: quiet }).screenAddress({ chain: "base", address: `0x${"7".repeat(40)}` })).toEqual({ kind: "unknown", evidence: SANCTIONS_LIST_STALE });
   });
 
   it("a database error is unknown", async () => {

@@ -251,7 +251,7 @@
   <!-- Hand-added: a multi-byte name right next to an id. -->
   <sdnEntry>
     <uid>990002</uid>
-    <lastName>ŁÓDŹ 東京 Ελλάδα 🚀</lastName><idList><id><uid>990201</uid><idType>Digital Currency Address - XBT</idType><idNumber>bc1qmultibytefixture0000000000000000000000</idNumber></id></idList>
+    <lastName>ŁÓDŹ 東京 Ελλάδα 🚀</lastName><idList><id><uid>990201</uid><idType>Digital Currency Address - ŁTC</idType><idNumber>bc1qmultibytefixture0000000000000000000000</idNumber></id></idList>
     <sdnType>Entity</sdnType>
   </sdnEntry>
 </sdnList>

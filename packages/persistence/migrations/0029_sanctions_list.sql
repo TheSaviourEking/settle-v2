@@ -1,11 +1,11 @@
 -- Phase 5, Task 7c: wallet screening from our own copy of the published sanctions list (D2, R7, R8).
--- Runs as the owner. Written to be safe to run again (its test replays it on a migrated database).
+-- Runs as the owner. Its tests replay only the config part at the end, as for 0014.
 
 -- ---- the list --------------------------------------------------------------------------------------
 -- One row per listed address, in its stored form: a 40-hex-digit EVM address (with or without 0x) is `0x` plus
 -- lowercase, any other 0x string is lowercase, and everything else (Tron, Solana, Bitcoin...) is kept exactly as
 -- listed (R8). Every row is replaced together by the worker's hourly refresh.
-CREATE TABLE IF NOT EXISTS sanctioned_addresses (
+CREATE TABLE sanctioned_addresses (
   address  text PRIMARY KEY CHECK (
     address <> ''
     AND (address !~ '^0[xX]' OR address = lower(address))
@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS sanctioned_addresses (
 -- against the source. Both times are only ever written from the database's now(), never from a parameter (R7).
 -- `evm_count` counts the stored addresses in the `evm` family, for the per-family guard (R8). The 1,000-address
 -- floor lives in risk_settings, not here, so a real delisting below it is recovered with `config:set`.
-CREATE TABLE IF NOT EXISTS sanctions_list_state (
+CREATE TABLE sanctions_list_state (
   id            smallint PRIMARY KEY CHECK (id = 1),
   last_modified text,
   digest        text,
