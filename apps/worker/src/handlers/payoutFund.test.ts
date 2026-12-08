@@ -3,6 +3,7 @@ import { usd } from "@settle/contracts";
 import { FixedClock, memoryStore } from "@settle/fakes";
 import { beforeEach, describe, expect, it } from "vitest";
 import { runOutboxOnce } from "../loops/outbox.js";
+import { createPayoutPoll } from "../loops/payoutPoll.js";
 import { outboxRows, useWorker } from "../testing/harness.js";
 import { balances, entryKinds, msgFor, payout, payoutDeps, payoutFakes, seedConfig, seedPayout, type PayoutFakes } from "../testing/payouts.js";
 import type { UnitOfWork } from "@settle/ports";
@@ -316,6 +317,79 @@ describe("payout.fund", () => {
     expect(await payoutFund(deps, msgFor("payout.fund", p.payoutId))).toEqual({ do: "complete" });
     expect((await payout(h, p.payoutId)).state).toBe("initiated");
     expect(fakes.transfers).toEqual([]);
+  });
+
+  describe("a frozen or locked account (D9): the money never leaves", () => {
+    const MIN = 60_000;
+    const held = (payoutId: string) => h.logs.filter((l) => l.event.startsWith("payout.fund_held") && l["payoutId"] === payoutId);
+
+    it("frozen: no transfer, the payout stays initiated and the reserve held; unfrozen by ops, it funds", async () => {
+      const fakes = payoutFakes(clock);
+      const deps = payoutDeps(h, clock, fakes);
+      const p = await seedPayout(h, clock, { amount: "50.00" });
+      await initiated(deps, p.payoutId);
+      const before = await balances(h, p.userId);
+      await h.t.owner`update users set frozen_at = ${clock.now()} where id = ${p.userId}`;
+      expect(await payoutFund(deps, msgFor("payout.fund", p.payoutId))).toEqual({ do: "defer", delayMs: MIN });
+      expect(await payoutFund(deps, msgFor("payout.fund", p.payoutId))).toEqual({ do: "defer", delayMs: MIN });
+      expect(fakes.transfers).toEqual([]);
+      expect(await payout(h, p.payoutId)).toMatchObject({ state: "initiated", stateVersion: 1, fundingFromBlock: null });
+      expect(await balances(h, p.userId)).toEqual(before);
+      expect(await entryKinds(h, p.payoutId)).toEqual(["payout_reserve"]);
+      expect(held(p.payoutId)).toEqual([
+        { event: "payout.fund_held_first", payoutId: p.payoutId, block: "ACCOUNT_FROZEN" },
+        { event: "payout.fund_held", payoutId: p.payoutId, block: "ACCOUNT_FROZEN" },
+      ]);
+
+      await h.t.owner`update users set frozen_at = null where id = ${p.userId}`;
+      expect(await payoutFund(deps, msgFor("payout.fund", p.payoutId))).toEqual({ do: "complete" });
+      expect((await payout(h, p.payoutId)).state).toBe("funded");
+      expect(fakes.transfers).toHaveLength(1);
+    });
+
+    it("locked with a time inside the deposit window: held until it, then it funds", async () => {
+      const fakes = payoutFakes(clock);
+      const deps = payoutDeps(h, clock, fakes);
+      const p = await seedPayout(h, clock, { amount: "50.00" });
+      await initiated(deps, p.payoutId);
+      await h.t.owner`update users set money_out_locked_until = ${new Date(clock.now().getTime() + 10 * MIN)} where id = ${p.userId}`;
+      expect(await payoutFund(deps, msgFor("payout.fund", p.payoutId))).toEqual({ do: "defer", delayMs: 10 * MIN });
+      expect(fakes.transfers).toEqual([]);
+      expect((await payout(h, p.payoutId)).state).toBe("initiated");
+      expect(held(p.payoutId)).toEqual([{ event: "payout.fund_held_first", payoutId: p.payoutId, block: "MONEY_OUT_LOCKED" }]);
+
+      clock.advance(10 * MIN);
+      expect(await payoutFund(deps, msgFor("payout.fund", p.payoutId))).toEqual({ do: "complete" });
+      expect((await payout(h, p.payoutId)).state).toBe("funded");
+      expect(fakes.transfers).toHaveLength(1);
+    });
+
+    it("locked past the deposit window: never funded, and the poll releases the reserve at expiry", async () => {
+      const fakes = payoutFakes(clock);
+      const deps = payoutDeps(h, clock, fakes);
+      const poll = createPayoutPoll(deps);
+      const p = await seedPayout(h, clock, { amount: "50.00" });
+      await initiated(deps, p.payoutId);
+      const { depositExpiresAt } = await payout(h, p.payoutId);
+      if (!depositExpiresAt) throw new Error("no deposit expiry");
+      await h.t.owner`update users set money_out_locked_until = ${new Date(clock.now().getTime() + 2 * 60 * MIN)} where id = ${p.userId}`;
+      // Held no later than the last moment it could still be funded, never past the window.
+      const lastChance = depositExpiresAt.getTime() - 5 * MIN - clock.now().getTime();
+      expect(await payoutFund(deps, msgFor("payout.fund", p.payoutId))).toEqual({ do: "defer", delayMs: lastChance });
+      clock.advance(lastChance);
+      // Too late now, even if the lock had lifted: the job ends and the payout stays initiated.
+      expect(await payoutFund(deps, msgFor("payout.fund", p.payoutId))).toEqual({ do: "complete" });
+      expect(fakes.transfers).toEqual([]);
+      expect((await payout(h, p.payoutId)).state).toBe("initiated");
+
+      await fakes.offramp.setStatus(p.payoutId, "failed"); // the provider expired the deposit
+      clock.advance(depositExpiresAt.getTime() + 1_800_000 + 1_000 - clock.now().getTime()); // window plus grace closed
+      await poll();
+      expect((await payout(h, p.payoutId)).state).toBe("failed");
+      expect(await balances(h, p.userId)).toEqual({ available: 100_000_000n, reserved: 0n });
+      expect(await entryKinds(h, p.payoutId)).toEqual(["payout_release", "payout_reserve"]);
+      expect(fakes.transfers).toEqual([]);
+    });
   });
 
   it("the transfer's network fee is posted once, from the transfer response", async () => {
