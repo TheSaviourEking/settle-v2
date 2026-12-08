@@ -166,6 +166,7 @@ describe("getPublicProfile", () => {
       username: "ada",
       displayName: "Ada",
       createdAt: expect.any(Date),
+      tier: 1,
       verifiedBank: true,
       showMemberSince: true,
       showPaymentsReceived: true,
@@ -174,6 +175,8 @@ describe("getPublicProfile", () => {
     expect(JSON.stringify(p)).not.toMatch(/058|bank_name|bankName/);
     expect((await t.uow.run((r) => r.accounts.getPublicProfile("bob")))?.verifiedBank).toBe(false);
     expect(await t.uow.run((r) => r.accounts.getPublicProfile("nobody"))).toBeNull();
+    await t.owner`update users set tier = 2 where id = ${ADA}`;
+    expect((await t.uow.run((r) => r.accounts.getPublicProfile("ada")))?.tier).toBe(2);
   });
 
   it("counts receipts only when the user shows them", async () => {

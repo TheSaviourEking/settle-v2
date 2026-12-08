@@ -87,6 +87,18 @@ describe("redact", () => {
     expect(redact("ref 223456789012 id a22345678901")).toBe("ref 223456789012 id a22345678901");
   });
 
+  it("masks a value under a bvn, nin or id-number key to the last four, as account numbers are, even as a JSON number", () => {
+    expect(redact({ bvn: "22345678901", nin: 12345678902, NIN: "12345678903", idNumber: "22345678904", id_number: "22345678905" })).toEqual({
+      bvn: "*******8901",
+      nin: "*******8902",
+      NIN: "*******8903",
+      idNumber: "*******8904",
+      id_number: "*******8905",
+    });
+    // A non-scalar under those keys is redacted whole; a key that only names the kind keeps its value.
+    expect(redact({ bvn: { raw: "x" }, kind: "nin", step: "identity" })).toEqual({ bvn: "[redacted]", kind: "nin", step: "identity" });
+  });
+
   it("never throws: an unredactable value becomes [unredactable]", () => {
     expect(redact(new Date(Number.NaN))).toBe("[unredactable]");
     expect(redact({ at: new Date(Number.NaN), ok: 1 })).toEqual({ at: "[unredactable]", ok: 1 });

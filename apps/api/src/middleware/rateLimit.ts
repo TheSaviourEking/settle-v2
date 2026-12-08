@@ -18,6 +18,16 @@ export const RATE = {
   /** Creating links and requests, per user: a request notifies someone, so links are limited against spam. */
   links: { name: "links", limit: 30, windowMs: 60 * 60_000 },
   signup: { name: "signup", limit: 10, windowMs: 60 * 60_000 },
+  /** Starting an account recovery, per IP. The only place this limit lives (pre-flight C19). */
+  recoveryStart: { name: "recovery_start", limit: 10, windowMs: 60 * 60_000 },
+  /**
+   * Routes that can make a paid identity call, per IP (D6): `route:kyc:ip:{ip}`, one bucket shared by
+   * `POST /v1/verify/id`, `/v1/verify/document`, `/v1/recovery/identity` and `/v1/recovery/document`. Keyed on the
+   * address alone, the same for every caller, so it says nothing about any account.
+   */
+  kyc: { name: "kyc", limit: 20, windowMs: 60 * 60_000 },
+  /** "It wasn't me" presses, per IP: the token is unguessable, this only bounds noise. */
+  notMe: { name: "not_me", limit: 20, windowMs: 60 * 60_000 },
 } as const satisfies Record<string, RateRule>;
 
 /** The caller's normalised address (400 if there is none). Every IP-limited use case receives this. */

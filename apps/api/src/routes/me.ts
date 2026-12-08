@@ -1,7 +1,7 @@
-import { getMe, getPrivacy, setPrivacy } from "@settle/application";
+import { getMe, getPrivacy, recoveryCheckup, setPrivacy } from "@settle/application";
 import { formatUsd, PrivacyBody } from "@settle/contracts";
 import { Hono } from "hono";
-import { ApiError, parseJson } from "../middleware/errors.js";
+import { ApiError, parseJson, unwrap } from "../middleware/errors.js";
 import { requireSession } from "../middleware/session.js";
 import type { AppDeps, AppEnv } from "../types.js";
 
@@ -20,7 +20,17 @@ export function meRoutes(deps: AppDeps): Hono<AppEnv> {
       balance: me.balance.toString(),
       display: formatUsd(me.balance),
       canWithdraw: me.canWithdraw,
+      frozen: me.frozen,
+      locked: me.locked,
+      moneyOutLockedUntil: me.moneyOutLockedUntil ? me.moneyOutLockedUntil.toISOString() : null,
+      paused: { sends: me.paused.sends, payouts: me.paused.payouts },
     });
+  });
+
+  // Settings > Recovery "They're all still mine": when the person last confirmed their contacts.
+  app.post("/me/recovery-checkup", requireSession(deps), async (c) => {
+    const r = unwrap(await recoveryCheckup(deps, c.get("userId")));
+    return c.json({ checkedAt: r.checkedAt.toISOString() });
   });
 
   // What the public profile shows about the person (Settings > Privacy). Both default to shown.

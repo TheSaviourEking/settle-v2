@@ -11,7 +11,7 @@ import { resolveSession } from "../identity/sessions.js";
 import { issueSession } from "../identity/issue.js";
 import { detailOf } from "../payouts/refusal.js";
 import { NOTIFY_SECURITY } from "../transfers/withdrawAddresses.js";
-import { recoveryBank, recoveryCheckup, recoveryContact, recoveryDocument, recoveryIdentity, recoveryVerify, startRecovery, type RecoveryDeps } from "./attempt.js";
+import { recoveryBank, recoveryCheckup, recoveryContact, recoveryDocument, recoveryIdentity, recoveryStatus, recoveryVerify, startRecovery, type RecoveryDeps } from "./attempt.js";
 import { completeAwaitingRecoveries, completeRecovery } from "./complete.js";
 
 const t = useTestDb();
@@ -176,6 +176,29 @@ describe("startRecovery", () => {
     clock.advance(1_800_000);
     expect(codeOf(await recoveryBank(deps(), token, ADA_BANK))).toBe("RECOVERY_EXPIRED");
     expect(codeOf(await recoveryBank(deps(), "not-a-token", ADA_BANK))).toBe("RECOVERY_EXPIRED");
+  });
+
+  it("answers when the attempt ends, for the cookie's lifetime", async () => {
+    const s = await startRecovery(deps());
+    expect(s.kind === "ok" && s.value.expiresAt).toEqual(new Date(NOW.getTime() + 1_800_000));
+  });
+});
+
+describe("recoveryStatus", () => {
+  it("answers only the step, as the step routes do, and RECOVERY_EXPIRED for an ended or unknown attempt", async () => {
+    const token = await start();
+    // The internal `bank` step is never named: `{}`, as start answers (the client shows the bank form).
+    expect(await recoveryStatus(deps(), token)).toEqual(ok({}));
+    await recoveryBank(deps(), token, ADA_BANK);
+    expect(await recoveryStatus(deps(), token)).toEqual(ok({ step: "identity" }));
+    expect(codeOf(await recoveryStatus(deps(), "not-a-token"))).toBe("RECOVERY_EXPIRED");
+    clock.advance(1_800_000);
+    expect(codeOf(await recoveryStatus(deps(), token))).toBe("RECOVERY_EXPIRED");
+  });
+
+  it("is RECOVERY_OFF when recovery is switched off", async () => {
+    const token = await start();
+    expect(codeOf(await recoveryStatus(deps({ notMeTokenSecret: undefined }), token))).toBe("RECOVERY_OFF");
   });
 });
 

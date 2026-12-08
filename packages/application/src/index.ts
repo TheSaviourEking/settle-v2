@@ -19,6 +19,7 @@ export {
   recoveryContact,
   recoveryDocument,
   recoveryIdentity,
+  recoveryStatus,
   recoveryVerify,
   RECOVERY_CODE_TRIES,
   RECOVERY_IDENTITY_TRIES,

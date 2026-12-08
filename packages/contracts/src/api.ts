@@ -42,16 +42,37 @@ export type LimitsView = {
   moneyOut: { frozen: boolean; locked: boolean; lockedUntil: string | null };
 };
 
-/** Settings > Verify. `idKinds` come from the country config, never hard-coded in the web. */
+/**
+ * Settings > Verify (`GET /v1/verify`). `idKinds` are the fields the Tier 2 form asks for, in order (`["nin", "bvn"]`,
+ * or `["nin"]` with `tier2RequiresBvn` off), and `[]` when the provider cannot answer one of them; the web names
+ * them from the country config. `pending` is a tier check still with the provider (never a recovery check);
+ * `inReview` is an identity case a person is looking at. `missing` is the Tier 2 IDs a user at Tier 2 or above
+ * still lacks under today's rules (`[]` at Tier 1).
+ */
 export type VerificationView = {
   tier: number;
   pending: { checkId: string; since: string } | null;
   inReview: boolean;
   idKinds: string[];
+  missing: string[];
   tier3Enabled: boolean;
 };
 
 // ---- requests -------------------------------------------------------------------------------
+/** Tier 2: the NIN, and the BVN (null when `tier2RequiresBvn` is off). The 11-digit rules are the use case's, in its words. */
+export const VerifyIdBody = z.object({ nin: z.string().max(32), bvn: z.string().max(32).nullable() }).strict();
+/** Recovery step 1: the bank account the person cashed out to. */
+export const RecoveryBankBody = z.object({ bankCode: z.string().min(1).max(16), accountNumber: z.string().min(1).max(32) }).strict();
+/** Recovery step 2: one ID. `kind` is checked by the use case ("nin" or "bvn"), in its words. */
+export const RecoveryIdentityBody = z.object({ kind: z.string().max(16), number: z.string().max(32) }).strict();
+/** Recovery step 3: the new email or phone, as at sign-in. */
+export const RecoveryContactBody = z.object({ contact: z.string().min(1).max(254) }).strict();
+/** Recovery step 4: the code sent to the new contact. */
+export const RecoveryVerifyBody = z.object({ code: z.string().min(1).max(16) }).strict();
+/** "It wasn't me": the token from the contact-changed message. An unknown or over-long token answers as expired. */
+export const NotMeBody = z.object({ token: z.string().min(1).max(512) }).strict();
+/** `GET /v1/not-me/status?t=`: the same token, read-only. */
+export const NotMeStatusQuery = z.object({ t: z.string().min(1).max(512) });
 export const RequestCodeBody = z.object({ contact: z.string().min(1).max(254) });
 export const VerifyCodeBody = z.object({ contact: z.string().min(1).max(254), code: z.string().min(1).max(16) });
 export const SignupBody = z.object({
@@ -169,6 +190,13 @@ export const MeResponse = z
     display: z.string(),
     /** Tier 2 or above with withdrawals switched on. */
     canWithdraw: z.boolean(),
+    /** As the money-out gates decide it (`moneyOutStatus`): a freeze wins over a lock. */
+    frozen: z.boolean(),
+    /** `true` with a null `moneyOutLockedUntil` is a lock with no valid end: say "can't leave right now", no time. */
+    locked: z.boolean(),
+    moneyOutLockedUntil: Iso.nullable(),
+    /** The kill switches, for the paused banner. */
+    paused: z.object({ sends: z.boolean(), payouts: z.boolean() }).strict(),
   })
   .strict();
 export const ActivityItemJson = z
@@ -217,6 +245,23 @@ export const PublicProfileResponse = z
     markSeed: z.string(),
   })
   .strict();
+/** `GET /v1/verify` (`VerificationView`). */
+export const VerificationResponse = z
+  .object({
+    tier: z.number().int(),
+    pending: z.object({ checkId: Id, since: Iso }).strict().nullable(),
+    inReview: z.boolean(),
+    idKinds: z.array(z.enum(["nin", "bvn"])),
+    missing: z.array(z.enum(["nin", "bvn"])),
+    tier3Enabled: z.boolean(),
+  })
+  .strict();
+/** `POST /v1/verify/id`: the tier after the try (1 when the ID was stored but the rules in force ask for more), or held for a person. */
+export const VerifyIdResponse = z.union([z.object({ tier: z.union([z.literal(1), z.literal(2), z.literal(3)]) }).strict(), z.object({ review: z.literal(true) }).strict()]);
+/** `GET /v1/not-me/status`: read-only, for the page's first paint. */
+export const NotMeStatusResponse = z.object({ status: z.enum(["live", "used", "expired"]) }).strict();
+/** `POST /v1/not-me`: never a contact (pre-flight C18). */
+export const NotMeResponse = z.object({ frozen: z.literal(true) }).strict();
 export const PersonResponse = z.object({ username: z.string(), displayName: z.string(), verifiedBank: z.literal(true) }).strict();
 export const RecentPeopleResponse = z
   .object({ people: z.array(z.object({ username: z.string(), displayName: z.string(), lastSentAt: Iso }).strict()) })

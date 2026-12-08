@@ -140,6 +140,8 @@ export interface AccountRepo {
     username: string;
     displayName: string;
     createdAt: Date;
+    /** Read only to answer whether the identity is verified (Tier 2 or above); the number itself is never shown. */
+    tier: number;
     verifiedBank: boolean;
     showMemberSince: boolean;
     showPaymentsReceived: boolean;

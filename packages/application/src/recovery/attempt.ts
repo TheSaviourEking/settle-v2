@@ -92,26 +92,27 @@ type Bucket = { bucket: string; limit: number; windowMs: number };
 /**
  * Starts an attempt at the internal step `bank` (never answered: the client shows the bank form next) and
  * answers its token, which the route puts in the `settle_recovery` cookie; only its SHA-256 is stored. It lasts
- * `recoveryAttemptSeconds`. RECOVERY_OFF unless `recoveryEnabled` and a not-me secret is configured. The
- * per-IP limit is the route's (pre-flight C19).
+ * `recoveryAttemptSeconds`, until `expiresAt` (the cookie's lifetime). RECOVERY_OFF unless `recoveryEnabled` and
+ * a not-me secret is configured. The per-IP limit is the route's (pre-flight C19).
  */
-export async function startRecovery(deps: RecoveryDeps): Promise<Outcome<{ token: string }>> {
+export async function startRecovery(deps: RecoveryDeps): Promise<Outcome<{ token: string; expiresAt: Date }>> {
   const now = deps.clock.now();
   const token = Buffer.from(deps.random.bytes(32)).toString("base64url");
   const id = newId();
-  const started = await deps.uow.run(async (r) => {
-    if (!(await recoveryOn(r, now, deps.notMeTokenSecret))) return false;
+  const expiresAt = await deps.uow.run(async (r) => {
+    if (!(await recoveryOn(r, now, deps.notMeTokenSecret))) return null;
     const seconds = (await r.config.effective("risk_settings", now)).value.recoveryAttemptSeconds;
-    await r.recovery.insertAttempt({ id, tokenSha256: sha256Hex(token), expiresAt: new Date(now.getTime() + seconds * 1000), createdAt: now });
-    return true;
+    const until = new Date(now.getTime() + seconds * 1000);
+    await r.recovery.insertAttempt({ id, tokenSha256: sha256Hex(token), expiresAt: until, createdAt: now });
+    return until;
   });
-  if (!started) return recoveryOff();
+  if (!expiresAt) return recoveryOff();
   deps.log.info("recovery.start", { attemptId: id });
-  return ok({ token });
+  return ok({ token, expiresAt });
 }
 
 /** The live attempt (not expired, not dead), unlocked, with recovery still on. */
-async function liveAttempt(deps: RecoveryDeps, token: string): Promise<Outcome<never> | RecoveryAttempt> {
+async function liveAttempt(deps: Pick<RecoveryDeps, "uow" | "clock" | "notMeTokenSecret">, token: string): Promise<Outcome<never> | RecoveryAttempt> {
   const now = deps.clock.now();
   return deps.uow.run(async (r) => {
     if (!(await recoveryOn(r, now, deps.notMeTokenSecret))) return recoveryOff();
@@ -119,6 +120,17 @@ async function liveAttempt(deps: RecoveryDeps, token: string): Promise<Outcome<n
   });
 }
 const isAttempt = (x: Outcome<never> | RecoveryAttempt): x is RecoveryAttempt => !("kind" in x);
+
+/**
+ * Where a live attempt stands, for a page reload: `{ step }` as the step routes answer it, or `{}` at the internal
+ * `bank` step (as start answers: the bank form). RECOVERY_EXPIRED for an ended, dead or unknown attempt and
+ * RECOVERY_OFF, as every step. Read-only, and nothing about the account.
+ */
+export async function recoveryStatus(deps: Pick<RecoveryDeps, "uow" | "clock" | "notMeTokenSecret">, token: string): Promise<Outcome<{ step?: RecoveryStep }>> {
+  const a = await liveAttempt(deps, token);
+  if (!isAttempt(a)) return a;
+  return ok(a.step === "bank" ? {} : { step: a.step });
+}
 
 /**
  * Step 1: the bank account. It is resolved with the bank directory (an account no bank knows is

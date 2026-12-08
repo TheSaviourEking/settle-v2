@@ -67,8 +67,30 @@ describe("profile queries", () => {
       walletStatus: "ready",
       balance: 0n,
       canWithdraw: false,
+      frozen: false,
+      locked: false,
+      moneyOutLockedUntil: null,
+      paused: { sends: false, payouts: false },
     });
     expect(await getMe(deps, "0192f0a0-0000-7000-8000-0000000000ff")).toBeNull();
+  });
+  it("getMe reports a freeze, a lock and the paused switches as the gates decide them", async () => {
+    await seed();
+    const now = new Date("2026-11-19T10:00:00Z");
+    const deps = { uow: t.uow, clock: new FixedClock(now) };
+    const until = new Date("2026-11-20T10:00:00Z");
+    await t.owner`update users set money_out_locked_until = ${until} where id = ${ADA}`;
+    expect(await getMe(deps, ADA)).toMatchObject({ frozen: false, locked: true, moneyOutLockedUntil: until });
+    // 'infinity' is a valid timestamptz that no JavaScript Date can hold: locked, with no unlock time.
+    await t.owner`update users set money_out_locked_until = 'infinity' where id = ${ADA}`;
+    expect(await getMe(deps, ADA)).toMatchObject({ frozen: false, locked: true, moneyOutLockedUntil: null });
+    // A freeze wins over a lock.
+    await t.owner`update users set frozen_at = ${now} where id = ${ADA}`;
+    expect(await getMe(deps, ADA)).toMatchObject({ frozen: true, locked: false, moneyOutLockedUntil: null });
+    await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
+      select 'feature_flags', 10, value || ${t.owner.json({ sendsPaused: true, payoutsPaused: true })}::jsonb, '2026-01-01', 'seed', 'test'
+      from config_versions where kind = 'feature_flags' and version = 1`;
+    expect((await getMe(deps, ADA))?.paused).toEqual({ sends: true, payouts: true });
   });
   it("canWithdraw needs Tier 2 and the withdrawals flag together", async () => {
     await seed();
@@ -87,7 +109,7 @@ describe("profile queries", () => {
   it("getPublicProfile exposes the trust signals; member-since is the Lagos month", async () => {
     await seed();
     // 23:59:59Z on 15 Mar is still March in Lagos (UTC+1).
-    expect(await getPublicProfile({ uow: t.uow }, "ADA")).toEqual({ username: "ada", displayName: "Ada Okonkwo", verifiedBank: false, memberSince: "2026-03", paymentsReceived: 0 });
+    expect(await getPublicProfile({ uow: t.uow }, "ADA")).toEqual({ username: "ada", displayName: "Ada Okonkwo", verifiedBank: false, identityVerified: false, memberSince: "2026-03", paymentsReceived: 0 });
     expect(await getPublicProfile({ uow: t.uow }, "nobody")).toBeNull();
     expect(await getPublicProfile({ uow: t.uow }, "a b")).toBeNull();
     await t.owner`update users set created_at = '2026-03-31T23:30:00Z' where id = ${ADA}`;
@@ -107,7 +129,7 @@ describe("profile queries", () => {
     expect(await setPrivacy({ uow: t.uow }, ADA, { showMemberSince: false })).toEqual({ showMemberSince: false, showPaymentsReceived: true });
     expect(await getPublicProfile({ uow: t.uow }, "ada")).toMatchObject({ memberSince: null, paymentsReceived: 1 });
     await setPrivacy({ uow: t.uow }, ADA, { showPaymentsReceived: false });
-    expect(await getPublicProfile({ uow: t.uow }, "ada")).toEqual({ username: "ada", displayName: "Ada Okonkwo", verifiedBank: false, memberSince: null, paymentsReceived: null });
+    expect(await getPublicProfile({ uow: t.uow }, "ada")).toEqual({ username: "ada", displayName: "Ada Okonkwo", verifiedBank: false, identityVerified: false, memberSince: null, paymentsReceived: null });
     // Turning one back on leaves the other alone; an empty change changes nothing.
     expect(await setPrivacy({ uow: t.uow }, ADA, { showMemberSince: true })).toEqual({ showMemberSince: true, showPaymentsReceived: false });
     expect(await setPrivacy({ uow: t.uow }, ADA, {})).toEqual({ showMemberSince: true, showPaymentsReceived: false });
@@ -123,7 +145,17 @@ describe("profile queries", () => {
     for (const secret of ["058", "GTBank", "Guaranty", "ada.secret", "2348031234567", "0123456789", "6789", "balance", "bank_name", "bankName", "5000000"]) {
       expect(json).not.toContain(secret);
     }
-    expect(Object.keys(p ?? {}).sort()).toEqual(["displayName", "memberSince", "paymentsReceived", "username", "verifiedBank"]);
+    expect(Object.keys(p ?? {}).sort()).toEqual(["displayName", "identityVerified", "memberSince", "paymentsReceived", "username", "verifiedBank"]);
+  });
+  it("identityVerified is true from Tier 2, and the tier number itself is never part of the profile", async () => {
+    await seed();
+    const shown = async () => (await getPublicProfile({ uow: t.uow }, "ada"))?.identityVerified;
+    expect(await shown()).toBe(false);
+    await t.owner`update users set tier = 2 where id = ${ADA}`;
+    expect(await shown()).toBe(true);
+    await t.owner`update users set tier = 3 where id = ${ADA}`;
+    expect(await shown()).toBe(true);
+    expect(Object.keys((await getPublicProfile({ uow: t.uow }, "ada")) ?? {})).not.toContain("tier");
   });
   it("an unverified bank account does not make a user verified", async () => {
     await seed();

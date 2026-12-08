@@ -4,7 +4,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { handleError, handleNotFound } from "./middleware/errors.js";
 import { requestLog } from "./middleware/requestLog.js";
-import { API_BODY_LIMIT, HOOK_BODY_LIMIT, limitBody, rawBody } from "./middleware/rawBody.js";
+import { API_BODY_LIMIT, HOOK_BODY_LIMIT, limitBody, rawBody, UPLOAD_BODY_LIMIT, UPLOAD_PATHS } from "./middleware/rawBody.js";
 import { activityRoutes } from "./routes/activity.js";
 import { authRoutes } from "./routes/auth.js";
 import { cashoutRoutes } from "./routes/cashout.js";
@@ -12,15 +12,19 @@ import { bankRoutes } from "./routes/banks.js";
 import { healthRoutes } from "./routes/health.js";
 import { hookRoutes } from "./routes/hooks.js";
 import { linkRoutes } from "./routes/links.js";
+import { limitRoutes } from "./routes/limits.js";
 import { meRoutes } from "./routes/me.js";
+import { notMeRoutes } from "./routes/notMe.js";
 import { peopleRoutes } from "./routes/people.js";
 import { publicRoutes } from "./routes/public.js";
 import { receiptRoutes } from "./routes/receipts.js";
+import { recoveryRoutes } from "./routes/recovery.js";
 import { requestRoutes } from "./routes/requests.js";
 import { sendRoutes } from "./routes/sends.js";
 import { signupRoutes } from "./routes/signup.js";
 import { stepUpRoutes } from "./routes/stepUp.js";
 import { testRoutes } from "./routes/testing.js";
+import { verifyRoutes } from "./routes/verify.js";
 import { withdrawalRoutes } from "./routes/withdrawals.js";
 import type { AppDeps, AppEnv, Fakes } from "./types.js";
 
@@ -64,9 +68,11 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const v1 = new Hono<AppEnv>();
   const isHook = (path: string): boolean => path.startsWith("/v1/hooks/");
 
-  // Webhooks: exact bytes, 256 KB. Everything else: small JSON, the web origin only, never cached.
+  // Webhooks: exact bytes, 256 KB. The two document routes: their photos. Everything else: small JSON, the web
+  // origin only, never cached.
   v1.use("/hooks/*", limitBody(HOOK_BODY_LIMIT), rawBody);
   const apiLimit = limitBody(API_BODY_LIMIT);
+  const uploadLimit = limitBody(UPLOAD_BODY_LIMIT);
   const apiCors = cors({
     origin: deps.env.webOrigin,
     credentials: true,
@@ -75,7 +81,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     maxAge: 600,
   });
   v1.use("*", (c, next) => (isHook(c.req.path) ? next() : apiCors(c, next)));
-  v1.use("*", (c, next) => (isHook(c.req.path) ? next() : apiLimit(c, next)));
+  v1.use("*", (c, next) => (isHook(c.req.path) ? next() : UPLOAD_PATHS.has(c.req.path) ? uploadLimit(c, next) : apiLimit(c, next)));
   // x-forwarded-for is ignored without TRUST_PROXY; say so once, since it usually means a misconfigured proxy.
   let warnedForwarded = false;
   v1.use("*", async (c, next) => {
@@ -105,6 +111,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   v1.route("/", requestRoutes(deps));
   v1.route("/", stepUpRoutes(deps));
   v1.route("/", receiptRoutes(deps));
+  v1.route("/", verifyRoutes(deps));
+  v1.route("/", limitRoutes(deps));
+  v1.route("/", recoveryRoutes(deps));
+  v1.route("/", notMeRoutes(deps));
   v1.route("/", hookRoutes(deps));
 
   v1.route("/", publicRoutes(deps));

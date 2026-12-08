@@ -1,12 +1,11 @@
 import { completeRecovery, settleCheck } from "@settle/application";
 import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, TestFrozenBody, TestKycDecideBody, TestKycDocumentResultBody, TestKycIdentityBody, TestRipenBody, TestScreeningBlockBody, TestScreeningPersonBody, TestTierBody, usd } from "@settle/contracts";
 import { Hono } from "hono";
-import type { Logger } from "@settle/ports";
 import { ApiError, parseJson, unwrap } from "../middleware/errors.js";
 import { ipOf } from "../middleware/rateLimit.js";
+import { quiet } from "../log.js";
 import type { AppDeps, AppEnv, Fakes } from "../types.js";
 
-const quiet: Logger = { info: () => {}, warn: () => {}, error: () => {}, child: () => quiet };
 
 /** Test-only. app.ts registers this only when PROVIDERS=fake and SETTLE_ENV !== "production". */
 export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env" | "uow" | "clock" | "logger" | "notMeTokenSecret">): Hono<AppEnv> {

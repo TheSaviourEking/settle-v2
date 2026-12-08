@@ -5,6 +5,8 @@ const SECRET_KEY = /(private_?key|secret|token|password|pepper|api_?key|authoriz
 const CODE_KEY = /code/i;
 const SIGN_IN_CODE = /^\d{4,8}$/;
 const ACCOUNT_KEY = /^account_?number$/i;
+/** A BVN or NIN under its own key: masked to the last four like an account number, even as a JSON number. */
+const NATIONAL_ID_KEY = /^(bvn|nin|id_?number)$/i;
 const TX_HASH_KEY = /^tx_?hash$/i;
 const MAX_DEPTH = 12;
 
@@ -74,6 +76,7 @@ function redactUnsafe(value: unknown, seen: Set<object>, depth: number): unknown
 function redactEntry(key: string, v: unknown, seen: Set<object>, depth: number): unknown {
   if (SECRET_KEY.test(key)) return REDACTED;
   if (ACCOUNT_KEY.test(key)) return typeof v === "string" || typeof v === "number" ? `******${String(v).slice(-4)}` : REDACTED;
+  if (NATIONAL_ID_KEY.test(key)) return typeof v === "string" || typeof v === "number" ? `*******${String(v).slice(-4)}` : REDACTED;
   if (CODE_KEY.test(key) && (typeof v === "string" || typeof v === "number") && SIGN_IN_CODE.test(String(v))) return REDACTED;
   if (TX_HASH_KEY.test(key) && typeof v === "string") return v;
   return redactValue(v, seen, depth);
