@@ -52,7 +52,7 @@ const uploadInvalid = () => refuse("UPLOAD_INVALID", `Each photo must be a JPEG 
 const unreadable = () => refuse("UPLOAD_INVALID", `We couldn't use those photos. Take them again in good light, with the whole ${DOCUMENT_NAME} in view. ${SAFE}`);
 const badAddress = () => refuse("VALIDATION", `Add your street address, city and state in Nigeria. ${SAFE}`);
 const inReview = () => refuse("VERIFICATION_IN_REVIEW", `We're already checking your details and will email you when it's done. ${SAFE}`);
-const busy = () => refuse("RATE_LIMITED", `We're still sending your last photos. Wait half a minute and try again. ${SAFE}`);
+const busy = () => refuse("RATE_LIMITED", `Wait half a minute and try again. ${SAFE}`);
 const rateLimited = () =>
   refuse("RATE_LIMITED", `You've sent ${DOCUMENTS_PER_DAY} documents today. You can try again after midnight, Lagos time. ${SAFE} Getting paid is never paused by a limit.`);
 const unavailable = () => refuse("VERIFICATION_UNAVAILABLE", `We couldn't send your photos right now, and this try doesn't count. ${SAFE} Try again shortly.`);
@@ -62,8 +62,9 @@ const unavailable = () => refuse("VERIFICATION_UNAVAILABLE", `We couldn't send y
  *  1. `tier3Enabled` (TIER_OFF); Tier 2 first (TIER_REQUIRED); a Tier 3 user has nothing to add (CONFLICT).
  *  2. The address must be a Nigerian street address (VALIDATION); each image a JPEG or PNG of at most 5 MB, by
  *     its magic bytes (UPLOAD_INVALID).
- *  3. An open person-screen or document-review case is VERIFICATION_IN_REVIEW; then one submission in flight per
- *     user and `DOCUMENTS_PER_DAY` per Lagos day (RATE_LIMITED).
+ *  3. An open person-screen or document-review case, or a tier check still `pending` (`pendingCheckOf`), is
+ *     VERIFICATION_IN_REVIEW; then one submission in flight per user and `DOCUMENTS_PER_DAY` per Lagos day
+ *     (RATE_LIMITED).
  *  4. The check id is generated first and sent as `ref`. `unknown` (or a throw) is VERIFICATION_UNAVAILABLE and
  *     stores nothing; a refusal is a counted `rejected` check and UPLOAD_INVALID.
  *  5. Then, in one transaction, the address (the repo seals it) and the `pending` check with its provider ref.
@@ -85,6 +86,8 @@ export async function submitTier3(
     if (!address) return badAddress();
     if (!isUploadImage(i.front) || !isUploadImage(i.selfie) || (i.back !== undefined && !isUploadImage(i.back))) return uploadInvalid();
     if ((await r.compliance.openCasesOf(userId)).some((c) => IN_REVIEW.has(c.kind))) return inReview();
+    // One tier check at a time: a document still with the provider is answered by the poll, not by another.
+    if (await r.compliance.pendingCheckOf(userId)) return inReview();
     // Serialises submissions per user (consumeRate holds the bucket's lock), so parallel tries cannot all pass the count.
     if (!(await r.identity.consumeRate([{ bucket: `kyc:document:${userId}`, limit: 1, windowMs: DOCUMENT_GUARD_MS }], now))) return busy();
     if ((await r.compliance.countChecksSince(userId, ["document"], lagosDayStart(now))) >= DOCUMENTS_PER_DAY) return rateLimited();

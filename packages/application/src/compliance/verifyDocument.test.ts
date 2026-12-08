@@ -59,9 +59,11 @@ const later = () => clock.advance(31_000);
 const checks = () => t.owner<{ id: string; status: string; kind: string; purpose: string; provider_ref: string | null }[]>`
   select id, status, kind, purpose, provider_ref from identity_checks where user_id = ${ADA} order by created_at, id`;
 const kycStatus = () => t.uow.run((r) => r.compliance.kycStatus(ADA));
+/** What a decision does to the user's pending document checks, so the next one may be sent. */
+const rejectPending = () => t.owner`update identity_checks set status = 'rejected', decided_at = ${NOW.toISOString()} where user_id = ${ADA} and status = 'pending'`;
 
 describe("submitTier3", () => {
-  it("stores the address and a pending document check, and the providerRef is doc_ plus the check id", async () => {
+  it("the providerRef is doc_ plus the check id", async () => {
     const r = await submitTier3(deps(), ADA, input());
     expect(r.kind).toBe("ok");
     const checkId = r.kind === "ok" ? r.value.checkId : "";
@@ -89,7 +91,7 @@ describe("submitTier3", () => {
     const pdf = new Uint8Array([...Buffer.from("%PDF-1.7\n"), ...randomBytes(32)]);
     const big = image(JPEG_HEAD, new Uint8Array(6 * 1024 * 1024));
     expect(big.byteLength).toBeGreaterThan(MAX_UPLOAD_BYTES);
-    for (const bad of [{ front: pdf }, { front: big }, { selfie: pdf }, { back: pdf }, { front: new Uint8Array() }, { selfie: image([0xff, 0xd8]) }]) {
+    for (const bad of [{ front: pdf }, { front: big }, { selfie: pdf }, { back: pdf }, { front: new Uint8Array() }, { selfie: image([0xff, 0xd8], new Uint8Array(48)) }]) {
       const r = await submitTier3(deps(), ADA, input(bad));
       expect(codeOf(r), Object.keys(bad).join()).toBe("UPLOAD_INVALID");
       expect(r.kind === "rejected" && r.message).toMatch(/JPEG or PNG/);
@@ -117,38 +119,64 @@ describe("submitTier3", () => {
     expect((await t.uow.run((r) => r.compliance.getKyc(ADA)))?.address).toEqual(ADDRESS);
   });
 
-  it("the images are never stored", async () => {
-    const marks = [randomBytes(40), randomBytes(40), randomBytes(40)];
-    const front = image(JPEG_HEAD, marks[0]);
-    const back = image(PNG_HEAD, marks[1]);
-    const selfie = image(JPEG_HEAD, marks[2]);
+  it("the images are never stored: not after an accepted, a refused or an unknown submission", async () => {
+    const MB = 1024 * 1024;
+    const sizes = () =>
+      t.owner<{ n: string }[]>`select (pg_total_relation_size('identity_checks') + pg_total_relation_size('users_kyc') + pg_total_relation_size('outbox'))::text as n`.then((x) => Number(x[0]?.n));
+    const before = await sizes();
+    /** ~1 MB photos, each starting with a mark the scan looks for. */
+    const photos = () => {
+      const marks = [randomBytes(40), randomBytes(40), randomBytes(40)];
+      const body = (m: Buffer) => Buffer.concat([m, randomBytes(MB)]);
+      return { marks, front: image(JPEG_HEAD, body(marks[0] ?? Buffer.alloc(0))), back: image(PNG_HEAD, body(marks[1] ?? Buffer.alloc(0))), selfie: image(JPEG_HEAD, body(marks[2] ?? Buffer.alloc(0))) };
+    };
+    const scan = async (marks: Buffer[]) => {
+      // No column of any table holds them, in any encoding.
+      const tables = await t.owner<{ s: string; n: string }[]>`
+        select table_schema as s, table_name as n from information_schema.tables
+        where table_type = 'BASE TABLE' and table_schema not in ('pg_catalog', 'information_schema')`;
+      expect(tables.map((x) => x.n)).toEqual(expect.arrayContaining(["identity_checks", "users_kyc", "outbox"]));
+      let dump = "";
+      for (const { s, n } of tables) {
+        const rows = await t.owner.unsafe<{ row: string }[]>(`select t::text as row from "${s}"."${n}" t`);
+        dump += rows.map((r) => r.row).join("\n");
+      }
+      dump = dump.toLowerCase();
+      for (const m of marks) {
+        for (const encoded of [m.toString("hex"), m.toString("base64").slice(0, 40), m.toString("base64url").slice(0, 40), m.subarray(0, 16).toString("latin1")]) {
+          expect(dump.includes(encoded.toLowerCase())).toBe(false);
+        }
+      }
+      // Nor any log line.
+      const logged = JSON.stringify(logs);
+      for (const m of marks) expect(logged).not.toContain(m.toString("hex"));
+      expect(logs.every((l) => Object.keys(l).every((k) => ["event", "checkId", "outcome", "result"].includes(k)))).toBe(true);
+    };
     logs.length = 0;
-    expect(codeOf(await submitTier3(deps(), ADA, input({ front, back, selfie })))).toBe("ok");
+
+    const refusing: KycProvider = { ...kyc, submitDocument: async () => ({ kind: "rejected", code: "IMAGE_UNREADABLE", message: "x" }) };
+    const refused = photos();
+    expect(codeOf(await submitTier3(deps({ kyc: refusing }), ADA, input(refused)))).toBe("UPLOAD_INVALID");
+    await scan(refused.marks);
+    later();
+
+    const unsure: KycProvider = { ...kyc, submitDocument: async () => ({ kind: "unknown", evidence: "timeout" }) };
+    const unknown = photos();
+    expect(codeOf(await submitTier3(deps({ kyc: unsure }), ADA, input(unknown)))).toBe("VERIFICATION_UNAVAILABLE");
+    await scan(unknown.marks);
+    later();
+
+    const accepted = photos();
+    expect(codeOf(await submitTier3(deps(), ADA, input(accepted)))).toBe("ok");
     // The provider received them, once.
     expect(submitted).toHaveLength(1);
-    expect(submitted[0]?.front).toEqual(front);
-    expect(submitted[0]?.back).toEqual(back);
-    expect(submitted[0]?.selfie).toEqual(selfie);
-    // No column of any table holds them, in any encoding.
-    const tables = await t.owner<{ s: string; n: string }[]>`
-      select table_schema as s, table_name as n from information_schema.tables
-      where table_type = 'BASE TABLE' and table_schema not in ('pg_catalog', 'information_schema')`;
-    expect(tables.map((x) => x.n)).toEqual(expect.arrayContaining(["identity_checks", "users_kyc", "outbox"]));
-    let dump = "";
-    for (const { s, n } of tables) {
-      const rows = await t.owner.unsafe<{ row: string }[]>(`select t::text as row from "${s}"."${n}" t`);
-      dump += rows.map((r) => r.row).join("\n");
-    }
-    dump = dump.toLowerCase();
-    for (const m of marks) {
-      for (const encoded of [m.toString("hex"), m.toString("base64").slice(0, 40), m.toString("base64url").slice(0, 40), m.subarray(0, 16).toString("latin1")]) {
-        expect(dump.includes(encoded.toLowerCase())).toBe(false);
-      }
-    }
-    // Nor any log line.
-    const logged = JSON.stringify(logs);
-    for (const m of marks) expect(logged).not.toContain(m.toString("hex"));
-    expect(logs.every((l) => Object.keys(l).every((k) => ["event", "checkId", "outcome", "result"].includes(k)))).toBe(true);
+    expect(submitted[0]?.front).toEqual(accepted.front);
+    expect(submitted[0]?.back).toEqual(accepted.back);
+    expect(submitted[0]?.selfie).toEqual(accepted.selfie);
+    await scan([...refused.marks, ...unknown.marks, ...accepted.marks]);
+
+    // Nine photos of ~1 MB went in; the tables that hold a submission grew by far less than one.
+    expect(await sizes()).toBeLessThan(before + MB / 4);
   });
 
   it("an unknown answer stores nothing and spends nothing", async () => {
@@ -176,6 +204,7 @@ describe("submitTier3", () => {
   it("a fourth document in one Lagos day is RATE_LIMITED", async () => {
     for (let i = 0; i < DOCUMENTS_PER_DAY; i++) {
       expect(codeOf(await submitTier3(deps(), ADA, input()))).toBe("ok");
+      await rejectPending();
       later();
     }
     const r = await submitTier3(deps(), ADA, input());
@@ -207,6 +236,24 @@ describe("submitTier3", () => {
       await t.uow.run((r) => r.compliance.closeCase(id, "test", null, NOW));
     }
     expect(submitted).toEqual([]);
+  });
+
+  it("a pending document check is VERIFICATION_IN_REVIEW, with nothing sent, until it is decided", async () => {
+    expect(codeOf(await submitTier3(deps(), ADA, input()))).toBe("ok");
+    later();
+    const r = await submitTier3(deps(), ADA, input());
+    expect(codeOf(r)).toBe("VERIFICATION_IN_REVIEW");
+    expect(submitted).toHaveLength(1);
+    await rejectPending();
+    expect(codeOf(await submitTier3(deps(), ADA, input()))).toBe("ok");
+  });
+
+  it("the in-flight guard asks only to wait, which is true after a failed try too", async () => {
+    const unsure: KycProvider = { ...kyc, submitDocument: async () => ({ kind: "unknown", evidence: "timeout" }) };
+    expect(codeOf(await submitTier3(deps({ kyc: unsure }), ADA, input()))).toBe("VERIFICATION_UNAVAILABLE");
+    const r = await submitTier3(deps(), ADA, input());
+    expect(codeOf(r)).toBe("RATE_LIMITED");
+    expect(r.kind === "rejected" && r.message).toBe("Wait half a minute and try again. Your balance and limits are unchanged.");
   });
 
   it("a tier 3 user is refused, with nothing sent", async () => {
