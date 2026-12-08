@@ -189,6 +189,21 @@ describe("recovery attempts", () => {
     expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1))).toEqual([expired]);
   });
 
+  it("awaitingCompletion lists a frozen user's attempts after every other, oldest first within each", async () => {
+    const make = async (userId: string, createdAt: Date) => {
+      const a = await attempt({ createdAt });
+      expect(await t.uow.run((r) => r.recovery.advanceAttempt(a.id, "bank", { userId, step: "awaiting_review", identityPassedAt: NOW }))).toBe(true);
+      return a.id;
+    };
+    const adaOld = await make(ADA, at(-2 * MIN));
+    const adaNew = await make(ADA, at(2 * MIN));
+    const bob = await make(BOB, NOW);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10))).toEqual([adaOld, bob, adaNew]);
+    await t.uow.run((r) => r.accounts.setFrozen(ADA, NOW));
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10))).toEqual([bob, adaOld, adaNew]);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1))).toEqual([bob]);
+  });
+
   it("the step-1 bank key is the bank code and the number's blind index, set once, never the number", async () => {
     const a = await attempt();
     const b = await attempt();

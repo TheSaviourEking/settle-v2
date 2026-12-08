@@ -1102,8 +1102,8 @@ export interface RecoveryRepo {
   attemptByDocumentCheck(checkId: string): Promise<RecoveryAttempt | null>;
   /**
    * Ids of attempts at `awaiting_review` that may complete now: identity passed, or their document check is
-   * `approved`. Oldest first, at most `limit`, expired or not. No lock: the worker's retry sweep for completions
-   * that failed after the check was decided.
+   * `approved`. Oldest first, at most `limit`, expired or not, with a frozen user's attempts (held for ops) after
+   * all the others. No lock: the worker's retry sweep for completions that failed after the check was decided.
    */
   awaitingCompletion(limit: number): Promise<string[]>;
   /** Applies `patch` only if the attempt is at `fromStep` (or one of them). False otherwise: nothing changes. */

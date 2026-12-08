@@ -145,6 +145,7 @@ export const TestKycDecideBody = z.object({ checkId: z.string().uuid(), decision
 export const TestScreeningPersonBody = z.object({ lastName: z.string().min(1).max(64), result: z.enum(["clear", "review", "blocked"]) }).strict();
 export const TestScreeningBlockBody = z.object({ address: z.string().min(1).max(128) }).strict();
 export const TestTierBody = z.object({ username: z.string().min(1).max(64), tier: z.number().int().min(1).max(3) }).strict();
+export const TestFrozenBody = z.object({ username: z.string().min(1).max(64) }).strict();
 export const TestRipenBody = z.object({ username: z.string().min(1).max(64), address: z.string().min(1).max(128) }).strict();
 export const TestConfirmBody = z.object({ txHash: z.string().min(1).max(128), n: z.number().int().min(1).max(1_000_000) });
 

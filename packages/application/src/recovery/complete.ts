@@ -59,7 +59,9 @@ export const RECOVERY_AWAITING_MAX_MS = 7 * 86_400_000;
  * this order:
  *  0. the user-row lock first, then the step (`advanceAttempt` to `done`), then the attempt read again under
  *     that row lock: a contact replaced meanwhile (a new code pending, or with `expectContact` any contact but
- *     the one whose code was entered) rolls it all back;
+ *     the one whose code was entered) rolls it all back. A frozen user's attempt is held for ops instead: it
+ *     moves to (or stays at) `awaiting_review`, logged `recovery.held_frozen`, and nothing else changes; once ops
+ *     unfreezes, the sweep completes it (the age bound still applies);
  *  1. the old-contacts snapshot (`contactsOf`), and the `contact_changes` row with the new contact sealed, its
  *     blind index, `hold_until` and `not_me_token_sha256` (the change id is generated first; D13). False: the
  *     attempt already has a change, so the move to `done` commits (logged `already_changed`) and nothing else;
@@ -95,7 +97,7 @@ export async function finishRecovery(
       if (!(await recoveryOn(r, now, secret))) throw new Stop(recoveryOff());
       const risk = (await r.config.effective("risk_settings", now)).value;
       // The user-row lock first (D12): a sign-in in flight holds it FOR SHARE, so it finishes first.
-      await r.accounts.lockCashoutProfile(userId);
+      const frozen = (await r.accounts.lockCashoutProfile(userId))?.frozenAt != null;
       const before = await r.recovery.attemptById(attemptId);
       if (!before) throw new Stop(recoveryExpired());
       if (!fromSteps.includes(before.step)) return ok({ step: answerStep(before.step) });
@@ -104,13 +106,20 @@ export async function finishRecovery(
         if (await r.recovery.advanceAttempt(before.id, fromSteps, { step: "dead" })) return ok({ step: "dead" as const });
         return ok({ step: answerStep((await r.recovery.attemptById(before.id))?.step ?? before.step) });
       }
-      if (!(await r.recovery.advanceAttempt(before.id, fromSteps, { step: "done" }))) {
+      // A frozen account (someone pressed "It wasn't me", or ops froze it) is held for ops: it waits at
+      // `awaiting_review` until ops unfreezes, and the next sweep completes it.
+      if (!(await r.recovery.advanceAttempt(before.id, fromSteps, { step: frozen ? "awaiting_review" : "done" }))) {
         return ok({ step: answerStep((await r.recovery.attemptById(before.id))?.step ?? before.step) });
       }
-      // Read again now this transaction holds the row: what it says is what completes.
+      // Read again now this transaction holds the row: what it says is what completes (or is held).
       const a = await r.recovery.attemptById(attemptId);
       if (!a || a.newContact === null || a.codeHmac !== null || !sameContact(a.newContact, expectContact) || !(await identityProved(r, a))) {
         throw new Stop(ok({ step: answerStep(before.step) }));
+      }
+      if (frozen) {
+        // Nothing changes: no contact, no session revoked, no hold. Identity is proved, so the answer reveals nothing new.
+        deps.log.info("recovery.held_frozen", { attemptId: a.id });
+        return ok({ step: "awaiting_review" as const });
       }
       const newContact = a.newContact;
       const oldContacts = await r.accounts.contactsOf(userId);

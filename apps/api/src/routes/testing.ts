@@ -1,5 +1,5 @@
 import { completeRecovery, settleCheck } from "@settle/application";
-import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, TestKycDecideBody, TestKycDocumentResultBody, TestKycIdentityBody, TestRipenBody, TestScreeningBlockBody, TestScreeningPersonBody, TestTierBody, usd } from "@settle/contracts";
+import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, TestFrozenBody, TestKycDecideBody, TestKycDocumentResultBody, TestKycIdentityBody, TestRipenBody, TestScreeningBlockBody, TestScreeningPersonBody, TestTierBody, usd } from "@settle/contracts";
 import { Hono } from "hono";
 import type { Logger } from "@settle/ports";
 import { ApiError, parseJson, unwrap } from "../middleware/errors.js";
@@ -87,6 +87,19 @@ export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env" | "uow" | "cl
     const body = await parseJson(c, TestTierBody);
     if (!(await fakes.users.setTier(body.username, body.tier))) throw new ApiError("NOT_FOUND", "Unknown user");
     return c.json({ tier: body.tier });
+  });
+
+  /**
+   * Freezes a user by username, through the same `setFrozen` as "It wasn't me" (pre-flight C14). There is no
+   * unfreeze route: the app role cannot clear `frozen_at` (only ops can), so a test freezes a fresh user and
+   * leaves it frozen.
+   */
+  app.post("/_test/users/frozen", async (c) => {
+    const body = await parseJson(c, TestFrozenBody);
+    const userId = await fakes.users.idOf(body.username);
+    if (userId === null) throw new ApiError("NOT_FOUND", "Unknown user");
+    await deps.uow.run((r) => r.accounts.setFrozen(userId, deps.clock.now()));
+    return c.body(null, 204);
   });
 
   /** Ends a saved withdrawal address's cooling-off now, so e2e tests need not wait 24 hours. */

@@ -26,3 +26,4 @@ export {
   type RecoveryDeps,
 } from "./recovery/attempt.js";
 export { completeAwaitingRecoveries, completeRecovery, RECOVERY_AWAITING_MAX_MS, RECOVERY_SWEEP_BATCH, type CompleteRecoveryDeps } from "./recovery/complete.js";
+export { notMe, notMeStatus, type NotMeDeps, type NotMeStatus } from "./recovery/notMe.js";

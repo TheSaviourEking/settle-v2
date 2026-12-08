@@ -120,6 +120,16 @@ describe("compose with PROVIDERS=real", () => {
     }
   });
 
+  it("the freeze test route is absent when PROVIDERS=real", async () => {
+    for (const e of [realEnv(), { ...realEnv(), enableTestRoutes: true, testRoutesKey: KEY }]) {
+      await withComposed(e, async (c) => {
+        const body = { json: { username: "ada" } };
+        expect((await req(c, "POST", "/v1/_test/users/frozen", body)).status).toBe(404);
+        expect((await req(c, "POST", "/v1/_test/users/frozen", { ...body, headers: { "x-settle-test-key": KEY } })).status).toBe(404);
+      });
+    }
+  });
+
   it("the real-mode composition root screens addresses against the sanctions list", async () => {
     await withComposed(realEnv(), async (c) => {
       expect(c.services.screening.manifest.provider).toBe("sanctions-list");

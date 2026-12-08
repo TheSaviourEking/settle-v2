@@ -297,3 +297,90 @@ describe("a person's decision and the sweep", () => {
     expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10))).toEqual([]);
   });
 });
+
+describe("a frozen account's recovery is held for ops", () => {
+  const sweep = () => completeAwaitingRecoveries({ uow: t.uow, log, completeRecovery: (id) => completeRecovery(deps(), id) });
+  const lockedUntil = async () => (await t.owner<{ money_out_locked_until: Date | null }[]>`select money_out_locked_until from users where id = ${ADA}`)[0]?.money_out_locked_until;
+  const securityNotices = () => t.owner`select 1 from outbox where topic = 'notify.security'`;
+  const freeze = () => t.uow.run((r) => r.accounts.setFrozen(ADA, NOW));
+  // Only the owner (ops unfreeze) clears a freeze.
+  const unfreeze = () => t.owner`update users set frozen_at = null where id = ${ADA}`;
+
+  it("a recovery that proves identity on a frozen account ends at awaiting_review with nothing changed", async () => {
+    await freeze();
+    const old = await t.uow.run((r) => issueSession(r, deps().random, { userId: ADA, userAgent: "old", now: NOW }));
+    const a = await at("contact");
+    const code = await sendCode(a.token);
+    logs.length = 0;
+    // Identity is already proved here, so the held answer reveals nothing new; no session is issued.
+    expect(await recoveryVerify(deps(), a.token, { code, userAgent: "x" })).toEqual(ok({ step: "awaiting_review" }));
+    expect((await attemptOf(a.token))?.step).toBe("awaiting_review");
+    expect(logs).toContainEqual({ event: "recovery.held_frozen", attemptId: a.id });
+    expect(await changes()).toEqual([]);
+    expect(await contacts()).toEqual([{ kind: "email", value: "ada@example.com" }]);
+    expect(await resolveSession(deps(), old)).toMatchObject({ userId: ADA });
+    expect(await lockedUntil()).toBeNull();
+    expect(await securityNotices()).toEqual([]);
+    // The worker's completion and the sweep hold it too, with no error and a clean heartbeat.
+    expect(await completeRecovery(deps(), a.id)).toEqual(ok({ step: "awaiting_review" }));
+    logs.length = 0;
+    expect(await sweep()).toBe(true);
+    expect(logs.filter((l) => l.event === "recovery.sweep")).toEqual([]);
+    expect(logs).toContainEqual({ event: "recovery.held_frozen", attemptId: a.id });
+    expect((await attemptOf(a.token))?.step).toBe("awaiting_review");
+    expect(await changes()).toEqual([]);
+  });
+
+  it("after an owner-role unfreeze the sweep completes it", async () => {
+    await freeze();
+    const a = await at("contact");
+    const code = await sendCode(a.token);
+    expect(await recoveryVerify(deps(), a.token, { code, userAgent: "x" })).toEqual(ok({ step: "awaiting_review" }));
+    expect(await sweep()).toBe(true);
+    expect((await attemptOf(a.token))?.step).toBe("awaiting_review");
+    await unfreeze();
+    clock.advance(3_600_000);
+    expect(await sweep()).toBe(true);
+    expect((await attemptOf(a.token))?.step).toBe("done");
+    expect(await contacts()).toEqual([{ kind: "email", value: "ada@example.com" }, { kind: "phone", value: NEW_PHONE.value }]);
+    expect(await changes()).toEqual([{ id: expect.any(String), attempt_id: a.id }]);
+  });
+
+  it("an approved document on a frozen account is held, and past 7 days the sweep marks it dead", async () => {
+    const a = await awaitingDocument();
+    await freeze();
+    await kyc.setDocumentResult(`doc_${a.checkId}`, "approved", ADA_NAME);
+    clock.advance(60_000);
+    expect(await pollDocuments(pollDeps())).toBe(true);
+    expect((await attemptOf(a.token))?.step).toBe("awaiting_review");
+    expect(await changes()).toEqual([]);
+    clock.advance(RECOVERY_AWAITING_MAX_MS);
+    logs.length = 0;
+    expect(await sweep()).toBe(true);
+    expect((await attemptOf(a.token))?.step).toBe("dead");
+    expect(logs).toContainEqual({ event: "recovery.sweep", attemptId: a.id, outcome: "expired" });
+    expect(await changes()).toEqual([]);
+  });
+
+  it("held attempts are swept after the others, so they never crowd out an account that is not frozen", async () => {
+    await freeze();
+    const held = await at("contact");
+    expect(await recoveryVerify(deps(), held.token, { code: await sendCode(held.token), userAgent: "x" })).toEqual(ok({ step: "awaiting_review" }));
+    // Bob's document recovery, started later and approved.
+    await t.uow.run((r) => r.accounts.insertBankAccount({ userId: BOB, bankCode: "044", accountNumber: "0123456789", accountName: "BOB", verified: true, now: NOW }));
+    clock.advance(61_000);
+    const s = await startRecovery(deps());
+    if (s.kind !== "ok") throw new Error("no start");
+    await recoveryBank(deps(), s.value.token, { bankCode: "044", accountNumber: "0123456789" });
+    expect(await recoveryDocument(deps(), s.value.token, { front: JPEG, selfie: JPEG })).toEqual(ok({ step: "contact" }));
+    const bobPhone = { kind: "phone" as const, value: "+2348077777777" };
+    expect(await recoveryVerify(deps(), s.value.token, { code: await sendCode(s.value.token, bobPhone), userAgent: "x" })).toEqual(ok({ step: "awaiting_review" }));
+    const bob = await attemptOf(s.value.token);
+    if (!bob?.document_check_id) throw new Error("no check");
+    await t.uow.run((r) => r.compliance.decideCheck(bob.document_check_id ?? "", "approved", NOW));
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1))).toEqual([bob.id]);
+    expect(await completeAwaitingRecoveries({ uow: t.uow, log, completeRecovery: (id) => completeRecovery(deps(), id) }, 1)).toBe(true);
+    expect((await attemptOf(s.value.token))?.step).toBe("done");
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1))).toEqual([held.id]);
+  });
+});

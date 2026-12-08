@@ -14,6 +14,7 @@ const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["POST", "/v1/_test/kyc/document-result"],
   ["POST", "/v1/_test/kyc/decide"],
   ["POST", "/v1/_test/users/tier"],
+  ["POST", "/v1/_test/users/frozen"],
   ["POST", "/v1/_test/withdraw-addresses/ripen"],
   ["GET", "/v1/_debug/ip"],
 ];
@@ -213,6 +214,25 @@ describe("POST /v1/_test/kyc/decide on a recovery document", () => {
   });
 });
 
+describe("POST /v1/_test/users/frozen", () => {
+  const api = useApi();
+  const USER = "0192f0a0-0000-7000-8000-0000000000f1";
+  // A fresh user made for this test, left frozen: there is no unfreeze route (only ops clears a freeze).
+  it("freezes a user by username through the app role and answers 204; unknown is 404, a bad body 400", async () => {
+    await api.t.owner`insert into users (id, username, display_name) values (${USER}, 'frosty', 'Fro')`;
+    const res = await api.call("POST", "/v1/_test/users/frozen", { json: { username: "frosty" } });
+    expect(res.status).toBe(204);
+    const [row] = await api.t.owner<{ frozen: boolean }[]>`select frozen_at is not null as frozen from users where id = ${USER}`;
+    expect(row?.frozen).toBe(true);
+    // Freezing again is fine; the other users are untouched.
+    expect((await api.call("POST", "/v1/_test/users/frozen", { json: { username: "frosty" } })).status).toBe(204);
+    expect(await api.t.owner`select 1 from users where frozen_at is not null and id <> ${USER}`).toEqual([]);
+    expect((await api.call("POST", "/v1/_test/users/frozen", { json: { username: "nobody" } })).status).toBe(404);
+    expect((await api.call("POST", "/v1/_test/users/frozen", { json: {} })).status).toBe(400);
+    expect((await api.call("POST", "/v1/_test/users/frozen", { json: { username: "frosty", frozen: false } })).status).toBe(400);
+  });
+});
+
 describe("POST /v1/_test/withdraw-addresses/ripen", () => {
   const api = useApi();
   const USER = "0192f0a0-0000-7000-8000-0000000000ab";
@@ -238,6 +258,7 @@ describe("staging screening and tier routes need the test key", () => {
   it("404 without the key", async () => {
     expect((await api.call("POST", "/v1/_test/screening/block", { json: { address: `0x${"ab".repeat(20)}` } })).status).toBe(404);
     expect((await api.call("POST", "/v1/_test/users/tier", { json: { username: "x", tier: 2 } })).status).toBe(404);
+    expect((await api.call("POST", "/v1/_test/users/frozen", { json: { username: "x" } })).status).toBe(404);
     expect((await api.call("POST", "/v1/_test/withdraw-addresses/ripen", { json: { username: "x", address: `0x${"ab".repeat(20)}` } })).status).toBe(404);
   });
 });
