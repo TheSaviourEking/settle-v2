@@ -3,12 +3,16 @@ import type { FeatureFlags } from "@settle/contracts";
 /**
  * The one place the tier is computed. Tier 1 until the second identity check passes; tier 3 once every Tier 2 ID
  * is on file and an approved document and a verified address are too; tier 2 in between.
- *  - `tier2Check`: Tier 2 was granted under the rules of its time. Callers pass `profile.tier >= 2`, or true for a
- *    pair (or, with `tier2RequiresBvn` off, a NIN) they have just applied.
+ *  - `tier2Check`: Tier 2 was granted under the rules of its time, or is granted now under the rules in force.
+ *    Callers pass `profile.tier >= 2`; for a Tier 2 try they have just applied to a user below Tier 2, whether every
+ *    Tier 2 ID the `tier2RequiresBvn` flag in force asks for is now on file (`tier2IdsComplete`). A decision uses
+ *    the rules in force when it is made: a NIN-only try made with the flag off and approved after it was turned
+ *    on stores the NIN and raises nothing (the user adds the BVN), and turning the flag on lowers no one.
  *  - `tier2IdsComplete`: `missingTier2Ids(kycStatus, tier2RequiresBvn).length === 0`, read in the caller's
  *    transaction after any number it stores. False keeps the answer at 2 at most (R3).
- *  - `documentApproved`: the user has an approved Tier 3 document (`hasApprovedTier3Document`), or the document
- *    being approved now.
+ *  - `documentApproved`: the document being approved now or, for a user already at Tier 2 before this decision,
+ *    an approved Tier 3 document on file (`hasApprovedTier3Document`). A user raised from Tier 1 (after
+ *    `id:release`, say) never reaches Tier 3 on a document approved before.
  */
 export function tierFor(f: { tier2Check: boolean; tier2IdsComplete: boolean; documentApproved: boolean; hasAddress: boolean }): 1 | 2 | 3 {
   if (!f.tier2Check) return 1;

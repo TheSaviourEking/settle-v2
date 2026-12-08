@@ -23,7 +23,12 @@ export type FakeKyc = KycProvider & {
   clearIdentity(kind: IdKind, number: string): Promise<void>;
   /** Test hook: `confirmId` for this BVN answers exactly this, whatever it is sent. */
   setConfirmation(number: string, c: IdConfirmation): Promise<void>;
-  /** Test hook: undoes `setConfirmation`. */
+  /**
+   * Test hook: `confirmId` for this BVN answers `rejected` with this code (say, a refusal of our own request rather
+   * than a NOT_FOUND), whatever it is sent. Replaces a `setConfirmation`, and `clearConfirmation` undoes it.
+   */
+  setConfirmRefusal(number: string, code: string): Promise<void>;
+  /** Test hook: undoes `setConfirmation` and `setConfirmRefusal`. */
   clearConfirmation(number: string): Promise<void>;
   /** Test hook: what `documentResult(providerRef)` returns next, whether or not the document was submitted yet. */
   setDocumentResult(providerRef: string, status: DocStatus, name?: PersonName | null): Promise<void>;
@@ -44,7 +49,8 @@ const field = (match: boolean) => ({ match, confidence: match ? 100 : 0 });
  *  - An unset number is NOT_FOUND, and a number ending 99 is `unknown`, for a lookup and a confirmation alike.
  *  - `confirmId` compares the sent name and date of birth with the set BVN identity: each name field matches on
  *    case-insensitive trimmed equality (confidence 100, else 0), and the date of birth on equality (no confidence;
- *    null if either side has none). `setConfirmation` overrides the answer.
+ *    null if either side has none). `setConfirmation` overrides the answer, and `setConfirmRefusal` makes it a
+ *    refusal with any code.
  *  - A submitted document stays `pending` until a test decides it.
  * `idKinds` and `confirmKinds` shape the manifest, so a test can stand in for a vendor that cannot answer a kind.
  * Nothing returned is stored beyond the test's own hooks.
@@ -60,7 +66,8 @@ export function createFakeKyc(opts: { db?: Db; store?: FakeStore; idKinds?: Arra
     },
     async confirmId({ number, name, dob }) {
       if (number.endsWith("99")) return unknown("fake kyc: number ends 99");
-      const set = await store.get<IdConfirmation | false>(FAKE_KYC_NS, confirmKey(number));
+      const set = await store.get<IdConfirmation | { refused: string } | false>(FAKE_KYC_NS, confirmKey(number));
+      if (set && "refused" in set) return rejected(set.refused, "fake kyc: refused");
       if (set) return ok(set);
       const found = await store.get<Identity | false>(FAKE_KYC_NS, idKey("bvn", number));
       if (!found) return rejected("NOT_FOUND", "No such number");
@@ -91,6 +98,9 @@ export function createFakeKyc(opts: { db?: Db; store?: FakeStore; idKinds?: Arra
     },
     async setConfirmation(number, c) {
       await store.put(FAKE_KYC_NS, confirmKey(number), c);
+    },
+    async setConfirmRefusal(number, code) {
+      await store.put(FAKE_KYC_NS, confirmKey(number), { refused: code });
     },
     async clearConfirmation(number) {
       await store.put(FAKE_KYC_NS, confirmKey(number), false);

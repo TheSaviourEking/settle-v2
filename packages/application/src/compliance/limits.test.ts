@@ -327,6 +327,23 @@ describe("limits across directions", () => {
     expect(detailOf(await tooMuch())).toEqual({ remainingUsd: "1850000000", verifyTier: "3", verifyDailyUsd: "10000000000" });
   });
 
+  it("turning tier2RequiresBvn on lowers no one: a NIN-only Tier 2 user still sends over Tier 1 limits", async () => {
+    await flags({ tier2RequiresBvn: false });
+    await t.owner`update users set tier = 2 where id = ${ADA}`;
+    await holdsIds(ADA, ["nin"]);
+    await credit(ADA, parseUsd("1000"));
+    await flags({ tier2RequiresBvn: true });
+    // $500 is over Tier 1's $200 a day and within Tier 2's $2,000.
+    const sent = await confirmSend(await sendQuote("500"));
+    expect(sent.kind).toBe("ok");
+    expect(must(await limitsView({ uow: t.uow, clock }, ADA)).tier).toBe(2);
+  });
+
+  it("limitsView names the NIN alone for Tier 2 with the flag off", async () => {
+    await flags({ tier2RequiresBvn: false });
+    expect(must(await limitsView({ uow: t.uow, clock }, ADA)).tiers.map((x) => x.label)).toEqual(["Bank name verified", "NIN", "ID document"]);
+  });
+
   describe("a frozen account cannot cash out, send or withdraw", () => {
     const freeze = () => t.owner`update users set frozen_at = ${NOW} where id = ${ADA}`;
     const refusedFrozen = async (o: Outcome<unknown>) => {

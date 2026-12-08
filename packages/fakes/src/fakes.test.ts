@@ -171,6 +171,15 @@ for (const mode of ["memory", "postgres"] as const) {
         expect(await kyc.confirmId({ kind: "bvn", number: "22222222213", name: ada, dob: "1990-01-01" })).toMatchObject({ value: { firstName: { confidence: 100 } } });
       });
 
+      it("setConfirmRefusal makes confirmId refuse with that code until clearConfirmation", async () => {
+        const kyc = createFakeKyc(shared());
+        await kyc.setIdentity("bvn", "22222222215", ada);
+        await kyc.setConfirmRefusal("22222222215", "UNAUTHORIZED");
+        expect(await kyc.confirmId({ kind: "bvn", number: "22222222215", name: ada, dob: "1990-01-01" })).toMatchObject({ kind: "rejected", code: "UNAUTHORIZED" });
+        await kyc.clearConfirmation("22222222215");
+        expect((await kyc.confirmId({ kind: "bvn", number: "22222222215", name: ada, dob: "1990-01-01" })).kind).toBe("ok");
+      });
+
       it("a BVN ending 99 confirms unknown", async () => {
         const kyc = createFakeKyc(shared());
         await kyc.setIdentity("bvn", "22222222299", ada);

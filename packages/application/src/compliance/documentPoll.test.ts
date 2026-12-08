@@ -276,6 +276,17 @@ describe("pollDocuments", () => {
     expect(await t.uow.run((r) => r.compliance.hasApprovedTier3Document(ADA))).toBe(true);
   });
 
+  it("with the flag off, a Tier 2 user with a NIN only and an address reaches tier 3 on an approved document", async () => {
+    await dropIds(["bvn"]);
+    await config("feature_flags", 2, { ...FLAGS, tier2RequiresBvn: false });
+    const doc = await pendingDocument();
+    await kyc.setDocumentResult(doc.ref, "approved", ADA_NAME);
+    expect(await pollDocuments(deps())).toBe(true);
+    expect(await statusOf(doc.id)).toBe("approved");
+    expect(await tierOf()).toBe(3);
+    expect((await outbox()).map((m) => [m.key, m.payload["kind"], m.payload["tier"]])).toEqual([[`identity_verified:${doc.id}`, "document", 3]]);
+  });
+
   it("a rejected document's refusal is the document variant", async () => {
     const doc = await pendingDocument();
     await kyc.setDocumentResult(doc.ref, "rejected");
@@ -392,14 +403,15 @@ describe("settleCheck (kyc:decide)", () => {
   /**
    * Ada's NIN and BVN, a Tier 1 user holding neither, held for a person: by a flagged screen (`screen_review` rows
    * and an open `person_screen` case) or, with `partial`, by a BVN that only partly matches (`review` rows and an
-   * open `id_review` case). Answers the try's NIN row id (the anchor) and its BVN row id.
+   * open `id_review` case); with `partial` and `screen`, both. Answers the try's NIN row id (the anchor) and its
+   * BVN row id.
    */
-  async function heldTry(o: { partial?: boolean } = {}): Promise<{ nin: string; bvn: string }> {
+  async function heldTry(o: { partial?: boolean; screen?: boolean } = {}): Promise<{ nin: string; bvn: string }> {
     await t.owner`update users set tier = 1 where id = ${ADA}`;
     await dropIds(["nin", "bvn"]);
     await kyc.setIdentity("nin", NIN, ADA_NAME);
     await kyc.setIdentity("bvn", BVN, o.partial ? { ...ADA_NAME, first: "Adaeze" } : ADA_NAME);
-    if (!o.partial) await screening.flagPerson("Okafor", "review");
+    if (!o.partial || o.screen) await screening.flagPerson("Okafor", "review");
     expect(await verifyTier2({ uow: t.uow, clock, kyc, screening, log }, ADA, { nin: NIN, bvn: BVN })).toEqual({ kind: "ok", value: { review: true } });
     const rows = await t.owner<{ id: string; kind: string }[]>`select id, kind from identity_checks where user_id = ${ADA} and kind in ('nin', 'bvn')`;
     const nin = rows.find((c) => c.kind === "nin")?.id;
@@ -600,7 +612,7 @@ describe("settleCheck (kyc:decide)", () => {
     expect((await cases()).map((c) => c.status)).toEqual(["closed"]);
     expect(await settleCheck(deps(), nin, "reject", BY)).toEqual({ kind: "ok", value: { status: "rejected" } });
     expect(await audits()).toEqual([{ actor: BY.actor, action: "kyc:decide:reject", subject_id: nin, note: BY.note }]);
-    expect((await outbox()).filter((m) => m.payload["refused"] === true).map((m) => m.key)).toEqual([`verification_review:${nin}:refused`]);
+    expect((await outbox()).filter((m) => m.payload["refused"] === true).map((m) => [m.key, m.payload["refusedKind"]])).toEqual([[`verification_review:${nin}:refused`, "id_pair"]]);
   });
 
   it("a rejected screen-review ID check's refusal is the ID variant", async () => {
@@ -615,6 +627,38 @@ describe("settleCheck (kyc:decide)", () => {
     expect((await outbox()).filter((m) => m.payload["refused"] === true)).toEqual([
       { key: `verification_review:${nin}:refused`, payload: { template: "verification_review", userId: ADA, checkId: nin, refused: true, refusedKind: "id_pair" } },
     ]);
+  });
+
+  it("a rejected pair that was partial and screen-flagged gets the pair variant", async () => {
+    const { nin } = await heldTry({ partial: true, screen: true });
+    expect((await cases()).map((c) => c.kind).sort()).toEqual(["id_review", "person_screen"]);
+    expect(await settleCheck(deps(), nin, "reject", BY)).toEqual({ kind: "ok", value: { status: "rejected" } });
+    expect((await cases()).map((c) => c.status)).toEqual(["closed", "closed"]);
+    expect((await outbox()).filter((m) => m.payload["refused"] === true).map((m) => m.payload["refusedKind"])).toEqual(["id_pair"]);
+  });
+
+  it("a NIN-only try made with the flag off and approved after it was turned on stores the NIN and raises nothing", async () => {
+    await t.owner`update users set tier = 1 where id = ${ADA}`;
+    await dropIds(["nin", "bvn"]);
+    await config("feature_flags", 2, { ...FLAGS, tier2RequiresBvn: false });
+    await kyc.setIdentity("nin", NIN, ADA_NAME);
+    await screening.flagPerson("Okafor", "review");
+    expect(await verifyTier2({ uow: t.uow, clock, kyc, screening, log }, ADA, { nin: NIN, bvn: null })).toEqual({ kind: "ok", value: { review: true } });
+    const [held] = await t.owner<{ id: string }[]>`select id from identity_checks where user_id = ${ADA} and status = 'screen_review'`;
+    if (!held) throw new Error("no held try");
+    // The flag is turned on before a person decides: the decision uses the rules in force now.
+    await config("feature_flags", 3, FLAGS);
+    expect(await settleCheck(deps(), held.id, "approve", BY)).toEqual({ kind: "ok", value: { status: "matched" } });
+    expect(await tierOf()).toBe(1);
+    expect(await statusOf(held.id)).toBe("matched");
+    expect(await t.uow.run((r) => r.compliance.kycStatus(ADA))).toEqual({ hasBvn: false, hasNin: true, hasAddress: false });
+    expect(await t.owner`select kind from verified_ids where user_id = ${ADA}`).toEqual([{ kind: "nin" }]);
+    expect((await cases()).map((c) => [c.kind, c.status])).toEqual([["person_screen", "closed"]]);
+    expect(await audits()).toEqual([{ actor: BY.actor, action: "kyc:decide:approve", subject_id: held.id, note: BY.note }]);
+    expect((await outbox()).filter((m) => m.payload["template"] === "identity_verified")).toEqual([]);
+    // Run again: the same answer, nothing new written.
+    expect(await settleCheck(deps(), held.id, "approve", BY)).toEqual({ kind: "ok", value: { status: "matched" } });
+    expect(await audits()).toHaveLength(1);
   });
 
   it("kyc:decide approve on a tier3 document for a user missing the BVN leaves tier 2", async () => {

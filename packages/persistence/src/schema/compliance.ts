@@ -1,4 +1,4 @@
-import { date, index, integer, pgTable, primaryKey, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { date, index, integer, pgTable, primaryKey, text, timestamp, unique, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { CaseKind, CheckKind, CheckPurpose, CheckStatus, RecoveryAttemptStep } from "@settle/ports";
 import { bankAccounts } from "./accounts.js";
 import type { ContactKind } from "./identity.js";
@@ -42,7 +42,7 @@ export const identityChecks = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
     // 0028: a Tier 2 BVN row's NIN row, and the verdict on its confirmation. Set at insert only.
-    pairCheckId: uuid("pair_check_id"),
+    pairCheckId: uuid("pair_check_id").references((): AnyPgColumn => identityChecks.id),
     confirmVerdict: text("confirm_verdict").$type<"match" | "partial" | "no_match">(),
   },
   (t) => [index("identity_checks_user_idx").on(t.userId, t.createdAt)],

@@ -263,6 +263,19 @@ describe("verifyTier2", () => {
     expect(await callEvents()).toBe(2);
   });
 
+  it("a BVN confirmation refused for any reason but NOT_FOUND is unavailable, and counts nothing but its calls", async () => {
+    // Our side failed (a bad key, a quota, a malformed request), not the number.
+    await kyc.setConfirmRefusal(BVN, "UNAUTHORIZED");
+    const r = await verifyTier2(deps(), ADA, IDS);
+    expect(codeOf(r)).toBe("VERIFICATION_UNAVAILABLE");
+    expect(detailOf(r)).toEqual({ kind: "bvn" });
+    expect(await checks()).toEqual([]);
+    expect(await tries()).toBe(0);
+    expect(calls.screen).toBe(0);
+    expect(await callEvents()).toBe(2);
+    expect(await allCases()).toEqual([]);
+  });
+
   it("an unknown NIN lookup names the NIN", async () => {
     const r = await verifyTier2(deps(), ADA, { nin: "12345678999", bvn: BVN });
     expect(codeOf(r)).toBe("VERIFICATION_UNAVAILABLE");
@@ -291,6 +304,21 @@ describe("verifyTier2", () => {
     expect(messageOf(r)).toBe(CALLS_USED);
     expect(callCount()).toBe(0);
     expect(await tries()).toBe(0);
+    // The first of the try's two events was spent before the second was refused: an event spent stays spent.
+    expect(await callEvents()).toBe(10);
+  });
+
+  it("the call budget is a rolling 24 hours, not a Lagos day", async () => {
+    for (let i = 0; i < 10; i++) await t.owner`insert into rate_events (bucket, at) values (${`kyc:calls:${ADA}`}, ${NOW})`;
+    // 23:01 UTC is past midnight in Lagos, but under 24 hours since the calls.
+    clock.advance(13 * 3_600_000 + 60_000);
+    const r = await verifyTier2(deps(), ADA, IDS);
+    expect(codeOf(r)).toBe("RATE_LIMITED");
+    expect(messageOf(r)).toBe(CALLS_USED);
+    expect(callCount()).toBe(0);
+    // Past 24 hours since the calls, a try goes through.
+    clock.advance(86_400_000 + 1_000 - (13 * 3_600_000 + 60_000));
+    expect(await verifyTier2(deps(), ADA, IDS)).toEqual({ kind: "ok", value: { tier: 2 } });
   });
 
   it("an unknown screen spends no attempt and raises nothing", async () => {
@@ -355,6 +383,23 @@ describe("verifyTier2", () => {
     expect((await checks()).map((c) => c.confirm_verdict)).toEqual([null, "partial"]);
     expect((await openCases()).map((c) => c.kind)).toEqual(["id_review"]);
     expect(await tierOf(ADA)).toBe(1);
+  });
+
+  it("a BVN whose surname alone differs is held for an id_review", async () => {
+    await kyc.setIdentity("bvn", BVN, { ...ADA_NAME, last: "Okeke" });
+    expect(await verifyTier2(deps(), ADA, IDS)).toEqual({ kind: "ok", value: { review: true } });
+    expect((await checks()).map((c) => c.confirm_verdict)).toEqual([null, "partial"]);
+    expect((await openCases()).map((c) => c.kind)).toEqual(["id_review"]);
+    expect(await tierOf(ADA)).toBe(1);
+    later();
+    expect(codeOf(await verifyTier2(deps(), ADA, IDS))).toBe("VERIFICATION_IN_REVIEW");
+  });
+
+  it("bvnMinConfidence is read from config", async () => {
+    await config("risk_settings", 2, { ...RISK, bvnMinConfidence: 80 });
+    await kyc.setConfirmation(BVN, { firstName: { match: true, confidence: 85 }, lastName: { match: true, confidence: 85 }, dob: { match: true, confidence: null } });
+    expect(await verifyTier2(deps(), ADA, IDS)).toEqual({ kind: "ok", value: { tier: 2 } });
+    expect((await checks()).map((c) => c.confirm_verdict)).toEqual([null, "match"]);
   });
 
   it("a partial BVN with a screen hit opens both cases", async () => {
@@ -552,6 +597,41 @@ describe("verifyTier2", () => {
     expect(codeOf(await verifyTier2(deps(), ADA, IDS))).toBe("ok");
   });
 
+  it("a user released by id:release and verified again lands at Tier 2, not on an old document's Tier 3", async () => {
+    await t.owner`update users set tier = 3 where id = ${ADA}`;
+    await holds(ADA, IDS);
+    await t.uow.run(async (r) => {
+      await r.compliance.setAddress(ADA, ADDRESS, NOW);
+      await r.compliance.insertCheck({ id: newId(), userId: ADA, purpose: "tier3", kind: "document", number: null, providerRef: "doc_old", status: "approved", createdAt: NOW, decidedAt: NOW, pairCheckId: null, confirmVerdict: null });
+    });
+    // What `ops id:release` does (as the owner): the numbers go, the address is written back, Tier 1.
+    await t.owner`delete from verified_ids where user_id = ${ADA}`;
+    await t.owner`delete from users_kyc where user_id = ${ADA}`;
+    await t.uow.run((r) => r.compliance.setAddress(ADA, ADDRESS, NOW));
+    await t.owner`update users set tier = 1 where id = ${ADA}`;
+
+    expect(await verifyTier2(deps(), ADA, IDS)).toEqual({ kind: "ok", value: { tier: 2 } });
+    expect(await tierOf(ADA)).toBe(2);
+    expect((await outbox()).map((m) => [m.payload["kind"], m.payload["tier"]])).toEqual([["nin_bvn", 2]]);
+  });
+
+  it("two users claiming one BVN at once: one is verified, the other is ID_IN_USE and claims nothing", async () => {
+    const NIN_B = "12345678903";
+    await kyc.setIdentity("nin", NIN_B, ADA_NAME);
+    const [a, b] = await Promise.all([verifyTier2(deps(), ADA, IDS), verifyTier2(deps(), BOB, { nin: NIN_B, bvn: BVN })]);
+    const results = [a, b];
+    expect(results.map(codeOf).sort()).toEqual(["ID_IN_USE", "ok"]);
+    const loser = results.find((x) => x.kind === "rejected");
+    expect(detailOf(loser ?? a)).toEqual({ kind: "bvn" });
+    const rows = await verifiedIds();
+    expect(rows.filter((x) => x.kind === "bvn")).toHaveLength(1);
+    const winner = rows.find((x) => x.kind === "bvn")?.user_id;
+    const loserId = winner === ADA ? BOB : ADA;
+    expect(rows.filter((x) => x.user_id === loserId)).toEqual([]);
+    expect(await kycStatus(loserId)).toEqual({ hasBvn: false, hasNin: false, hasAddress: false });
+    expect(await tierOf(loserId)).toBe(1);
+  });
+
   it("a tier 2 user with only a BVN adds a NIN and keeps tier 2", async () => {
     await t.owner`update users set tier = 2 where id = ${ADA}`;
     await holds(ADA, { bvn: BVN });
@@ -667,11 +747,13 @@ describe("verifyTier2", () => {
     await t.owner`update users set tier = 2 where id = ${ADA}`;
     await holds(ADA, { nin: NIN });
     await setFlags({ tier2RequiresBvn: true }, 3);
-  await config("fee_schedule", 1, { cashoutFeeBps: 80 });
+    // limitsView reads every config kind (resolveConfig), and this file seeds no fee schedule otherwise.
+    await config("fee_schedule", 1, { cashoutFeeBps: 80 });
     expect((await t.uow.run((r) => r.accounts.getCashoutProfile(ADA)))?.tier).toBe(2);
     const view = await limitsView({ uow: t.uow, clock }, ADA);
     expect(view.kind === "ok" && view.value.tier).toBe(2);
     expect(missingTier2Ids(await kycStatus(), true)).toEqual(["bvn"]);
+    // That the money flows still allow Tier 2 amounts is in limits.test.ts ("...still sends over Tier 1 limits").
   });
 
   it("adding the missing BVN after an approved document raises to tier 3", async () => {

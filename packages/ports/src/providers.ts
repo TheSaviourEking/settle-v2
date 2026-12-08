@@ -91,7 +91,14 @@ export interface KycProvider {
   manifest: KycManifest;
   /** `dob` is `yyyy-mm-dd` or null: the adapter normalises the vendor's format, because `confirmId` sends it on. */
   lookupId(i: { kind: "bvn" | "nin"; number: string }): Promise<Outcome<{ name: PersonName; dob: string | null }>>;
-  /** Whether this name and date of birth belong to the number, field by field; the record is never returned (D1). */
+  /**
+   * Whether this name and date of birth belong to the number, field by field; the record is never returned (D1).
+   * Only a clear "no such number" is `rejected("NOT_FOUND")`, and that answer is final (it counts as a try). The
+   * adapter maps the vendor's answer so:
+   *  - a JSON-bodied 4xx other than 401, 402, 403, 408, 424 and 429 is `rejected` NOT_FOUND;
+   *  - 401, 402, 403, 408, 424 and 429, a 4xx without a JSON body, any 5xx and a timeout are `unknown`.
+   * Any other `rejected` code is treated by the caller like `unknown`: our side failed, not the number.
+   */
   confirmId(i: { kind: "bvn"; number: string; name: PersonName; dob: string | null }): Promise<Outcome<IdConfirmation>>;
   /** `ref` is our pre-generated `identity_checks.id`. The images are never stored or logged. */
   submitDocument(i: { ref: string; front: Uint8Array; back?: Uint8Array; selfie: Uint8Array }): Promise<Outcome<{ providerRef: string }>>;

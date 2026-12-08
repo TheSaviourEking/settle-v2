@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { CONFIG_SHAPES } from "@settle/contracts";
+import { CONFIG_SHAPES, newId } from "@settle/contracts";
 import { describe, expect, it } from "vitest";
 import { useTestDb } from "./test/harness.js";
 
@@ -49,5 +49,62 @@ describe("migration 0028", () => {
     await runMigration();
     expect((await latest("risk_settings"))?.value).toMatchObject({ bvnMinConfidence: 80 });
     expect((await latest("feature_flags"))?.value).toMatchObject({ tier2RequiresBvn: false });
+  });
+});
+
+describe("migration 0028 on data written before it", () => {
+  const ADA = "0192f0a0-0000-7000-8000-0000000000a1";
+  const BOB = "0192f0a0-0000-7000-8000-0000000000b2";
+  const users = () => t.owner`insert into users (id, username, display_name, tier) values (${ADA}, 'ada', 'Ada', 1), (${BOB}, 'bob', 'Bob', 1)`;
+  /** A check row as the owner writes it, without the 0028 columns. Numbers are opaque test strings. */
+  const check = async (o: { userId: string | null; purpose: string; kind: string; status?: string; pair?: string | null }) => {
+    const id = newId();
+    const number = o.kind === "document" ? null : `sealed-${id}`;
+    const status = o.status ?? "mismatch";
+    const decided = ["pending", "screen_review", "review"].includes(status) ? null : new Date();
+    if (o.pair === undefined) {
+      await t.owner`insert into identity_checks (id, user_id, purpose, kind, number_sealed, number_bidx, status, decided_at)
+        values (${id}, ${o.userId}, ${o.purpose}, ${o.kind}, ${number}, ${number}, ${status}, ${decided})`;
+    } else {
+      await t.owner`insert into identity_checks (id, user_id, purpose, kind, number_sealed, number_bidx, status, decided_at, pair_check_id)
+        values (${id}, ${o.userId}, ${o.purpose}, ${o.kind}, ${number}, ${number}, ${status}, ${decided}, ${o.pair})`;
+    }
+    return id;
+  };
+
+  it("runs over open cases of every 0027 kind and legacy checks, and leaves their new columns null", async () => {
+    await users();
+    for (const kind of ["person_screen", "document_review", "receive_over_threshold", "not_me"]) {
+      await t.owner`insert into compliance_cases (id, user_id, kind, subject_id, opened_at) values (${newId()}, ${ADA}, ${kind}, ${newId()}, now())`;
+    }
+    await check({ userId: ADA, purpose: "tier2", kind: "bvn", status: "screen_review" });
+    await check({ userId: ADA, purpose: "tier2", kind: "nin", status: "matched" });
+    await check({ userId: ADA, purpose: "tier3", kind: "document", status: "pending" });
+    await check({ userId: null, purpose: "recovery", kind: "nin", status: "not_found" });
+    await runMigration();
+    const rows = await t.owner<{ pair_check_id: string | null; confirm_verdict: string | null }[]>`select pair_check_id, confirm_verdict from identity_checks`;
+    expect(rows).toHaveLength(4);
+    expect(rows.every((r) => r.pair_check_id === null && r.confirm_verdict === null)).toBe(true);
+    expect(await t.owner`select kind from compliance_cases where status = 'open' order by kind`).toEqual([
+      { kind: "document_review" },
+      { kind: "not_me" },
+      { kind: "person_screen" },
+      { kind: "receive_over_threshold" },
+    ]);
+  });
+
+  it("a BVN row pairs only with a tier2 NIN row of the same user", async () => {
+    await users();
+    const bobsNin = await check({ userId: BOB, purpose: "tier2", kind: "nin" });
+    const adasBvn = await check({ userId: ADA, purpose: "tier2", kind: "bvn" });
+    const adasRecoveryNin = await check({ userId: ADA, purpose: "recovery", kind: "nin" });
+    const fail = (p: Promise<unknown>) => p.then(() => "inserted", (e: { message?: string }) => e.message ?? "failed");
+    // Another user's NIN row, a BVN row, and a NIN row that is not a Tier 2 check: all refused.
+    for (const target of [bobsNin, adasBvn, adasRecoveryNin]) {
+      expect(await fail(check({ userId: ADA, purpose: "tier2", kind: "bvn", pair: target }))).toMatch(/pair_check_id must name a tier2 NIN check of the same user/);
+    }
+    // Ada's own Tier 2 NIN row: allowed.
+    const adasNin = await check({ userId: ADA, purpose: "tier2", kind: "nin" });
+    expect(await fail(check({ userId: ADA, purpose: "tier2", kind: "bvn", pair: adasNin }))).toBe("inserted");
   });
 });

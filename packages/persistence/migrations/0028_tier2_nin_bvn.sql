@@ -38,6 +38,27 @@ ALTER TABLE identity_checks ADD CONSTRAINT identity_checks_confirm_verdict_check
 -- One BVN row per NIN row, and the lookup of a try's BVN row.
 CREATE UNIQUE INDEX IF NOT EXISTS identity_checks_pair_idx ON identity_checks (pair_check_id) WHERE pair_check_id IS NOT NULL;
 
+-- A BVN row pairs only with a Tier 2 NIN row of the same user (the constraint above checks the BVN row itself).
+-- Checked at insert, the only time the column is written; the anchor is always inserted first, in the same
+-- transaction.
+CREATE OR REPLACE FUNCTION identity_checks_pair_target() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF NEW.pair_check_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.identity_checks a
+    WHERE a.id = NEW.pair_check_id AND a.kind = 'nin' AND a.purpose = 'tier2' AND a.user_id IS NOT DISTINCT FROM NEW.user_id
+  ) THEN
+    RAISE EXCEPTION 'identity_checks.pair_check_id must name a tier2 NIN check of the same user' USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+DROP TRIGGER IF EXISTS identity_checks_pair_target ON identity_checks;
+CREATE TRIGGER identity_checks_pair_target
+  BEFORE INSERT ON identity_checks
+  FOR EACH ROW EXECUTE FUNCTION identity_checks_pair_target();
+
 -- ---- compliance_cases: id_review ------------------------------------------------------------------
 -- A BVN that matches the NIN's person only partly (or below bvnMinConfidence) is held for a person.
 ALTER TABLE compliance_cases DROP CONSTRAINT IF EXISTS compliance_cases_kind_check;

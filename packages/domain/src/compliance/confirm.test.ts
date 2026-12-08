@@ -10,12 +10,25 @@ describe("confirmVerdict", () => {
     expect(confirmVerdict({ firstName: m(true, 90), lastName: m(true, 90), dob: m(true, 100) }, 90)).toBe("match");
   });
   it("is partial for anything short of a match that is not clearly another person", () => {
-    expect(confirmVerdict({ firstName: m(true, 85), lastName: m(true), dob: m(true, null) }, 90)).toBe("partial");
+    expect(confirmVerdict({ firstName: m(true, 89), lastName: m(true), dob: m(true, null) }, 90)).toBe("partial");
     expect(confirmVerdict({ firstName: m(true, null), lastName: m(true), dob: m(true, null) }, 90)).toBe("partial");
     expect(confirmVerdict({ firstName: m(false), lastName: m(true), dob: m(true, null) }, 90)).toBe("partial");
     expect(confirmVerdict({ firstName: m(true), lastName: m(true), dob: m(false, null) }, 90)).toBe("partial");
     expect(confirmVerdict({ firstName: m(true), lastName: m(true), dob: null }, 90)).toBe("partial");
     expect(confirmVerdict({ firstName: m(false), lastName: m(false), dob: null }, 90)).toBe("partial");
+  });
+  // The last name is held to the same rule as the first name.
+  it("a last name one below the confidence is partial", () => {
+    expect(confirmVerdict({ firstName: m(true), lastName: m(true, 89), dob: m(true, null) }, 90)).toBe("partial");
+  });
+  it("a last name that does not match is partial", () => {
+    expect(confirmVerdict({ firstName: m(true), lastName: m(false), dob: m(true, null) }, 90)).toBe("partial");
+  });
+  it("a last name with no confidence is partial", () => {
+    expect(confirmVerdict({ firstName: m(true), lastName: m(true, null), dob: m(true, null) }, 90)).toBe("partial");
+  });
+  it("a first name that matches is never no_match, whatever the last name and date of birth say", () => {
+    expect(confirmVerdict({ firstName: m(true), lastName: m(false), dob: m(false, null) }, 90)).toBe("partial");
   });
   it("is no_match only when neither name nor the date of birth matches", () => {
     expect(confirmVerdict({ firstName: m(false), lastName: m(false), dob: m(false, null) }, 90)).toBe("no_match");

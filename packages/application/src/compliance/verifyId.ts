@@ -64,8 +64,13 @@ const heldDiffers = (kind: IdKind) => refuse("ID_MISMATCH", `That isn't the ${ID
 const idInUse = (kind: IdKind) =>
   refuse("ID_IN_USE", `That ${ID_NAMES[kind]} is already verified on another Settle account. ${SAFE} If it's yours, email support@settleme.cash.`, { kind });
 
-/** A tier at or above 2, as the result type holds it. */
+/** A tier at or above 2, as `identity_verified` holds it. */
 const raised = (tier: number): 2 | 3 => (tier >= 3 ? 3 : 2);
+/**
+ * The user's tier after a try. Tier 1 only for a try that raised nothing because the flag in force asks for an ID
+ * it lacks (a NIN-only try approved after `tier2RequiresBvn` was turned on).
+ */
+export type Tier = 1 | 2 | 3;
 
 /** A refusal raised inside the apply transaction, so everything it wrote rolls back. `mismatch`: record the try as a mismatch afterwards. */
 class Refused extends Error {
@@ -98,7 +103,7 @@ async function recordTry(r: Repos, t: Try, status: { anchor: CheckStatus; pair?:
   }
 }
 
-type Gate = { stop: Outcome<{ tier: 2 | 3 }> } | { accountNames: string[]; minConfidence: number };
+type Gate = { stop: Outcome<{ tier: Tier }> } | { accountNames: string[]; minConfidence: number };
 
 /**
  * Verifies a NIN and a BVN of the same person to raise a Tier 1 user to Tier 2, or adds the ID a Tier 2 or 3 user
@@ -120,7 +125,7 @@ type Gate = { stop: Outcome<{ tier: 2 | 3 }> } | { accountNames: string[]; minCo
  *     for a person, with one `verification_review` email, and answers `{ review: true }`.
  * Provider calls run outside any transaction. Nothing personal is logged: only the check id and the outcome.
  */
-export async function verifyTier2(deps: VerifyIdDeps, userId: string, i: { nin: string; bvn: string | null }): Promise<Outcome<{ tier: 2 | 3 } | { review: true }>> {
+export async function verifyTier2(deps: VerifyIdDeps, userId: string, i: { nin: string; bvn: string | null }): Promise<Outcome<{ tier: Tier } | { review: true }>> {
   const now = deps.clock.now();
   const bvn = i.bvn;
   const t: Try = { userId, anchor: { id: newId(), kind: "nin", number: i.nin }, pair: bvn === null ? null : { id: newId(), number: bvn, verdict: null } };
@@ -203,11 +208,13 @@ export async function verifyTier2(deps: VerifyIdDeps, userId: string, i: { nin: 
       deps.log.warn("kyc.tier2", { outcome: "confirm_unavailable", result: "throw" });
       return unavailable("bvn");
     }
-    if (confirmed.kind === "unknown") {
-      deps.log.warn("kyc.tier2", { outcome: "confirm_unavailable", result: "unknown" });
+    // Only a clear "no such number" is final. Any other refusal is our side failing (a bad key, a quota, a
+    // malformed request): like no answer, it writes and counts nothing; its call stays spent.
+    if (confirmed.kind === "unknown" || (confirmed.kind === "rejected" && confirmed.code !== "NOT_FOUND")) {
+      deps.log.warn("kyc.tier2", { outcome: "confirm_unavailable", result: confirmed.kind });
       return unavailable("bvn");
     }
-    // A refused BVN, or another person's, is final (R1): counted, never screened, and no case opens.
+    // A BVN that does not exist, or another person's, is final (R1): counted, never screened, and no case opens.
     if (confirmed.kind === "rejected") {
       await record({ anchor: "mismatch", pair: "not_found" }, "bvn_not_found");
       return idNotFound("bvn");
@@ -247,14 +254,15 @@ export async function verifyTier2(deps: VerifyIdDeps, userId: string, i: { nin: 
 /**
  * Applies a cleared Tier 2 try in one transaction, holding the user's row lock so concurrent verifications run one
  * at a time: claim every number of the try for this user (one ID, one account), store them, mark the rows
- * `matched`, raise the tier with `tierFor` (never lowering it; R3: Tier 3 also needs every Tier 2 ID and an
- * approved document) and, if it rose, queue `identity_verified` (kind `nin_bvn` for a pair).
+ * `matched`, raise the tier with `tierFor` under the flag in force now (never lowering it; a user below Tier 2
+ * reaches it only with every Tier 2 ID the flag asks for; R3: Tier 3 also needs an approved document, counted only
+ * for a user already at Tier 2) and, if it rose, queue `identity_verified` (kind `nin_bvn` for a pair).
  *  - `taken` is ID_IN_USE; a different number of the same kind already held is ID_MISMATCH "held". Both roll back,
  *    so nothing is claimed, and leave the try's rows `mismatch`.
  *  - `fresh`: the try is new (the clear path of `verifyTier2`) and inserted here; otherwise its rows are stored in
  *    `screen_review` or `review`, and a try already `matched` was applied before: the same answer, nothing written.
  */
-async function apply(deps: ApplyTier2Deps, t: Try, fresh: boolean): Promise<Outcome<{ tier: 2 | 3 }>> {
+async function apply(deps: ApplyTier2Deps, t: Try, fresh: boolean): Promise<Outcome<{ tier: Tier }>> {
   const ids: Array<{ kind: IdKind; number: string }> = [t.anchor, ...(t.pair ? [{ kind: "bvn" as const, number: t.pair.number }] : [])];
   const rows = [t.anchor.id, ...(t.pair ? [t.pair.id] : [])];
   try {
@@ -265,9 +273,13 @@ async function apply(deps: ApplyTier2Deps, t: Try, fresh: boolean): Promise<Outc
       if (!fresh) {
         const stored = await r.compliance.checkById(t.anchor.id);
         if (stored?.status === "matched") {
-          // Applied before. Answer the tier as it is now; a user since put back below Tier 2 is for ops, not a retry.
-          if (profile.tier < 2) throw new Refused(refuse("CONFLICT", "That check was applied, but the account is no longer above Tier 1."));
-          return ok({ tier: raised(profile.tier) });
+          // Applied before. Answer the tier as it is now. Below Tier 2 that is right only for a try applied under a
+          // flag asking for an ID it lacks (it raised nothing); a user since put back below Tier 2 is for ops.
+          if (profile.tier < 2) {
+            const held = t.pair === null && missingTier2Ids(await r.compliance.kycStatus(t.userId), (await r.config.effective("feature_flags", now)).value.tier2RequiresBvn).length > 0;
+            if (!held) throw new Refused(refuse("CONFLICT", "That check was applied, but the account is no longer above Tier 1."));
+          }
+          return ok({ tier: profile.tier as Tier });
         }
         if (stored?.status !== "screen_review" && stored?.status !== "review") throw new Refused(refuse("CONFLICT", "That check was already decided."));
       }
@@ -285,14 +297,18 @@ async function apply(deps: ApplyTier2Deps, t: Try, fresh: boolean): Promise<Outc
         }
       }
 
-      // Read after the numbers above are stored. A just-applied try is a Tier 2 check; Tier 3 also waits for every
-      // Tier 2 ID the flag asks for and an approved document (R3).
+      // Read after the numbers above are stored, under the flag in force now: a decision uses today's rules. A
+      // user below Tier 2 reaches it only once every Tier 2 ID the flag asks for is on file (a NIN-only try made
+      // with the flag off and approved after it was turned on stores the NIN and raises nothing). Tier 3 also
+      // waits for an approved document (R3), counted only for a user already at Tier 2: one raised from Tier 1
+      // (after `id:release`) never reaches Tier 3 on a document approved before.
       const kyc = await r.compliance.kycStatus(t.userId);
       const requiresBvn = (await r.config.effective("feature_flags", now)).value.tier2RequiresBvn;
+      const complete = missingTier2Ids(kyc, requiresBvn).length === 0;
       const tier = tierFor({
-        tier2Check: true,
-        tier2IdsComplete: missingTier2Ids(kyc, requiresBvn).length === 0,
-        documentApproved: await r.compliance.hasApprovedTier3Document(t.userId),
+        tier2Check: profile.tier >= 2 || complete,
+        tier2IdsComplete: complete,
+        documentApproved: profile.tier >= 2 && (await r.compliance.hasApprovedTier3Document(t.userId)),
         hasAddress: kyc.hasAddress,
       });
       if (tier > profile.tier) {
@@ -308,7 +324,7 @@ async function apply(deps: ApplyTier2Deps, t: Try, fresh: boolean): Promise<Outc
         await r.outbox.enqueue({ topic: NOTIFY_COMPLIANCE, key: `identity_verified:${t.anchor.id}`, payload, availableAt: now });
       }
       deps.log.info("kyc.tier2", { checkId: t.anchor.id, outcome: "matched" });
-      return ok({ tier: raised(Math.max(tier, profile.tier)) });
+      return ok({ tier: Math.max(tier, profile.tier) as Tier });
     });
   } catch (e) {
     if (!(e instanceof Refused)) throw e;
@@ -349,7 +365,7 @@ export async function tier2TryOf(r: Repos, checkId: string): Promise<{ anchor: I
  * try. Idempotent: a try already applied answers `ok` again and writes nothing. An unknown check, or one that is
  * not a Tier 2 ID check, is NOT_FOUND; one decided otherwise (a mismatch, say) is CONFLICT.
  */
-export async function applyTier2(deps: ApplyTier2Deps, checkId: string): Promise<Outcome<{ tier: 2 | 3 }>> {
+export async function applyTier2(deps: ApplyTier2Deps, checkId: string): Promise<Outcome<{ tier: Tier }>> {
   const found = await deps.uow.run((r) => tier2TryOf(r, checkId));
   if (!found) return notFound();
   const { anchor, pair } = found;
