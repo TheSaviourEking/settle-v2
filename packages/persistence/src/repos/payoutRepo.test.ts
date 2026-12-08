@@ -395,9 +395,13 @@ describe("deposits: refunds that landed first", () => {
     expect(await t.uow.run((r) => r.deposits.findUnlinkedRefund(BOB, NOW, usd(1n)))).toBeNull();
     const p = await inserted();
     expect(await t.uow.run((r) => r.deposits.payoutOf(want))).toBeNull();
+    const wantTx = `0x${want.replace(/-/g, "").padEnd(64, "0")}`;
+    expect(await t.uow.run((r) => r.deposits.receivedCredit("base", wantTx, 0))).toMatchObject({ id: want });
     expect(await t.uow.run((r) => r.deposits.linkPayout(want, p.id))).toBe(true);
     expect(await t.uow.run((r) => r.deposits.linkPayout(want, p.id))).toBe(false);
     expect(await t.uow.run((r) => r.deposits.payoutOf(want))).toBe(p.id);
+    // A refund linked to its payout is no money received: receivedCredit skips it (D8).
+    expect(await t.uow.run((r) => r.deposits.receivedCredit("base", wantTx, 0))).toBeNull();
     expect((await t.uow.run((r) => r.deposits.findUnlinkedRefund(ADA, NOW, usd(50_000_000n))))?.id).not.toBe(want);
   });
 
