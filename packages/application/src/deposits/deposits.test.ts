@@ -570,6 +570,7 @@ describe("the receive threshold (D8, D20): flagged, never held", () => {
     await receive(first);
     expect(await cases()).toEqual([]);
     await receive(second);
+    expect(await cases()).toHaveLength(1);
     await receive("5000");
     expect(await cases()).toHaveLength(1);
   });
