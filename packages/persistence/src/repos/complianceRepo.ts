@@ -45,6 +45,11 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
     decidedAt: r.decidedAt,
   });
 
+  const storedBidx = async (userId: string, kind: IdKind): Promise<string | null> => {
+    const [row] = await tx.select({ bvn: usersKyc.bvnBidx, nin: usersKyc.ninBidx }).from(usersKyc).where(eq(usersKyc.userId, userId));
+    return row?.[kind] ?? null;
+  };
+
   return {
     async getKyc(userId) {
       const [row] = await tx.select().from(usersKyc).where(eq(usersKyc.userId, userId));
@@ -62,11 +67,32 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
       const bidx = cipher.index(number);
       const cols = kind === "bvn" ? { bvnSealed: sealed, bvnBidx: bidx } : { ninSealed: sealed, ninBidx: bidx };
       const stored = kind === "bvn" ? usersKyc.bvnBidx : usersKyc.ninBidx;
-      // The same number again keeps the stored value; a different one reaches the set-once trigger and throws.
-      await tx
+      // Only an empty slot is filled: a stored number is never rewritten (the set-once trigger would refuse it).
+      const rows = await tx
         .insert(usersKyc)
         .values({ userId, ...cols, updatedAt: now })
-        .onConflictDoUpdate({ target: usersKyc.userId, set: { ...cols, updatedAt: now }, setWhere: sql`${stored} is distinct from ${bidx}` });
+        .onConflictDoUpdate({ target: usersKyc.userId, set: { ...cols, updatedAt: now }, setWhere: sql`${stored} is null` })
+        .returning({ userId: usersKyc.userId });
+      if (rows.length === 1) return "stored";
+      return (await storedBidx(userId, kind)) === bidx ? "stored" : "already_set";
+    },
+
+    async idNumberMatches(userId, kind, number) {
+      const have = await storedBidx(userId, kind);
+      if (have === null) return "none";
+      return have === cipher.index(number) ? "match" : "differs";
+    },
+
+    async kycStatus(userId) {
+      const [row] = await tx
+        .select({
+          hasBvn: sql<boolean>`${usersKyc.bvnBidx} is not null`,
+          hasNin: sql<boolean>`${usersKyc.ninBidx} is not null`,
+          hasAddress: sql<boolean>`${usersKyc.addressSealed} is not null`,
+        })
+        .from(usersKyc)
+        .where(eq(usersKyc.userId, userId));
+      return row ?? { hasBvn: false, hasNin: false, hasAddress: false };
     },
 
     async setAddress(userId, address, now) {
@@ -79,18 +105,19 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
 
     async claimVerifiedId(kind, number, userId, now) {
       const numberBidx = cipher.index(number);
-      // Only the number's own key is absorbed: a second, different number of this kind for the user still throws.
+      // Both keys are absorbed: the number's (one ID, one account) and the user's (one number per kind).
       const rows = await tx
         .insert(verifiedIds)
         .values({ kind, numberBidx, userId, verifiedAt: now })
-        .onConflictDoNothing({ target: [verifiedIds.kind, verifiedIds.numberBidx] })
+        .onConflictDoNothing()
         .returning({ userId: verifiedIds.userId });
       if (rows.length === 1) return "claimed";
       const [held] = await tx
         .select({ userId: verifiedIds.userId })
         .from(verifiedIds)
         .where(and(eq(verifiedIds.kind, kind), eq(verifiedIds.numberBidx, numberBidx)));
-      return held?.userId === userId ? "already_mine" : "taken";
+      if (!held) return "already_set"; // the user holds another number of this kind
+      return held.userId === userId ? "already_mine" : "taken";
     },
 
     async insertCheck(c) {
@@ -113,7 +140,8 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
       if (!UUID.test(id)) return false;
       const rows = await tx
         .update(identityChecks)
-        .set({ status, decidedAt: at })
+        // decided_at is set exactly when the status becomes final.
+        .set({ status, decidedAt: (UNDECIDED as readonly string[]).includes(status) ? null : at })
         .where(and(eq(identityChecks.id, id), inArray(identityChecks.status, [...UNDECIDED])))
         .returning({ id: identityChecks.id });
       return rows.length === 1;
@@ -147,7 +175,8 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
       const [row] = await tx
         .select({ checkId: identityChecks.id, since: identityChecks.createdAt })
         .from(identityChecks)
-        .where(and(eq(identityChecks.userId, userId), eq(identityChecks.status, "pending")))
+        // A tier check only: a recovery check is never the user's pending verification.
+        .where(and(eq(identityChecks.userId, userId), eq(identityChecks.status, "pending"), inArray(identityChecks.purpose, ["tier2", "tier3"])))
         .orderBy(desc(identityChecks.createdAt), desc(identityChecks.id))
         .limit(1);
       return row ?? null;
@@ -222,6 +251,8 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
             // A Settle-origin credit (a send) is never money received from outside, linked yet or not.
             eq(deposits.fromSettle, false),
             isNull(deposits.transferId),
+            // A cash-out coming back is the user's own money returning, not money received.
+            isNull(deposits.payoutId),
           ),
         );
       return usd(BigInt(row?.total ?? "0"));

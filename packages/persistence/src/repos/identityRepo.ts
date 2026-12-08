@@ -2,7 +2,7 @@ import { newId } from "@settle/contracts";
 import type { CodeAttempt, IdentityRepo } from "@settle/ports";
 import { and, desc, eq, gt, isNull, lt, sql, type SQL } from "drizzle-orm";
 import type { Tx } from "../db.js";
-import { contacts, rateEvents, sessions, signInCodes, signupTickets, stepUpCodes } from "../schema/index.js";
+import { contacts, rateEvents, sessions, signInCodes, signupTickets, stepUpCodes, users } from "../schema/index.js";
 
 /** A code stops accepting guesses after this many attempts. */
 const MAX_ATTEMPTS = 5;
@@ -144,11 +144,20 @@ export function createIdentityRepo(tx: Tx): IdentityRepo {
     },
 
     async findUserIdByContact(contact) {
-      const [row] = await tx
-        .select({ userId: contacts.userId })
-        .from(contacts)
-        .where(and(eq(contacts.kind, contact.kind), eq(contacts.value, contact.value)));
-      return row?.userId ?? null;
+      const owner = async () => {
+        const [row] = await tx
+          .select({ userId: contacts.userId })
+          .from(contacts)
+          .where(and(eq(contacts.kind, contact.kind), eq(contacts.value, contact.value)));
+        return row?.userId ?? null;
+      };
+      const userId = await owner();
+      if (!userId) return null;
+      // Hold the user's row (FOR SHARE) until this transaction ends: a contact change or "It wasn't me" (FOR UPDATE)
+      // then waits for this sign-in to commit, so its session revoke sees the session. Locking `contacts` itself
+      // would need an UPDATE grant there. Then read again: a change that committed while we waited is seen.
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("share");
+      return (await owner()) === userId ? userId : null;
     },
 
     async createSession({ userId, tokenSha256, userAgent, now, expiresAt }) {

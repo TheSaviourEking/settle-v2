@@ -13,6 +13,28 @@ ALTER TABLE users ADD COLUMN recovery_checked_at timestamptz;
 -- (0016); recovery now extends it (never shortens it: the repo writes greatest(existing, until)).
 GRANT UPDATE (frozen_at, recovery_checked_at, money_out_locked_until) ON users TO settle_app;
 
+-- Only the owner (the ops CLI, D9) clears a freeze or moves the money-out lock earlier. The app role may
+-- freeze and may set or extend the lock, never undo either. Binds every role but the table owner.
+CREATE FUNCTION users_money_out_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF current_user <> (SELECT pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class c WHERE c.oid = TG_RELID) THEN
+    IF OLD.frozen_at IS NOT NULL AND NEW.frozen_at IS NULL THEN
+      RAISE EXCEPTION 'only ops can unfreeze a user' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF OLD.money_out_locked_until IS NOT NULL
+       AND (NEW.money_out_locked_until IS NULL OR NEW.money_out_locked_until < OLD.money_out_locked_until) THEN
+      RAISE EXCEPTION 'only ops can shorten a money-out lock' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER users_money_out_guard
+  BEFORE UPDATE OF frozen_at, money_out_locked_until ON users
+  FOR EACH ROW EXECUTE FUNCTION users_money_out_guard();
+
 -- Recovery replaces a contact and "It wasn't me" restores the old ones.
 GRANT DELETE ON contacts TO settle_app;
 
@@ -35,12 +57,13 @@ REVOKE ALL ON users_kyc FROM PUBLIC;
 GRANT SELECT, INSERT ON users_kyc TO settle_app;
 GRANT UPDATE (bvn_sealed, bvn_bidx, nin_sealed, nin_bidx, address_sealed, updated_at) ON users_kyc TO settle_app;
 
--- A verified number is set once (binds the owner too): it may be re-sealed, never replaced or cleared.
+-- A verified number is set once (binds the owner too): neither its blind index nor its sealed value is
+-- ever replaced or cleared.
 CREATE FUNCTION users_kyc_numbers_set_once() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
-  IF (OLD.bvn_bidx IS NOT NULL AND NEW.bvn_bidx IS DISTINCT FROM OLD.bvn_bidx)
-     OR (OLD.nin_bidx IS NOT NULL AND NEW.nin_bidx IS DISTINCT FROM OLD.nin_bidx) THEN
+  IF (OLD.bvn_bidx IS NOT NULL AND (NEW.bvn_bidx IS DISTINCT FROM OLD.bvn_bidx OR NEW.bvn_sealed IS DISTINCT FROM OLD.bvn_sealed))
+     OR (OLD.nin_bidx IS NOT NULL AND (NEW.nin_bidx IS DISTINCT FROM OLD.nin_bidx OR NEW.nin_sealed IS DISTINCT FROM OLD.nin_sealed)) THEN
     RAISE EXCEPTION 'users_kyc ID numbers are set once' USING ERRCODE = 'integrity_constraint_violation';
   END IF;
   RETURN NEW;
@@ -48,7 +71,7 @@ END
 $$;
 
 CREATE TRIGGER users_kyc_numbers_set_once
-  BEFORE UPDATE OF bvn_bidx, nin_bidx ON users_kyc
+  BEFORE UPDATE OF bvn_sealed, bvn_bidx, nin_sealed, nin_bidx ON users_kyc
   FOR EACH ROW EXECUTE FUNCTION users_kyc_numbers_set_once();
 
 -- ---- verified_ids --------------------------------------------------------------------------------
@@ -84,6 +107,8 @@ CREATE TABLE identity_checks (
   created_at    timestamptz NOT NULL DEFAULT now(),
   decided_at    timestamptz,
   CHECK (user_id IS NOT NULL OR purpose = 'recovery'),
+  -- decided_at is set exactly when the status is final.
+  CHECK ((status IN ('pending', 'screen_review', 'review')) = (decided_at IS NULL)),
   CHECK ((kind = 'document') = (number_sealed IS NULL)),
   CHECK ((number_sealed IS NULL) = (number_bidx IS NULL))
 );
@@ -95,22 +120,26 @@ CREATE UNIQUE INDEX identity_checks_provider_ref_idx ON identity_checks (provide
 
 REVOKE ALL ON identity_checks FROM PUBLIC;
 GRANT SELECT, INSERT ON identity_checks TO settle_app;
--- Who, what and which number never change.
-GRANT UPDATE (status, decided_at, provider_ref) ON identity_checks TO settle_app;
+-- Who, what, which number and the provider's reference never change.
+GRANT UPDATE (status, decided_at) ON identity_checks TO settle_app;
 
--- A final status is final (binds the owner too). Only pending, screen_review and review move.
+-- A final status is final and decided_at is set once, with it (binds the owner too). Only pending,
+-- screen_review and review move.
 CREATE FUNCTION identity_checks_decided_once() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF OLD.status NOT IN ('pending', 'screen_review', 'review') AND NEW.status IS DISTINCT FROM OLD.status THEN
     RAISE EXCEPTION 'identity_checks.status % is final', OLD.status USING ERRCODE = 'integrity_constraint_violation';
   END IF;
+  IF OLD.decided_at IS NOT NULL AND NEW.decided_at IS DISTINCT FROM OLD.decided_at THEN
+    RAISE EXCEPTION 'identity_checks.decided_at is set once' USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
   RETURN NEW;
 END
 $$;
 
 CREATE TRIGGER identity_checks_decided_once
-  BEFORE UPDATE OF status ON identity_checks
+  BEFORE UPDATE OF status, decided_at ON identity_checks
   FOR EACH ROW EXECUTE FUNCTION identity_checks_decided_once();
 
 -- ---- compliance_cases ----------------------------------------------------------------------------
@@ -137,12 +166,12 @@ REVOKE ALL ON compliance_cases FROM PUBLIC;
 GRANT SELECT, INSERT ON compliance_cases TO settle_app;
 GRANT UPDATE (status, closed_at, closed_by, note) ON compliance_cases TO settle_app;
 
--- A closed case stays closed (binds the owner too): a new case is opened instead.
+-- A closed case stays closed and its note stays as written (binds the owner too): a new case is opened instead.
 CREATE FUNCTION compliance_cases_closed_once() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF OLD.status = 'closed' AND (NEW.status IS DISTINCT FROM OLD.status OR NEW.closed_at IS DISTINCT FROM OLD.closed_at
-                                OR NEW.closed_by IS DISTINCT FROM OLD.closed_by) THEN
+                                OR NEW.closed_by IS DISTINCT FROM OLD.closed_by OR NEW.note IS DISTINCT FROM OLD.note) THEN
     RAISE EXCEPTION 'compliance_cases are closed once' USING ERRCODE = 'integrity_constraint_violation';
   END IF;
   RETURN NEW;
@@ -196,6 +225,8 @@ CREATE TABLE recovery_attempts (
   -- Every step but `bank` is a RecoveryStep (@settle/contracts).
   step                     text NOT NULL CHECK (step IN ('bank', 'identity', 'contact', 'verify', 'awaiting_review', 'done', 'dead')),
   identity_tries           integer NOT NULL DEFAULT 0 CHECK (identity_tries >= 0),
+  -- When the identity step passed (an ID that matched); null on the document route until it is approved.
+  identity_passed_at       timestamptz,
   document_check_id        uuid REFERENCES identity_checks (id),
   new_contact_kind         text CHECK (new_contact_kind IN ('email', 'phone')),
   -- Label recovery_attempts.new_contact.
@@ -207,30 +238,34 @@ CREATE TABLE recovery_attempts (
   created_at               timestamptz NOT NULL DEFAULT now(),
   CHECK ((new_contact_kind IS NULL) = (new_contact_value_sealed IS NULL))
 );
--- Retention: purged 30 days after expires_at.
+-- Retention: purged 30 days after expires_at (see OpsRepo.purgeBatch for the exception).
 CREATE INDEX recovery_attempts_expires_idx ON recovery_attempts (expires_at);
+-- A document check belongs to at most one attempt; the poll finds the attempt from its check.
+CREATE UNIQUE INDEX recovery_attempts_document_check_idx ON recovery_attempts (document_check_id) WHERE document_check_id IS NOT NULL;
 
 REVOKE ALL ON recovery_attempts FROM PUBLIC;
 GRANT SELECT, INSERT ON recovery_attempts TO settle_app;
-GRANT UPDATE (user_id, bank_account_id, step, identity_tries, document_check_id, new_contact_kind,
+GRANT UPDATE (user_id, bank_account_id, step, identity_tries, identity_passed_at, document_check_id, new_contact_kind,
               new_contact_value_sealed, code_hmac, code_expires_at, code_attempts) ON recovery_attempts TO settle_app;
 -- Retention (the worker purges old attempts, like step_up_codes).
 GRANT DELETE ON recovery_attempts TO settle_app;
 
--- The resolved user and account are set once (binds the owner too): an attempt is never re-pointed.
+-- The resolved user and account, and when identity passed, are set once (binds the owner too): an attempt
+-- is never re-pointed or un-passed.
 CREATE FUNCTION recovery_attempts_owner_set_once() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF (OLD.user_id IS NOT NULL AND NEW.user_id IS DISTINCT FROM OLD.user_id)
-     OR (OLD.bank_account_id IS NOT NULL AND NEW.bank_account_id IS DISTINCT FROM OLD.bank_account_id) THEN
-    RAISE EXCEPTION 'recovery_attempts user and bank account are set once' USING ERRCODE = 'integrity_constraint_violation';
+     OR (OLD.bank_account_id IS NOT NULL AND NEW.bank_account_id IS DISTINCT FROM OLD.bank_account_id)
+     OR (OLD.identity_passed_at IS NOT NULL AND NEW.identity_passed_at IS DISTINCT FROM OLD.identity_passed_at) THEN
+    RAISE EXCEPTION 'recovery_attempts user, bank account and identity pass are set once' USING ERRCODE = 'integrity_constraint_violation';
   END IF;
   RETURN NEW;
 END
 $$;
 
 CREATE TRIGGER recovery_attempts_owner_set_once
-  BEFORE UPDATE OF user_id, bank_account_id ON recovery_attempts
+  BEFORE UPDATE OF user_id, bank_account_id, identity_passed_at ON recovery_attempts
   FOR EACH ROW EXECUTE FUNCTION recovery_attempts_owner_set_once();
 
 -- ---- contact_changes -----------------------------------------------------------------------------

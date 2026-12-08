@@ -73,6 +73,12 @@ export interface IdentityRepo {
   returnStepUpAttempt(codeId: string): Promise<void>;
   /** Marks the step-up code used if it is still unused and unexpired at `now`. False otherwise. */
   consumeStepUpCode(codeId: string, now: Date): Promise<boolean>;
+  /**
+   * The contact's user, or null. When found, holds that user's row `FOR SHARE` until the transaction ends, so a
+   * concurrent contact change or "It wasn't me" (which take it `FOR UPDATE`) waits for this sign-in to commit
+   * and its `revokeAllSessions` sees the new session; a sign-in that waited on one sees the contact gone.
+   * Sign-in must call `createSession` in the same transaction.
+   */
   findUserIdByContact(contact: ContactRef): Promise<string | null>;
   createSession(s: { userId: string; tokenSha256: string; userAgent: string; now: Date; expiresAt: Date }): Promise<{ sessionId: string }>;
   /** Null when unknown, revoked or expired at `now`. */
@@ -160,18 +166,28 @@ export interface AccountRepo {
   /**
    * Makes `value` the user's only contact of `kind`; the other kind is untouched. False, changing nothing,
    * if another user holds the contact. Idempotent when it is already the user's.
+   * Takes the user's row lock (`FOR UPDATE`) first. completeRecovery and "It wasn't me" must take that lock
+   * (`lockCashoutProfile`, or this call) **before** reading the old-contacts snapshot (`contactsOf`), and must
+   * call this (or `restoreContacts`) **before** `revokeAllSessions`, so a sign-in in flight is waited for.
    */
   replaceContact(userId: string, kind: ContactRef["kind"], value: string): Promise<boolean>;
   /**
    * Makes `contacts` the user's contacts: every other contact of the user is removed. A contact another user
    * holds by now is skipped, and the answer is false; true when every one was restored.
+   * Takes the user's row lock (`FOR UPDATE`) first; call it before `revokeAllSessions` (see `replaceContact`).
    */
   restoreContacts(userId: string, contacts: ContactRef[]): Promise<boolean>;
-  /** Revokes every session of the user that is not revoked yet, at `at`. Returns how many. */
+  /** Revokes every session of the user that is not revoked yet, at `at`. Returns how many. Call it after the contact change, under the user's row lock. */
   revokeAllSessions(userId: string, at: Date): Promise<number>;
-  /** Freezes (`at`) or unfreezes (`null`) the user. False if the user does not exist. */
+  /**
+   * Freezes (`at`) or unfreezes (`null`) the user. False if the user does not exist. Only the owner (the ops CLI)
+   * may unfreeze: for the app role, `null` on a frozen user throws (a database trigger refuses it).
+   */
   setFrozen(userId: string, at: Date | null): Promise<boolean>;
-  /** `money_out_locked_until = max(existing, until)`: a lock is never shortened. */
+  /**
+   * `money_out_locked_until = max(existing, until)`: a lock is never shortened. A database trigger refuses any
+   * app-role write that would move the lock earlier or clear it; only the owner may.
+   */
   extendMoneyOutLock(userId: string, until: Date): Promise<void>;
   setTier(userId: string, tier: 1 | 2 | 3): Promise<void>;
   /** When the person last confirmed their contacts are still theirs. */
@@ -444,7 +460,8 @@ export interface OpsRepo {
   heartbeats(): Promise<Record<string, Date>>;
   /**
    * Deletes up to `limit` rows of `kind` older than `cutoff` (rate_events: `at`; sign_in_codes and step_up_codes: `expires_at`;
-   * sessions: `revoked_at` or `expires_at`; recovery_attempts: `expires_at`). Returns how many were deleted.
+   * sessions: `revoked_at` or `expires_at`; recovery_attempts: `expires_at`, except an `awaiting_review` attempt whose
+   * document check is still undecided). Returns how many were deleted.
    */
   purgeBatch(kind: RetentionKind, cutoff: Date, limit: number): Promise<number>;
 }
@@ -860,19 +877,35 @@ export type PendingDocument = { id: string; userId: string | null; purpose: Chec
  * Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing.
  */
 export interface ComplianceRepo {
-  /** Null if nothing is stored for the user yet. */
+  /**
+   * The stored numbers and address, **opened**. For ops only (`kyc:decide`); never on a user-facing or recovery
+   * path. Compare with `idNumberMatches`, report status with `kycStatus`. Null if nothing is stored yet.
+   */
   getKyc(userId: string): Promise<KycRecord | null>;
-  /** Stores the user's verified number of `kind`, sealed with a blind index. A different number than one already stored throws (set once). */
-  setIdNumber(userId: string, kind: IdKind, number: string, now: Date): Promise<void>;
+  /** Whether a number and an address are stored, without opening anything. All false if nothing is stored. */
+  kycStatus(userId: string): Promise<{ hasBvn: boolean; hasNin: boolean; hasAddress: boolean }>;
+  /** Compares `number` with the user's stored number of `kind` by blind index (D11), opening nothing. `none` if none is stored. */
+  idNumberMatches(userId: string, kind: IdKind, number: string): Promise<"match" | "differs" | "none">;
+  /**
+   * Stores the user's verified number of `kind`, sealed with a blind index. `stored` also when that same number
+   * is already stored; `already_set` (nothing written) when a different number is (set once).
+   */
+  setIdNumber(userId: string, kind: IdKind, number: string, now: Date): Promise<"stored" | "already_set">;
   setAddress(userId: string, address: DeclaredAddress, now: Date): Promise<void>;
   /**
    * One ID, one account (D5): `taken` if the number is verified for another user. A user has at most one
-   * number of each kind: claiming a second, different one throws (check `getKyc` first, D11).
+   * number of each kind: `already_set` if the user already holds a different one. Nothing is written unless `claimed`.
    */
-  claimVerifiedId(kind: IdKind, number: string, userId: string, now: Date): Promise<"claimed" | "already_mine" | "taken">;
-  /** `number` must be set for an ID check and null for a document. A duplicate id or provider ref throws. */
+  claimVerifiedId(kind: IdKind, number: string, userId: string, now: Date): Promise<"claimed" | "already_mine" | "taken" | "already_set">;
+  /**
+   * `number` must be set for an ID check and null for a document. `decidedAt` must be null exactly when `status`
+   * is `pending`, `screen_review` or `review` (a database check). A duplicate id or provider ref throws.
+   */
   insertCheck(c: IdentityCheck): Promise<void>;
-  /** Moves a `pending`, `screen_review` or `review` check to `status`. False if it is unknown or already final. */
+  /**
+   * Moves a `pending`, `screen_review` or `review` check to `status`; `decided_at = at` when `status` is final
+   * (set once), null otherwise. False if it is unknown or already final.
+   */
   decideCheck(id: string, status: CheckStatus, at: Date): Promise<boolean>;
   /** Document checks still `pending`, oldest first. */
   pendingDocuments(limit: number): Promise<PendingDocument[]>;
@@ -880,7 +913,7 @@ export interface ComplianceRepo {
   checkById(id: string): Promise<IdentityCheck | null>;
   /** The user's checks of the given kinds created at or after `since` (any purpose and status): the D6 caps. */
   countChecksSince(userId: string, kinds: CheckKind[], since: Date): Promise<number>;
-  /** The user's newest `pending` check, or null. */
+  /** The user's newest `pending` tier check (purpose `tier2` or `tier3`; never a recovery check), or null. */
   pendingCheckOf(userId: string): Promise<{ checkId: string; since: Date } | null>;
   /**
    * Opens a case. False if one of the same user, kind and subject is already open. A case that opens raises
@@ -898,7 +931,11 @@ export interface ComplianceRepo {
   markLimitNotice(userId: string, day: string, kind: "reached"): Promise<boolean>;
   /** `day` is a Lagos day, `YYYY-MM-DD`. False if already marked. */
   markReceiveNotice(userId: string, day: string): Promise<boolean>;
-  /** Total of credited deposits to the user created at or after `since`, excluding Settle-origin transfer credits (`from_settle` or linked to a send). */
+  /**
+   * Total of credited deposits to the user created at or after `since`, excluding Settle-origin transfer credits
+   * (`from_settle` or linked to a send) and cash-out refunds (linked to a payout). A refund that lands before it
+   * is linked to its payout still counts until it is linked.
+   */
   receivedSince(userId: string, since: Date): Promise<Usd>;
 }
 
@@ -912,6 +949,8 @@ export type RecoveryAttempt = {
   bankAccountId: string | null;
   step: RecoveryAttemptStep;
   identityTries: number;
+  /** When the identity step passed (set once); null until then, and on the document route. */
+  identityPassedAt: Date | null;
   documentCheckId: string | null;
   newContact: ContactRef | null;
   codeHmac: string | null;
@@ -927,6 +966,9 @@ export type RecoveryAttemptPatch = Partial<{
   bankAccountId: string | null;
   step: RecoveryAttemptStep;
   identityTries: number;
+  /** Set once: a database trigger refuses changing or clearing it. */
+  identityPassedAt: Date;
+  /** One attempt per check (unique). */
   documentCheckId: string | null;
   newContact: ContactRef | null;
   codeHmac: string | null;
@@ -963,6 +1005,12 @@ export interface RecoveryRepo {
   attemptByTokenForUpdate(tokenSha256: string, now: Date): Promise<RecoveryAttempt | null>;
   /** Any attempt by id, expired or not (the worker completes after the cookie's time). */
   attemptById(id: string): Promise<RecoveryAttempt | null>;
+  /**
+   * The attempt that submitted this document check, expired or not; null if none (also once it was purged: the
+   * poll and `kyc:decide` must then reject a recovery check). The purge keeps an `awaiting_review` attempt whose
+   * check is still undecided.
+   */
+  attemptByDocumentCheck(checkId: string): Promise<RecoveryAttempt | null>;
   /** Applies `patch` only if the attempt is at `fromStep` (or one of them). False otherwise: nothing changes. */
   advanceAttempt(id: string, fromStep: RecoveryAttemptStep | readonly RecoveryAttemptStep[], patch: RecoveryAttemptPatch): Promise<boolean>;
   /** Every user with an account of `bankCode` and `accountNumber` (looked up by blind index), verified or not. */

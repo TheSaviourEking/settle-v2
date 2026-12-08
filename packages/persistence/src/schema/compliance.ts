@@ -77,6 +77,7 @@ export const recoveryAttempts = pgTable("recovery_attempts", {
   bankAccountId: uuid("bank_account_id").references(() => bankAccounts.id),
   step: text("step").$type<RecoveryAttemptStep>().notNull(),
   identityTries: integer("identity_tries").notNull().default(0),
+  identityPassedAt: timestamp("identity_passed_at", { withTimezone: true }),
   documentCheckId: uuid("document_check_id").references(() => identityChecks.id),
   newContactKind: text("new_contact_kind").$type<ContactKind>(),
   newContactValueSealed: text("new_contact_value_sealed"),

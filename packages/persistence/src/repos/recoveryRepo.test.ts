@@ -30,6 +30,15 @@ async function attempt(over: { expiresAt?: Date; createdAt?: Date } = {}): Promi
   return { id: a.id, sha: a.tokenSha256 };
 }
 
+async function documentCheck(status: "pending" | "review" | "rejected"): Promise<string> {
+  const id = newId();
+  await t.uow.run((r) => r.compliance.insertCheck({
+    id, userId: null, purpose: "recovery", kind: "document", number: null, providerRef: `doc_${id}`, status, createdAt: NOW,
+    decidedAt: status === "rejected" ? NOW : null,
+  }));
+  return id;
+}
+
 const change = (over: Partial<NewContactChange> = {}): NewContactChange => ({
   id: newId(),
   userId: ADA,
@@ -47,7 +56,7 @@ describe("recovery attempts", () => {
   it("a new attempt starts at bank with no user and reads back by token and by id", async () => {
     const a = await attempt();
     const expected = {
-      id: a.id, userId: null, bankAccountId: null, step: "bank", identityTries: 0, documentCheckId: null, newContact: null,
+      id: a.id, userId: null, bankAccountId: null, step: "bank", identityTries: 0, identityPassedAt: null, documentCheckId: null, newContact: null,
       codeHmac: null, codeExpiresAt: null, codeAttempts: 0, expiresAt: at(30 * MIN), createdAt: NOW,
     };
     expect(await t.uow.run((r) => r.recovery.attemptByToken(a.sha, NOW))).toEqual(expected);
@@ -91,11 +100,77 @@ describe("recovery attempts", () => {
     await expect(t.db.$client`update recovery_attempts set expires_at = now()`).rejects.toThrow(/permission denied/);
   });
 
-  it("are purged 30 days after they expire by the retention loop's purgeBatch", async () => {
-    await attempt({ expiresAt: at(-31 * 24 * 60 * MIN) });
-    await attempt({ expiresAt: at(-29 * 24 * 60 * MIN) });
-    expect(await t.uow.run((r) => r.ops.purgeBatch("recovery_attempts", at(-30 * 24 * 60 * MIN), 100))).toBe(1);
-    expect(await t.owner`select count(*)::int as n from recovery_attempts`).toEqual([{ n: 1 }]);
+  it("are purged 30 days after they expire, except one still waiting on an undecided document", async () => {
+    const DAY = 24 * 60 * MIN;
+    const old = await attempt({ expiresAt: at(-31 * DAY) });
+    const recent = await attempt({ expiresAt: at(-29 * DAY) });
+    const waiting = await attempt({ expiresAt: at(-31 * DAY) });
+    const decided = await attempt({ expiresAt: at(-31 * DAY) });
+    for (const [a, status] of [[waiting, "review"], [decided, "rejected"]] as const) {
+      const checkId = await documentCheck(status);
+      await t.owner`update recovery_attempts set step = 'awaiting_review', document_check_id = ${checkId} where id = ${a.id}`;
+    }
+    expect(await t.uow.run((r) => r.ops.purgeBatch("recovery_attempts", at(-30 * DAY), 100))).toBe(2);
+    const left = (await t.owner<{ id: string }[]>`select id from recovery_attempts`).map((r) => r.id).sort();
+    expect(left).toEqual([recent.id, waiting.id].sort());
+    expect(left).not.toContain(old.id);
+    expect(left).not.toContain(decided.id);
+  });
+
+  it("holds the attempt's row for the rest of the transaction (attemptByTokenForUpdate)", async () => {
+    const a = await attempt();
+    await t.uow.run(async (r) => {
+      expect(await r.recovery.attemptByTokenForUpdate(a.sha, NOW)).not.toBeNull();
+      await expect(t.owner`select id from recovery_attempts where id = ${a.id} for update nowait`).rejects.toThrow(/could not obtain lock/);
+    });
+    // Released at commit.
+    expect(await t.owner`select id from recovery_attempts where id = ${a.id} for update nowait`).toHaveLength(1);
+  });
+
+  it("two identity tries at once are both counted", async () => {
+    const a = await attempt();
+    await t.owner`update recovery_attempts set step = 'identity' where id = ${a.id}`;
+    const tryOnce = () =>
+      t.uow.run(async (r) => {
+        const cur = await r.recovery.attemptByTokenForUpdate(a.sha, NOW);
+        if (!cur) throw new Error("no attempt");
+        await new Promise((res) => setTimeout(res, 50)); // widen the read-to-write window
+        expect(await r.recovery.advanceAttempt(a.id, "identity", { identityTries: cur.identityTries + 1 })).toBe(true);
+      });
+    await Promise.all([tryOnce(), tryOnce()]);
+    expect((await t.uow.run((r) => r.recovery.attemptById(a.id)))?.identityTries).toBe(2);
+  });
+
+  it("finds the attempt that owns a document check, expired or not; a check belongs to one attempt", async () => {
+    const a = await attempt({ expiresAt: at(-MIN) });
+    const checkId = await documentCheck("pending");
+    expect(await t.uow.run((r) => r.recovery.attemptByDocumentCheck(checkId))).toBeNull();
+    expect(await t.uow.run((r) => r.recovery.advanceAttempt(a.id, "bank", { documentCheckId: checkId }))).toBe(true);
+    expect((await t.uow.run((r) => r.recovery.attemptByDocumentCheck(checkId)))?.id).toBe(a.id);
+    const b = await attempt();
+    expect(await dbError(t.uow.run((r) => r.recovery.advanceAttempt(b.id, "bank", { documentCheckId: checkId })))).toMatch(/duplicate key/);
+    expect(await t.uow.run((r) => r.recovery.attemptByDocumentCheck(newId()))).toBeNull();
+  });
+
+  it("records when identity passed, once", async () => {
+    const a = await attempt();
+    expect(await t.uow.run((r) => r.recovery.advanceAttempt(a.id, "bank", { identityPassedAt: NOW }))).toBe(true);
+    expect((await t.uow.run((r) => r.recovery.attemptById(a.id)))?.identityPassedAt).toEqual(NOW);
+    for (const q of [t.owner, t.db.$client]) {
+      await expect(q`update recovery_attempts set identity_passed_at = null where id = ${a.id}`).rejects.toThrow(/set once/);
+    }
+  });
+
+  it("the resolved bank account is set once, for the owner and the app role", async () => {
+    const a = await attempt();
+    await t.uow.run((r) => r.accounts.insertBankAccount({ userId: ADA, bankCode: "058", accountNumber: "0123456789", accountName: "ADA", verified: true, now: NOW }));
+    await t.uow.run((r) => r.accounts.insertBankAccount({ userId: ADA, bankCode: "044", accountNumber: "0123456789", accountName: "ADA", verified: true, now: NOW }));
+    const [x, y] = (await t.owner<{ id: string }[]>`select id from bank_accounts order by bank_code desc`).map((r) => r.id);
+    expect(await t.uow.run((r) => r.recovery.advanceAttempt(a.id, "bank", { bankAccountId: x ?? null }))).toBe(true);
+    for (const q of [t.owner, t.db.$client]) {
+      await expect(q`update recovery_attempts set bank_account_id = ${y ?? null} where id = ${a.id}`).rejects.toThrow(/set once/);
+      await expect(q`update recovery_attempts set bank_account_id = null where id = ${a.id}`).rejects.toThrow(/set once/);
+    }
   });
 });
 
@@ -132,6 +207,10 @@ describe("contact changes", () => {
     expect(await t.uow.run((r) => r.recovery.markUndone(c.id, at(2 * MIN)))).toBe(false);
     expect(await t.uow.run((r) => r.recovery.contactChangeById(c.id))).toMatchObject({ undoneAt: at(MIN) });
     await expect(t.db.$client`update contact_changes set user_id = ${BOB}`).rejects.toThrow(/permission denied/);
+    for (const q of [t.owner, t.db.$client]) {
+      await expect(q`update contact_changes set undone_at = null where id = ${c.id}`).rejects.toThrow(/set once/);
+      await expect(q`update contact_changes set undone_at = ${at(5 * MIN).toISOString()} where id = ${c.id}`).rejects.toThrow(/set once/);
+    }
     await expect(t.db.$client`delete from contact_changes`).rejects.toThrow(/permission denied/);
   });
 

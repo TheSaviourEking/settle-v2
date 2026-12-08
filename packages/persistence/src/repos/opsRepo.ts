@@ -33,7 +33,12 @@ export function createOpsRepo(tx: Tx): OpsRepo {
         sign_in_codes: { table: sql`sign_in_codes`, where: sql`sign_in_codes where expires_at < ${c}::timestamptz` },
         step_up_codes: { table: sql`step_up_codes`, where: sql`step_up_codes where expires_at < ${c}::timestamptz` },
         sessions: { table: sql`sessions`, where: sql`sessions where expires_at < ${c}::timestamptz or revoked_at < ${c}::timestamptz` },
-        recovery_attempts: { table: sql`recovery_attempts`, where: sql`recovery_attempts where expires_at < ${c}::timestamptz` },
+        // An attempt waiting on a document a person has not decided yet is kept: its approval must still find it.
+        recovery_attempts: {
+          table: sql`recovery_attempts`,
+          where: sql`recovery_attempts a where a.expires_at < ${c}::timestamptz and not (a.step = 'awaiting_review' and exists (
+            select 1 from identity_checks ic where ic.id = a.document_check_id and ic.status in ('pending', 'screen_review', 'review')))`,
+        },
       }[kind];
       const rows = await tx.execute(sql`
         delete from ${table} where ctid in (select ctid from ${where} limit ${limit}) returning 1`);

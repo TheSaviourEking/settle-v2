@@ -15,6 +15,14 @@ const CASHOUT_PROFILE = { tier: users.tier, walletStatus: users.walletStatus, mo
 
 /** Bank account numbers are sealed on write and opened on read: callers never see sealed values. */
 export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
+  /**
+   * The user's row lock (FOR UPDATE): serialises contact changes for one user, and makes them wait for (and be
+   * waited on by) a sign-in, which holds the same row FOR SHARE (IdentityRepo.findUserIdByContact).
+   */
+  const lockUser = async (userId: string) => {
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+  };
+
   return {
     async consumeSignupTicket(tokenSha256, now) {
       const [row] = await tx
@@ -274,6 +282,7 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
     },
 
     async replaceContact(userId, kind, value) {
+      await lockUser(userId);
       // Take the new contact first: nothing is removed unless it is (now) this user's.
       await tx.insert(contacts).values({ kind, value, userId }).onConflictDoNothing();
       const [held] = await tx.select({ userId: contacts.userId }).from(contacts).where(and(eq(contacts.kind, kind), eq(contacts.value, value)));
@@ -283,6 +292,7 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
     },
 
     async restoreContacts(userId, list) {
+      await lockUser(userId);
       await tx.delete(contacts).where(eq(contacts.userId, userId));
       let all = true;
       for (const c of list) {

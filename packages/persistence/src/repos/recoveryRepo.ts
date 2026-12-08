@@ -21,6 +21,7 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
     bankAccountId: r.bankAccountId,
     step: r.step,
     identityTries: r.identityTries,
+    identityPassedAt: r.identityPassedAt,
     documentCheckId: r.documentCheckId,
     newContact:
       r.newContactKind === null || r.newContactValueSealed === null
@@ -66,6 +67,12 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
     async attemptById(id) {
       if (!UUID.test(id)) return null;
       const [row] = await tx.select().from(recoveryAttempts).where(eq(recoveryAttempts.id, id));
+      return row ? toAttempt(row) : null;
+    },
+
+    async attemptByDocumentCheck(checkId) {
+      if (!UUID.test(checkId)) return null;
+      const [row] = await tx.select().from(recoveryAttempts).where(eq(recoveryAttempts.documentCheckId, checkId));
       return row ? toAttempt(row) : null;
     },
 
