@@ -196,6 +196,38 @@ describe("payout poll", () => {
     expect(reviewAlerts(paying.payoutId)).toHaveLength(1);
   });
 
+  it("a payout held by a frozen owner for more than 1 h is flagged for review once, with no state or money change (D9)", async () => {
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const poll = createPayoutPoll(deps);
+    const queued = await seedPayout(h, clock, { amount: "50.00" }); // frozen before initiate: stays reserved
+    const waiting = await seedPayout(h, clock, { amount: "20.00" }); // frozen after initiate: never funded
+    const free = await seedPayout(h, clock, { amount: "10.00" }); // not frozen, never initiated
+    expect(new Set([queued.userId, waiting.userId, free.userId]).size).toBe(3);
+    await payoutInitiate(deps, msgFor("payout.initiate", waiting.payoutId));
+    await h.t.owner`update users set frozen_at = ${clock.now()} where id in ${h.t.owner([queued.userId, waiting.userId])}`;
+    expect(await payoutInitiate(deps, msgFor("payout.initiate", queued.payoutId))).toMatchObject({ do: "defer" });
+    expect(await payoutFund(deps, msgFor("payout.fund", waiting.payoutId))).toMatchObject({ do: "defer" });
+    const before = await Promise.all([queued, waiting].map((p) => balances(h, p.userId)));
+
+    clock.advance(3_600_000);
+    await poll();
+    expect(reviewAlerts(queued.payoutId)).toEqual([]);
+    expect(reviewAlerts(waiting.payoutId)).toEqual([]);
+    clock.advance(1_000);
+    await poll();
+    await poll();
+    expect(reviewAlerts(queued.payoutId)).toEqual([{ event: "payout.needs_review", payoutId: queued.payoutId }]);
+    expect(reviewAlerts(waiting.payoutId)).toEqual([{ event: "payout.needs_review", payoutId: waiting.payoutId }]);
+    expect(reviewAlerts(free.payoutId)).toEqual([]);
+    expect(await flags(queued.payoutId)).toEqual(["reserved"]);
+    expect(await flags(waiting.payoutId)).toEqual(["initiated"]);
+    expect((await payout(h, queued.payoutId)).state).toBe("reserved");
+    expect((await payout(h, waiting.payoutId)).state).toBe("initiated");
+    expect(await Promise.all([queued, waiting].map((p) => balances(h, p.userId)))).toEqual(before);
+    expect(fakes.transfers).toEqual([]);
+  });
+
   it("returning with nothing back for more than 48 h is flagged for review once", async () => {
     const fakes = payoutFakes(clock);
     const deps = payoutDeps(h, clock, fakes);

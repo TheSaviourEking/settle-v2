@@ -621,6 +621,11 @@ export interface PayoutRepo {
    */
   listStuck(state: PayoutState, enteredBefore: Date, limit: number): Promise<PayoutRecord[]>;
   /**
+   * D9: payouts held by a frozen owner, `reserved` or `initiated`, that entered that state before `enteredBefore`
+   * and have not been flagged for review in it yet (`markReviewFlagged`). Oldest first.
+   */
+  listFrozenHeld(enteredBefore: Date, limit: number): Promise<PayoutRecord[]>;
+  /**
    * Records, once, that a person was asked to look at the payout while it sits in `state`: a
    * `payout_events` row `{t: "review_flagged"}` from and to `state`. The payout row is not changed.
    * False if the payout is no longer in `state` or was already flagged in it.

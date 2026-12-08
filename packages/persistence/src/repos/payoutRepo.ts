@@ -1,8 +1,8 @@
 import { newId, ngn, TERMINAL_PAYOUT_STATES, usd, type PayoutState } from "@settle/contracts";
 import type { PayoutActivityItem, PayoutPatch, PayoutRecord, PayoutRepo } from "@settle/ports";
-import { and, asc, desc, eq, gte, inArray, isNull, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { Tx } from "../db.js";
-import { payoutEvents, payoutQuotes, payouts } from "../schema/index.js";
+import { payoutEvents, payoutQuotes, payouts, users } from "../schema/index.js";
 
 type Row = typeof payouts.$inferSelect;
 
@@ -237,6 +237,29 @@ export function createPayoutRepo(tx: Tx): PayoutRepo {
         .orderBy(asc(payouts.updatedAt), asc(payouts.id))
         .limit(limit);
       return rows.map(toRecord);
+    },
+
+    async listFrozenHeld(enteredBefore, limit) {
+      // When it entered its current state, and whether it was flagged in it, as in `listStuck`.
+      const entered = sql`(select max(e.at) from ${payoutEvents} e
+        where e.payout_id = ${payouts.id} and e.to_state = ${payouts.state} and e.from_state is distinct from ${payouts.state})`;
+      const flagged = sql`exists (select 1 from ${payoutEvents} m
+        where m.payout_id = ${payouts.id} and m.to_state = ${payouts.state} and m.event->>'t' = ${REVIEW_FLAGGED})`;
+      const rows = await tx
+        .select({ p: payouts })
+        .from(payouts)
+        .innerJoin(users, eq(users.id, payouts.userId))
+        .where(
+          and(
+            inArray(payouts.state, ["reserved", "initiated"]),
+            isNotNull(users.frozenAt),
+            sql`${entered} < ${enteredBefore.toISOString()}::timestamptz`,
+            sql`not ${flagged}`,
+          ),
+        )
+        .orderBy(asc(payouts.updatedAt), asc(payouts.id))
+        .limit(limit);
+      return rows.map((row) => toRecord(row.p));
     },
 
     async markReviewFlagged(id, state, at) {
