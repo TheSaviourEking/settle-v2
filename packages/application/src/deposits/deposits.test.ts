@@ -592,6 +592,20 @@ describe("the receive threshold (D8, D20): flagged, never held", () => {
     expect((await cases()).map((c) => c.subject_id)).toEqual(["2026-11-17"]);
   });
 
+  it("a redelivered hint counts its own Lagos day only, not the day after", async () => {
+    clock = new FixedClock(new Date("2026-11-16T22:30:00Z"));
+    const first = await confirmed(ADA_ADDR, parseUsd("600"));
+    expect(await handleDepositHint(deps(), hint(first.txHash))).toBe("credited");
+    clock = new FixedClock(new Date("2026-11-16T23:30:00Z"));
+    await receive("600");
+    expect(await cases()).toEqual([]);
+    // The first hint again, after the second credit: 600 + 600 spans two Lagos days.
+    await handleDepositHint(deps(), hint(first.txHash));
+    expect(await balance(ADA)).toBe(parseUsd("1200"));
+    expect(await cases()).toEqual([]);
+    expect(await count("receive_notices")).toBe(0);
+  });
+
   it("credits handled side by side open one case", async () => {
     const txs = [];
     for (let i = 0; i < 3; i++) txs.push((await confirmed(ADA_ADDR, parseUsd("600"))).txHash);

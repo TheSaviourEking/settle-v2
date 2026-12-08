@@ -367,6 +367,16 @@ describe("receivedSince", () => {
     expect(await t.uow.run((r) => r.compliance.receivedSince(ADA, since))).toBe(usd(12_000_000n));
     expect(await t.uow.run((r) => r.compliance.receivedSince(ADA, new Date(NOW.getTime() + 1)))).toBe(usd(0n));
   });
+
+  it("receivedSince with `before` counts only up to it, exclusive", async () => {
+    const since = lagosDayStart(NOW);
+    const next = new Date(since.getTime() + 86_400_000);
+    await deposit({ amount: 5_000_000n, at: since });
+    await deposit({ amount: 7_000_000n, at: new Date(next.getTime() - 1) });
+    await deposit({ amount: 11_000_000n, at: next }); // the next Lagos day
+    expect(await t.uow.run((r) => r.compliance.receivedSince(ADA, since))).toBe(usd(23_000_000n));
+    expect(await t.uow.run((r) => r.compliance.receivedSince(ADA, since, next))).toBe(usd(12_000_000n));
+  });
 });
 
 describe("sealed columns", () => {

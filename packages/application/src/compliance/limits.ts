@@ -100,8 +100,10 @@ export async function noteReceived(
       const profile = await r.accounts.getCashoutProfile(d.userId);
       if (!profile) return;
       const limits = (await r.config.effective("limit_tiers", d.at)).value;
-      // The day's receipts include this credit (it has committed); `receivedSince` leaves out sends and refunds.
-      const total = await r.compliance.receivedSince(d.userId, lagosDayStart(d.at));
+      // The credit's own Lagos day decides, even on a late redelivery: the sum stops at that day's end.
+      // It includes this credit (it has committed); `receivedSince` leaves out sends and refunds.
+      const dayStart = lagosDayStart(d.at);
+      const total = await r.compliance.receivedSince(d.userId, dayStart, new Date(dayStart.getTime() + DAY_MS));
       const receivedBefore = usd(total > d.amount ? total - d.amount : 0n);
       const crossed = (before: Usd, amount: Usd) => receiveCrossesThreshold({ tier: profile.tier, limits, receivedBefore: before, amount });
       // This credit takes the day over; or the day was over already with no notice yet (credits committed side by

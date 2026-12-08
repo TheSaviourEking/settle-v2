@@ -1,6 +1,6 @@
 import { newId, usd } from "@settle/contracts";
 import type { CaseKind, ComplianceRepo, DeclaredAddress, IdKind, IdentityCheck } from "@settle/ports";
-import { and, asc, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { FieldCipher } from "../crypto/fieldCipher.js";
 import type { Tx } from "../db.js";
 import { complianceCases, deposits, identityChecks, limitNotices, opsAudit, receiveNotices, usersKyc, verifiedIds } from "../schema/index.js";
@@ -265,7 +265,7 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
       return rows.length === 1;
     },
 
-    async receivedSince(userId, since) {
+    async receivedSince(userId, since, before) {
       const [row] = await tx
         .select({ total: sql<string>`coalesce(sum(${deposits.amount}), 0)::text` })
         .from(deposits)
@@ -274,6 +274,7 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
             eq(deposits.userId, userId),
             eq(deposits.status, "credited"),
             gte(deposits.createdAt, since),
+            before === undefined ? undefined : lt(deposits.createdAt, before),
             // A Settle-origin credit (a send) is never money received from outside, linked yet or not.
             eq(deposits.fromSettle, false),
             isNull(deposits.transferId),

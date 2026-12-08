@@ -952,9 +952,9 @@ export interface ComplianceRepo {
   /**
    * Total of credited deposits to the user created at or after `since`, excluding Settle-origin transfer credits
    * (`from_settle` or linked to a send) and cash-out refunds (linked to a payout). A refund that lands before it
-   * is linked to its payout still counts until it is linked.
+   * is linked to its payout still counts until it is linked. With `before`, only deposits created before it count.
    */
-  receivedSince(userId: string, since: Date): Promise<Usd>;
+  receivedSince(userId: string, since: Date, before?: Date): Promise<Usd>;
 }
 
 /** A recovery attempt's step: `bank` (internal, never returned to the client) and then a `RecoveryStep`. */
