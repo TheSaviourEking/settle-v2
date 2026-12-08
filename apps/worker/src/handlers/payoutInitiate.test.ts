@@ -1,6 +1,6 @@
 import { unknown } from "@settle/contracts";
 import { FixedClock } from "@settle/fakes";
-import type { OfframpProvider } from "@settle/ports";
+import type { OfframpProvider, UnitOfWork } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
 import { outboxRows, useWorker } from "../testing/harness.js";
 import {
@@ -247,6 +247,34 @@ describe("payout.initiate", () => {
     await h.t.owner`update users set money_out_locked_until = null where id = ${p.userId}`;
     expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "complete" });
     expect((await payout(h, p.payoutId)).state).toBe("initiated");
+  });
+
+  it("a freeze that lands after the pre-check, before the provider call, still holds a from_account payout (D9)", async () => {
+    await seedConfig(h, { offrampFromAccount: true });
+    const fakes = payoutFakes(clock);
+    const base = payoutDeps(h, clock, fakes);
+    const p = await seedPayout(h, clock, { amount: "50.00", fundingMode: "from_account" });
+    const before = await balances(h, p.userId);
+    // Frozen by ops (as the owner) while the job is reading the bank account, after its first look at the block.
+    const uow: UnitOfWork = {
+      run: (fn) =>
+        base.uow.run((r) =>
+          fn({
+            ...r,
+            accounts: {
+              ...r.accounts,
+              bankAccountForPayout: async (...a: Parameters<typeof r.accounts.bankAccountForPayout>) => {
+                await h.t.owner`update users set frozen_at = ${clock.now()} where id = ${p.userId}`;
+                return r.accounts.bankAccountForPayout(...a);
+              },
+            },
+          }),
+        ),
+    };
+    expect(await payoutInitiate({ ...base, uow }, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "defer", delayMs: 60_000 });
+    expect(await fakes.offramp.count()).toBe(0);
+    expect((await payout(h, p.payoutId)).state).toBe("reserved");
+    expect(await balances(h, p.userId)).toEqual(before);
   });
 
   it("from_account mode skips the transfer", async () => {

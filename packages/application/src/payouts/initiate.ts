@@ -82,7 +82,8 @@ function fromView(p: PayoutRecord, view: OfframpView, toleranceBps: number, now:
  * `payout.initiate`: creates the provider payment for a reserved payout. Retry-safe, because the
  * payout id is the provider reference (an `unknown` is retried and finds the same payment).
  * - paused (D15): defer
- * - the account frozen or locked since the confirm (D9): defer (`heldDeferMs`), no provider call, reserve kept
+ * - the account frozen or locked since the confirm (D9), read again just before the provider call: defer
+ *   (`heldDeferMs`), no provider call, reserve kept
  * - ok: store the deposit and move to `initiated` (deposit address: `payout.fund` is enqueued), or `funded`
  *   (from account), or `failed` with the reserve released when the provider's terms drift
  * - rejected: `failed`, reserve released (from account: `needs_review`, reserve held)
@@ -119,6 +120,14 @@ export async function initiatePayout(deps: InitiateDeps, payoutId: string): Prom
   if (!bank || !wallet) {
     deps.log.warn("payout.initiate_unavailable", { payoutId, bank: bank !== null, wallet: wallet !== null });
     return giveUp(bank ? "wallet_unavailable" : "bank_account_unavailable");
+  }
+  // D9, once more just before the call (from account, the provider pulls the money itself): a freeze or lock
+  // since the pre-check holds it. Its own short read, committed before the call: no lock is held across it.
+  const lastLook = deps.clock.now();
+  const late = await deps.uow.run((r) => blockOf(r, p.userId, lastLook));
+  if (late) {
+    logHeld(deps.log, "payout.initiate_held", payoutId, { payoutId, block: late.code });
+    return { do: "defer", ms: heldDeferMs(late, lastLook) };
   }
 
   let out: Outcome<OfframpView>;
