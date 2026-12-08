@@ -12,6 +12,8 @@ import { resolve } from "node:path";
 import { parse } from "yaml";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { composeWorker } from "./compose.js";
+import { TRANSFER_SEND_MAX_ATTEMPTS } from "./handlers/transferSend.js";
+import { runOutboxOnce } from "./loops/outbox.js";
 import { HOSTS, providerFetch } from "./testing/providerFetch.js";
 
 // Every connection composeWorker opens goes through createDb: record the URLs it is handed.
@@ -227,6 +229,21 @@ describe("composeWorker offramp and transfer wiring", () => {
       expect(fake.deps.feeRecipient).toBe("0x000000000000000000000000000000000000fee1");
     } finally {
       await fake.close();
+    }
+  });
+
+  it("compose wires transfer.send with maxAttempts 1", async () => {
+    expect(TRANSFER_SEND_MAX_ATTEMPTS).toBe(1);
+    const { deps, close } = await composeWorker(env(REAL), { db: t.db, log, fetch: providerFetch().fetch });
+    try {
+      // The route is registered (an unknown topic would say so) and one failure is final: no second attempt.
+      await deps.uow.run((r) => r.outbox.enqueue({ topic: "transfer.send", key: "compose-test", payload: {} }));
+      expect(await runOutboxOnce(deps)).toBe(1);
+      const [row] = await t.owner<{ status: string; attempts: number; last_error: string }[]>`
+        select status, attempts, last_error from outbox where topic = 'transfer.send' and key = 'compose-test'`;
+      expect(row).toMatchObject({ status: "dead", attempts: 1, last_error: "malformed transfer.send payload" });
+    } finally {
+      await close();
     }
   });
 
