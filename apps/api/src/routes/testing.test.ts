@@ -7,6 +7,9 @@ const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["GET", "/v1/_test/last-code?contact=ada@example.com"],
   ["POST", "/v1/_test/config/flags"],
   ["POST", "/v1/_test/screening/block"],
+  ["POST", "/v1/_test/screening/person"],
+  ["POST", "/v1/_test/kyc/identity"],
+  ["POST", "/v1/_test/kyc/document-result"],
   ["POST", "/v1/_test/users/tier"],
   ["POST", "/v1/_test/withdraw-addresses/ripen"],
   ["GET", "/v1/_debug/ip"],
@@ -96,6 +99,55 @@ describe("POST /v1/_test/screening/block and /v1/_test/users/tier", () => {
     expect((await api.t.owner<{ tier: number }[]>`select tier from users where username = 'tiered'`)[0]?.tier).toBe(2);
     expect((await api.call("POST", "/v1/_test/users/tier", { json: { username: "nobody", tier: 2 } })).status).toBe(404);
     expect((await api.call("POST", "/v1/_test/users/tier", { json: { username: "tiered", tier: 9 } })).status).toBe(400);
+  });
+});
+
+describe("fake kyc and person screening routes", () => {
+  const api = useApi();
+  const ada = { first: "Ada", middle: null, last: "Okonkwo" };
+  const kyc = () => {
+    const k = api.composed.services.fakes?.kyc;
+    if (!k) throw new Error("fakes.kyc is not wired");
+    return k;
+  };
+  const screening = () => {
+    const s = api.composed.services.fakes?.screening;
+    if (!s) throw new Error("fakes.screening is not wired");
+    return s;
+  };
+  // The fake store outlives a test: undo everything a test sets.
+  afterEach(async () => {
+    await kyc().clearIdentity("bvn", "22222222203");
+    await screening().unflagPerson("Routetest");
+  });
+
+  it("sets the identity a fake lookup returns; a bad body is 400", async () => {
+    const lookup = () => api.composed.services.kyc.lookupId({ kind: "bvn", number: "22222222203" });
+    expect(await lookup()).toMatchObject({ kind: "rejected", code: "NOT_FOUND" });
+    expect((await api.call("POST", "/v1/_test/kyc/identity", { json: { kind: "bvn", number: "22222222203", name: ada } })).status).toBe(200);
+    expect(await lookup()).toEqual({ kind: "ok", value: { name: ada, dob: null } });
+    expect((await api.call("POST", "/v1/_test/kyc/identity", { json: { kind: "passport", number: "1", name: ada } })).status).toBe(400);
+    expect((await api.call("POST", "/v1/_test/kyc/identity", { json: { kind: "bvn", number: "1", name: ada, extra: 1 } })).status).toBe(400);
+  });
+
+  it("sets a document result by providerRef", async () => {
+    const img = new Uint8Array([1]);
+    await api.composed.services.kyc.submitDocument({ ref: "route-chk", front: img, selfie: img });
+    const res = await api.call("POST", "/v1/_test/kyc/document-result", { json: { providerRef: "doc_route-chk", status: "approved", name: ada } });
+    expect(res.status).toBe(200);
+    expect(await api.composed.services.kyc.documentResult("doc_route-chk")).toEqual({ kind: "ok", value: { status: "approved", name: ada } });
+    expect((await api.call("POST", "/v1/_test/kyc/document-result", { json: { providerRef: "doc_x", status: "review" } })).status).toBe(400);
+    await api.call("POST", "/v1/_test/kyc/document-result", { json: { providerRef: "doc_route-chk", status: "pending" } });
+  });
+
+  it("flags a surname for person screening, and clear undoes it", async () => {
+    const who = { name: { first: "Ada", middle: null, last: "Routetest" }, dob: null, country: "NG" as const };
+    const post = (result: string) => api.call("POST", "/v1/_test/screening/person", { json: { lastName: "Routetest", result } });
+    expect((await post("blocked")).status).toBe(200);
+    expect(await api.composed.services.screening.screenPerson(who)).toEqual({ kind: "ok", value: { result: "blocked" } });
+    expect((await post("clear")).status).toBe(200);
+    expect(await api.composed.services.screening.screenPerson(who)).toEqual({ kind: "ok", value: { result: "clear" } });
+    expect((await post("maybe")).status).toBe(400);
   });
 });
 

@@ -1,4 +1,4 @@
-import type { Asset, Chain, ChainAddress, Ngn, NotifyTemplate, Outcome, ProviderPayoutStatus, Usd } from "@settle/contracts";
+import type { Asset, Chain, ChainAddress, Ngn, NotifyTemplate, Outcome, PersonName, ProviderPayoutStatus, Usd } from "@settle/contracts";
 
 /** Key material that must never leak into logs, JSON or string interpolation. */
 export interface SecretHandoff {
@@ -63,10 +63,32 @@ export interface ScreeningManifest {
   chains: Chain[];
 }
 
-/** Checks a crypto address before money goes to it. `unknown` fails closed: the caller treats it as not clear. */
+/**
+ * Checks a crypto address before money goes to it, and a person before a tier is raised. `unknown` fails
+ * closed: the caller treats it as not clear.
+ */
 export interface ScreeningProvider {
   manifest: ScreeningManifest;
   screenAddress(i: { chain: Chain; address: string }): Promise<Outcome<{ result: "clear" | "blocked" }>>;
+  screenPerson(i: { name: PersonName; dob: string | null; country: "NG" }): Promise<Outcome<{ result: "clear" | "review" | "blocked" }>>;
+}
+
+export interface KycManifest {
+  provider: string;
+  idKinds: Array<"bvn" | "nin">;
+  documents: boolean;
+}
+
+/**
+ * Identity facts from a provider. It only returns facts: the name match is ours. `rejected("NOT_FOUND")` means
+ * the number does not exist. A document check is asynchronous: the worker polls `documentResult`.
+ */
+export interface KycProvider {
+  manifest: KycManifest;
+  lookupId(i: { kind: "bvn" | "nin"; number: string }): Promise<Outcome<{ name: PersonName; dob: string | null }>>;
+  /** `ref` is our pre-generated `identity_checks.id`. The images are never stored or logged. */
+  submitDocument(i: { ref: string; front: Uint8Array; back?: Uint8Array; selfie: Uint8Array }): Promise<Outcome<{ providerRef: string }>>;
+  documentResult(providerRef: string): Promise<Outcome<{ status: "pending" | "approved" | "rejected" | "review"; name: PersonName | null }>>;
 }
 
 export interface OfframpManifest {

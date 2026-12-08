@@ -1,6 +1,7 @@
 export { createFakeChain, type EmitInput, type FakeChain } from "./fakeChain.js";
 export { createFakeWallet, FAKE_WALLET_MANIFEST, FAKE_NETWORK_FEE, FAKE_FEE_SINK, FAKE_ESTIMATED_FEE, centsOf } from "./fakeWallet.js";
 export { createFakeScreening, type FakeScreening } from "./fakeScreening.js";
+export { createFakeKyc, type FakeKyc } from "./fakeKyc.js";
 export { createFakeUsers, type FakeUsers } from "./fakeUsers.js";
 export { createFakeBanks } from "./fakeBanks.js";
 export { createFakeVault, type FakeVault } from "./fakeVault.js";

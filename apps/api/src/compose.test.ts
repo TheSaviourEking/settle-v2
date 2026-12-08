@@ -118,6 +118,19 @@ describe("compose with PROVIDERS=real", () => {
     });
   });
 
+  it("the fake api wires kyc and the real api wires unconfigured kyc", async () => {
+    await withComposed(realEnv(), async (c) => {
+      expect(c.services.kyc.manifest.provider).toBe("unconfigured");
+      expect((await c.services.kyc.lookupId({ kind: "bvn", number: "22222222201" })).kind).toBe("unknown");
+      expect((await c.services.screening.screenPerson({ name: { first: "A", middle: null, last: "B" }, dob: null, country: "NG" })).kind).toBe("unknown");
+    });
+    await withComposed(realEnv({ PROVIDERS: "fake", EMAIL_PROVIDER: "fake", EMAIL_FALLBACK: "none", SMS_PROVIDER: "fake" }), async (c) => {
+      expect(c.services.kyc.manifest.provider).toBe("fake");
+      expect(c.services.fakes?.kyc).toBeDefined();
+      expect(await c.services.screening.screenPerson({ name: { first: "A", middle: null, last: "B" }, dob: null, country: "NG" })).toEqual({ kind: "ok", value: { result: "clear" } });
+    });
+  });
+
   it("fails closed when real-provider config is missing, even if loadEnv was bypassed", async () => {
     const env = realEnv();
     for (const broken of [{ escrow: undefined }, { onswitchApiKey: undefined }, { alchemy: undefined }, { evmRpcBase: undefined }]) {

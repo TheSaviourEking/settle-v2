@@ -73,7 +73,7 @@ const deps = (over: Partial<ConfirmTransferDeps> = {}): ConfirmTransferDeps => (
   wallet: createFakeWallet(),
   pepper: "test-pepper",
   random,
-  screening: { manifest: screening.manifest, screenAddress: (i) => (screened.push(i.address), screening.screenAddress(i)) },
+  screening: { ...screening, screenAddress: (i) => (screened.push(i.address), screening.screenAddress(i)) },
   ...over,
 });
 const cashoutDeps = (uow: UnitOfWork = t.uow) => ({
@@ -584,7 +584,7 @@ describe("confirmTransfer: withdrawals", () => {
     await credit(ADA, parseUsd("100"));
     const quoteId = await withdrawQuote(await saved());
     const code = await codeFor(quoteId, "withdraw");
-    const down: ScreeningProvider = { manifest: { provider: "x", chains: [] }, screenAddress: async () => ({ kind: "unknown", evidence: "timeout" }) };
+    const down: ScreeningProvider = { manifest: { provider: "x", chains: [] }, screenPerson: async () => ({ kind: "unknown", evidence: "timeout" }), screenAddress: async () => ({ kind: "unknown", evidence: "timeout" }) };
     const said = await confirmTransfer(deps({ screening: down }), ADA, { quoteId, code });
     expect(said).toMatchObject({ kind: "rejected", code: "SCREENING_UNAVAILABLE", message: expect.stringMatching(/couldn't check this address right now.*balance is unchanged/i) });
     await nothingMoved(quoteId);
@@ -623,7 +623,7 @@ describe("confirmTransfer: withdrawals", () => {
     const code = await codeFor(quoteId, "withdraw");
     let changed = 0;
     const racing: ScreeningProvider = {
-      manifest: screening.manifest,
+      ...screening,
       screenAddress: async (i) => {
         changed += 1;
         await change(addressId);

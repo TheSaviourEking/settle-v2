@@ -1,4 +1,4 @@
-import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, TestRipenBody, TestScreeningBlockBody, TestTierBody, usd } from "@settle/contracts";
+import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, TestKycDocumentResultBody, TestKycIdentityBody, TestRipenBody, TestScreeningBlockBody, TestScreeningPersonBody, TestTierBody, usd } from "@settle/contracts";
 import { Hono } from "hono";
 import { ApiError, parseJson } from "../middleware/errors.js";
 import { ipOf } from "../middleware/rateLimit.js";
@@ -41,6 +41,28 @@ export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env">): Hono<AppEn
     const body = await parseJson(c, TestScreeningBlockBody);
     await fakes.screening.block(body.address);
     return c.json({ blocked: true as const });
+  });
+
+  /** How a person with this last name screens from now on; `clear` undoes a flag. */
+  app.post("/_test/screening/person", async (c) => {
+    const body = await parseJson(c, TestScreeningPersonBody);
+    if (body.result === "clear") await fakes.screening.unflagPerson(body.lastName);
+    else await fakes.screening.flagPerson(body.lastName, body.result);
+    return c.json({ result: body.result });
+  });
+
+  /** The identity a fake BVN or NIN lookup returns from now on. */
+  app.post("/_test/kyc/identity", async (c) => {
+    const body = await parseJson(c, TestKycIdentityBody);
+    await fakes.kyc.setIdentity(body.kind, body.number, body.name);
+    return c.json({ set: true as const });
+  });
+
+  /** What the next read of this document check returns. */
+  app.post("/_test/kyc/document-result", async (c) => {
+    const body = await parseJson(c, TestKycDocumentResultBody);
+    await fakes.kyc.setDocumentResult(body.providerRef, body.status, body.name ?? null);
+    return c.json({ status: body.status });
   });
 
   /** Sets `users.tier` for a username (tier 2 unlocks sends and withdrawals in tests). */

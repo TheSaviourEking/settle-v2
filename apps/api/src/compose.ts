@@ -4,13 +4,13 @@ import { createOnSwitch, onSwitchWebhookToHints, verifyOnSwitchWebhook } from "@
 import { createSesEmail } from "@settle/adapter-ses";
 import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
 import { TOKENS } from "@settle/adapter-evm";
-import { createRoutedNotifier, createUnconfiguredScreening, withFlagOverlay, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withSmokeSink } from "@settle/application";
+import { createRoutedNotifier, createUnconfiguredKyc, createUnconfiguredScreening, withFlagOverlay, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withSmokeSink } from "@settle/application";
 import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
 import { renderNotification } from "@settle/contracts";
-import { createFakeBanks, createFakeChain, createFakeFlagOverlay, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeUsers, createFakeVault, createFakeWallet } from "@settle/fakes";
+import { createFakeBanks, createFakeChain, createFakeFlagOverlay, createFakeKyc, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeUsers, createFakeVault, createFakeWallet } from "@settle/fakes";
 import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { loggerFromEnv } from "@settle/observability";
-import type { BankDirectory, Clock, EmailSender, Logger, Notifier, OfframpProvider, ScreeningProvider, SmsSender, WalletProvider } from "@settle/ports";
+import type { BankDirectory, Clock, EmailSender, KycProvider, Logger, Notifier, OfframpProvider, ScreeningProvider, SmsSender, WalletProvider } from "@settle/ports";
 import type { Hono } from "hono";
 import { createApp } from "./app.js";
 import { systemClock, systemRandom } from "./system.js";
@@ -149,6 +149,7 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
   let banks: BankDirectory;
   let offramp: OfframpProvider;
   let screening: ScreeningProvider;
+  let kyc: KycProvider;
   let fakes: Fakes | undefined;
   if (env.providers === "fake") {
     wallet = createFakeWallet({ db });
@@ -160,7 +161,9 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
     uow = withFlagOverlay(uow, flags);
     const fakeScreening = createFakeScreening({ db });
     screening = fakeScreening;
-    fakes = { chain: createFakeChain({ db }), notifier: createFakeNotifier({ db }), wallet, vault: createFakeVault({ db }), offramp: fakeOfframp, flags, screening: fakeScreening, users: createFakeUsers({ db }) };
+    const fakeKyc = createFakeKyc({ db });
+    kyc = fakeKyc;
+    fakes = { chain: createFakeChain({ db }), notifier: createFakeNotifier({ db }), wallet, vault: createFakeVault({ db }), offramp: fakeOfframp, flags, screening: fakeScreening, users: createFakeUsers({ db }), kyc: fakeKyc };
   } else {
     const onswitch = createOnSwitch({
       baseUrl: env.onswitchBaseUrl,
@@ -175,6 +178,7 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
     offramp = onswitch.offramp;
     // No screening provider is chosen yet: every check is unknown, so withdrawals fail closed.
     screening = createUnconfiguredScreening();
+    kyc = createUnconfiguredKyc();
   }
   const notifier = buildNotifier(env, () => fakes?.notifier ?? createFakeNotifier({ db }), logger, http);
 
@@ -195,6 +199,7 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
     banks,
     offramp,
     screening,
+    kyc,
     wallet,
     payable,
     hooks: {

@@ -63,7 +63,7 @@ beforeEach(async () => {
 });
 
 const counted = (s: ScreeningProvider): ScreeningProvider => ({
-  manifest: s.manifest,
+  ...s,
   screenAddress: (i) => {
     screenCalls += 1;
     return s.screenAddress(i);
@@ -141,10 +141,10 @@ describe("checkWithdrawAddress", () => {
   });
 
   it("screening unavailable refuses with SCREENING_UNAVAILABLE", async () => {
-    const down: ScreeningProvider = { manifest: { provider: "x", chains: [] }, screenAddress: async () => ({ kind: "unknown", evidence: "timeout" }) };
+    const down: ScreeningProvider = { manifest: { provider: "x", chains: [] }, screenPerson: async () => ({ kind: "unknown", evidence: "timeout" }), screenAddress: async () => ({ kind: "unknown", evidence: "timeout" }) };
     const said = await checkWithdrawAddress(deps({ screening: down }), ADA, { address: LEDGER });
     expect(said).toMatchObject({ kind: "rejected", code: "SCREENING_UNAVAILABLE", message: expect.stringMatching(/couldn't check this address right now/) });
-    const no: ScreeningProvider = { manifest: { provider: "x", chains: [] }, screenAddress: async () => ({ kind: "rejected", code: "X", message: "x" }) };
+    const no: ScreeningProvider = { manifest: { provider: "x", chains: [] }, screenPerson: async () => ({ kind: "unknown", evidence: "timeout" }), screenAddress: async () => ({ kind: "rejected", code: "X", message: "x" }) };
     expect(codeOf(await checkWithdrawAddress(deps({ screening: no }), ADA, { address: LEDGER }))).toBe("SCREENING_UNAVAILABLE");
     expect(await rows()).toEqual([]);
   });
