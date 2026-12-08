@@ -13,6 +13,7 @@ import { createTransferRepo } from "./repos/transferRepo.js";
 import { createWithdrawAddressRepo } from "./repos/withdrawAddressRepo.js";
 import { createComplianceRepo, type CaseOpened } from "./repos/complianceRepo.js";
 import { createRecoveryRepo } from "./repos/recoveryRepo.js";
+import { createSanctionsRepo } from "./repos/sanctionsRepo.js";
 import { createLedgerRepo } from "./repos/ledgerRepo.js";
 import { createWebhookRepo } from "./repos/webhookRepo.js";
 
@@ -36,6 +37,7 @@ function reposFor(tx: Tx, cipher: FieldCipher, onCaseOpened: (c: CaseOpened) => 
   return {
     compliance: createComplianceRepo(tx, cipher, onCaseOpened),
     recovery: createRecoveryRepo(tx, cipher),
+    sanctions: createSanctionsRepo(tx),
     ops: createOpsRepo(tx),
     config: createConfigRepo(tx),
     ledger: createLedgerRepo(tx),

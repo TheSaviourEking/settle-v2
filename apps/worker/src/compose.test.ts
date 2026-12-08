@@ -14,7 +14,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { composeWorker } from "./compose.js";
 import { TRANSFER_SEND_MAX_ATTEMPTS } from "./handlers/transferSend.js";
 import { runOutboxOnce } from "./loops/outbox.js";
-import { HOSTS, providerFetch } from "./testing/providerFetch.js";
+import { HOSTS, providerFetch, SDN_LAST_MODIFIED } from "./testing/providerFetch.js";
 
 // Every connection composeWorker opens goes through createDb: record the URLs it is handed.
 const opened = vi.hoisted(() => ({ urls: [] as string[] }));
@@ -137,13 +137,12 @@ describe("composeWorker with PROVIDERS=real", () => {
     }
   });
 
-  it("the real-mode composition root wires unconfigured screening", async () => {
+  it("the real-mode composition root screens addresses against the sanctions list", async () => {
     const { deps, close } = await composeWorker(env(REAL), { db: t.db, log });
     try {
-      expect(await deps.screening.screenAddress({ chain: "base", address: `0x${"ab".repeat(20)}` })).toEqual({
-        kind: "unknown",
-        evidence: "no screening provider configured",
-      });
+      // Nothing loaded yet: every address check fails closed.
+      expect(deps.screening.manifest.provider).toBe("sanctions-list");
+      expect(await deps.screening.screenAddress({ chain: "base", address: `0x${"ab".repeat(20)}` })).toEqual({ kind: "unknown", evidence: "sanctions list empty" });
     } finally {
       await close();
     }
@@ -290,6 +289,39 @@ describe("composeWorker kyc wiring", () => {
   });
 });
 
+describe("composeWorker sanctions wiring", () => {
+  beforeAll(async () => {
+    await migrateFakes(t.ownerUrl);
+  });
+
+  it("the worker composes the sanctions source for fake and real providers", async () => {
+    const fake = await composeWorker(env(BASE), { db: t.db, log, fetch: providerFetch().fetch });
+    try {
+      expect(fake.deps.sanctionsSource.manifest.provider).toBe("fake");
+      expect(await fake.deps.sanctionsSource.fetchList({ since: null })).toMatchObject({ kind: "ok", value: { changed: true, version: { lastModified: "fake-1" } } });
+      // Fake mode keeps the fake screening, so e2e block and unblock still work.
+      expect(fake.deps.screening.manifest.provider).toBe("fake");
+    } finally {
+      await fake.close();
+    }
+    const p = providerFetch();
+    const real = await composeWorker(env(REAL), { db: t.db, log, fetch: p.fetch });
+    try {
+      expect(real.deps.sanctionsSource.manifest.provider).toBe("ofac");
+      const r = await real.deps.sanctionsSource.fetchList({ since: null });
+      if (r.kind !== "ok" || !r.value.changed) throw new Error(`expected the fixture list, got ${JSON.stringify(r)}`);
+      expect(r.value.entries).toHaveLength(16);
+      expect(r.value.version).toEqual({ lastModified: SDN_LAST_MODIFIED, digest: null, publishDate: "12/07/2026" });
+      // The injected fetch is the one the real source called: a HEAD, then the download, both with our User-Agent.
+      const calls = p.calls.filter((c) => c.host === HOSTS.sanctions);
+      expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["HEAD /api/PublicationPreview/exports/SDN.XML", "GET /api/PublicationPreview/exports/SDN.XML"]);
+      expect(calls.every((c) => c.headers.get("user-agent") === "SettleSanctionsSync/1.0")).toBe(true);
+    } finally {
+      await real.close();
+    }
+  });
+});
+
 describe("composeWorker connections", () => {
   it("never connects as the owner", async () => {
     for (const src of [BASE, REAL]) {
@@ -308,7 +340,7 @@ describe("composeWorker feature-flag overlay", () => {
   const SEED = [
     ["fee_schedule", '{"cashoutFeeBps": 80}'],
     ["limit_tiers", '{"tiers": {"1": {"dailyUsd": "200.00", "perTxUsd": "200.00", "inDailyUsd": "1000.00"}, "2": {"dailyUsd": "2000.00", "perTxUsd": "2000.00", "inDailyUsd": "10000.00"}, "3": {"dailyUsd": "10000.00", "perTxUsd": "10000.00", "inDailyUsd": "50000.00"}}}'],
-    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00", "sendFeeBufferBps": 15000, "sendFeeMinUsd": "0.10", "minSendUsd": "1.00", "sendStaleSeconds": 120, "sendResolveSeconds": 86400, "withdrawCoolingOffSeconds": 86400, "recoveryHoldSeconds": 86400, "recoveryAttemptSeconds": 1800, "notMeTokenTtlSeconds": 2592000, "bvnMinConfidence": 90}'],
+    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00", "sendFeeBufferBps": 15000, "sendFeeMinUsd": "0.10", "minSendUsd": "1.00", "sendStaleSeconds": 120, "sendResolveSeconds": 86400, "withdrawCoolingOffSeconds": 86400, "recoveryHoldSeconds": 86400, "recoveryAttemptSeconds": 1800, "notMeTokenTtlSeconds": 2592000, "bvnMinConfidence": 90, "sanctionsMinAddresses": 1000, "sanctionsMaxDropPct": 20}'],
     ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false, "tier2Enabled": true, "tier3Enabled": false, "recoveryEnabled": true, "tier2RequiresBvn": true}'],
   ] as const;
   const paused = async (u: { run: (fn: (r: import("@settle/ports").Repos) => Promise<unknown>) => Promise<unknown> }) =>

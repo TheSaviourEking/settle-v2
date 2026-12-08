@@ -4,7 +4,18 @@ import { createOnSwitch, onSwitchWebhookToHints, verifyOnSwitchWebhook } from "@
 import { createSesEmail } from "@settle/adapter-ses";
 import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
 import { TOKENS } from "@settle/adapter-evm";
-import { createRoutedNotifier, createUnconfiguredKyc, createUnconfiguredScreening, withFlagOverlay, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withSmokeSink } from "@settle/application";
+import {
+  createRoutedNotifier,
+  createSanctionsListScreening,
+  createUnconfiguredKyc,
+  createUnconfiguredScreening,
+  joinScreening,
+  withFlagOverlay,
+  smokeSinkEnabled,
+  unconfiguredEmail,
+  unconfiguredSms,
+  withSmokeSink,
+} from "@settle/application";
 import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
 import { renderNotification } from "@settle/contracts";
 import { createFakeBanks, createFakeChain, createFakeFlagOverlay, createFakeKyc, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeUsers, createFakeVault, createFakeWallet } from "@settle/fakes";
@@ -178,8 +189,9 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
     wallet = onswitch.wallet;
     banks = onswitch.banks;
     offramp = onswitch.offramp;
-    // No screening provider is chosen yet: every check is unknown, so withdrawals fail closed.
-    screening = createUnconfiguredScreening();
+    // Addresses are screened against our own copy of the published sanctions list, which the worker refreshes
+    // hourly (empty or stale fails closed). No person screening vendor is chosen yet: that half stays unknown.
+    screening = joinScreening(createUnconfiguredScreening(), createSanctionsListScreening({ uow, log: logger }));
     kyc = createUnconfiguredKyc();
   }
   const notifier = buildNotifier(env, () => fakes?.notifier ?? createFakeNotifier({ db }), logger, http);

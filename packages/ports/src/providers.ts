@@ -73,6 +73,37 @@ export interface ScreeningProvider {
   screenPerson(i: { name: PersonName; dob: string | null; country: "NG" }): Promise<Outcome<{ result: "clear" | "review" | "blocked" }>>;
 }
 
+/**
+ * What identifies one published copy of a sanctions list: the source's `Last-Modified` and `Digest` validators (null
+ * when it sent none) and the list's own publish date. Two versions are the same list only when both `lastModified`
+ * are non-null and equal and, where both carry a `digest`, the digests are equal too: null on either side never is.
+ */
+export type SanctionsListVersion = { lastModified: string | null; digest: string | null; publishDate: string | null };
+/**
+ * Whether `a` and `b` name the same published list: both `lastModified` non-null and equal and, when both carry a
+ * `digest`, equal digests. A null `lastModified` on either side is never the same, so a source that sends no
+ * validators is always downloaded and stored again.
+ */
+export function sameSanctionsListVersion(a: SanctionsListVersion | null, b: SanctionsListVersion | null): boolean {
+  if (!a || !b || a.lastModified === null || b.lastModified === null || a.lastModified !== b.lastModified) return false;
+  return a.digest === null || b.digest === null || a.digest === b.digest;
+}
+/** One listed address as published, under one symbol (an address listed under two symbols is two entries). */
+export type SanctionsEntry = { address: string; symbol: string; sdnUid: number };
+
+/** The published sanctions list, downloaded whole. The worker refreshes our own copy from it every hour. */
+export interface SanctionsListSource {
+  manifest: { provider: string };
+  /**
+   * `changed: false` when the source's validators equal `since`. 120 s deadline (the Global Constraints exception).
+   * An aborted `signal` ends the call at once with `unknown` (R11).
+   */
+  fetchList(i: {
+    since: SanctionsListVersion | null;
+    signal?: AbortSignal;
+  }): Promise<Outcome<{ changed: false; version: SanctionsListVersion } | { changed: true; version: SanctionsListVersion; entries: SanctionsEntry[] }>>;
+}
+
 export interface KycManifest {
   provider: string;
   /** The kinds `lookupId` can answer. */

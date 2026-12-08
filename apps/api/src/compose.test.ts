@@ -1,8 +1,8 @@
 import type { Env } from "@settle/config";
 import { migrateFakes } from "@settle/persistence/fake-schema";
 import { createLogger } from "@settle/observability";
-import { useTestDb } from "@settle/persistence/testing";
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { sanctionsFixture, useTestDb } from "@settle/persistence/testing";
+import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { compose, type Composed } from "./compose.js";
 import { testEnv } from "./testing/harness.js";
@@ -120,12 +120,10 @@ describe("compose with PROVIDERS=real", () => {
     }
   });
 
-  it("the real-mode composition root wires unconfigured screening", async () => {
+  it("the real-mode composition root screens addresses against the sanctions list", async () => {
     await withComposed(realEnv(), async (c) => {
-      expect(await c.services.screening.screenAddress({ chain: "base", address: `0x${"ab".repeat(20)}` })).toEqual({
-        kind: "unknown",
-        evidence: "no screening provider configured",
-      });
+      expect(c.services.screening.manifest.provider).toBe("sanctions-list");
+      expect(await c.services.screening.screenAddress({ chain: "base", address: `0x${"ab".repeat(20)}` })).toEqual({ kind: "unknown", evidence: "sanctions list empty" });
     });
   });
 
@@ -290,11 +288,68 @@ describe("wiring", () => {
   });
 });
 
+describe("real providers and the sanctions list", () => {
+  const SEED = [
+    ["fee_schedule", '{"cashoutFeeBps": 80}'],
+    ["limit_tiers", '{"tiers": {"1": {"dailyUsd": "200.00", "perTxUsd": "200.00", "inDailyUsd": "1000.00"}, "2": {"dailyUsd": "2000.00", "perTxUsd": "2000.00", "inDailyUsd": "10000.00"}, "3": {"dailyUsd": "10000.00", "perTxUsd": "10000.00", "inDailyUsd": "50000.00"}}}'],
+    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00", "sendFeeBufferBps": 15000, "sendFeeMinUsd": "0.10", "minSendUsd": "1.00", "sendStaleSeconds": 120, "sendResolveSeconds": 86400, "withdrawCoolingOffSeconds": 86400, "recoveryHoldSeconds": 86400, "recoveryAttemptSeconds": 1800, "notMeTokenTtlSeconds": 2592000, "bvnMinConfidence": 90, "sanctionsMinAddresses": 1000, "sanctionsMaxDropPct": 20}'],
+    ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": true, "tier2Enabled": true, "tier3Enabled": false, "recoveryEnabled": true, "tier2RequiresBvn": true}'],
+  ] as const;
+  const LISTED = "0x983a81ca6FB1e441266D2FbcB7D8E530AC2E05A2";
+  // EIP-55 test vectors: valid checksums, not on the list.
+  const UNLISTED = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
+  const UNLISTED_2 = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359";
+
+  /** A Tier 2 user with a live session, made directly: real providers have no fake sign-in. Returns the bearer token. */
+  async function signedIn(c: Composed): Promise<string> {
+    for (const [kind, value] of SEED) {
+      await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values (${kind}, 1, ${value}::jsonb, '1970-01-01', 'seed', 'seed')`;
+    }
+    const userId = "0192f0a0-0000-7000-8000-0000000000c7";
+    await t.owner`insert into users (id, username, display_name, wallet_status, tier) values (${userId}, 'ada', 'Ada', 'ready', 2)`;
+    const token = randomBytes(32).toString("base64url");
+    const now = new Date();
+    await c.services.uow.run((r) => r.identity.createSession({ userId, tokenSha256: createHash("sha256").update(token).digest("hex"), userAgent: "test", now, expiresAt: new Date(now.getTime() + 3_600_000) }));
+    return token;
+  }
+  const check = (c: Composed, token: string, address: string) =>
+    req(c, "POST", "/v1/withdraw-addresses/check", { json: { address }, headers: { authorization: `Bearer ${token}` } });
+  const errorOf = async (res: Response) => ((await res.json()) as { error: { code: string; message: string } }).error;
+
+  it("real providers refuse a withdrawal address while the sanctions list is empty", async () => {
+    await withComposed(realEnv(), async (c) => {
+      const token = await signedIn(c);
+      const res = await check(c, token, UNLISTED);
+      expect(res.status).toBe(503);
+      expect(await errorOf(res)).toEqual({ code: "SCREENING_UNAVAILABLE", message: "We can't check this right now. Nothing was saved." });
+      expect(await t.owner`select id from withdraw_addresses`).toEqual([]);
+    });
+  });
+
+  it("real providers block a listed address and pass an unlisted one once the list is loaded", async () => {
+    await withComposed(realEnv(), async (c) => {
+      const token = await signedIn(c);
+      const rows = [...sanctionsFixture(), { address: LISTED.toLowerCase(), symbols: ["ETH", "USDT"], sdnUids: [45314] }];
+      await t.uow.run((r) => r.sanctions.replaceList(rows, { lastModified: "Mon, 07 Dec 2026 15:02:11 GMT", digest: null, publishDate: "12/07/2026" }, { address: rows.length, evm: rows.length }));
+      const blocked = await check(c, token, LISTED);
+      expect([blocked.status, (await errorOf(blocked)).code]).toEqual([422, "ADDRESS_BLOCKED"]);
+      // A clear screen: the address is stored pending its code.
+      const clear = await check(c, token, UNLISTED);
+      expect(clear.status).toBe(200);
+      expect(await clear.json()).toMatchObject({ pendingId: expect.any(String) });
+      // A list not confirmed for over 48 h fails closed again.
+      await t.owner`update sanctions_list_state set loaded_at = now() - interval '49 hours', checked_at = now() - interval '48 hours 1 minute'`;
+      const stale = await check(c, token, UNLISTED_2);
+      expect([stale.status, (await errorOf(stale)).code]).toEqual([503, "SCREENING_UNAVAILABLE"]);
+    });
+  });
+});
+
 describe("feature-flag overlay wiring", () => {
   const SEED = [
     ["fee_schedule", '{"cashoutFeeBps": 80}'],
     ["limit_tiers", '{"tiers": {"1": {"dailyUsd": "200.00", "perTxUsd": "200.00", "inDailyUsd": "1000.00"}, "2": {"dailyUsd": "2000.00", "perTxUsd": "2000.00", "inDailyUsd": "10000.00"}, "3": {"dailyUsd": "10000.00", "perTxUsd": "10000.00", "inDailyUsd": "50000.00"}}}'],
-    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00", "sendFeeBufferBps": 15000, "sendFeeMinUsd": "0.10", "minSendUsd": "1.00", "sendStaleSeconds": 120, "sendResolveSeconds": 86400, "withdrawCoolingOffSeconds": 86400, "recoveryHoldSeconds": 86400, "recoveryAttemptSeconds": 1800, "notMeTokenTtlSeconds": 2592000, "bvnMinConfidence": 90}'],
+    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00", "sendFeeBufferBps": 15000, "sendFeeMinUsd": "0.10", "minSendUsd": "1.00", "sendStaleSeconds": 120, "sendResolveSeconds": 86400, "withdrawCoolingOffSeconds": 86400, "recoveryHoldSeconds": 86400, "recoveryAttemptSeconds": 1800, "notMeTokenTtlSeconds": 2592000, "bvnMinConfidence": 90, "sanctionsMinAddresses": 1000, "sanctionsMaxDropPct": 20}'],
     ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false, "tier2Enabled": true, "tier3Enabled": false, "recoveryEnabled": true, "tier2RequiresBvn": true}'],
   ] as const;
   const paused = async (c: Composed): Promise<boolean> => (await c.services.uow.run((r) => r.config.effective("feature_flags", new Date()))).value.payoutsPaused;

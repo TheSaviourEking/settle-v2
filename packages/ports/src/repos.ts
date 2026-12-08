@@ -1,4 +1,5 @@
 import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, RecoveryStep, TransferState, Usd, Versioned } from "@settle/contracts";
+import type { SanctionsListVersion } from "./providers.js";
 
 export type LedgerEntryLine = {
   entryId: string;
@@ -836,6 +837,39 @@ export interface WithdrawAddressRepo {
   isSettleAddress(address: string): Promise<boolean>;
 }
 
+/** The stored sanctions list's state row. Every time in it is the database's (R7). */
+export type SanctionsListState = {
+  version: SanctionsListVersion;
+  addressCount: number;
+  /** Stored addresses in the `evm` family (`0x` plus 40 lowercase hex digits). */
+  evmCount: number;
+  loadedAt: Date;
+  /** When the stored list was last confirmed against the source. */
+  checkedAt: Date;
+  /** `now() - checked_at` on the database clock, in milliseconds. */
+  ageMs: number;
+};
+
+/**
+ * Our copy of the sanctions list. Every time is the database's (R7): no method takes a `Date`, and freshness is
+ * computed in SQL.
+ */
+export interface SanctionsRepo {
+  /** The state row, with its age measured in the same query; null while no list was ever loaded. */
+  state(): Promise<SanctionsListState | null>;
+  /** Whether `address` is listed: an exact match on the stored (normalised) form. */
+  isListed(address: string): Promise<boolean>;
+  /** Takes the refresh's transaction-level advisory lock (`SANCTIONS_REFRESH_LOCK_ID`); released when the transaction ends. */
+  lockForRefresh(): Promise<void>;
+  /**
+   * Replaces every row with `rows` and upserts the state row (`loaded_at = checked_at = now()`), inside the caller's
+   * transaction: a failure leaves the old list whole.
+   */
+  replaceList(rows: Array<{ address: string; symbols: string[]; sdnUids: number[] }>, version: SanctionsListVersion, counts: { address: number; evm: number }): Promise<void>;
+  /** `checked_at = greatest(now(), loaded_at)`: the stored list was confirmed against the source just now. */
+  markChecked(): Promise<void>;
+}
+
 export type IdKind = "bvn" | "nin";
 export type CheckKind = IdKind | "document";
 export type CheckPurpose = "tier2" | "tier3" | "recovery";
@@ -1068,6 +1102,7 @@ export interface RecoveryRepo {
 
 export interface Repos {
   compliance: ComplianceRepo;
+  sanctions: SanctionsRepo;
   recovery: RecoveryRepo;
   withdrawAddresses: WithdrawAddressRepo;
   transfers: TransferRepo;

@@ -157,6 +157,9 @@ importers:
       '@settle/adapter-evm':
         specifier: workspace:*
         version: link:../../packages/adapter-evm
+      '@settle/adapter-ofac':
+        specifier: workspace:*
+        version: link:../../packages/adapter-ofac
       '@settle/adapter-onswitch':
         specifier: workspace:*
         version: link:../../packages/adapter-onswitch
@@ -259,6 +262,19 @@ importers:
       '@settle/domain':
         specifier: workspace:*
         version: link:../domain
+      '@settle/fakes':
+        specifier: workspace:*
+        version: link:../fakes
+
+  packages/adapter-ofac:
+    dependencies:
+      '@settle/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../ports
+    devDependencies:
       '@settle/fakes':
         specifier: workspace:*
         version: link:../fakes

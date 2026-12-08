@@ -20,6 +20,7 @@ import {
   FAKE_NETWORK_FEE,
   memoryStore,
   createFakeFlagOverlay,
+  createFakeSanctionsSource,
   type FakeChain,
 } from "./index.js";
 import {
@@ -29,6 +30,7 @@ import {
   describeOfframpConformance,
   describeWalletProviderConformance,
   kycConformance,
+  sanctionsSourceConformance,
   screenAddressConformance,
   screenPersonConformance,
 } from "./conformance/index.js";
@@ -120,7 +122,58 @@ for (const mode of ["memory", "postgres"] as const) {
       screenAddressConformance(() => (screening = createFakeScreening(fresh())), `FakeScreening ${mode}`, {
         setUnrecognisedResult: (address) => screening.setUnrecognisedAddressResult(address),
       });
+      let sanctions: ReturnType<typeof createFakeSanctionsSource>;
+      sanctionsSourceConformance(() => (sanctions = createFakeSanctionsSource(fresh())), `FakeSanctionsSource ${mode}`, {
+        failNext: () => sanctions.failNext("unknown"),
+      });
     }
+
+    describe("FakeSanctionsSource", () => {
+      const fresh = () => (mode === "postgres" ? { db: ctx.db } : { store: memoryStore() });
+      const V2 = { lastModified: "fake-2", digest: null, publishDate: "12/08/2026" };
+
+      it("answers 1,000 EVM entries by default, and the same version again is unchanged", async () => {
+        const src = createFakeSanctionsSource(fresh());
+        const r = await src.fetchList({ since: null });
+        if (r.kind !== "ok" || !r.value.changed) throw new Error("expected a changed list");
+        expect(r.value.version).toEqual({ lastModified: "fake-1", digest: null, publishDate: "12/07/2026" });
+        expect(r.value.entries).toHaveLength(1000);
+        expect(r.value.entries[0]).toEqual({ address: `0x${"0".repeat(39)}1`, symbol: "ETH", sdnUid: 1 });
+        expect(r.value.entries[999]).toEqual({ address: `0x${(1000).toString(16).padStart(40, "0")}`, symbol: "ETH", sdnUid: 1000 });
+        expect(await src.fetchList({ since: r.value.version })).toEqual({ kind: "ok", value: { changed: false, version: r.value.version } });
+        // Another version (another instance's list) is a change.
+        expect(await src.fetchList({ since: V2 })).toMatchObject({ kind: "ok", value: { changed: true } });
+      });
+
+      it("setList, failNext and reset are shared through the store", async () => {
+        const opts = fresh();
+        const src = createFakeSanctionsSource(opts);
+        const other = createFakeSanctionsSource(opts);
+        const entries = [{ address: "TXN3hVukebhyYR31YPCYd7aJAvmUeXu1ab", symbol: "TRX", sdnUid: 58287 }];
+        await src.setList(entries, V2);
+        expect(await other.fetchList({ since: null })).toEqual({ kind: "ok", value: { changed: true, version: V2, entries } });
+        await src.failNext("unknown");
+        expect((await other.fetchList({ since: null })).kind).toBe("unknown");
+        expect((await other.fetchList({ since: null })).kind).toBe("ok");
+        await src.failNext("throw");
+        await expect(other.fetchList({ since: null })).rejects.toThrow(/fake sanctions source/);
+        await src.reset();
+        const r = await other.fetchList({ since: null });
+        expect(r.kind === "ok" && r.value.changed && r.value.entries.length).toBe(1000);
+      });
+
+      it("a list with no Last-Modified is always a change", async () => {
+        const src = createFakeSanctionsSource(fresh());
+        const version = { lastModified: null, digest: null, publishDate: null };
+        await src.setList([{ address: "T1", symbol: "TRX", sdnUid: 1 }], version);
+        expect(await src.fetchList({ since: version })).toMatchObject({ kind: "ok", value: { changed: true } });
+      });
+
+      it("a signal that is already aborted is unknown", async () => {
+        const src = createFakeSanctionsSource(fresh());
+        expect((await src.fetchList({ since: null, signal: AbortSignal.abort() })).kind).toBe("unknown");
+      });
+    });
 
     describe("FakeKyc and person screening", () => {
       const shared = () => (mode === "postgres" ? { db: ctx.db } : { store: memoryStore() });

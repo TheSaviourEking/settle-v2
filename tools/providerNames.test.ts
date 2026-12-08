@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 const root = resolve(import.meta.dirname, "..");
 // Build output, dependencies and test reports are not source.
-const SKIP = new Set(["node_modules", "dist", ".next", ".turbo", "test-results", "playwright-report", "coverage"]);
+const SKIP = new Set(["node_modules", "dist", ".next", ".next-e2e", ".turbo", "test-results", "playwright-report", "coverage"]);
 
 function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -16,7 +16,7 @@ function files(dir: string): string[] {
 
 // "ses" is too short a token to search for, so the Amazon SES adapter is covered by the dependency rule only.
 // "resend" is left out even with word boundaries: it is ordinary English and code ("Resend code", `resend()`).
-const NAMES = /onswitch|alchemy|zeptomail|brevo|dojah|chainalysis|termii|twilio/i;
+const NAMES = /onswitch|alchemy|zeptomail|brevo|dojah|chainalysis|termii|twilio|ofac/i;
 
 /**
  * The provider's name may appear in env key names (config) and in its webhook route path (the api),

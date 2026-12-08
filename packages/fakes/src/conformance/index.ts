@@ -5,3 +5,4 @@ export { describeAddressWatcherConformance, type AddressWatcherControls } from "
 export { describeOfframpConformance, type OfframpControls } from "./offramp.js";
 export { kycConformance, type KycControls } from "./kyc.js";
 export { screenAddressConformance, screenPersonConformance, type ScreenAddressControls, type ScreenPersonControls } from "./screening.js";
+export { sanctionsSourceConformance, type SanctionsSourceControls } from "./sanctionsSource.js";

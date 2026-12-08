@@ -2,7 +2,7 @@ import { loadEnv, type Env } from "@settle/config";
 import { newId } from "@settle/contracts";
 import { useTestDb, type TestDb } from "@settle/persistence/testing";
 import type { FakeChain, FakeNotifier } from "@settle/fakes";
-import { createFakeChain, createFakeNotifier } from "@settle/fakes";
+import { createFakeChain, createFakeNotifier, createFakeSanctionsSource } from "@settle/fakes";
 import { migrateFakes } from "@settle/persistence/fake-schema";
 import type { Logger } from "@settle/ports";
 import { beforeAll } from "vitest";
@@ -51,7 +51,8 @@ export function useWorker(): Harness {
   beforeAll(async () => {
     // What `migrate --with-fakes` does in dev, e2e and fake-provider staging: composeWorker never does.
     await migrateFakes(t.ownerUrl);
-    base = (await composeWorker(testEnv(t.ownerUrl), { db: t.db, log })).deps;
+    // The sanctions list source on the fake store, which tests steer with setList and failNext.
+    base = { ...(await composeWorker(testEnv(t.ownerUrl), { db: t.db, log })).deps, sanctionsSource: createFakeSanctionsSource({ db: t.db }) };
   });
   return {
     t,

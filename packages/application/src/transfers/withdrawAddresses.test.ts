@@ -5,6 +5,8 @@ import type { ScreeningProvider, StepUpPurpose } from "@settle/ports";
 import { randomBytes, randomInt } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { requestStepUp } from "../identity/stepUp.js";
+import { SANCTIONS_LIST_EMPTY, SANCTIONS_LIST_STALE } from "../screening/sanctionsList.js";
+import { createUnconfiguredScreening } from "../screening/unconfigured.js";
 import {
   addWithdrawAddress,
   checkWithdrawAddress,
@@ -27,7 +29,7 @@ const LEDGER = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
 const LEDGER_LOWER = LEDGER.toLowerCase();
 const OTHER = "0x7777777777777777777777777777777777777777";
 const LIMITS = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } };
-const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90 };
+const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90, sanctionsMinAddresses: 1000, sanctionsMaxDropPct: 20 };
 const FLAGS = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: true, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true };
 
 const random = {
@@ -146,6 +148,18 @@ describe("checkWithdrawAddress", () => {
     expect(said).toMatchObject({ kind: "rejected", code: "SCREENING_UNAVAILABLE", message: expect.stringMatching(/couldn't check this address right now/) });
     const no: ScreeningProvider = { manifest: { provider: "x", chains: [] }, screenPerson: async () => ({ kind: "unknown", evidence: "timeout" }), screenAddress: async () => ({ kind: "rejected", code: "X", message: "x" }) };
     expect(codeOf(await checkWithdrawAddress(deps({ screening: no }), ADA, { address: LEDGER }))).toBe("SCREENING_UNAVAILABLE");
+    expect(await rows()).toEqual([]);
+  });
+
+  it("a stale or empty list's refusal promises no retry", async () => {
+    for (const evidence of [SANCTIONS_LIST_EMPTY, SANCTIONS_LIST_STALE]) {
+      const listDown: ScreeningProvider = { manifest: { provider: "x", chains: [] }, screenPerson: async () => ({ kind: "unknown", evidence: "x" }), screenAddress: async () => ({ kind: "unknown", evidence }) };
+      const said = await checkWithdrawAddress(deps({ screening: listDown }), ADA, { address: LEDGER });
+      expect(said).toEqual({ kind: "rejected", code: "SCREENING_UNAVAILABLE", message: "We can't check this right now. Nothing was saved." });
+    }
+    // An unknown from the unconfigured adapter keeps the Phase 4 copy.
+    const said = await checkWithdrawAddress(deps({ screening: createUnconfiguredScreening() }), ADA, { address: LEDGER });
+    expect(said).toEqual({ kind: "rejected", code: "SCREENING_UNAVAILABLE", message: "We couldn't check this address right now. Nothing was saved. Try again shortly." });
     expect(await rows()).toEqual([]);
   });
 

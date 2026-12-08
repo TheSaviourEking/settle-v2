@@ -83,6 +83,10 @@ export const riskSettingsShape = z
     notMeTokenTtlSeconds: z.number().int().min(3_600).max(7_776_000),
     /** The least name-match confidence (0 to 100) a BVN confirmation needs to pass on its own; below it a person reviews. */
     bvnMinConfidence: z.number().int().min(50).max(100),
+    /** The fewest unique addresses a downloaded sanctions list may hold before it replaces the stored one. */
+    sanctionsMinAddresses: z.number().int().min(1),
+    /** The largest drop, in percent of the stored list (in total and per address family), a new list may make. */
+    sanctionsMaxDropPct: z.number().int().min(1).max(100),
   })
   .strict()
   .superRefine((v, ctx) => {

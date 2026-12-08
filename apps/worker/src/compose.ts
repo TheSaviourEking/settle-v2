@@ -2,13 +2,36 @@ import { createAlchemyWatcher } from "@settle/adapter-alchemy";
 import { createBrevoEmail, createBrevoSms } from "@settle/adapter-brevo";
 import { createEscrowVault } from "@settle/adapter-escrow";
 import { createEvmObserver, TOKENS } from "@settle/adapter-evm";
+import { createOfacSdnSource } from "@settle/adapter-ofac";
 import { createOnSwitch } from "@settle/adapter-onswitch";
 import { createSesEmail } from "@settle/adapter-ses";
 import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
-import { createRoutedNotifier, createUnconfiguredKyc, createUnconfiguredScreening, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withFlagOverlay, withSmokeSink } from "@settle/application";
+import {
+  createRoutedNotifier,
+  createSanctionsListScreening,
+  createUnconfiguredKyc,
+  createUnconfiguredScreening,
+  joinScreening,
+  smokeSinkEnabled,
+  unconfiguredEmail,
+  unconfiguredSms,
+  withFlagOverlay,
+  withSmokeSink,
+} from "@settle/application";
 import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
 import { renderNotification, type Chain } from "@settle/contracts";
-import { createFakeChain, createFakeFlagOverlay, createFakeKyc, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeVault, createFakeWallet, createFakeWatcher } from "@settle/fakes";
+import {
+  createFakeChain,
+  createFakeFlagOverlay,
+  createFakeKyc,
+  createFakeNotifier,
+  createFakeOfframp,
+  createFakeSanctionsSource,
+  createFakeScreening,
+  createFakeVault,
+  createFakeWallet,
+  createFakeWatcher,
+} from "@settle/fakes";
 import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { createSentryReporter, loggerFromEnv, noopReporter } from "@settle/observability";
 import type {
@@ -22,6 +45,7 @@ import type {
   Notifier,
   OfframpProvider,
   RandomSource,
+  SanctionsListSource,
   SmsSender,
   ScreeningProvider,
   WalletProvider,
@@ -172,6 +196,7 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
   let offramp: OfframpProvider;
   let screening: ScreeningProvider;
   let kyc: KycProvider;
+  let sanctionsSource: SanctionsListSource;
   let observer: ChainObserver;
   let vault: KeyVault;
   let watcher: AddressWatcher;
@@ -188,6 +213,8 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     screening = createFakeScreening({ db });
     // On the fake store the api's fake writes to: a document the api submitted is the one the poll reads.
     kyc = createFakeKyc({ db });
+    // The fake list, on the fake store; fake screening above keeps e2e's block and unblock working.
+    sanctionsSource = createFakeSanctionsSource({ db });
     vault = createFakeVault({ db });
     watcher = createFakeWatcher();
   } else {
@@ -203,8 +230,10 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     });
     wallet = onswitch.wallet;
     offramp = onswitch.offramp;
-    // No screening provider is chosen yet: every check is unknown, so withdrawals fail closed.
-    screening = createUnconfiguredScreening();
+    // Addresses are screened against our own copy of the published sanctions list, which the worker refreshes
+    // hourly (empty or stale fails closed). No person screening vendor is chosen yet: that half stays unknown.
+    screening = joinScreening(createUnconfiguredScreening(), createSanctionsListScreening({ uow, log }));
+    sanctionsSource = createOfacSdnSource({ ...http });
     // No identity provider is chosen yet: every document result is unknown, so nothing is ever approved.
     kyc = createUnconfiguredKyc();
     observer = createEvmObserver({ rpc: { base: need(env.evmRpcBase, "EVM_RPC_BASE") }, maxBlocks: env.baseScanMaxBlocks, ...http });
@@ -226,6 +255,7 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     offramp,
     screening,
     kyc,
+    sanctionsSource,
     feeRecipient: env.offrampFeeRecipient,
     webOrigin: env.webOrigin,
     notMeTokenSecret: env.notMeTokenSecret,

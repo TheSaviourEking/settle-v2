@@ -3,6 +3,7 @@ import { runRetentionOnce } from "./loops/retention.js";
 import { runChainPollOnce } from "./loops/chainPoll.js";
 import { runOutboxOnce } from "./loops/outbox.js";
 import { createKycPoll } from "./loops/kycPoll.js";
+import { createSanctionsRefresh, SANCTIONS_PASS_TIMEOUT_MS } from "./loops/sanctions.js";
 import { createPayoutPoll } from "./loops/payoutPoll.js";
 import { createTransferPoll } from "./loops/transferPoll.js";
 import { HandlerTimeout, withTimeout } from "./timeout.js";
@@ -39,18 +40,23 @@ export function createHeartbeat(
 export type Worker = {
   /**
    * Liveness of the outbox loop (every pass), of the poll loop's last successful scan and of the payout,
-   * transfer and document polls' last clean pass (stale after 3x their interval plus the handler deadline): scans
-   * that keep failing make poll stale, payout passes that keep failing make payouts stale, and a document provider
-   * that keeps answering unknown makes kyc stale.
+   * transfer, document and sanctions loops' last clean pass (stale after 3x their interval plus the pass deadline):
+   * scans that keep failing make poll stale, payout passes that keep failing make payouts stale, a document provider
+   * that keeps answering unknown makes kyc stale, and a sanctions list that cannot be refreshed makes sanctions stale.
    */
   health: HealthTracker;
-  /** Stops claiming, lets the in-flight message finish (bounded by the handler timeout), then resolves. */
+  /**
+   * Stops claiming, cuts a sanctions list download short, lets the in-flight message finish (bounded by the handler
+   * timeout), then resolves.
+   */
   stop(): Promise<void>;
 };
 
-/** Starts the outbox, chain poll, payout poll, transfer poll, document poll and retention loops immediately. Closing the database and exiting is the caller's job (main.ts). */
+/** Starts the outbox, chain poll, payout poll, transfer poll, document poll, sanctions and retention loops immediately. Closing the database and exiting is the caller's job (main.ts). */
 export function createWorker(deps: WorkerDeps): Worker {
   let stopping = false;
+  /** Aborted by stop(): work that can be cut short (the sanctions list download) ends at once. */
+  const stopper = new AbortController();
   const wakers = new Set<() => void>();
   const sleep = (ms: number): Promise<void> =>
     new Promise((resolve) => {
@@ -68,6 +74,7 @@ export function createWorker(deps: WorkerDeps): Worker {
   const handlerMs = deps.handlerTimeoutMs ?? DEFAULTS.handlerTimeoutMs;
   const payoutMs = deps.payoutPollIntervalMs ?? DEFAULTS.payoutPollIntervalMs;
   const kycMs = deps.kycPollIntervalMs ?? DEFAULTS.kycPollIntervalMs;
+  const sanctionsMs = deps.sanctionsIntervalMs ?? DEFAULTS.sanctionsIntervalMs;
   const health = createHealthTracker(deps.clock, {
     // One slow handler (or RPC scan, bounded by the handler timeout) must not flip /healthz to 503.
     outbox: 3 * outboxMs + handlerMs,
@@ -75,6 +82,8 @@ export function createWorker(deps: WorkerDeps): Worker {
     payouts: 3 * payoutMs + handlerMs,
     transfers: 3 * payoutMs + handlerMs,
     kyc: 3 * kycMs + handlerMs,
+    // About 3 h: red long before the stored list's 48 h limit makes withdrawals fail closed.
+    sanctions: 3 * sanctionsMs + SANCTIONS_PASS_TIMEOUT_MS,
   });
   const writeHeartbeat = createHeartbeat(deps, deps.heartbeatWriteMs ?? DEFAULTS.heartbeatWriteMs);
   /** The in-memory tracker ticks on every call; the heartbeat row is written at most every 15 s. */
@@ -111,10 +120,17 @@ export function createWorker(deps: WorkerDeps): Worker {
   };
 
   /**
-   * A poll loop, every `everyMs` (the payout interval unless given). A pass abandoned by the timeout may still be
-   * running: no second pass starts until it settles. Only a pass that finished cleanly, in time, beats.
+   * A poll loop, every `everyMs` (the payout interval unless given). A pass gets `timeoutMs` (the handler timeout
+   * unless given); one abandoned by the timeout may still be running: no second pass starts until it settles. Only a
+   * pass that finished cleanly, in time, beats.
    */
-  const pollEvery = (name: "payouts" | "transfers" | "kyc", event: string, poll: () => Promise<boolean>, everyMs: number = payoutMs) => async (): Promise<void> => {
+  const pollEvery = (
+    name: "payouts" | "transfers" | "kyc" | "sanctions",
+    event: string,
+    poll: () => Promise<boolean>,
+    everyMs: number = payoutMs,
+    timeoutMs: number = handlerMs,
+  ) => async (): Promise<void> => {
     let current: Promise<boolean> | null = null;
     while (!stopping) {
       if (!current) {
@@ -127,7 +143,7 @@ export function createWorker(deps: WorkerDeps): Worker {
           if (current === pass) current = null;
         });
         try {
-          if (await withTimeout(pass, handlerMs)) await beat(name);
+          if (await withTimeout(pass, timeoutMs)) await beat(name);
         } catch (e) {
           if (e instanceof HandlerTimeout) deps.log.warn(event, { outcome: "timeout" });
         }
@@ -140,6 +156,8 @@ export function createWorker(deps: WorkerDeps): Worker {
   const transferLoop = pollEvery("transfers", "transfer.poll", createTransferPoll(deps));
   // Document checks: an unknown answer from the identity provider withholds the beat.
   const kycLoop = pollEvery("kyc", "kyc.poll", createKycPoll(deps), kycMs);
+  // The sanctions list: at start-up, then hourly. A pass that is cut short by stop() or fails withholds the beat.
+  const sanctionsLoop = pollEvery("sanctions", "sanctions.refresh", createSanctionsRefresh(deps, stopper.signal), sanctionsMs, SANCTIONS_PASS_TIMEOUT_MS);
 
   const retentionLoop = async (): Promise<void> => {
     while (!stopping) {
@@ -149,11 +167,12 @@ export function createWorker(deps: WorkerDeps): Worker {
     }
   };
 
-  const running = Promise.all([outboxLoop(), pollLoop(), payoutLoop(), transferLoop(), kycLoop(), retentionLoop()]);
+  const running = Promise.all([outboxLoop(), pollLoop(), payoutLoop(), transferLoop(), kycLoop(), sanctionsLoop(), retentionLoop()]);
   return {
     health,
     async stop() {
       stopping = true;
+      stopper.abort();
       for (const wake of [...wakers]) wake();
       await running;
     },

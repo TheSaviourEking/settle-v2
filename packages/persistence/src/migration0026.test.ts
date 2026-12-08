@@ -43,8 +43,8 @@ describe("migration 0026", () => {
     const risk = await latest("risk_settings");
     expect(risk).toMatchObject({ version: 3, actor: "migration" });
     expect(risk?.value).toMatchObject({ driftToleranceBps: 75, withdrawCoolingOffSeconds: 3600, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000 });
-    // bvnMinConfidence arrives with migration 0028.
-    expect(CONFIG_SHAPES.risk_settings.safeParse({ ...risk?.value, bvnMinConfidence: 90 }).success).toBe(true);
+    // bvnMinConfidence arrives with migration 0028, and the sanctions list settings with 0029.
+    expect(CONFIG_SHAPES.risk_settings.safeParse({ ...risk?.value, bvnMinConfidence: 90, sanctionsMinAddresses: 1000, sanctionsMaxDropPct: 20 }).success).toBe(true);
 
     const flags = await latest("feature_flags");
     expect(flags).toMatchObject({ version: 3, actor: "migration" });

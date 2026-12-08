@@ -6,6 +6,7 @@ import { consumeStepUp, verifyStepUpCode } from "../identity/stepUp.js";
 import { isId } from "../links/links.js";
 import { cleanText } from "../links/text.js";
 import { refuse } from "../payouts/refusal.js";
+import { SANCTIONS_LIST_EMPTY, SANCTIONS_LIST_STALE } from "../screening/sanctionsList.js";
 import { shortAddress } from "./read.js";
 
 export type WithdrawAddressDeps = { uow: UnitOfWork; clock: Clock; screening: ScreeningProvider; pepper: string };
@@ -55,12 +56,16 @@ export async function withdrawalsAllowedAt(r: Repos, profile: Pick<CashoutProfil
 
 /**
  * The screening verdict as a refusal, or null when `clear`. Anything else fails closed: `blocked` is
- * ADDRESS_BLOCKED; `unknown` (and a provider `rejected`) is SCREENING_UNAVAILABLE.
+ * ADDRESS_BLOCKED; `unknown` (and a provider `rejected`) is SCREENING_UNAVAILABLE. A sanctions list that is empty or
+ * stale can stay that way for days, so its refusal promises no retry (R6).
  */
 export async function screenRefusal(screening: ScreeningProvider, address: string, after: string): Promise<Outcome<never> | null> {
   const s = await screening.screenAddress({ chain: "base", address });
   if (s.kind === "ok" && s.value.result === "clear") return null;
   if (s.kind === "ok") return refuse("ADDRESS_BLOCKED", `We can't send money to this address. ${after}`);
+  if (s.kind === "unknown" && (s.evidence === SANCTIONS_LIST_EMPTY || s.evidence === SANCTIONS_LIST_STALE)) {
+    return refuse("SCREENING_UNAVAILABLE", `We can't check this right now. ${after}`);
+  }
   return refuse("SCREENING_UNAVAILABLE", `We couldn't check this address right now. ${after} Try again shortly.`);
 }
 
