@@ -1,0 +1,156 @@
+import type { ContactChange, ContactRef, RecoveryAttempt, RecoveryAttemptPatch, RecoveryRepo } from "@settle/ports";
+import { and, desc, eq, gt, inArray, isNull, ne } from "drizzle-orm";
+import type { FieldCipher } from "../crypto/fieldCipher.js";
+import type { Tx } from "../db.js";
+import { bankAccounts, contactChanges, recoveryAttempts } from "../schema/index.js";
+
+/** FieldCipher labels (bound as AAD: a value opens only under its own label). */
+const LABEL = {
+  attemptContact: "recovery_attempts.new_contact",
+  oldContacts: "contact_changes.old_contacts",
+  newContact: "contact_changes.new_contact",
+} as const;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Contacts are sealed on write and opened on read: callers never see sealed values. */
+export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
+  const toAttempt = (r: typeof recoveryAttempts.$inferSelect): RecoveryAttempt => ({
+    id: r.id,
+    userId: r.userId,
+    bankAccountId: r.bankAccountId,
+    step: r.step,
+    identityTries: r.identityTries,
+    documentCheckId: r.documentCheckId,
+    newContact:
+      r.newContactKind === null || r.newContactValueSealed === null
+        ? null
+        : { kind: r.newContactKind, value: cipher.open(r.newContactValueSealed, LABEL.attemptContact) },
+    codeHmac: r.codeHmac,
+    codeExpiresAt: r.codeExpiresAt,
+    codeAttempts: r.codeAttempts,
+    expiresAt: r.expiresAt,
+    createdAt: r.createdAt,
+  });
+
+  const toChange = (r: typeof contactChanges.$inferSelect): ContactChange => ({
+    id: r.id,
+    userId: r.userId,
+    attemptId: r.attemptId,
+    oldContacts: JSON.parse(cipher.open(r.oldContactsSealed, LABEL.oldContacts)) as ContactRef[],
+    newContact: { kind: r.newContactKind, value: cipher.open(r.newContactSealed, LABEL.newContact) },
+    notMeExpiresAt: r.notMeExpiresAt,
+    holdUntil: r.holdUntil,
+    createdAt: r.createdAt,
+    undoneAt: r.undoneAt,
+  });
+
+  const live = (tokenSha256: string, now: Date) =>
+    and(eq(recoveryAttempts.tokenSha256, tokenSha256), gt(recoveryAttempts.expiresAt, now), ne(recoveryAttempts.step, "dead"));
+
+  return {
+    async insertAttempt(a) {
+      await tx.insert(recoveryAttempts).values({ id: a.id, tokenSha256: a.tokenSha256, step: "bank", expiresAt: a.expiresAt, createdAt: a.createdAt });
+    },
+
+    async attemptByToken(tokenSha256, now) {
+      const [row] = await tx.select().from(recoveryAttempts).where(live(tokenSha256, now));
+      return row ? toAttempt(row) : null;
+    },
+
+    async attemptByTokenForUpdate(tokenSha256, now) {
+      const [row] = await tx.select().from(recoveryAttempts).where(live(tokenSha256, now)).for("update");
+      return row ? toAttempt(row) : null;
+    },
+
+    async attemptById(id) {
+      if (!UUID.test(id)) return null;
+      const [row] = await tx.select().from(recoveryAttempts).where(eq(recoveryAttempts.id, id));
+      return row ? toAttempt(row) : null;
+    },
+
+    async advanceAttempt(id, fromStep, patch: RecoveryAttemptPatch) {
+      if (!UUID.test(id)) return false;
+      const { newContact, ...rest } = patch;
+      const set: Partial<typeof recoveryAttempts.$inferInsert> = { ...rest };
+      if (newContact !== undefined) {
+        set.newContactKind = newContact?.kind ?? null;
+        set.newContactValueSealed = newContact === null ? null : cipher.seal(newContact.value, LABEL.attemptContact);
+      }
+      const from = typeof fromStep === "string" ? [fromStep] : [...fromStep];
+      if (from.length === 0) return false;
+      if (Object.keys(set).length === 0) {
+        // Nothing to change: still answer whether the attempt is at the step.
+        const [row] = await tx.select({ id: recoveryAttempts.id }).from(recoveryAttempts).where(and(eq(recoveryAttempts.id, id), inArray(recoveryAttempts.step, from)));
+        return row !== undefined;
+      }
+      const rows = await tx
+        .update(recoveryAttempts)
+        .set(set)
+        .where(and(eq(recoveryAttempts.id, id), inArray(recoveryAttempts.step, from)))
+        .returning({ id: recoveryAttempts.id });
+      return rows.length === 1;
+    },
+
+    async bankAccountOwners(bankCode, accountNumber) {
+      return tx
+        .select({ userId: bankAccounts.userId, bankAccountId: bankAccounts.id, accountName: bankAccounts.accountName, verified: bankAccounts.verified })
+        .from(bankAccounts)
+        .where(and(eq(bankAccounts.bankCode, bankCode), eq(bankAccounts.accountNumberBidx, cipher.index(accountNumber))))
+        .orderBy(bankAccounts.createdAt, bankAccounts.id);
+    },
+
+    async insertContactChange(c) {
+      // Only the one-change-per-attempt race is absorbed; any other conflict (a token hash) still throws.
+      const rows = await tx
+        .insert(contactChanges)
+        .values({
+          id: c.id,
+          userId: c.userId,
+          attemptId: c.attemptId,
+          oldContactsSealed: cipher.seal(JSON.stringify(c.oldContacts.map(({ kind, value }) => ({ kind, value }))), LABEL.oldContacts),
+          newContactKind: c.newContact.kind,
+          newContactSealed: cipher.seal(c.newContact.value, LABEL.newContact),
+          newContactBidx: cipher.index(c.newContact.value),
+          notMeTokenSha256: c.notMeTokenSha256,
+          notMeExpiresAt: c.notMeExpiresAt,
+          holdUntil: c.holdUntil,
+          createdAt: c.createdAt,
+        })
+        .onConflictDoNothing({ target: contactChanges.attemptId })
+        .returning({ id: contactChanges.id });
+      return rows.length === 1;
+    },
+
+    async contactChangeByToken(notMeTokenSha256) {
+      const [row] = await tx.select().from(contactChanges).where(eq(contactChanges.notMeTokenSha256, notMeTokenSha256));
+      return row ? toChange(row) : null;
+    },
+
+    async contactChangeById(id) {
+      if (!UUID.test(id)) return null;
+      const [row] = await tx.select().from(contactChanges).where(eq(contactChanges.id, id));
+      return row ? toChange(row) : null;
+    },
+
+    async latestContactChange(userId) {
+      const [row] = await tx
+        .select()
+        .from(contactChanges)
+        .where(eq(contactChanges.userId, userId))
+        .orderBy(desc(contactChanges.createdAt), desc(contactChanges.id))
+        .limit(1);
+      return row ? toChange(row) : null;
+    },
+
+    async markUndone(id, at) {
+      if (!UUID.test(id)) return false;
+      const [row] = await tx
+        .update(contactChanges)
+        .set({ undoneAt: at })
+        .where(and(eq(contactChanges.id, id), isNull(contactChanges.undoneAt)))
+        .returning({ id: contactChanges.id });
+      return row !== undefined;
+    },
+  };
+}

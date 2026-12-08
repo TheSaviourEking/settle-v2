@@ -72,7 +72,8 @@ const good = (o: Awaited<ReturnType<typeof quote>>): Quote => {
 describe("createQuote", () => {
   it("quoting never opens the account number (a cipher that throws on open still quotes)", async () => {
     const noOpen = { seal: () => "x", index: () => "x", last4: () => "0000", open: () => { throw new Error("opened an account number"); } };
-    const uow = createUnitOfWork(t.db, { cipher: noOpen });
+    const log = { info: () => {}, warn: () => {}, error: () => {}, child: () => log };
+    const uow = createUnitOfWork(t.db, { cipher: noOpen, log });
     const q = good(await quote("50", deps({ uow })));
     expect(q.bank.last4).toBe("6789");
   });

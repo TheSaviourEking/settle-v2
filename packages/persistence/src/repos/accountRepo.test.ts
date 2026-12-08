@@ -144,12 +144,13 @@ describe("bank accounts for cash-out", () => {
 
 describe("cash-out profile", () => {
   it("reads tier, wallet status and the money-out lock; null for an unknown user", async () => {
-    expect(await t.uow.run((r) => r.accounts.getCashoutProfile(ADA))).toEqual({ tier: 1, walletStatus: "pending", moneyOutLockedUntil: null });
+    expect(await t.uow.run((r) => r.accounts.getCashoutProfile(ADA))).toEqual({ tier: 1, walletStatus: "pending", moneyOutLockedUntil: null, frozenAt: null });
     await t.owner`update users set tier = 2, wallet_status = 'ready', money_out_locked_until = ${new Date("2026-11-20T00:00:00Z")} where id = ${ADA}`;
     expect(await t.uow.run((r) => r.accounts.getCashoutProfile(ADA))).toEqual({
       tier: 2,
       walletStatus: "ready",
       moneyOutLockedUntil: new Date("2026-11-20T00:00:00Z"),
+      frozenAt: null,
     });
     expect(await t.uow.run((r) => r.accounts.getCashoutProfile("0192f0a0-0000-7000-8000-0000000000ff"))).toBeNull();
   });
@@ -185,5 +186,76 @@ describe("getPublicProfile", () => {
     await t.uow.run((r) => r.accounts.setPrivacy(ADA, { showMemberSince: false }));
     expect(await t.uow.run((r) => r.accounts.getPrivacy(ADA))).toEqual({ showMemberSince: false, showPaymentsReceived: true });
     expect(await t.uow.run((r) => r.accounts.getPrivacy("0192f0a0-0000-7000-8000-0000000000ff"))).toBeNull();
+  });
+});
+
+describe("recovery and freezing", () => {
+  const sessions = () => t.owner<{ id: string; revoked_at: Date | null }[]>`select id, revoked_at from sessions order by id`;
+  async function session(userId: string, revokedAt: Date | null = null): Promise<string> {
+    const id = crypto.randomUUID();
+    await t.owner`insert into sessions (id, user_id, token_sha256, user_agent, expires_at, revoked_at) values (${id}, ${userId}, ${id}, 'ua', ${new Date(NOW.getTime() + 86_400_000)}, ${revokedAt})`;
+    return id;
+  }
+  const contacts = (userId: string) => t.owner<{ kind: string; value: string }[]>`select kind, value from contacts where user_id = ${userId} order by kind, value`;
+
+  it("revokeAllSessions revokes every session", async () => {
+    const earlier = new Date(NOW.getTime() - 1000);
+    await session(ADA);
+    await session(ADA);
+    const old = await session(ADA, earlier);
+    const bobs = await session(BOB);
+    expect(await t.uow.run((r) => r.accounts.revokeAllSessions(ADA, NOW))).toBe(2);
+    const rows = await sessions();
+    for (const s of rows) {
+      if (s.id === bobs) expect(s.revoked_at).toBeNull();
+      else if (s.id === old) expect(s.revoked_at).toEqual(earlier);
+      else expect(s.revoked_at).toEqual(NOW);
+    }
+  });
+
+  it("extendMoneyOutLock never shortens a lock", async () => {
+    const later = new Date("2026-11-20T00:00:00Z");
+    const sooner = new Date("2026-11-19T00:00:00Z");
+    await t.uow.run((r) => r.accounts.extendMoneyOutLock(ADA, sooner));
+    expect((await t.uow.run((r) => r.accounts.getCashoutProfile(ADA)))?.moneyOutLockedUntil).toEqual(sooner);
+    await t.uow.run((r) => r.accounts.extendMoneyOutLock(ADA, later));
+    await t.uow.run((r) => r.accounts.extendMoneyOutLock(ADA, sooner));
+    expect((await t.uow.run((r) => r.accounts.lockCashoutProfile(ADA)))?.moneyOutLockedUntil).toEqual(later);
+  });
+
+  it("freezes and unfreezes, sets the tier and the recovery checkup time", async () => {
+    await t.uow.run(async (r) => {
+      await r.accounts.setFrozen(ADA, NOW);
+      await r.accounts.setTier(ADA, 2);
+      await r.accounts.setRecoveryChecked(ADA, NOW);
+    });
+    expect(await t.uow.run((r) => r.accounts.getCashoutProfile(ADA))).toMatchObject({ tier: 2, frozenAt: NOW });
+    expect(await t.owner`select recovery_checked_at from users where id = ${ADA}`).toEqual([{ recovery_checked_at: NOW }]);
+    await t.uow.run((r) => r.accounts.setFrozen(ADA, null));
+    expect((await t.uow.run((r) => r.accounts.getCashoutProfile(ADA)))?.frozenAt).toBeNull();
+    expect((await t.uow.run((r) => r.accounts.getCashoutProfile(BOB)))?.tier).toBe(1);
+  });
+
+  it("replaceContact swaps only the contact of that kind, and refuses another user's contact", async () => {
+    await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@old.example', ${ADA}), ('phone', '+2348011111111', ${ADA}), ('email', 'bob@example.com', ${BOB})`;
+    expect(await t.uow.run((r) => r.accounts.replaceContact(ADA, "email", "ada@new.example"))).toBe(true);
+    expect(await contacts(ADA)).toEqual([{ kind: "email", value: "ada@new.example" }, { kind: "phone", value: "+2348011111111" }]);
+    // The same contact again is a no-op.
+    expect(await t.uow.run((r) => r.accounts.replaceContact(ADA, "email", "ada@new.example"))).toBe(true);
+    expect(await t.uow.run((r) => r.accounts.replaceContact(ADA, "email", "bob@example.com"))).toBe(false);
+    expect(await contacts(ADA)).toEqual([{ kind: "email", value: "ada@new.example" }, { kind: "phone", value: "+2348011111111" }]);
+    expect(await contacts(BOB)).toEqual([{ kind: "email", value: "bob@example.com" }]);
+  });
+
+  it("restoreContacts puts back the snapshot and removes the rest, skipping a contact another user now holds", async () => {
+    await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@new.example', ${ADA}), ('phone', '+2348011111111', ${ADA})`;
+    const phone = { kind: "phone" as const, value: "+2348011111111" };
+    const snapshot = [{ kind: "email" as const, value: "ada@old.example" }, phone];
+    expect(await t.uow.run((r) => r.accounts.restoreContacts(ADA, snapshot))).toBe(true);
+    expect(await contacts(ADA)).toEqual([{ kind: "email", value: "ada@old.example" }, { kind: "phone", value: "+2348011111111" }]);
+    await t.owner`insert into contacts (kind, value, user_id) values ('email', 'taken@example.com', ${BOB})`;
+    expect(await t.uow.run((r) => r.accounts.restoreContacts(ADA, [{ kind: "email", value: "taken@example.com" }, phone]))).toBe(false);
+    expect(await contacts(ADA)).toEqual([{ kind: "phone", value: "+2348011111111" }]);
+    expect(await contacts(BOB)).toEqual([{ kind: "email", value: "taken@example.com" }]);
   });
 });

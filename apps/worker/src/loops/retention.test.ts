@@ -11,7 +11,7 @@ const H = 3_600_000;
 const D = 24 * H;
 
 describe("retention loop", () => {
-  it("deletes only rows past each cutoff (48h / 7d / 30d), keeps the rest, and the ledger stays non-deletable", async () => {
+  it("deletes only rows past each cutoff (48h / 7d / 30d, recovery attempts 30d), keeps the rest, and the ledger stays non-deletable", async () => {
     const o = h.t.owner;
     const userId = newId();
     await o`insert into users (id, username, display_name) values (${userId}, 'ada', 'Ada')`;
@@ -34,13 +34,18 @@ describe("retention loop", () => {
     await sess(ago(-10 * D), ago(29 * D));
     await sess(ago(-10 * D), null);
 
+    // recovery_attempts: expired more than 30 days ago.
+    for (const when of [ago(31 * D), ago(29 * D)]) {
+      await o`insert into recovery_attempts (id, token_sha256, step, expires_at) values (${newId()}, ${newId()}, 'bank', ${when})`;
+    }
+
     const deps = h.deps({ clock: new FixedClock(NOW) });
-    expect(await runRetentionOnce(deps)).toEqual({ rate_events: 2, sign_in_codes: 1, step_up_codes: 1, sessions: 2 });
+    expect(await runRetentionOnce(deps)).toEqual({ rate_events: 2, sign_in_codes: 1, step_up_codes: 1, sessions: 2, recovery_attempts: 1 });
     const n = async (t: string) => (await o.unsafe(`select count(*)::int as n from ${t}`))[0]?.n;
-    expect([await n("rate_events"), await n("sign_in_codes"), await n("step_up_codes"), await n("sessions")]).toEqual([1, 2, 1, 3]);
+    expect([await n("rate_events"), await n("sign_in_codes"), await n("step_up_codes"), await n("sessions"), await n("recovery_attempts")]).toEqual([1, 2, 1, 3, 1]);
 
     // Idempotent.
-    expect(await runRetentionOnce(deps)).toEqual({ rate_events: 0, sign_in_codes: 0, step_up_codes: 0, sessions: 0 });
+    expect(await runRetentionOnce(deps)).toEqual({ rate_events: 0, sign_in_codes: 0, step_up_codes: 0, sessions: 0, recovery_attempts: 0 });
     await expect(h.t.db.$client`delete from journal_entries`).rejects.toThrow(/permission denied/);
   });
 });

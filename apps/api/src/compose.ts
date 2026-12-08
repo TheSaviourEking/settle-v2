@@ -143,7 +143,7 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
   const logger = opts.logger ?? loggerFromEnv("api", env);
   const http: HttpOpt = opts.fetch ? { fetch: opts.fetch } : {};
   const db = opts.db ?? createDb(env.databaseAppUrl);
-  let uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env) });
+  let uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env), log: logger });
 
   let wallet: WalletProvider;
   let banks: BankDirectory;

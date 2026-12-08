@@ -1,4 +1,4 @@
-import type { Repos, UnitOfWork } from "@settle/ports";
+import type { Logger, Repos, UnitOfWork } from "@settle/ports";
 import type { FieldCipher } from "./crypto/fieldCipher.js";
 import type { Db, Tx } from "./db.js";
 import { createOpsRepo } from "./repos/opsRepo.js";
@@ -11,19 +11,31 @@ import { createLinkRepo } from "./repos/linkRepo.js";
 import { createPayoutRepo } from "./repos/payoutRepo.js";
 import { createTransferRepo } from "./repos/transferRepo.js";
 import { createWithdrawAddressRepo } from "./repos/withdrawAddressRepo.js";
+import { createComplianceRepo, type CaseOpened } from "./repos/complianceRepo.js";
+import { createRecoveryRepo } from "./repos/recoveryRepo.js";
 import { createLedgerRepo } from "./repos/ledgerRepo.js";
 import { createWebhookRepo } from "./repos/webhookRepo.js";
 
-/** `cipher` seals PII columns (bank account numbers) in the repos; see ADR 0009. */
-export function createUnitOfWork(db: Db, opts: { cipher: FieldCipher }): UnitOfWork {
+/**
+ * `cipher` seals PII columns (bank account numbers, ID numbers, addresses, recovery contacts) in the repos;
+ * see ADR 0009. `log` raises the alert for every compliance case a transaction opened, once it has committed
+ * (ids only), as Phase 4 does for `needs_review`: until Phase 6 nobody reads the case list unprompted.
+ */
+export function createUnitOfWork(db: Db, opts: { cipher: FieldCipher; log: Logger }): UnitOfWork {
   return {
-    run: (fn) =>
-      db.transaction((tx) => fn(reposFor(tx, opts.cipher)), { isolationLevel: "read committed" }),
+    async run(fn) {
+      const opened: CaseOpened[] = [];
+      const out = await db.transaction((tx) => fn(reposFor(tx, opts.cipher, (c) => opened.push(c))), { isolationLevel: "read committed" });
+      for (const c of opened) opts.log.error("compliance.case_opened", { caseId: c.caseId, kind: c.kind });
+      return out;
+    },
   };
 }
 
-function reposFor(tx: Tx, cipher: FieldCipher): Repos {
+function reposFor(tx: Tx, cipher: FieldCipher, onCaseOpened: (c: CaseOpened) => void): Repos {
   return {
+    compliance: createComplianceRepo(tx, cipher, onCaseOpened),
+    recovery: createRecoveryRepo(tx, cipher),
     ops: createOpsRepo(tx),
     config: createConfigRepo(tx),
     ledger: createLedgerRepo(tx),

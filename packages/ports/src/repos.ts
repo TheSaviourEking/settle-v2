@@ -1,4 +1,4 @@
-import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, TransferState, Usd, Versioned } from "@settle/contracts";
+import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, RecoveryStep, TransferState, Usd, Versioned } from "@settle/contracts";
 
 export type LedgerEntryLine = {
   entryId: string;
@@ -83,8 +83,8 @@ export interface IdentityRepo {
 
 export type WalletStatus = "pending" | "ready" | "needs_review";
 
-/** What cash-out needs to know about the user. */
-export type CashoutProfile = { tier: number; walletStatus: WalletStatus; moneyOutLockedUntil: Date | null };
+/** What cash-out needs to know about the user. `frozenAt` is set by "It wasn't me" until ops unfreezes. */
+export type CashoutProfile = { tier: number; walletStatus: WalletStatus; moneyOutLockedUntil: Date | null; frozenAt: Date | null };
 
 /** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
 export interface AccountRepo {
@@ -157,6 +157,25 @@ export interface AccountRepo {
     addresses: Array<{ chain: string; address: string }>;
     now: Date;
   }): Promise<void>;
+  /**
+   * Makes `value` the user's only contact of `kind`; the other kind is untouched. False, changing nothing,
+   * if another user holds the contact. Idempotent when it is already the user's.
+   */
+  replaceContact(userId: string, kind: ContactRef["kind"], value: string): Promise<boolean>;
+  /**
+   * Makes `contacts` the user's contacts: every other contact of the user is removed. A contact another user
+   * holds by now is skipped, and the answer is false; true when every one was restored.
+   */
+  restoreContacts(userId: string, contacts: ContactRef[]): Promise<boolean>;
+  /** Revokes every session of the user that is not revoked yet, at `at`. Returns how many. */
+  revokeAllSessions(userId: string, at: Date): Promise<number>;
+  /** Freezes (`at`) or unfreezes (`null`) the user. False if the user does not exist. */
+  setFrozen(userId: string, at: Date | null): Promise<boolean>;
+  /** `money_out_locked_until = max(existing, until)`: a lock is never shortened. */
+  extendMoneyOutLock(userId: string, until: Date): Promise<void>;
+  setTier(userId: string, tier: 1 | 2 | 3): Promise<void>;
+  /** When the person last confirmed their contacts are still theirs. */
+  setRecoveryChecked(userId: string, at: Date): Promise<void>;
 }
 
 export type Privacy = { showMemberSince: boolean; showPaymentsReceived: boolean };
@@ -411,7 +430,7 @@ export interface DepositRepo {
 }
 
 /** Tables the retention loop may purge. */
-export type RetentionKind = "rate_events" | "sign_in_codes" | "step_up_codes" | "sessions";
+export type RetentionKind = "rate_events" | "sign_in_codes" | "step_up_codes" | "sessions" | "recovery_attempts";
 
 /** Operational state: liveness probes, worker heartbeats and data retention. */
 export interface OpsRepo {
@@ -425,7 +444,7 @@ export interface OpsRepo {
   heartbeats(): Promise<Record<string, Date>>;
   /**
    * Deletes up to `limit` rows of `kind` older than `cutoff` (rate_events: `at`; sign_in_codes and step_up_codes: `expires_at`;
-   * sessions: `revoked_at` or `expires_at`). Returns how many were deleted.
+   * sessions: `revoked_at` or `expires_at`; recovery_attempts: `expires_at`). Returns how many were deleted.
    */
   purgeBatch(kind: RetentionKind, cutoff: Date, limit: number): Promise<number>;
 }
@@ -787,7 +806,181 @@ export interface WithdrawAddressRepo {
   isSettleAddress(address: string): Promise<boolean>;
 }
 
+export type IdKind = "bvn" | "nin";
+export type CheckKind = IdKind | "document";
+export type CheckPurpose = "tier2" | "tier3" | "recovery";
+/**
+ * `pending`: waiting on the provider (documents). `matched`/`mismatch`/`not_found`: an ID lookup's answer.
+ * `screen_review`: an ID that matched but whose person screen needs a person (the number is kept for ops).
+ * `review`: a document a person must decide. `approved`/`rejected`: final. Only `pending`, `screen_review`
+ * and `review` ever move.
+ */
+export type CheckStatus = "pending" | "matched" | "mismatch" | "not_found" | "screen_review" | "approved" | "rejected" | "review";
+
+/** One identity check. `number` is opened (plaintext) for an ID check and null for a document. */
+export type IdentityCheck = {
+  id: string;
+  /** Null only for a recovery check whose attempt resolved no user. */
+  userId: string | null;
+  purpose: CheckPurpose;
+  kind: CheckKind;
+  number: string | null;
+  providerRef: string | null;
+  status: CheckStatus;
+  createdAt: Date;
+  decidedAt: Date | null;
+};
+
+/** A declared Tier 3 address (D7). Stored sealed as one JSON value. */
+export type DeclaredAddress = { line1: string; line2?: string; city: string; state: string; country: "NG" };
+
+/** What is stored about the user's identity, opened. Null fields were never set. */
+export type KycRecord = { bvn: string | null; nin: string | null; address: DeclaredAddress | null; updatedAt: Date };
+
+export type CaseKind = "person_screen" | "document_review" | "receive_over_threshold" | "not_me";
+export type ComplianceCase = {
+  id: string;
+  userId: string;
+  kind: CaseKind;
+  /** An identity check id, a contact change id, or a Lagos day as `YYYY-MM-DD`. */
+  subjectId: string;
+  status: "open" | "closed";
+  openedAt: Date;
+  closedAt: Date | null;
+  closedBy: string | null;
+  note: string | null;
+};
+
+/** A document check the poll should ask the provider about. */
+export type PendingDocument = { id: string; userId: string | null; purpose: CheckPurpose; providerRef: string | null; createdAt: Date };
+
+/**
+ * Identity checks, one ID per account, compliance cases, the ops audit and the once-a-day notices. Numbers,
+ * addresses and contacts go in and come out in plaintext: persistence seals them (ADR 0009).
+ * Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing.
+ */
+export interface ComplianceRepo {
+  /** Null if nothing is stored for the user yet. */
+  getKyc(userId: string): Promise<KycRecord | null>;
+  /** Stores the user's verified number of `kind`, sealed with a blind index. A different number than one already stored throws (set once). */
+  setIdNumber(userId: string, kind: IdKind, number: string, now: Date): Promise<void>;
+  setAddress(userId: string, address: DeclaredAddress, now: Date): Promise<void>;
+  /**
+   * One ID, one account (D5): `taken` if the number is verified for another user. A user has at most one
+   * number of each kind: claiming a second, different one throws (check `getKyc` first, D11).
+   */
+  claimVerifiedId(kind: IdKind, number: string, userId: string, now: Date): Promise<"claimed" | "already_mine" | "taken">;
+  /** `number` must be set for an ID check and null for a document. A duplicate id or provider ref throws. */
+  insertCheck(c: IdentityCheck): Promise<void>;
+  /** Moves a `pending`, `screen_review` or `review` check to `status`. False if it is unknown or already final. */
+  decideCheck(id: string, status: CheckStatus, at: Date): Promise<boolean>;
+  /** Document checks still `pending`, oldest first. */
+  pendingDocuments(limit: number): Promise<PendingDocument[]>;
+  /** The check with its number opened. Null if unknown. */
+  checkById(id: string): Promise<IdentityCheck | null>;
+  /** The user's checks of the given kinds created at or after `since` (any purpose and status): the D6 caps. */
+  countChecksSince(userId: string, kinds: CheckKind[], since: Date): Promise<number>;
+  /** The user's newest `pending` check, or null. */
+  pendingCheckOf(userId: string): Promise<{ checkId: string; since: Date } | null>;
+  /**
+   * Opens a case. False if one of the same user, kind and subject is already open. A case that opens raises
+   * the alert `compliance.case_opened` (ids only) once its transaction commits.
+   */
+  openCase(c: { id: string; userId: string; kind: CaseKind; subjectId: string; openedAt: Date; note?: string | null }): Promise<boolean>;
+  /** Oldest first; every case when `status` is omitted. */
+  listCases(status?: "open" | "closed"): Promise<ComplianceCase[]>;
+  openCasesOf(userId: string): Promise<Array<{ id: string; kind: CaseKind }>>;
+  /** False if the case is unknown or already closed. */
+  closeCase(id: string, by: string, note: string | null, at: Date): Promise<boolean>;
+  /** Appends one row to the append-only `ops_audit`. */
+  audit(row: { at: Date; actor: string; action: string; subjectId: string; note: string | null }): Promise<void>;
+  /** `day` is a Lagos day, `YYYY-MM-DD`. False if the notice was already marked for that user and day. */
+  markLimitNotice(userId: string, day: string, kind: "reached"): Promise<boolean>;
+  /** `day` is a Lagos day, `YYYY-MM-DD`. False if already marked. */
+  markReceiveNotice(userId: string, day: string): Promise<boolean>;
+  /** Total of credited deposits to the user created at or after `since`, excluding Settle-origin transfer credits (`from_settle` or linked to a send). */
+  receivedSince(userId: string, since: Date): Promise<Usd>;
+}
+
+/** A recovery attempt's step: `bank` (internal, never returned to the client) and then a `RecoveryStep`. */
+export type RecoveryAttemptStep = "bank" | RecoveryStep;
+
+/** One recovery attempt. The resolved `userId` is never returned to the client. `newContact` is opened. */
+export type RecoveryAttempt = {
+  id: string;
+  userId: string | null;
+  bankAccountId: string | null;
+  step: RecoveryAttemptStep;
+  identityTries: number;
+  documentCheckId: string | null;
+  newContact: ContactRef | null;
+  codeHmac: string | null;
+  codeExpiresAt: Date | null;
+  codeAttempts: number;
+  expiresAt: Date;
+  createdAt: Date;
+};
+
+/** What may move on an attempt (the columns the app role may update). `newContact` is sealed by persistence. */
+export type RecoveryAttemptPatch = Partial<{
+  userId: string | null;
+  bankAccountId: string | null;
+  step: RecoveryAttemptStep;
+  identityTries: number;
+  documentCheckId: string | null;
+  newContact: ContactRef | null;
+  codeHmac: string | null;
+  codeExpiresAt: Date | null;
+  codeAttempts: number;
+}>;
+
+/** What a completed recovery changed. Contacts in plaintext: persistence seals them. */
+export type NewContactChange = {
+  id: string;
+  userId: string;
+  attemptId: string;
+  /** The user's contacts before the change. */
+  oldContacts: ContactRef[];
+  newContact: ContactRef;
+  notMeTokenSha256: string;
+  notMeExpiresAt: Date;
+  holdUntil: Date;
+  createdAt: Date;
+};
+
+export type ContactChange = Omit<NewContactChange, "notMeTokenSha256"> & { undoneAt: Date | null };
+
+/** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
+export interface RecoveryRepo {
+  /** Starts an attempt at step `bank`, with no user. */
+  insertAttempt(a: { id: string; tokenSha256: string; expiresAt: Date; createdAt: Date }): Promise<void>;
+  /** Null if unknown, expired at `now` (`expires_at <= now`) or `dead`. */
+  attemptByToken(tokenSha256: string, now: Date): Promise<RecoveryAttempt | null>;
+  /**
+   * The same as `attemptByToken`, but holds the row (`FOR UPDATE`) for the rest of the transaction, so
+   * concurrent tries on one attempt run one at a time and none is lost.
+   */
+  attemptByTokenForUpdate(tokenSha256: string, now: Date): Promise<RecoveryAttempt | null>;
+  /** Any attempt by id, expired or not (the worker completes after the cookie's time). */
+  attemptById(id: string): Promise<RecoveryAttempt | null>;
+  /** Applies `patch` only if the attempt is at `fromStep` (or one of them). False otherwise: nothing changes. */
+  advanceAttempt(id: string, fromStep: RecoveryAttemptStep | readonly RecoveryAttemptStep[], patch: RecoveryAttemptPatch): Promise<boolean>;
+  /** Every user with an account of `bankCode` and `accountNumber` (looked up by blind index), verified or not. */
+  bankAccountOwners(bankCode: string, accountNumber: string): Promise<Array<{ userId: string; bankAccountId: string; accountName: string; verified: boolean }>>;
+  /** False if the attempt already has a change (completing is idempotent per attempt). */
+  insertContactChange(c: NewContactChange): Promise<boolean>;
+  /** By the not-me token's hash, whatever its expiry or undone state (the caller tells them apart). */
+  contactChangeByToken(notMeTokenSha256: string): Promise<ContactChange | null>;
+  contactChangeById(id: string): Promise<ContactChange | null>;
+  /** The user's newest change, or null. */
+  latestContactChange(userId: string): Promise<ContactChange | null>;
+  /** Sets `undone_at` once. False if unknown or already undone. */
+  markUndone(id: string, at: Date): Promise<boolean>;
+}
+
 export interface Repos {
+  compliance: ComplianceRepo;
+  recovery: RecoveryRepo;
   withdrawAddresses: WithdrawAddressRepo;
   transfers: TransferRepo;
   payouts: PayoutRepo;

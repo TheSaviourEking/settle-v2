@@ -3,13 +3,15 @@ import type { AccountRepo, Privacy } from "@settle/ports";
 import { and, count, eq, gt, gte, isNull, ne, sql } from "drizzle-orm";
 import type { FieldCipher } from "../crypto/fieldCipher.js";
 import type { Tx } from "../db.js";
-import { bankAccounts, contacts, deposits, receipts, signupTickets, users, walletAccounts, walletAddresses } from "../schema/index.js";
+import { bankAccounts, contacts, deposits, receipts, sessions, signupTickets, users, walletAccounts, walletAddresses } from "../schema/index.js";
 
 /** One cent in micro-USD: a credit below it is dust and is never a payment received. */
 const RECEIPT_FLOOR = 10_000n;
 
 /** Conflicts are reported as `false` via ON CONFLICT DO NOTHING: a unique violation would abort the transaction. */
 const ACCOUNT_NUMBER = "bank_accounts.account_number";
+
+const CASHOUT_PROFILE = { tier: users.tier, walletStatus: users.walletStatus, moneyOutLockedUntil: users.moneyOutLockedUntil, frozenAt: users.frozenAt };
 
 /** Bank account numbers are sealed on write and opened on read: callers never see sealed values. */
 export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
@@ -123,7 +125,7 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
 
     async lockCashoutProfile(userId) {
       const [row] = await tx
-        .select({ tier: users.tier, walletStatus: users.walletStatus, moneyOutLockedUntil: users.moneyOutLockedUntil })
+        .select(CASHOUT_PROFILE)
         .from(users)
         .where(eq(users.id, userId))
         .for("update");
@@ -132,7 +134,7 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
 
     async getCashoutProfile(userId) {
       const [row] = await tx
-        .select({ tier: users.tier, walletStatus: users.walletStatus, moneyOutLockedUntil: users.moneyOutLockedUntil })
+        .select(CASHOUT_PROFILE)
         .from(users)
         .where(eq(users.id, userId));
       return row ?? null;
@@ -269,6 +271,56 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
           }
         }
       }
+    },
+
+    async replaceContact(userId, kind, value) {
+      // Take the new contact first: nothing is removed unless it is (now) this user's.
+      await tx.insert(contacts).values({ kind, value, userId }).onConflictDoNothing();
+      const [held] = await tx.select({ userId: contacts.userId }).from(contacts).where(and(eq(contacts.kind, kind), eq(contacts.value, value)));
+      if (held?.userId !== userId) return false;
+      await tx.delete(contacts).where(and(eq(contacts.userId, userId), eq(contacts.kind, kind), ne(contacts.value, value)));
+      return true;
+    },
+
+    async restoreContacts(userId, list) {
+      await tx.delete(contacts).where(eq(contacts.userId, userId));
+      let all = true;
+      for (const c of list) {
+        await tx.insert(contacts).values({ kind: c.kind, value: c.value, userId }).onConflictDoNothing();
+        const [held] = await tx.select({ userId: contacts.userId }).from(contacts).where(and(eq(contacts.kind, c.kind), eq(contacts.value, c.value)));
+        if (held?.userId !== userId) all = false;
+      }
+      return all;
+    },
+
+    async revokeAllSessions(userId, at) {
+      const rows = await tx
+        .update(sessions)
+        .set({ revokedAt: at })
+        .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)))
+        .returning({ id: sessions.id });
+      return rows.length;
+    },
+
+    async setFrozen(userId, at) {
+      const rows = await tx.update(users).set({ frozenAt: at }).where(eq(users.id, userId)).returning({ id: users.id });
+      return rows.length === 1;
+    },
+
+    async extendMoneyOutLock(userId, until) {
+      // greatest() ignores a null: an unlocked user gets `until`.
+      await tx
+        .update(users)
+        .set({ moneyOutLockedUntil: sql`greatest(${users.moneyOutLockedUntil}, ${until.toISOString()}::timestamptz)` })
+        .where(eq(users.id, userId));
+    },
+
+    async setTier(userId, tier) {
+      await tx.update(users).set({ tier }).where(eq(users.id, userId));
+    },
+
+    async setRecoveryChecked(userId, at) {
+      await tx.update(users).set({ recoveryCheckedAt: at }).where(eq(users.id, userId));
     },
   };
 }

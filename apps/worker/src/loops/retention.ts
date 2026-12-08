@@ -12,6 +12,7 @@ export const RETENTION: ReadonlyArray<{ kind: RetentionKind; ageMs: number }> = 
   { kind: "sign_in_codes", ageMs: 7 * DAY },
   { kind: "step_up_codes", ageMs: 7 * DAY },
   { kind: "sessions", ageMs: 30 * DAY },
+  { kind: "recovery_attempts", ageMs: 30 * DAY },
 ];
 
 /** One purge pass: batches of 1,000 per table until a batch comes back short. Never throws. */

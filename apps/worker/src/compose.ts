@@ -171,7 +171,7 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
   let observer: ChainObserver;
   let vault: KeyVault;
   let watcher: AddressWatcher;
-  let uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env) });
+  let uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env), log });
   if (env.providers === "fake") {
     // Fake surface only: feature flags resolve through the test overlay (the api's route sets it). The real composition never wires it.
     uow = withFlagOverlay(uow, createFakeFlagOverlay({ db }));
