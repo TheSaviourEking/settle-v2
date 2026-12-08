@@ -37,7 +37,8 @@ export class ApiError extends Error {
 /** Fetches `/api/v1<path>` as the signed-in browser. Throws ApiError on any non-2xx response. */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  if (init.body !== undefined && !headers.has("content-type")) headers.set("content-type", "application/json");
+  // A FormData upload gets its multipart type (with the boundary) from the browser: never set one here.
+  if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has("content-type")) headers.set("content-type", "application/json");
   headers.set("accept", "application/json");
 
   let res: Response;

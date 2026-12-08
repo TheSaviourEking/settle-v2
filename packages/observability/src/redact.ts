@@ -7,6 +7,8 @@ const SIGN_IN_CODE = /^\d{4,8}$/;
 const ACCOUNT_KEY = /^account_?number$/i;
 /** A BVN or NIN under its own key: masked to the last four like an account number, even as a JSON number. */
 const NATIONAL_ID_KEY = /^(bvn|nin|id_?number)$/i;
+/** A bare `number` key carries an ID beside its `kind`: masked only when it is 11 digits, so counts stay readable. */
+const NUMBER_KEY = /^number$/i;
 const TX_HASH_KEY = /^tx_?hash$/i;
 const MAX_DEPTH = 12;
 
@@ -77,6 +79,7 @@ function redactEntry(key: string, v: unknown, seen: Set<object>, depth: number):
   if (SECRET_KEY.test(key)) return REDACTED;
   if (ACCOUNT_KEY.test(key)) return typeof v === "string" || typeof v === "number" ? `******${String(v).slice(-4)}` : REDACTED;
   if (NATIONAL_ID_KEY.test(key)) return typeof v === "string" || typeof v === "number" ? `*******${String(v).slice(-4)}` : REDACTED;
+  if (NUMBER_KEY.test(key) && (typeof v === "string" || typeof v === "number") && /^\d{11}$/.test(String(v))) return `*******${String(v).slice(-4)}`;
   if (CODE_KEY.test(key) && (typeof v === "string" || typeof v === "number") && SIGN_IN_CODE.test(String(v))) return REDACTED;
   if (TX_HASH_KEY.test(key) && typeof v === "string") return v;
   return redactValue(v, seen, depth);

@@ -270,6 +270,16 @@ describe("Caddy", () => {
     expect(caddyfile).toMatch(/reverse_proxy api[-a-z]*:4000/);
   });
 
+  it("admits 16 MB on exactly the two document uploads and keeps 1 MB for every other path", async () => {
+    const uploads = "/api/v1/verify/document /api/v1/recovery/document";
+    expect(caddyfile).toContain(`@upload path ${uploads}\n`);
+    expect(caddyfile).toContain(`@notupload not path ${uploads}\n`);
+    expect(caddyfile).toMatch(/request_body @upload \{\s*max_size 16MB\s*\}/);
+    expect(caddyfile).toMatch(/request_body @notupload \{\s*max_size 1MB\s*\}/);
+    // No other body limit applies to every path.
+    expect(caddyfile.match(/request_body/g)).toHaveLength(2);
+  });
+
   it("the Caddy stack joins both environments' networks and is shared", async () => {
     const c = yaml("deploy/caddy/compose.yml");
     const nets = Object.values<any>(c.networks);

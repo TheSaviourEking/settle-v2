@@ -13,9 +13,14 @@ import { toContact, userAgentOf } from "./auth.js";
 
 /** The attempt's token. Recovery routes find the attempt by it and nothing else: never a user id from a request. */
 export const RECOVERY_COOKIE = "settle_recovery";
-const recoveryCookieOpts = { httpOnly: true, secure: true, sameSite: "Strict", path: "/v1/recovery" } as const;
 
-const clearRecoveryCookie = (c: Context): void => void deleteCookie(c, RECOVERY_COOKIE, recoveryCookieOpts);
+/**
+ * The cookie's options, set and cleared with the same ones. Its path is the browser-facing one
+ * (`${PUBLIC_API_PREFIX}/recovery`, `/api/v1/recovery` by default): the proxy strips `/api` before the app sees a
+ * request, and a cookie scoped to the app's own `/v1/recovery` would never be sent back by the browser.
+ */
+export const recoveryCookieOpts = (publicApiPrefix: string) => ({ httpOnly: true, secure: true, sameSite: "Strict", path: `${publicApiPrefix}/recovery` }) as const;
+
 const tokenOf = (c: Context): string => getCookie(c, RECOVERY_COOKIE) ?? "";
 
 /**
@@ -29,6 +34,8 @@ export function recoveryRoutes(deps: AppDeps): Hono<AppEnv> {
   const origin = originIfPresent(deps.env.webOrigin);
   const kycByIp = limitByIp(deps, RATE.kyc);
   const rdeps: RecoveryDeps = { ...deps, log: logOf(deps) };
+  const cookieOpts = recoveryCookieOpts(deps.env.publicApiPrefix);
+  const clearRecoveryCookie = (c: Context): void => void deleteCookie(c, RECOVERY_COOKIE, cookieOpts);
 
   /** `{ step }` only. An attempt that ended (done, dead, expired or unknown) takes its cookie with it. */
   const answer = (c: Context, o: Outcome<{ step: RecoveryStep }>) => {
@@ -42,7 +49,7 @@ export function recoveryRoutes(deps: AppDeps): Hono<AppEnv> {
   app.post("/recovery/start", origin, limitByIp(deps, RATE.recoveryStart), async (c) => {
     const { token, expiresAt } = unwrap(await startRecovery(rdeps));
     const maxAge = Math.max(0, Math.floor((expiresAt.getTime() - deps.clock.now().getTime()) / 1000));
-    setCookie(c, RECOVERY_COOKIE, token, { ...recoveryCookieOpts, maxAge });
+    setCookie(c, RECOVERY_COOKIE, token, { ...cookieOpts, maxAge });
     return c.json({});
   });
 
@@ -51,6 +58,7 @@ export function recoveryRoutes(deps: AppDeps): Hono<AppEnv> {
     const o = await recoveryStatus(rdeps, tokenOf(c));
     if (o.kind === "rejected" && o.code === "RECOVERY_EXPIRED") clearRecoveryCookie(c);
     const { step } = unwrap(o);
+    if (step === "done" || step === "dead") clearRecoveryCookie(c);
     return c.json(step === undefined ? {} : { step });
   });
 

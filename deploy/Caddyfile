@@ -17,7 +17,15 @@
 		-Server
 	}
 
-	request_body {
+	# Request bodies: 1MB everywhere but the two document uploads, which carry up to three 5 MiB photos.
+	# 16MB must stay at or above the api's UPLOAD_BODY_LIMIT (apps/api/src/middleware/rawBody.ts: 3 x 5 MiB +
+	# 64 KiB) and these paths must be its UPLOAD_PATHS under /api; change them together.
+	@upload path /api/v1/verify/document /api/v1/recovery/document
+	request_body @upload {
+		max_size 16MB
+	}
+	@notupload not path /api/v1/verify/document /api/v1/recovery/document
+	request_body @notupload {
 		max_size 1MB
 	}
 }

@@ -99,6 +99,12 @@ describe("redact", () => {
     expect(redact({ bvn: { raw: "x" }, kind: "nin", step: "identity" })).toEqual({ bvn: "[redacted]", kind: "nin", step: "identity" });
   });
 
+  it("masks an 11-digit value under a number key (an ID beside its kind), and leaves other numbers alone", () => {
+    expect(redact({ kind: "nin", number: "12345678901" })).toEqual({ kind: "nin", number: "*******8901" });
+    expect(redact({ kind: "bvn", number: 22345678901 })).toEqual({ kind: "bvn", number: "*******8901" });
+    expect(redact({ number: 3, Number: "42" })).toEqual({ number: 3, Number: "42" });
+  });
+
   it("never throws: an unredactable value becomes [unredactable]", () => {
     expect(redact(new Date(Number.NaN))).toBe("[unredactable]");
     expect(redact({ at: new Date(Number.NaN), ok: 1 })).toEqual({ at: "[unredactable]", ok: 1 });

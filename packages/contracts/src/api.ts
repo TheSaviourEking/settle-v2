@@ -27,6 +27,8 @@ export type IdConfirmation = { firstName: FieldMatch; lastName: FieldMatch; dob:
 export const RECOVERY_STEPS = ["identity", "contact", "verify", "awaiting_review", "done", "dead"] as const;
 export type RecoveryStep = (typeof RECOVERY_STEPS)[number];
 export const RecoveryResponse = z.object({ step: z.enum(RECOVERY_STEPS) }).strict();
+/** `POST /v1/recovery/start` (`{}`) and `GET /v1/recovery`: `{}` at the bank form, else `{ step }`. */
+export const RecoveryStatusResponse = z.object({ step: z.enum(RECOVERY_STEPS).optional() }).strict();
 
 /**
  * Settings > Limits. Amounts are micro-USD strings, as in the cash-out options; `usedTodayUsd`/`remainingUsd`
@@ -256,6 +258,18 @@ export const VerificationResponse = z
     tier3Enabled: z.boolean(),
   })
   .strict();
+/** `GET /v1/limits` (`LimitsView`): micro-USD strings. */
+export const LimitsResponse = z
+  .object({
+    tier: z.number().int(),
+    out: z.object({ dailyUsd: Money, perTxUsd: Money, usedTodayUsd: Money, remainingUsd: Money, resetsAt: Iso }).strict(),
+    tiers: z.array(z.object({ tier: z.number().int(), dailyUsd: Money, label: z.string() }).strict()),
+    next: z.object({ tier: z.number().int(), dailyUsd: Money }).strict().nullable(),
+    moneyOut: z.object({ frozen: z.boolean(), locked: z.boolean(), lockedUntil: Iso.nullable() }).strict(),
+  })
+  .strict();
+/** `POST /v1/me/recovery-checkup`. */
+export const RecoveryCheckupResponse = z.object({ checkedAt: Iso }).strict();
 /** `POST /v1/verify/id`: the tier after the try (1 when the ID was stored but the rules in force ask for more), or held for a person. */
 export const VerifyIdResponse = z.union([z.object({ tier: z.union([z.literal(1), z.literal(2), z.literal(3)]) }).strict(), z.object({ review: z.literal(true) }).strict()]);
 /** `GET /v1/not-me/status`: read-only, for the page's first paint. */

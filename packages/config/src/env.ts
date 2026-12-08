@@ -45,6 +45,18 @@ const schema = z
         .refine((v) => !/[?#]/.test(v), "must not carry a query string or fragment (callback paths are appended to it)")
         .optional(),
     ),
+    /**
+     * The browser-facing path of the api's `/v1` (default `/api/v1`): Caddy's `handle_path /api/*` (deploy/Caddyfile)
+     * and the dev rewrite `/api/v1/:path*` (apps/web/next.config.ts) strip `/api` before the api sees a request.
+     * Cookies scoped to a path (the recovery cookie, `${prefix}/recovery`) must use this path, or the browser
+     * never sends them back. Starts with `/`, no trailing slash. Change all three together.
+     */
+    PUBLIC_API_PREFIX: dflt(
+      z
+        .string()
+        .regex(/^(\/[A-Za-z0-9._~-]+)+$/, "must start with / and have no trailing slash, empty segment or other characters")
+        .default("/api/v1"),
+    ),
     /** The worker's internal health endpoint (compose healthcheck). Never publish it. */
     WORKER_HEALTH_PORT: dflt(z.coerce.number().int().min(1).max(65535).default(4100)),
     API_PORT: dflt(z.coerce.number().int().min(1).max(65535).default(4000)),
@@ -239,6 +251,8 @@ export type Env = {
   webOrigin: string;
   /** Public base URL of the api with its path (e.g. `https://{host}/api`), no trailing slash. Callback URLs are `${publicApiUrl}/v1/...`. */
   publicApiUrl: string;
+  /** The browser-facing path of `/v1` (`/api/v1` by default): what path-scoped cookies are set with. */
+  publicApiPrefix: string;
   apiPort: number;
   workerHealthPort: number;
   evmRpcBase: string | undefined;
@@ -304,6 +318,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     codePepper: e.CODE_PEPPER,
     webOrigin: new URL(e.WEB_ORIGIN).origin,
     publicApiUrl: (e.PUBLIC_API_URL ?? `http://localhost:${e.API_PORT}`).replace(/\/+$/, ""),
+    publicApiPrefix: e.PUBLIC_API_PREFIX,
     apiPort: e.API_PORT,
     workerHealthPort: e.WORKER_HEALTH_PORT,
     evmRpcBase: e.EVM_RPC_BASE,

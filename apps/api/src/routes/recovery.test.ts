@@ -1,7 +1,9 @@
 import { createLogger } from "@settle/observability";
-import { RecoveryResponse } from "@settle/contracts";
+import { FixedClock } from "@settle/fakes";
+import { RecoveryResponse, RecoveryStatusResponse } from "@settle/contracts";
+import { createApp } from "../app.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cookieOf, freshIp, json, signUpUser, useApi } from "../testing/harness.js";
+import { cookieOf, freshIp, json, ORIGIN, signUpUser, useApi } from "../testing/harness.js";
 import { seedMoneyConfig } from "../testing/money.js";
 import { ADA_BVN, ADA_NIN, knowAdaNin, NEW_EMAIL, recoverAda, recoveryCookieLine, recoveryStep, recoveryTokenOf, startRecovery } from "../testing/recovery.js";
 
@@ -34,11 +36,52 @@ async function multipart(path: string, form: FormData, o: { cookie: string; ip?:
   return api.composed.app.request(path, { method: "POST", headers, body: await req.arrayBuffer() });
 }
 
+/**
+ * RFC 6265 §5.1.4 path-match: does a cookie with `cookiePath` go with a request for `requestPath`?
+ */
+function pathMatches(requestPath: string, cookiePath: string): boolean {
+  if (requestPath === cookiePath) return true;
+  if (!requestPath.startsWith(cookiePath)) return false;
+  return cookiePath.endsWith("/") || requestPath[cookiePath.length] === "/";
+}
+const cookiePathOf = (line: string): string => /;\s*Path=([^;]*)/i.exec(line)?.[1] ?? "/";
+
+describe("the recovery cookie as a browser holds it", () => {
+  it("path-match helper follows RFC 6265", () => {
+    expect(pathMatches("/api/v1/recovery/bank", "/api/v1/recovery")).toBe(true);
+    expect(pathMatches("/api/v1/recovery", "/api/v1/recovery")).toBe(true);
+    expect(pathMatches("/api/v1/recoveryx", "/api/v1/recovery")).toBe(false);
+    expect(pathMatches("/api/v1/recovery/bank", "/v1/recovery")).toBe(false);
+  });
+
+  it("a browser at /api/v1/recovery/... sends the cookie back on the next steps", async () => {
+    await signUpUser(api, "ada");
+    await knowAdaNin(api);
+    // What the browser keeps: the cookie and the path it was set with. The proxy strips /api before the app.
+    const jar: { value: string; path: string }[] = [];
+    const browser = async (method: "GET" | "POST", browserPath: string, body?: unknown): Promise<Response> => {
+      const sent = jar.filter((k) => pathMatches(browserPath, k.path)).map((k) => `settle_recovery=${k.value}`);
+      const res = await api.call(method, browserPath.replace(/^\/api/, ""), { ...(body !== undefined ? { json: body } : {}), headers: sent.length ? { cookie: sent.join("; ") } : {} });
+      for (const line of res.headers.getSetCookie().filter((l) => l.startsWith("settle_recovery="))) {
+        const value = /^settle_recovery=([^;]*)/.exec(line)?.[1] ?? "";
+        jar.splice(0, jar.length, ...(value ? [{ value, path: cookiePathOf(line) }] : []));
+      }
+      return res;
+    };
+    expect((await browser("POST", "/api/v1/recovery/start")).status).toBe(200);
+    expect(jar).toHaveLength(1);
+    const bank = await browser("POST", "/api/v1/recovery/bank", { bankCode: "058", accountNumber: "0123456789" });
+    expect({ status: bank.status, body: await json(bank) }).toEqual({ status: 200, body: { step: "identity" } });
+    const identity = await browser("POST", "/api/v1/recovery/identity", { kind: "nin", number: ADA_NIN });
+    expect({ status: identity.status, body: await json(identity) }).toEqual({ status: 200, body: { step: "contact" } });
+  });
+});
+
 describe("recovery routes", () => {
   it("every recovery step answers only { step }", async () => {
     const ada = await signUpUser(api, "ada");
     const { started, bank, identity, contact, verify } = await recoverAda(api);
-    expect(await json(started)).toEqual({});
+    expect(RecoveryStatusResponse.parse(await started.json())).toEqual({});
     const steps = [bank, identity, contact, verify];
     const bodies = await Promise.all(steps.map(async (r) => ({ status: r.status, body: RecoveryResponse.parse(await r.json()) })));
     expect(bodies).toEqual([
@@ -86,7 +129,7 @@ describe("recovery routes", () => {
     expect(line).toMatch(/; HttpOnly/);
     expect(line).toMatch(/; Secure/);
     expect(line).toMatch(/; SameSite=Strict/);
-    expect(line).toMatch(/; Path=\/v1\/recovery(;|$)/);
+    expect(line).toMatch(/; Path=\/api\/v1\/recovery(;|$)/);
     // The attempt's 30 minutes, rounded down so the cookie never outlives it (the clock runs during the call).
     expect(line).toMatch(/; Max-Age=(1799|1800)(;|$)/);
     // The third failed try ends the attempt: the cookie is cleared with it, with the same path.
@@ -97,11 +140,36 @@ describe("recovery routes", () => {
     expect(recoveryCookieLine(first ?? new Response())).toBeUndefined(); // a failed try that does not end it keeps the cookie
     const last = third ?? new Response();
     expect((await json(last))["error"]).toMatchObject({ code: "RECOVERY_NO_MATCH", detail: { step: "dead" } });
-    expect(recoveryCookieLine(last)).toMatch(/^settle_recovery=; Max-Age=0; Path=\/v1\/recovery/);
+    expect(recoveryCookieLine(last)).toMatch(/^settle_recovery=; Max-Age=0; Path=\/api\/v1\/recovery;/);
     // An ended attempt is RECOVERY_EXPIRED (410), and the cookie is cleared again.
     const after = await recoveryStep(api, token, "identity", { kind: "nin", number: ADA_NIN });
     expect(after.status).toBe(410);
     expect(recoveryCookieLine(after)).toMatch(/Max-Age=0/);
+  });
+
+  it("the cookie lasts exactly the attempt's 30 minutes on a fixed clock", async () => {
+    const app = createApp({ ...api.composed.services, clock: new FixedClock(new Date()) });
+    const res = await app.request("/v1/recovery/start", { method: "POST", headers: { origin: ORIGIN, "x-forwarded-for": freshIp() } });
+    expect(res.status).toBe(200);
+    expect(RecoveryStatusResponse.parse(await res.json())).toEqual({});
+    expect(recoveryCookieLine(res)).toMatch(/; Max-Age=1800;/);
+  });
+
+  it("with a configured PUBLIC_API_PREFIX the cookie path follows it, when set and when cleared", async () => {
+    const services = api.composed.services;
+    const app = createApp({ ...services, env: { ...services.env, publicApiPrefix: "/settle/api/v1" } });
+    const call = (path: string, cookie?: string) =>
+      app.request(path, { method: "POST", headers: { origin: ORIGIN, "x-forwarded-for": freshIp(), "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: "{}" });
+    const started = await call("/v1/recovery/start");
+    expect(recoveryCookieLine(started)).toMatch(/; Path=\/settle\/api\/v1\/recovery;/);
+    // An unknown attempt is RECOVERY_EXPIRED: cleared on the same path.
+    const gone = await app.request("/v1/recovery/identity", {
+      method: "POST",
+      headers: { origin: ORIGIN, "x-forwarded-for": freshIp(), "content-type": "application/json", cookie: "settle_recovery=unknown" },
+      body: JSON.stringify({ kind: "nin", number: ADA_NIN }),
+    });
+    expect(gone.status).toBe(410);
+    expect(recoveryCookieLine(gone)).toMatch(/^settle_recovery=; Max-Age=0; Path=\/settle\/api\/v1\/recovery;/);
   });
 
   it("a step without the cookie, or out of order, says so without naming the account", async () => {
@@ -124,7 +192,7 @@ describe("recovery routes", () => {
     const { token } = await startRecovery(api);
     const status = async () => {
       const res = await api.call("GET", "/v1/recovery", { headers: { cookie: `settle_recovery=${token}` } });
-      return { status: res.status, body: await json(res) };
+      return { status: res.status, body: RecoveryStatusResponse.parse(await res.json()) };
     };
     expect(await status()).toEqual({ status: 200, body: {} }); // the bank form, as after start
     await recoveryStep(api, token, "bank", { bankCode: "058", accountNumber: "0123456789" });
@@ -132,6 +200,64 @@ describe("recovery routes", () => {
     await recoveryStep(api, token, "identity", { kind: "nin", number: ADA_NIN });
     expect(await status()).toEqual({ status: 200, body: { step: "contact" } });
     expect((await api.call("GET", "/v1/recovery")).status).toBe(410);
+  });
+
+  it("GET /v1/recovery clears the cookie once the attempt is done", async () => {
+    await signUpUser(api, "ada");
+    await knowAdaNin(api);
+    const { token } = await startRecovery(api);
+    const read = () => api.call("GET", "/v1/recovery", { headers: { cookie: `settle_recovery=${token}` } });
+    const live = await read();
+    expect(recoveryCookieLine(live)).toBeUndefined();
+    await recoveryStep(api, token, "bank", { bankCode: "058", accountNumber: "0123456789" });
+    await recoveryStep(api, token, "identity", { kind: "nin", number: ADA_NIN });
+    await recoveryStep(api, token, "contact", { contact: NEW_EMAIL });
+    const code = (await api.composed.services.fakes?.notifier.lastCode(NEW_EMAIL)) ?? "";
+    expect(await json(await recoveryStep(api, token, "verify", { code }))).toEqual({ step: "done" });
+    // A tab still holding the cookie reloads: done, and the cookie goes.
+    const done = await read();
+    expect(RecoveryStatusResponse.parse(await done.json())).toEqual({ step: "done" });
+    expect(recoveryCookieLine(done)).toMatch(/^settle_recovery=; Max-Age=0; Path=\/api\/v1\/recovery;/);
+  });
+
+  it("a mobile client finishing a recovery gets the session as a cookie, never in the body", async () => {
+    await signUpUser(api, "ada");
+    await knowAdaNin(api);
+    const { token } = await startRecovery(api);
+    await recoveryStep(api, token, "bank", { bankCode: "058", accountNumber: "0123456789" });
+    await recoveryStep(api, token, "identity", { kind: "nin", number: ADA_NIN });
+    await recoveryStep(api, token, "contact", { contact: NEW_EMAIL });
+    const code = (await api.composed.services.fakes?.notifier.lastCode(NEW_EMAIL)) ?? "";
+    const res = await api.call("POST", "/v1/recovery/verify", { json: { code }, origin: null, headers: { cookie: `settle_recovery=${token}`, "x-settle-client": "mobile" } });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toBe('{"step":"done"}');
+    expect(RecoveryResponse.parse(JSON.parse(text))).toEqual({ step: "done" });
+    expect(cookieOf(res)).toMatch(/^[A-Za-z0-9_-]+$/);
+  });
+
+  it("an account on Settle and one that is not answer the same failing sequence alike, step by step", async () => {
+    await signUpUser(api, "ada");
+    // Values masked; Max-Age to "0" or "live" (the clock runs between the two runs).
+    const norm = async (r: Response) => ({
+      status: r.status,
+      body: await r.json(),
+      cookies: r.headers.getSetCookie().map((l) => l.replace(/=[^;]*/, "=<v>").replace(/Max-Age=(\d+)/, (_, n: string) => `Max-Age=${n === "0" ? "0" : "live"}`)),
+    });
+    const run = async (accountBank: string) => {
+      const out: unknown[] = [];
+      const started = await api.call("POST", "/v1/recovery/start", { ip: freshIp() });
+      const token = recoveryTokenOf(started) ?? "";
+      out.push(await norm(started));
+      out.push(await norm(await recoveryStep(api, token, "bank", { bankCode: accountBank, accountNumber: "0123456789" })));
+      for (let i = 0; i < 3; i++) out.push(await norm(await recoveryStep(api, token, "identity", { kind: "bvn", number: ADA_BVN })));
+      return out;
+    };
+    // 058/0123456789 is Ada's verified account; 044/0123456789 resolves at the bank but is on no Settle account.
+    const mine = await run("058");
+    const nobody = await run("044");
+    expect(nobody).toEqual(mine);
+    expect(mine.at(-1)).toMatchObject({ status: 422, body: { error: { code: "RECOVERY_NO_MATCH", detail: { step: "dead" } } } });
   });
 
   it("the recovery document step takes the photos as multipart and answers { step }", async () => {
@@ -153,12 +279,12 @@ describe("recovery routes", () => {
   it("the recovery start limit answers RATE_LIMITED on the eleventh start in an hour", async () => {
     const ip = freshIp();
     const statuses: number[] = [];
-    for (let i = 0; i < 11; i++) statuses.push((await api.call("POST", "/v1/recovery/start", { ip })).status);
-    expect(statuses.slice(0, 10).every((s) => s === 200)).toBe(true);
+    for (let i = 0; i < 10; i++) statuses.push((await api.call("POST", "/v1/recovery/start", { ip })).status);
+    expect(statuses).toEqual(Array(10).fill(200));
     const eleventh = await api.call("POST", "/v1/recovery/start", { ip });
-    expect(statuses[10]).toBe(429);
+    expect(eleventh.status).toBe(429);
     expect((await json(eleventh))["error"]).toMatchObject({ code: "RATE_LIMITED" });
-    expect(recoveryTokenOf(eleventh)).toBeUndefined();
+    expect(recoveryCookieLine(eleventh)).toBeUndefined();
     // Another address has its own bucket.
     expect((await api.call("POST", "/v1/recovery/start", { ip: freshIp() })).status).toBe(200);
   });
@@ -176,8 +302,11 @@ describe("recovery routes", () => {
     const res = await multipart("/v1/recovery/document", photos(), { cookie: `settle_recovery=${token}`, ip });
     expect(res.status).toBe(429);
     expect((await json(res))["error"]).toMatchObject({ code: "RATE_LIMITED" });
-    // The same rule, the same bucket, for the signed-in route too.
+    // The same rule, the same bucket, for the signed-in routes too.
     expect((await api.call("POST", "/v1/verify/id", { cookie: ada.token, json: { nin: "1", bvn: null }, ip })).status).toBe(429);
+    const upload = await multipart("/v1/verify/document", photos(), { cookie: `settle_session=${ada.token}`, ip });
+    expect(upload.status).toBe(429);
+    expect((await json(upload))["error"]).toMatchObject({ code: "RATE_LIMITED" });
     // Another address is not.
     expect((await api.call("POST", "/v1/recovery/identity", { json: { kind: "nin", number: ADA_NIN }, ip: freshIp() })).status).toBe(410);
   });
@@ -202,15 +331,38 @@ describe("logging", () => {
     const code = await api.composed.services.fakes?.notifier.lastCode(NEW_EMAIL);
     const session = cookieOf(verify);
     const { token } = await startRecovery(api);
+    await api.call("GET", "/v1/recovery", { headers: { cookie: `settle_recovery=${token}` } });
+    await recoveryStep(api, token, "bank", { bankCode: "058", accountNumber: "0123456789" });
+    await multipart("/v1/recovery/document", photos(), { cookie: `settle_recovery=${token}` });
+    await multipart("/v1/verify/document", photos(), { cookie: `settle_session=${String(session)}` });
     await api.call("GET", `/v1/not-me/status?t=NOTMETOKENQUERY${token}`);
     await api.call("POST", "/v1/not-me", { json: { token: `NOTMETOKENBODY${token}` } });
     const raw = lines.join("\n");
     for (const secret of [ADA_NIN, ADA_BVN, NEW_EMAIL, "ada.recovered", "0123456789", token, "NOTMETOKEN", String(code), String(session), "Okonkwo", "OKONKWO"]) {
       expect(raw, secret).not.toContain(secret);
     }
+    // Nor their masked forms: the redactor is a second line, never the reason nothing leaks.
+    for (const masked of ["*******8902", "*******8901", "******6789", "***@", "+234******"]) expect(raw, masked).not.toContain(masked);
+    // Every access-log line has exactly the logger's fields and the five request fields: no body, query or header.
+    const access = lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l["event"] === "http.request");
+    for (const line of access) {
+      expect(Object.keys(line).sort()).toEqual(["env", "event", "level", "method", "ms", "requestId", "route", "service", "status", "ts"]);
+    }
     // Each route is logged by its pattern only.
-    const routes = lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l["event"] === "http.request").map((l) => l["route"]);
-    for (const r of ["/v1/verify/id", "/v1/recovery/start", "/v1/recovery/bank", "/v1/recovery/identity", "/v1/recovery/contact", "/v1/recovery/verify", "/v1/not-me/status", "/v1/not-me"]) {
+    const routes = access.map((l) => l["route"]);
+    for (const r of [
+      "/v1/verify/id",
+      "/v1/verify/document",
+      "/v1/recovery",
+      "/v1/recovery/start",
+      "/v1/recovery/bank",
+      "/v1/recovery/identity",
+      "/v1/recovery/document",
+      "/v1/recovery/contact",
+      "/v1/recovery/verify",
+      "/v1/not-me/status",
+      "/v1/not-me",
+    ]) {
       expect(routes, r).toContain(r);
     }
   });

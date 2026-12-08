@@ -100,6 +100,13 @@ describe("loadEnv basics", () => {
     expect(() => loadEnv({ ...prod, BASE_START_BLOCK: "0" })).toThrow(/BASE_START_BLOCK/);
     expect(loadEnv(prod).baseStartBlock).toBe(23000000n);
   });
+  it("PUBLIC_API_PREFIX is the browser-facing path of /v1: /api/v1 by default, starting with / and with no trailing slash", () => {
+    expect(loadEnv(base).publicApiPrefix).toBe("/api/v1");
+    expect(loadEnv({ ...base, PUBLIC_API_PREFIX: "/settle/api/v1" }).publicApiPrefix).toBe("/settle/api/v1");
+    for (const bad of ["api/v1", "/api/v1/", "/", "/api//v1", "/api/v1;x", "/api v1", "https://x/api/v1"]) {
+      expect(() => loadEnv({ ...base, PUBLIC_API_PREFIX: bad }), bad).toThrow(/PUBLIC_API_PREFIX/);
+    }
+  });
   it("PUBLIC_API_URL keeps its path (Caddy serves the api under /api) and drops only trailing slashes", () => {
     expect(loadEnv({ ...prod, PUBLIC_API_URL: "https://v2.settleme.cash/api" }).publicApiUrl).toBe("https://v2.settleme.cash/api");
     expect(loadEnv({ ...prod, PUBLIC_API_URL: "https://v2.settleme.cash/api//" }).publicApiUrl).toBe("https://v2.settleme.cash/api");

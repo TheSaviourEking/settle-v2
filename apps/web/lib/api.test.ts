@@ -14,6 +14,19 @@ describe("api", () => {
     expect(url).toBe("/api/v1/me");
     expect(init.credentials).toBe("include");
   });
+  it("sends JSON with a JSON content-type, and a FormData upload with none of its own (the browser sets the boundary)", async () => {
+    respond(200, { ok: 1 });
+    await api("/verify/id", { method: "POST", body: JSON.stringify({ nin: "1" }) });
+    const form = new FormData();
+    form.set("front", new Blob([new Uint8Array([0xff, 0xd8, 0xff])]), "front.jpg");
+    await api("/verify/document", { method: "POST", body: form });
+    const calls = vi.mocked(fetch).mock.calls as Array<[string, RequestInit]>;
+    const json = calls[0]?.[1];
+    const upload = calls[1]?.[1];
+    expect(new Headers(json?.headers).get("content-type")).toBe("application/json");
+    expect(new Headers(upload?.headers).has("content-type")).toBe(false);
+    expect(upload?.body).toBe(form);
+  });
   it("throws ApiError with code, message and status", async () => {
     respond(401, { error: { code: "CODE_INVALID", message: "That code isn't right" } });
     await expect(api("/auth/verify")).rejects.toMatchObject({ code: "CODE_INVALID", message: "That code isn't right. Try again.", status: 401 });

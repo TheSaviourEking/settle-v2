@@ -1,5 +1,5 @@
 import { createUnconfiguredKyc } from "@settle/application";
-import { newId, VerificationResponse, VerifyIdResponse, type LimitsView } from "@settle/contracts";
+import { LimitsResponse, newId, RecoveryCheckupResponse, VerificationResponse, VerifyIdResponse } from "@settle/contracts";
 import type { ScreeningProvider } from "@settle/ports";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../app.js";
@@ -191,7 +191,7 @@ describe("verification routes", () => {
     const ada = await signUpUser(api, "ada");
     const res = await api.call("GET", "/v1/limits", { cookie: ada.token });
     expect(res.status).toBe(200);
-    const v = (await res.json()) as LimitsView;
+    const v = LimitsResponse.parse(await res.json());
     expect(v).toMatchObject({ tier: 1, out: { dailyUsd: "200000000", usedTodayUsd: "0" }, next: { tier: 2, dailyUsd: "2000000000" }, moneyOut: { frozen: false, locked: false, lockedUntil: null } });
     expect(v.tiers.map((t) => t.tier)).toEqual([1, 2, 3]);
   });
@@ -200,9 +200,8 @@ describe("verification routes", () => {
     const ada = await signUpUser(api, "ada");
     const res = await api.call("POST", "/v1/me/recovery-checkup", { cookie: ada.token });
     expect(res.status).toBe(200);
-    const body = await json(res);
-    expect(Object.keys(body)).toEqual(["checkedAt"]);
+    const body = RecoveryCheckupResponse.parse(await res.json());
     const [row] = await api.t.owner<{ recovery_checked_at: Date | null }[]>`select recovery_checked_at from users where id = ${ada.userId}`;
-    expect(row?.recovery_checked_at?.toISOString()).toBe(body["checkedAt"]);
+    expect(row?.recovery_checked_at?.toISOString()).toBe(body.checkedAt);
   });
 });
