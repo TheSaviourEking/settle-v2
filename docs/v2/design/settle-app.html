@@ -924,6 +924,21 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 .idx button.st{padding-left:14px;font-size:13px;color:var(--ink-3)}
 .idx button.st:hover{color:var(--ink)}
 
+/* ---------- Phase 5: form-level messages, photo capture (no icons: a taken photo is a fine hatch) ---------- */
+.fmsg{font-size:14px;line-height:1.5;color:var(--warn);margin:0 0 16px;max-width:46ch}
+.fmsg.calm{color:var(--ink-2)}
+.fmsg .linkish,.help .linkish{font-weight:450}
+.capl{margin:4px 0 8px;border-bottom:1px solid var(--line-soft)}
+.cap-r{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:2px 14px;align-items:center;padding:14px 0;border-top:1px solid var(--line-soft)}
+.cap-r .shot{grid-row:1/3;grid-column:1}
+.cap-r b{grid-column:2;font-weight:500;font-size:15px}
+.cap-r .s{grid-column:2;font-size:13px;color:var(--ink-3);line-height:1.45}
+.cap-r .btn-quiet{grid-column:3;grid-row:1/3;white-space:nowrap}
+.shot{display:block;width:56px;height:38px;border:1px solid var(--line);border-radius:6px}
+.shot.sf{width:40px;height:40px;border-radius:50%;justify-self:center}
+.shot.on{border-color:var(--ink-2);background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 5px)}
+.capl+.fmsg{margin-top:12px}
+
 /* ---------- paper: a fine print grain on the light ground, none in dark ---------- */
 .device::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:6;opacity:.3;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");mix-blend-mode:multiply}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .device::after{opacity:0}}
@@ -1093,6 +1108,7 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 </div>
 <dl class="kv trust" style="margin-top:28px">
 <div><dt>Name</dt><dd><span class="ok">Verified with their bank</span></dd></div>
+<div id="trId"><dt>Identity</dt><dd><span class="ok">Identity verified</span></dd></div>
 <div class="js-tropt"><dt>On Settle since</dt><dd>March 2025</dd></div>
 <div class="js-tropt"><dt>Payments received</dt><dd>142</dd></div>
 </dl>
@@ -1279,7 +1295,7 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <div class="avail"><span>Available $1,648.50</span><button data-max="cash" id="cashMax">Use all</button></div>
 <p class="limline" id="cashLim"></p>
 <div class="keypad" data-pad="cash"></div>
-<div class="flowfoot"><button class="btn btn-primary block" id="cashNext" data-go="cashout:review">Review</button><button class="btn btn-line block" id="cashRaise" data-raise="cashout" hidden>Raise my limit</button></div>
+<div class="flowfoot"><button class="btn btn-primary block" id="cashNext" data-go="cashout:review">Review</button></div>
 </div>
 </section>
 
@@ -1391,7 +1407,7 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <p class="entry-sub" id="sendSub" style="font-size:13px;color:var(--ink-3)"></p>
 <p class="limline" id="sendLim" style="margin:4px 0 0"></p>
 <div class="keypad" data-pad="send" style="margin-top:8px"></div>
-<div class="flowfoot"><button class="btn btn-primary block" id="sendNext" data-go="send:confirm">Continue</button><button class="btn btn-line block" id="sendRaise" data-raise="send" hidden>Raise my limit</button></div>
+<div class="flowfoot"><button class="btn btn-primary block" id="sendNext" data-go="send:confirm">Continue</button></div>
 </div>
 </section>
 
@@ -1626,13 +1642,14 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <h1 class="title">Can't get your code?</h1>
 <p class="lede su-lede">If you've lost the phone or email on your account, you can show it's you another way. It takes about five minutes.</p>
 <ol class="del-list">
-<li><b>Your bank account.</b> We check the name on it matches your Settle account.</li>
-<li><b>Your BVN or NIN.</b> No BVN or NIN? A photo of your ID works too.</li>
+<li><b>Your bank account.</b> One that's on your Settle account. We check it with the bank.</li>
+<li><b>Your NIN or BVN.</b> Or a photo of your ID and a selfie, checked by a person.</li>
 <li><b>A new phone or email.</b> Your codes go there from now on.</li>
 <li><b>Then a 24-hour hold.</b> You can be paid straight away. Cash-outs and sends wait a day, so if this isn't you, there's time to stop it.</li>
 </ol>
+<p class="fmsg" id="rcStartMsg" role="status" hidden></p>
 <div class="flowfoot">
-<button class="btn btn-primary block" data-go="recover:bank">Start</button>
+<button class="btn btn-primary block" id="rcStartGo" data-go="recover:bank">Start</button>
 <button class="btn btn-quiet block" data-go="signin:code">I have my code after all</button>
 </div>
 </div>
@@ -1644,42 +1661,56 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <div class="su-top"><button class="btn btn-quiet" data-go="recover:start">Back</button><span class="micro">1 of 3</span></div>
 <div class="su-prog" aria-hidden="true"><i style="width:33.3%"></i></div>
 <h1 class="title">Your bank account</h1>
-<p class="lede su-lede">Use a bank account that's on your Settle account. We check the name on it with the bank.</p>
+<p class="lede su-lede">Use a bank account that's on your Settle account. We check it with the bank, then ask for one more thing.</p>
 <div id="rcBankF"></div>
-<div id="rcBankRes" aria-live="polite"></div>
-<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" id="rcSample">Use Ada's number</button><button class="btn btn-quiet" id="rcWrong">Try one that isn't on Settle</button></p>
-<div class="flowfoot"><button class="btn btn-primary block" id="rcBankNext" data-go="recover:id" disabled>Continue</button></div>
+<p class="fmsg" id="rcBankMsg" role="status" hidden></p>
+<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" id="rcSample">Use Ada's number</button><button class="btn btn-quiet" id="rcUnres">A number the bank doesn't know</button><button class="btn btn-quiet" id="rcUnav">The bank doesn't answer</button></p>
+<p class="sim"><span>Note:</span>This step always goes on to the next one. It never says whether the account is on Settle, so a mistyped number only shows at the next step. A reload that answers <code>{}</code> shows this form.</p>
+<div class="flowfoot"><button class="btn btn-primary block" id="rcBankNext" disabled>Continue</button></div>
 </div>
 </section>
 
 <!-- RECOVERY 2: BVN or NIN -->
-<section class="view" data-view="recover.id" aria-label="Recovery, step 2 of 3: BVN or NIN">
+<section class="view" data-view="recover.id" aria-label="Recovery, step 2 of 3: NIN or BVN">
 <div class="su" id="rcIdBox">
 <div class="su-top"><button class="btn btn-quiet" data-go="recover:bank">Back</button><span class="micro">2 of 3</span></div>
 <div class="su-prog" aria-hidden="true"><i style="width:66.6%"></i></div>
+<div id="rcIdForm" class="su">
 <h1 class="title">Confirm it's you</h1>
-<p class="lede su-lede">Enter your BVN or NIN. We check the name on it matches your bank account, Ada Okafor.</p>
-<div class="mode" role="group" aria-label="Use"><button aria-pressed="true" data-idm="BVN">BVN</button><button aria-pressed="false" data-idm="NIN">NIN</button></div>
-<div class="fld"><label class="lb" for="rcIdIn"><span class="js-idl">BVN</span><span class="cnt"></span></label><div class="inp big"><input id="rcIdIn" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="11 digits" spellcheck="false"></div><p class="help" aria-live="polite"></p></div>
-<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" data-idfill="22190457731">Use a sample number</button><button class="btn btn-quiet" data-idfill="22154670032">Try one that doesn't match</button></p>
-<div class="flowfoot"><button class="btn btn-primary block" data-idgo>Check</button><button class="btn btn-quiet block" data-go="recover:photo">I don't have a BVN or NIN</button></div>
+<p class="lede su-lede">Enter your <span class="js-idn" data-k="nin">NIN</span> or <span class="js-idn" data-k="bvn">BVN</span>.</p>
+<div class="mode" role="group" aria-label="Use"><button aria-pressed="true" data-rcm="nin" class="js-idn" data-k="nin">NIN</button><button aria-pressed="false" data-rcm="bvn" class="js-idn" data-k="bvn">BVN</button></div>
+<div class="fld" id="rcIdF"><label class="lb" for="rcIdIn"><span class="js-idl">NIN</span><span class="cnt"></span></label><div class="inp big"><input id="rcIdIn" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="11 digits" spellcheck="false" aria-describedby="rcIdH"></div><p class="help" id="rcIdH" aria-live="polite"></p></div>
+<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" data-rcfill="ok">Use a sample number</button><button class="btn btn-quiet" data-rcfill="bad">Try one that doesn't match</button><button class="btn btn-quiet" data-rcfill="unav">No answer from the check</button></p>
+<div class="flowfoot"><button class="btn btn-primary block" id="rcIdGo">Check</button><button class="btn btn-quiet block" data-go="recover:photo">Use a photo of my ID instead</button></div>
+</div>
+<div id="rcIdDead" class="su" hidden>
+<div style="height:24px"></div>
+<h1 class="title">For your safety, this attempt has ended.</h1>
+<p class="lede su-lede">Start again in a few minutes. Your money is safe, and nothing on your account has changed.</p>
+<div class="flowfoot"><button class="btn btn-primary block" data-go="recover:start">Back to the start</button></div>
+</div>
 </div>
 </section>
 
-<!-- RECOVERY 2b: photo ID (placeholder) -->
+<!-- RECOVERY 2b: photo ID and selfie (the capture is shared with settings.tier3id) -->
 <section class="view" data-view="recover.photo" aria-label="Recovery, step 2 of 3: photo ID">
 <div class="su">
 <div class="su-top"><button class="btn btn-quiet" data-go="recover:id">Back</button><span class="micro">2 of 3</span></div>
 <div class="su-prog" aria-hidden="true"><i style="width:66.6%"></i></div>
+<div id="rcPhForm" class="su">
 <h1 class="title">A photo of your ID</h1>
-<p class="lede su-lede">A person at Settle checks it against your bank name. Most are done within an hour, always within a day.</p>
-<div class="cam" role="img" aria-label="Camera, placeholder">Camera opens here</div>
-<ol class="del-list">
-<li><b>Your ID.</b> Passport, driver's licence, national ID card or voter's card.</li>
-<li><b>A selfie.</b> So we can match your face to the photo on it.</li>
-</ol>
-<p class="flag" style="margin-top:16px">Prototype: placeholder. The capture step isn't designed yet.</p>
-<div class="flowfoot"><button class="btn btn-primary block" data-go="recover:contact">Send for checking</button></div>
+<p class="lede su-lede">Then a selfie. A person at Settle checks them against your bank account. Most are done within an hour, always within a day.</p>
+<div id="rcCap"></div>
+<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" data-capfill="rcCap">Take all three</button><button class="btn btn-quiet" id="rcPhBad">Photos we can't use</button><button class="btn btn-quiet" id="rcPhWait">Sent twice in a minute</button></p>
+<div class="flowfoot"><button class="btn btn-primary block" id="rcPhGo" disabled>Send for checking</button></div>
+</div>
+<div id="rcPhSent" class="su" hidden>
+<div style="height:24px"></div>
+<p class="small"><span class="chip pending">Checking</span></p>
+<h1 class="title" style="margin-top:12px">Sent for checking.</h1>
+<p class="lede su-lede">Next, a new email or phone for your codes. Your money is safe while we check.</p>
+<div class="flowfoot"><button class="btn btn-primary block" data-go="recover:contact">Continue</button></div>
+</div>
 </div>
 </section>
 
@@ -1692,6 +1723,7 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <p class="lede su-lede">Your codes go here from now on. We'll send a code to check it's yours.</p>
 <div class="mode" role="group" aria-label="Replace"><button aria-pressed="true" data-cm="email">Email</button><button aria-pressed="false" data-cm="phone">Phone</button></div>
 <div class="fld" id="rcCF"><label class="lb" for="rcCIn">New email</label><div class="inp"><input id="rcCIn" type="email" autocomplete="email" placeholder="you@example.com" spellcheck="false"></div><p class="help" aria-live="polite"></p></div>
+<p class="fmsg" id="rcCMsg" role="status" hidden></p>
 <div id="rcCodeBox" hidden style="animation:rise .36s var(--ease-quiet)">
 <p class="lede">We sent a 6-digit code to <b style="color:var(--ink);font-weight:500" class="js-rcnew">ada.okafor@gmail.com</b>.</p>
 <div id="rcCode"></div>
@@ -1722,12 +1754,43 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <p class="small" style="margin-top:12px">When sign-in details change, money waits a day. If someone else did this, the real owner has time to stop it.</p>
 <h2 class="st-h">We told your old email and phone</h2>
 <div class="mail sm" aria-label="Preview of the email to your old address">
-<div class="mail-h"><span>To</span><span>a···@okafor.studio</span><span>Subject</span><span>Your Settle sign-in details changed</span></div>
+<div class="mail-h"><span>To</span><span>Your old email</span><span>Subject</span><span>Your Settle sign-in details changed</span></div>
 <p>Your <span class="js-rcwhat">email</span> on Settle was changed today at 14:32, through account recovery. Cash-outs and sends are paused until 14:32 tomorrow. If this was you, there's nothing to do.</p>
 <div class="row2"><button class="btn btn-line" data-go="recover:notice">Open it</button></div>
 </div>
-<p class="small">A text with the same news went to 0803 ··· 4417.</p>
+<p class="small">A text with the same news went to your old phone.</p>
 <div class="flowfoot"><button class="btn btn-ink block" data-go="states:hold">Go to your dollars</button></div>
+</div>
+</section>
+
+<!-- RECOVERY 4b: waiting (awaiting_review). The contact is the one typed in this flow, never from the API (C18) -->
+<section class="view" data-view="recover.waiting" aria-label="We're checking your ID">
+<div class="flow" id="rwId">
+<div style="height:12px"></div>
+<p class="small"><span class="chip pending">Checking</span></p>
+<h1 class="title" style="margin-top:12px">We're checking your ID.</h1>
+<p class="rc-h" style="margin-top:12px">Most are done within an hour, always within a day.</p>
+<p class="lede" style="margin-top:12px">We'll message <b style="color:var(--ink);font-weight:500" class="js-rcmask">a···@gmail.com</b> when you're back in.</p>
+<dl class="kv" style="margin-top:24px">
+<div><dt>Your money</dt><dd>Safe, where you left it</dd></div>
+<div><dt>Getting paid</dt><dd>Works now</dd></div>
+<div><dt>Your codes will go to</dt><dd class="js-rcmask">a···@gmail.com</dd></div>
+</dl>
+<p class="small" style="margin-top:12px">You can close this page. When you're back in, cash-outs and sends wait a day, as after any change to sign-in details.</p>
+<div class="flowfoot"><button class="btn btn-line block" data-go="welcome:welcome">Close</button></div>
+</div>
+<div class="flow" id="rwHeld" hidden>
+<div style="height:12px"></div>
+<p class="small"><span class="chip pending">Checking</span></p>
+<h1 class="title" style="margin-top:12px">We're checking your account.</h1>
+<p class="lede" style="margin-top:12px">A person at Settle needs to look at this before you're back in. If you need us, email <a class="linkish js-support"></a>.</p>
+<dl class="kv" style="margin-top:24px">
+<div><dt>Your money</dt><dd>Safe, where you left it</dd></div>
+<div><dt>Getting paid</dt><dd>Works now</dd></div>
+<div><dt>We'll message</dt><dd class="js-rcmask">a···@gmail.com</dd></div>
+</dl>
+<p class="small" style="margin-top:12px">You can close this page. We'll message you when you're back in.</p>
+<div class="flowfoot"><button class="btn btn-line block" data-go="welcome:welcome">Close</button></div>
 </div>
 </section>
 
@@ -1742,27 +1805,54 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <p>Hi Ada. The <span class="js-rcwhat">email</span> on your Settle account was changed today at 14:32, through account recovery, to <span class="js-rcmask">a···@gmail.com</span>.</p>
 <p>To keep your money safe, cash-outs and sends are paused until 14:32 tomorrow. Getting paid works as normal.</p>
 <p>If this was you, there's nothing to do. If it wasn't, stop it now. Nothing can leave your account before then.</p>
-<div class="row2"><button class="btn btn-primary" data-go="recover:notme">It wasn't me</button></div>
+<div class="row2"><button class="btn btn-primary" data-go="recover:stop">It wasn't me</button></div>
 </div>
 <p class="small" style="margin:24px 0 4px">On the old phone, 0803 ··· 4417</p>
-<div class="sms">Settle: your sign-in details changed at 14:32. Money can't leave your account until 14:32 tomorrow. Not you? Open settleme.cash/not-me<span class="t">14:32</span></div>
+<div class="sms" style="overflow-wrap:anywhere">Settle: your sign-in details changed at 14:32 on 16 Nov 2026. Money can't leave your account until 14:32 on 17 Nov 2026. Not you? Open settleme.cash/not-me?t=kX3vQ9bT2mLwR7nYc4ZpA8sHe1uJf6GdV0oNiKqWxEy<span class="t">14:32</span></div>
 </div>
 </section>
 
-<!-- RECOVERY 6: it wasn't me -->
+<!-- RECOVERY 6: it wasn't me, the link (GET /v1/not-me/status answered live) -->
+<section class="view" data-view="recover.stop" aria-label="Stop the change">
+<div class="su">
+<div class="wl-top"><span class="logo"><span data-mark="settle" data-size="20"></span><span class="wm">Settle</span></span></div>
+<div style="height:32px"></div>
+<h1 class="title">Stop this change?</h1>
+<p class="lede su-lede">The sign-in details on your Settle account were changed through account recovery. If that wasn't you, stop it now.</p>
+<ol class="del-list">
+<li><b>We put your old sign-in details back.</b> Your codes go where they went before.</li>
+<li><b>We sign out every device,</b> including the one that made the change.</li>
+<li><b>We freeze your account.</b> Nothing can leave it while we check. Getting paid still works.</li>
+</ol>
+<p class="small" style="margin-top:16px">If it was you, there's nothing to do. You can close this page.</p>
+<div class="flowfoot"><button class="btn btn-primary block" id="nmStop">Stop it</button></div>
+</div>
+</section>
+
+<!-- RECOVERY 7: it wasn't me, pressed (POST /v1/not-me); NOT_ME_USED shows detail.state: used or expired -->
 <section class="view" data-view="recover.notme" aria-label="Change stopped">
-<div class="flow">
+<div class="flow" id="nmDone">
 <p class="lede" style="margin:12px 0 10px">Thank you for telling us.</p>
 <h1 class="title">We've stopped it. Your money is safe.</h1>
-<div class="figure-m" style="margin:28px 0 10px"><span class="amt"><span class="cur">$</span>1,648<span class="dec">.50</span></span></div>
-<p class="small">is still in your dollars. Nothing can leave.</p>
-<ol class="steps">
-<li><span>14:32</span>Sign-in details changed</li>
-<li><span>14:51</span>You said it wasn't you</li>
-<li class="last"><span>14:51</span><span style="color:inherit">Change undone, every device signed out</span></li>
+<ol class="del-list" style="margin-top:24px">
+<li><b>Your old sign-in details are back.</b> Your codes go where they went before.</li>
+<li><b>Every device is signed out.</b></li>
+<li><b>Your account is frozen.</b> Nothing can leave it while we check. Getting paid still works.</li>
 </ol>
-<p class="small" style="margin-top:14px">Your codes go to a···@okafor.studio and 0803 ··· 4417 again. We'll email you within a few hours to help you back in and look at how this happened. You don't need to do anything now.</p>
+<p class="small" style="margin-top:14px">We'll email you within a day to help you back in. If you need us sooner, email <a class="linkish js-support"></a>. You don't need to do anything now.</p>
 <div class="flowfoot"><button class="btn btn-line block" data-go="welcome:welcome">Close</button></div>
+</div>
+<div class="flow" id="nmUsed" hidden>
+<div style="height:24px"></div>
+<h1 class="title">This was already handled. Your money is safe.</h1>
+<p class="lede" style="margin-top:8px">Someone already used this link to stop the change. If you need us, email <a class="linkish js-support"></a>.</p>
+<div class="flowfoot"><button class="btn btn-line block" data-go="welcome:welcome">Close</button></div>
+</div>
+<div class="flow" id="nmExpired" hidden>
+<div style="height:24px"></div>
+<h1 class="title">This link has expired.</h1>
+<p class="lede" style="margin-top:8px">If something looks wrong, <a class="linkish js-support">contact us</a>.</p>
+<div class="flowfoot"><a class="btn btn-line block js-support">Email support@settleme.cash</a></div>
 </div>
 </section>
 
@@ -1860,13 +1950,17 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <button class="nrow" data-go="settings:notify"><b>Notifications</b><span class="m">Phone and email</span><span class="cv" aria-hidden="true">›</span></button>
 <button class="nrow" data-go="settings:security"><b>Security</b><span class="m" id="stSess">2 devices</span><span class="cv" aria-hidden="true">›</span></button>
 <button class="nrow" data-go="settings:limits"><b>Limits</b><span class="m" id="stLim">$200 a day</span><span class="cv" aria-hidden="true">›</span></button>
+<button class="nrow" data-go="settings:verify" id="stVerRow"><b>Verify</b><span class="m" id="stVer">Raise your limit</span><span class="cv" aria-hidden="true">›</span></button>
 <button class="nrow" data-go="settings:recovery"><b>Recovery</b><span class="m" id="stRec">3 of 4 ready</span><span class="cv" aria-hidden="true">›</span></button>
 <button class="nrow" data-go="settings:privacy"><b>Privacy</b><span class="m">What payers see</span><span class="cv" aria-hidden="true">›</span></button>
 </div>
 <div class="disc" id="stCry" style="margin-top:0;border-top:0" hidden><button aria-expanded="false" aria-controls="stCryB"><span class="lbl2">Sending to a crypto wallet?</span><span class="pm" aria-hidden="true"></span></button>
 <div class="disc-body" id="stCryB"><div inert>
+<div id="stCryOpen">
 <p class="small" style="margin-bottom:8px;max-width:40ch">You can send your dollars as USDC on Base to a wallet you own. This is open to you at Tier 2.</p>
 <div class="nrows"><button class="nrow" data-go="crypto:list"><b>Wallet addresses</b><span class="m" id="stCryN">2 added</span><span class="cv" aria-hidden="true">›</span></button></div>
+</div>
+<p class="small" id="stCryTier" style="margin-bottom:16px;max-width:40ch" hidden>You can send your dollars as USDC on Base to a wallet you own. This opens at Tier 2. <span class="js-hint"></span> <button class="btn btn-quiet linkish" data-raise="crypto" data-to="verify">Verify</button></p>
 </div></div></div>
 <div class="nrows" style="margin-top:32px">
 <button class="nrow plain" id="soBtn"><b>Sign out</b></button>
@@ -2023,18 +2117,33 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <section class="view" data-view="settings.verify" aria-label="Raise your limit">
 <div class="flow wide" id="tvBox">
 <div class="flowhead"><h1>Tier 2</h1><button class="btn-quiet btn" data-go="settings:limits">Back</button></div>
-<h2 class="title" style="margin-bottom:8px">Raise your limit to $2,000 a day</h2>
-<p class="lede" style="margin-bottom:28px">Add your BVN or NIN. We check the name on it matches your bank, Ada Okafor. It takes about a minute.</p>
-<div class="mode" role="group" aria-label="Use"><button aria-pressed="true" data-idm="BVN">BVN</button><button aria-pressed="false" data-idm="NIN">NIN</button></div>
-<div class="fld"><label class="lb" for="tvIdIn"><span class="js-idl">BVN</span><span class="cnt"></span></label><div class="inp big"><input id="tvIdIn" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="11 digits" spellcheck="false"></div><p class="help" aria-live="polite"></p></div>
-<h2 class="st-h" style="margin-top:8px">Why we ask</h2>
+<div id="tvForm">
+<h2 class="title" style="margin-bottom:8px" id="tvTitle">Raise your limit to $2,000 a day</h2>
+<p class="lede" style="margin-bottom:28px" id="tvLede">Add your NIN and BVN. It takes about two minutes.</p>
+<div class="fld" id="tvNinF"><label class="lb" for="tvNin"><span class="js-idn" data-k="nin">NIN</span><span class="cnt"></span></label><div class="inp big"><input id="tvNin" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="11 digits" spellcheck="false" aria-describedby="tvNinH"></div><p class="help" id="tvNinH" aria-live="polite"></p></div>
+<div class="fld" id="tvBvnF"><label class="lb" for="tvBvn"><span class="js-idn" data-k="bvn">BVN</span><span class="cnt"></span></label><div class="inp big"><input id="tvBvn" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="11 digits" spellcheck="false" aria-describedby="tvBvnH"></div><p class="help" id="tvBvnH" aria-live="polite"></p></div>
+<p class="small" id="tvUnder" style="margin:-8px 0 20px;max-width:44ch">Your NIN gives us your name and date of birth. Your BVN must belong to the same person.</p>
+<p class="fmsg" id="tvMsg" role="status" hidden></p>
+<div class="flowfoot" style="padding-top:0;margin-bottom:8px"><button class="btn btn-primary block" id="tvGo">Verify</button></div>
+<h2 class="st-h">Why we ask</h2>
 <p class="small">Settle is a registered company. Before larger amounts move, the rules say we have to know who you are.</p>
 <ul class="del-list why-l">
-<li><b>What we keep:</b> the number, encrypted, and that it matched. Nobody sees it, including people who pay you.</li>
-<li><b>What it can't do:</b> it doesn't let us see your bank accounts or balances, or move money.</li>
+<li><b>What we keep:</b> the numbers, encrypted, and that they matched. Nobody sees them, including people who pay you.</li>
+<li><b>What they can't do:</b> they don't let us see your bank accounts or balances, or move money.</li>
 </ul>
-<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" data-idfill="22190457731">Use a sample number</button><button class="btn btn-quiet" data-idfill="22154670032">Try one that doesn't match</button></p>
-<div class="flowfoot"><button class="btn btn-primary block" data-idgo>Verify</button></div>
+<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" data-tvfill="ok">Use sample numbers</button><button class="btn btn-quiet" data-tvfill="other">A BVN that's someone else's</button><button class="btn btn-quiet" data-tvfill="partial">A BVN that only partly matches</button></p>
+</div>
+<div id="tvReview" hidden>
+<p class="small"><span class="chip pending">Checking</span></p>
+<h2 class="title" style="margin:12px 0 8px">We need a little longer to check.</h2>
+<p class="lede">We'll email you within a day. Your balance and limits are unchanged, and getting paid works as normal.</p>
+<div class="flowfoot"><button class="btn btn-line block" data-go="settings:limits">Back to limits</button></div>
+</div>
+<div id="tvOff" hidden>
+<h2 class="title" style="margin:4px 0 8px">We can't check this right now.</h2>
+<p class="lede">Your balance is safe. Your limits stay as they are, and getting paid works as normal.</p>
+<div class="flowfoot"><button class="btn btn-line block" data-go="settings:limits">Back to limits</button></div>
+</div>
 </div>
 </section>
 
@@ -2047,9 +2156,57 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <h1 class="dn-h">Verified</h1>
 <p class="wl-sub">Your daily limit is now</p>
 <div class="figure-m" style="margin:14px 0 10px" id="tvAmt"></div>
-<p class="small">Your BVN matched your bank name, Ada Okafor. Cash out and send up to $2,000 a day.</p>
+<p class="small" id="tvDoneLine">Your NIN and BVN matched your bank name, Ada Okafor. Cash out and send up to $2,000 a day.</p>
 <div class="wl-actions"><button class="btn btn-primary block" id="tvDoneBtn">Done</button></div>
 </div>
+</div>
+</section>
+
+<!-- SETTINGS: Tier 3, 1 of 2: address (declared, no proof: D7) -->
+<section class="view" data-view="settings.tier3" aria-label="Tier 3, your address">
+<div class="flow wide">
+<div class="flowhead"><h1>Tier 3</h1><button class="btn-quiet btn" data-go="settings:limits">Back</button></div>
+<p class="micro" style="margin-bottom:8px">1 of 2</p>
+<h2 class="title" style="margin-bottom:8px">Raise your limit to $10,000 a day</h2>
+<p class="lede" style="margin-bottom:28px">Your address, then a photo of your ID document and a selfie. A person checks them, most within an hour.</p>
+<div class="fld" id="t3L1F"><label class="lb" for="t3L1">Street address</label><div class="inp"><input id="t3L1" autocomplete="address-line1" placeholder="12 Admiralty Way"></div><p class="help"></p></div>
+<div class="fld"><label class="lb" for="t3L2">Flat, floor or landmark <span class="cnt">Optional</span></label><div class="inp"><input id="t3L2" autocomplete="address-line2" placeholder="Flat 4"></div></div>
+<div class="fld" id="t3CityF"><label class="lb" for="t3City">City</label><div class="inp"><input id="t3City" autocomplete="address-level2" placeholder="Lekki"></div><p class="help"></p></div>
+<div class="fld" id="t3StateF"><label class="lb" for="t3State">State</label><div class="inp"><input id="t3State" autocomplete="address-level1" placeholder="Lagos"></div><p class="help"></p></div>
+<dl class="kv" style="margin:-4px 0 12px"><div><dt>Country</dt><dd>Nigeria</dd></div></dl>
+<p class="small">Tell us where you live now. We don't ask for a bill or a letter.</p>
+<p class="fmsg" id="t3Msg" role="status" hidden></p>
+<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" id="t3Sample">Use Ada's address</button></p>
+<div class="flowfoot"><button class="btn btn-primary block" id="t3Next">Continue</button></div>
+</div>
+</section>
+
+<!-- SETTINGS: Tier 3, 2 of 2: ID document and selfie (the capture is shared with recover.photo) -->
+<section class="view" data-view="settings.tier3id" aria-label="Tier 3, your ID document">
+<div class="flow wide">
+<div class="flowhead"><h1>Tier 3</h1><button class="btn-quiet btn" data-go="settings:tier3">Back</button></div>
+<p class="micro" style="margin-bottom:8px">2 of 2</p>
+<h2 class="title" style="margin-bottom:8px">A photo of your ID document</h2>
+<p class="lede" style="margin-bottom:20px">Then a selfie. A person at Settle checks them against your bank name. Most are done within an hour, always within a day.</p>
+<div id="t3Cap"></div>
+<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" data-capfill="t3Cap">Take all three</button></p>
+<div class="flowfoot"><button class="btn btn-primary block" id="t3Go" disabled>Send for checking</button></div>
+</div>
+</section>
+
+<!-- SETTINGS: Tier 3, sent (GET /v1/verify pending) -->
+<section class="view" data-view="settings.tier3sent" aria-label="Tier 3, checking">
+<div class="flow wide">
+<div class="flowhead"><h1>Tier 3</h1><button class="btn-quiet btn" data-go="settings:limits">Done</button></div>
+<p class="small"><span class="chip pending">Checking</span></p>
+<h2 class="title" style="margin:12px 0 8px">Sent for checking.</h2>
+<p class="lede">A person at Settle checks your ID document against your bank name. Most are done within an hour, always within a day. We'll email you.</p>
+<dl class="kv" style="margin-top:24px">
+<div><dt>Your limit now</dt><dd>$2,000 a day</dd></div>
+<div><dt>If the check passes</dt><dd>$10,000 a day</dd></div>
+<div><dt>Getting paid</dt><dd>Works as normal</dd></div>
+</dl>
+<div class="flowfoot"><button class="btn btn-line block" data-go="settings:limits">Back to limits</button></div>
 </div>
 </section>
 
@@ -2067,7 +2224,7 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <div class="row2" style="margin-top:16px" id="ckAct"><button class="btn btn-line" id="ckGo">They're all still mine</button></div>
 <h2 class="st-h">If you lose access</h2>
 <ol class="del-list">
-<li><b>Show it's you</b> with your bank account, then your BVN or NIN, or a photo of your ID.</li>
+<li><b>Show it's you</b> with your bank account, then your NIN or BVN, or a photo of your ID.</li>
 <li><b>Set a new email or phone.</b> We tell the old ones straight away.</li>
 <li><b>Money waits 24 hours</b> before it can leave, so a change that isn't yours can be stopped.</li>
 </ol>
@@ -2358,6 +2515,34 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <div class="balance-sub"><span>About ₦2,335,495.89</span><span></span></div>
 <div class="acts"><button class="pri" data-copy="https://settleme.cash/ada">Share link</button><button disabled>Cash out</button><button disabled>Send</button></div>
 <p class="acts-note">Cash out and Send open at 14:32 tomorrow. Getting paid works as normal.</p>
+</div>
+</div>
+</section>
+
+<!-- STATES: frozen (home.frozen). Frozen wins over held, held over paused -->
+<section class="view" data-view="states.frozen" aria-label="Home while the account is frozen">
+<div class="banner" role="status"><span class="bd"></span><b>Money can't leave your account while we check something.</b><p>Your balance is safe. We'll email you. Getting paid works as normal.</p></div>
+<div class="homegrid">
+<div class="home-left">
+<div class="home-greet"><span>Good afternoon, Ada</span><span>@ada</span></div>
+<div class="balance"><span class="figure"><span class="amt"><span class="cur">$</span>1,648<span class="dec">.50</span></span></span></div>
+<div class="balance-sub"><span>About ₦2,335,495.89</span><span></span></div>
+<div class="acts"><button class="pri" data-copy="https://settleme.cash/ada">Share link</button><button disabled>Cash out</button><button disabled>Send</button></div>
+<p class="acts-note">Cash out and Send are off while we check. Your link still works.</p>
+</div>
+</div>
+</section>
+
+<!-- STATES: paused by an admin switch (home.paused): sends, cash-outs, or both -->
+<section class="view" data-view="states.paused" aria-label="Home while sending or cash-outs are paused">
+<div class="banner" role="status"><span class="bd"></span><b id="psLine">Sending is paused right now. Your dollars are safe.</b><p>Getting paid works as normal.</p></div>
+<div class="homegrid">
+<div class="home-left">
+<div class="home-greet"><span>Good afternoon, Ada</span><span>@ada</span></div>
+<div class="balance"><span class="figure"><span class="amt"><span class="cur">$</span>1,648<span class="dec">.50</span></span></span></div>
+<div class="balance-sub"><span>About ₦2,335,495.89</span><span></span></div>
+<div class="acts"><button class="pri" data-copy="https://settleme.cash/ada">Share link</button><button id="psCash" data-go="cashout:amount">Cash out</button><button id="psSend" disabled>Send</button></div>
+<p class="acts-note" id="psNote">Sending is paused right now. Your dollars are safe.</p>
 </div>
 </div>
 </section>
@@ -2818,11 +3003,11 @@ function clearTimers(){timers.forEach(function(t){if(t<0)clearInterval(-t-1);els
 /* ---------- navigation ---------- */
 var SUBS={
 welcome:[["welcome","Welcome"],["link","Your link"],["anywhere","Paid from anywhere"],["cash","Cash out in seconds"]],
-pay:[["preview","Link preview"],["page","Payment page"],["page","Another coin","coin"],["page","Details hidden","hidden"],["bank","Bank transfer"],["waiting","Waiting"],["expired","Account closed"],["paid","Paid"]],
+pay:[["preview","Link preview"],["page","Payment page"],["page","Another coin","coin"],["page","Details hidden","hidden"],["page","Tier 1: no identity row","t1"],["bank","Bank transfer"],["waiting","Waiting"],["expired","Account closed"],["paid","Paid"]],
 arrive:[["lock","Notification"],["moment","In the app"]],
 home:[["home","Home"]],
-cashout:[["amount","Amount"],["amount","Over today's limit","limit"],["review","Review"],["code","Code"],["done","Success"],["slow","Taking longer"],["slow","Then arrives","arrived"],["failed","Failure, or came back"]],
-send:[["pick","Who"],["pick","Unknown username","unknown"],["amount","Amount"],["amount","Over today's limit","limit"],["confirm","Confirm"],["confirm","Short of the cost","short"],["done","Sent"],["done","On its way","onway"],["checking","Checking"],["back","Back in balance"]],
+cashout:[["amount","Amount"],["amount","Over today's limit","limit"],["amount","Tier 2: add an ID document","limit3"],["amount","Tier 2, an ID missing","missing"],["review","Review"],["code","Code"],["done","Success"],["slow","Taking longer"],["slow","Then arrives","arrived"],["failed","Failure, or came back"]],
+send:[["pick","Who"],["pick","Unknown username","unknown"],["amount","Amount"],["amount","Over today's limit","limit"],["amount","Tier 2: add an ID document","limit3"],["amount","Tier 1, past Tier 2","skip"],["amount","Tier 2, an ID missing","missing"],["confirm","Confirm"],["confirm","Short of the cost","short"],["done","Sent"],["done","On its way","onway"],["checking","Checking"],["back","Back in balance"]],
 system:[]
 };
 var URLS={"welcome.welcome":"settleme.cash","welcome.link":"app.settleme.cash/start","welcome.anywhere":"app.settleme.cash/start","welcome.cash":"app.settleme.cash/start","pay.preview":"Messages","pay.page":"settleme.cash/ada?amount=400&note=Logo%20design","pay.paid":"settleme.cash/r/STL-4Q7K-2291",
@@ -3011,15 +3196,27 @@ $("#maskHint").textContent=m?"Tap to show":"Tap the number to hide it";
 $("#shareAct").addEventListener("click",function(e){copy("https://settleme.cash/ada",e.currentTarget)});
 
 /* ---------- limits and the send cost (admin-set; sample values) ---------- */
-var TIERS=[null,{day:200,what:"Your name, checked with your bank"},{day:2000,what:"Your BVN or NIN"},{day:10000,what:"ID document and address"}];
-var LIM={tier:1,used:50,ret:"",t3:false};
+/* country config: ID names come from here, never from a component (Nigeria) */
+var IDN={nin:"NIN",bvn:"BVN"},DOCN="ID document";
+function joinIds(ks){return ks.map(function(k){return IDN[k]}).join(" and ")}
+var TIERS=[null,{day:200,what:"Your name, checked with your bank"},{day:2000,what:"Your "+IDN.nin+" and "+IDN.bvn},{day:10000,what:"An "+DOCN+" and your address"}];
+/* miss: GET /v1/verify missing (a Tier 2 user without both IDs); t3: a Tier 3 case open; cryAsk: the crypto disclosure answered TIER_REQUIRED */
+var LIM={tier:1,used:50,ret:"",t3:false,miss:[],cryAsk:false};
 function limLeft(){return r2(Math.max(0,TIERS[LIM.tier].day-LIM.used))}
 function usd0(v){return "$"+v.toLocaleString("en-US")}
 var NETC=0.05,SBAL=BAL;
-function limLine(overLim,verb){var left=limLeft();
-return overLim?"You can "+verb+" up to <b>"+usd(left)+"</b> more today. The limit resets at midnight, or you can raise it now.":
-usd(left)+" left of today's "+usd0(TIERS[LIM.tier].day)+' limit. <button class="btn btn-quiet linkish" data-go="settings:limits">Limits</button>'}
-document.addEventListener("click",function(e){var b=e.target.closest("[data-raise]");if(!b)return;LIM.ret=b.dataset.raise;go("settings",LIM.tier<2?"verify":"limits")});
+/* the D20 hint, from Task 7b verifyHint: one quiet Verify link, never in signup, home or pay. A Tier 2 user missing an ID
+sees only the remaining line; Tier 1 asking for more than Tier 2 allows skips to Tier 3 */
+function verifyHint(v){var ids=joinIds(["nin","bvn"]);
+if(LIM.tier>=3||(LIM.tier===2&&(LIM.miss.length||LIM.t3)))return null;
+if(LIM.tier===2)return ["Add an "+DOCN+" to raise it to "+usd0(TIERS[3].day)+" a day.","tier3"];
+if(v>TIERS[2].day)return ["Verify your "+ids+", then add an "+DOCN+", to raise it to "+usd0(TIERS[3].day)+" a day.","verify"];
+return ["Verify your "+ids+" to raise it to "+usd0(TIERS[2].day)+" a day.","verify"]}
+function limLine(overLim,flow,v){var left=limLeft(),h;
+if(!overLim)return usd(left)+" left of today's "+usd0(TIERS[LIM.tier].day)+' limit. <button class="btn btn-quiet linkish" data-go="settings:limits">Limits</button>';
+h=verifyHint(v);
+return "You can move <b>"+usd(left)+"</b> more today."+(h?" "+h[0]+' <button class="btn btn-quiet linkish" data-raise="'+flow+'" data-to="'+h[1]+'">Verify</button>':"")}
+document.addEventListener("click",function(e){var b=e.target.closest("[data-raise]");if(!b)return;LIM.ret=b.dataset.raise;go("settings",b.dataset.to||(LIM.tier<2?"verify":"tier3"))});
 
 var rcp=null;
 /* ---------- keypads ---------- */
@@ -3052,17 +3249,16 @@ var left=limLeft(),overLim,cap,nx;
 if(id==="cry"){var overB=r2(v+NETC)>BAL;overLim=!overB&&v>left;cap=Math.min(r2(BAL-NETC),left);
 $("#cryEntry").innerHTML=entryHTML(p.v);var cs=$("#crySub");cs.classList.toggle("over",overB);
 cs.innerHTML=overB?"With the "+usd(NETC)+" network cost, that's more than your "+usd(BAL)+" balance.":overLim?"That's over today's limit.":v>0?"Arrives as <b>"+f2(v)+" USDC</b>. Network cost "+usd(NETC)+".":"Enter an amount";
-$("#cryLim").innerHTML=limLine(overLim,"send");$("#cryMax").textContent="Use "+usd(cap);
+$("#cryLim").innerHTML=limLine(overLim,"crypto",v);$("#cryMax").textContent="Use "+usd(cap);
 $("#cryNext").disabled=overB||overLim||v<1;if(overB)nudge(id);return}
 if(id==="cash"){
 overLim=!over&&v>left;cap=Math.min(BAL,left);
 $("#cashEntry").innerHTML=entryHTML(p.v);
 var sub=$("#cashSub");sub.classList.toggle("over",over);
 sub.innerHTML=over?"That's more than your $1,648.50 balance.":overLim?"That's over today's limit.":v>0?"Kuda ···4821 gets <b>"+ngn(cashCalc(v).net)+"</b>":"Enter an amount";
-$("#cashLim").innerHTML=limLine(overLim,"cash out");
+$("#cashLim").innerHTML=limLine(overLim,"cashout",v);
 $("#cashMax").textContent=left<BAL?"Use "+usd(cap):"Use all";
 nx=$("#cashNext");nx.disabled=over||v<1||(overLim&&cap<1);nx.textContent=overLim?"Cash out "+usd(cap)+" instead":"Review";
-$("#cashRaise").hidden=!overLim;
 if(over)nudge(id);
 }else{
 var bal=SBAL,who=rcp?rcp[2]:"Tunde";over=v>bal;overLim=!over&&v>left;cap=Math.min(r2(bal-NETC),left);
@@ -3070,9 +3266,8 @@ var short=!over&&!overLim&&v>0&&r2(v+NETC)>bal;
 $("#sendEntry").innerHTML=entryHTML(p.v);
 $("#sendSub").innerHTML=over?"That's more than your "+usd(bal)+" balance.":overLim?"That's over today's limit.":short?"With the "+usd(NETC)+" network cost, that's "+usd(r2(v+NETC))+". You have "+usd(bal)+".":v>0?who+" gets "+usd(v)+". Network cost "+usd(NETC)+".":"Enter an amount";
 $("#sendSub").style.color=over?"var(--warn)":"";
-$("#sendLim").innerHTML=limLine(overLim,"send");
+$("#sendLim").innerHTML=limLine(overLim,"send",v);
 nx=$("#sendNext");nx.disabled=over||v<=0||(overLim&&cap<=0);nx.textContent=overLim?"Send "+usd(cap)+" instead":"Continue";
-$("#sendRaise").hidden=!overLim;
 }
 }
 $("[data-max=cash]").addEventListener("click",function(){pads.cash.v=String(Math.min(BAL,limLeft()));renderPad("cash")});
@@ -3232,19 +3427,19 @@ var HOOKS={
 "welcome.link":sceneLink,
 "welcome.anywhere":sceneWorld,
 "welcome.cash":sceneCash,
-"pay.page":function(){$$(".js-tropt").forEach(function(e){e.hidden=false});payRender();var n=30;every(function(){n=n<=1?30:n-1;var q=$(".js-ocq");if(q)q.textContent="Updates in 0:"+("0"+n).slice(-2)},1000)},
+"pay.page":function(){$$(".js-tropt").forEach(function(e){e.hidden=false});$("#trId").hidden=false;payRender();var n=30;every(function(){n=n<=1?30:n-1;var q=$(".js-ocq");if(q)q.textContent="Updates in 0:"+("0"+n).slice(-2)},1000)},
 "pay.bank":function(){fillBank();bankClock()},
 "pay.waiting":fillWaiting,
 "pay.expired":fillBank,
 "pay.paid":fillPaid,
 "arrive.moment":function(){playArrival()},
-"cashout.amount":function(){renderPad("cash")},
+"cashout.amount":function(){LIM.used=50;renderPad("cash")},
 "cashout.review":function(){fillCash();var n=60;$("#hold").textContent="1:00";every(function(){n=n<=1?60:n-1;$("#hold").textContent="0:"+(n<10?"0":"")+n+(n===60?" (refreshed)":"")},1000)},
 "cashout.code":function(){codeIns.forEach(function(i){i.value=""});var n=30;every(function(){n=Math.max(0,n-1);$("#resend").textContent="0:"+(n<10?"0":"")+n},1000)},
 "cashout.done":function(){runDone(false)},
 "cashout.slow":function(){runDone(true)},
 "cashout.failed":function(){fillCash()},
-"send.amount":function(){fillSend();renderPad("send")},
+"send.amount":function(){LIM.used=50;fillSend();renderPad("send")},
 "send.confirm":function(){fillSend();$("#sendGo").classList.remove("busy")},
 "send.done":function(){fillSend();sdRun($("#sendDoneView"))},
 "send.checking":function(){fillSend()},
@@ -3298,17 +3493,26 @@ APP SCREENS: sign up, sign in, request, receipt, settings, states
 Object.assign(SUBS,{
 signup:[["country","Country"],["bank","Bank account"],["email","Email"],["username","Username"],["code","Code"],["done","Done"]],
 signin:[["who","Account"],["code","Code"]],
-recover:[["start","Can't get your code?"],["bank","Bank account"],["bank","Not on Settle","wrong"],["id","BVN or NIN"],["id","Doesn't match","nomatch"],["photo","No BVN: photo ID"],["contact","New email or phone"],["held","24-hour hold"],["notice","Notice to old contact"],["notme","It wasn't me"]],
+recover:[["start","Can't get your code?"],["start","Recovery off","off"],["start","Attempt timed out","expired"],["bank","Bank account"],["bank","Bank doesn't know it","unresolved"],["bank","Couldn't check","unavailable"],["id","NIN or BVN"],["id","Doesn't match","nomatch"],["id","Last try","lasttry"],["id","Attempt ended","dead"],["id","Couldn't check","unavailable"],["photo","Photo ID and selfie"],["photo","Photos taken","taken"],["photo","Sent for checking","sent"],["photo","Can't use them","unreadable"],["photo","Too many uploads","wait"],["contact","New email or phone"],["contact","Code","code"],["contact","Wrong code","wrong"],["contact","Code expired","expired"],["contact","Too many codes","codes"],["contact","Couldn't send","unsent"],["contact","Can't use that one","inuse"],["held","24-hour hold"],["waiting","Checking your ID"],["waiting","Held for a person","person"],["notice","Notice to old contact"],["stop","Stop the change"],["notme","It wasn't me"],["notme","Already handled","used"],["notme","Link expired","expired"]],
 request:[["amount","Amount"],["amount","Ask someone on Settle","ask"],["amount","Unknown username","unknown"],["link","Link"],["status","Sent and for you"],["status","Paid","paid"],["status","Not now","notnow"]],
 receipt:[["receipt","Public receipt"]],
-crypto:[["list","Addresses"],["list","No addresses yet","empty"],["add","Add an address"],["add","Checking","check"],["add","Code","code"],["add","Added","added"],["add","We can't send to it","refused"],["add","Couldn't check","unchecked"],["add","Someone on Settle","onsettle"],["amount","Amount"],["confirm","Confirm"],["confirm","Address blocked","blocked"],["confirm","Couldn't check","unchecked"],["code","Code"],["done","Sent"],["done","On its way","onway"],["checking","Checking"],["back","Back in balance"]],
-settings:[["index","Settings"],["index","At Tier 2","t2"],["profile","Profile"],["banks","Bank accounts"],["auto","Cash out"],["notify","Notifications"],["security","Security"],["limits","Limits"],["limits","Asking for Tier 3","t3"],["verify","Tier 2: BVN or NIN"],["verify","Doesn't match","nomatch"],["verified","Verified"],["recovery","Recovery"],["privacy","Privacy"],["delete","Delete account"]],
-states:[["empty","Empty home"],["loading","Loading"],["offline","Offline"],["delayed","Cash outs delayed"],["hold","Recovery hold"],["field","Field error"],["confirm","Confirm"],["toast","Toast"],["expired","Signed out"]]
+crypto:[["list","Addresses"],["list","No addresses yet","empty"],["add","Add an address"],["add","Checking","check"],["add","Code","code"],["add","Added","added"],["add","We can't send to it","refused"],["add","Couldn't check","unchecked"],["add","Someone on Settle","onsettle"],["amount","Amount"],["amount","Over today's limit","limit"],["amount","An ID missing","missing"],["confirm","Confirm"],["confirm","Address blocked","blocked"],["confirm","Couldn't check","unchecked"],["code","Code"],["done","Sent"],["done","On its way","onway"],["checking","Checking"],["back","Back in balance"]],
+settings:[["index","Settings"],["index","At Tier 2","t2"],["index","Crypto at Tier 1","tier"],["profile","Profile"],["banks","Bank accounts"],["auto","Cash out"],["notify","Notifications"],["security","Security"],["limits","Limits"],["limits","At Tier 2","t3"],["limits","Tier 3 being checked","t3sent"],
+["verify","Tier 2: NIN and BVN"],["verify","NIN only (BVN step off)","ninonly"],["verify","Name doesn't match","nomatch"],["verify","Name doesn't match, Tier 3 on","nomatch3"],["verify","BVN is someone else's","other"],["verify","Not the one on file","held"],["verify","Number not found","notfound"],["verify","Already in use","inuse"],["verify","Couldn't check","unchecked"],["verify","Couldn't check, no field","screen"],["verify","Can't check","off"],["verify","Today's tries used","tries"],["verify","Checks used","budget"],["verify","Wait a minute","busy"],["verify","Numbers mistyped","invalid"],["verify","Checking","review"],["verify","Add your BVN","missing"],["verify","Add your NIN","missingnin"],["verify","Add your NIN and BVN","missingboth"],["verify","NIN saved, add BVN","more"],
+["verified","Verified"],["verified","Back to the flow","back"],["verified","Tier 3","t3"],["tier3","Tier 3: address"],["tier3","Address missing","invalid"],["tier3id","Tier 3: ID and selfie"],["tier3id","Add your BVN first","required"],["tier3sent","Tier 3: checking"],["recovery","Recovery"],["recovery","An ID missing","missing"],["privacy","Privacy"],["delete","Delete account"]],
+states:[["empty","Empty home"],["loading","Loading"],["offline","Offline"],["delayed","Cash outs delayed"],["hold","Recovery hold"],["frozen","Frozen"],["paused","Sending paused"],["paused","Cash-outs paused","payouts"],["paused","Both paused","both"],["field","Field error"],["confirm","Confirm"],["toast","Toast"],["expired","Signed out"]]
 });
 (function(){var k,s;for(k in SUBS)if(/^(signup|signin|request|receipt|settings|states|crypto)$/.test(k))SUBS[k].forEach(function(x){s=k+"."+x[0];
 URLS[s]=k==="crypto"?"app.settleme.cash/settings/wallets":k==="signup"?"app.settleme.cash/start":k==="signin"?"app.settleme.cash/sign-in":k==="request"?"app.settleme.cash/request":k==="receipt"?"settleme.cash/r/STL-4Q7K-2291":k==="settings"?"app.settleme.cash/settings"+(x[0]==="index"?"":"/"+x[0]):x[0]==="expired"?"app.settleme.cash/sign-in":"app.settleme.cash"})})();
-SUBS.recover.forEach(function(x){URLS["recover."+x[0]]=x[0]==="notice"?"Mail":x[0]==="notme"?"settleme.cash/not-me":"app.settleme.cash/recover"});
+SUBS.recover.forEach(function(x){URLS["recover."+x[0]]=x[0]==="notice"?"Mail":/^(notme|stop)$/.test(x[0])?"settleme.cash/not-me?t=kX3v···WxEy":"app.settleme.cash/recover"});
+["tier3","tier3id","tier3sent"].forEach(function(k){URLS["settings."+k]="app.settleme.cash/settings/verify/tier3"});
 ["bank","waiting","expired"].forEach(function(k){URLS["pay."+k]=URLS["pay.page"]});URLS["cashout.slow"]=URLS["cashout.done"];
+
+/* the country config: ID names come from here, never from a literal in a view (NG: NIN, BVN) */
+$$(".js-idn").forEach(function(e){e.textContent=IDN[e.dataset.k]});
+/* the support address, once (founder, 2026-12-08) */
+var SUPPORT="support@settleme.cash";
+$$(".js-support").forEach(function(a){a.href="mailto:"+SUPPORT;if(!a.textContent)a.textContent=SUPPORT});
 
 /* storage: per-viewer convenience only; the page works without it */
 var store={get:function(k,d){try{var v=localStorage.getItem("settle.app."+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
@@ -3673,60 +3877,135 @@ $("#delGo").addEventListener("click",function(){$("#delMain").hidden=true;$("#de
 $("#offRetry").addEventListener("click",function(e){e.currentTarget.textContent="Still offline. We'll keep trying.";e.currentTarget.disabled=true});
 $("#toastDemo").addEventListener("click",function(){dtoast("Link copied. Paste it in any chat.")});
 
-/* ---------- RECOVERY: lost the phone or email ---------- */
-var RC={contact:"ada.okafor@gmail.com",cm:"email"},rcT;
+/* ---------- RECOVERY: lost the phone or email ----------
+The API answers only { step } (or {} at the bank form) and never a name or a contact (C18), so these screens never
+show one they weren't typed. BANK_ACCOUNT_UNRESOLVED and PROVIDER_UNAVAILABLE are scrubbed by the API: the copy here
+is chosen by code. */
+var RC={contact:"ada.okafor@gmail.com",cm:"email",tries:3,route:"id"},rcT;
+var RCC={
+unresolved:"We couldn't find that bank account. Check the bank and the number and try again.",
+bankDown:"We couldn't check that bank account right now. Try again shortly. Your money is safe.",
+noMatch:"We couldn't match these details to a Settle account. Check the bank account and number, or use a photo of your ID. Wait a minute before you try again.",
+idDown:"We couldn't check that right now, and this try doesn't count. Try again shortly. Your money is safe.",
+unreadable:"We couldn't use those photos. Take them again in good light, with the whole ID document in view. Your money is safe.",
+photoWait:"Wait a minute before you try again. Your money is safe.",
+sendFail:"We couldn't send the code. Try again shortly. Your money is safe.",
+codesUsed:"Too many codes were sent. Wait a few minutes and try again. Your money is safe.",
+inUse:"This email or phone can't be used. Try another.",
+codeWrong:"That code isn't right. Check it, or ask for a new one.",
+codeOld:"That code has expired. Ask for a new one.",
+off:"Account recovery isn't available right now. Your money is safe. Email "+SUPPORT+" and we'll help you get back in.",
+ended:"This recovery has ended. Start again to get back into your account. Your money is safe."};
 function rcMask(v){if(v.indexOf("@")>0)return v[0]+"···"+v.slice(v.indexOf("@"));var d=v.replace(/\D/g,"");return d.slice(0,4)+" ··· "+d.slice(-4)}
 function rcFillNew(){$$(".js-rcnew").forEach(function(e){e.textContent=RC.contact});$$(".js-rcmask").forEach(function(e){e.textContent=rcMask(RC.contact)});
 $$(".js-rcwhat").forEach(function(e){e.textContent=RC.contact.indexOf("@")>0?"email":"phone number"})}
+function fmsg(el,t,calm){el.hidden=!t;el.innerHTML=t||"";el.classList.toggle("calm",!!calm)}
+
+/* start: RECOVERY_OFF stops it here; RECOVERY_EXPIRED from any later step lands here */
+function rcStart(k){var m=$("#rcStartMsg"),b=$("#rcStartGo");RC.tries=3;b.disabled=k==="off";
+fmsg(m,k==="off"?RCC.off.replace(SUPPORT,'<a class="linkish" href="mailto:'+SUPPORT+'">'+SUPPORT+'</a>'):k==="expired"?RCC.ended:"")}
+
+/* bank: always continues (D10). Only a number the bank can't find, or no answer, stops it */
+var RCB="";
 var rcBank=bankField($("#rcBankF"),{resolve:false,bank:"Kuda",onChange:rcBankChk});
-function rcBankChk(st){clearTimeout(rcT);$("#rcBankRes").innerHTML="";$("#rcBankNext").disabled=true;
-if(!st.bank||st.acct.length!==10)return;
-var h=$(".acf .help",$("#rcBankF"));h.innerHTML='<span class="chip pending">Checking with '+st.bank+'</span>';
-rcT=setTimeout(function(){
-if(st.acct===ADA_AC){h.innerHTML="";$("#rcBankRes").innerHTML='<div class="resolved"><p class="small">Name on this '+st.bank+' account</p><p class="rn">Ada Okafor <svg class="vmark" aria-label="Verified"><use href="#m-ver"/></svg></p><p class="lede">Matches your Settle account. Next, confirm it\'s you.</p></div>';$("#rcBankNext").disabled=false}
-else rcBank.err(st.bank+" ···"+st.acct.slice(-4)+" isn't on a Settle account. Use the bank account you signed up with, or one you added later.")},RM.matches?120:900)}
-$("#rcSample").addEventListener("click",function(){rcBank.set(rcBank.st.bank||"Kuda",ADA_AC);rcBankChk(rcBank.st)});
-$("#rcWrong").addEventListener("click",function(){rcBank.set(rcBank.st.bank||"Kuda","2087710045");rcBankChk(rcBank.st)});
+function rcBankChk(st){clearTimeout(rcT);fmsg($("#rcBankMsg"),"");$("#rcBankNext").disabled=!st.bank||st.acct.length!==10}
+$("#rcBankNext").addEventListener("click",function(){var st=rcBank.st,h=$(".acf .help",$("#rcBankF")),b=$("#rcBankNext");
+fmsg($("#rcBankMsg"),"");h.innerHTML='<span class="chip pending">Checking with '+st.bank+'</span>';b.disabled=true;
+rcT=setTimeout(function(){h.innerHTML="";b.disabled=false;
+if(RCB==="unresolved"||st.acct===WRONG){rcBank.err(RCC.unresolved);return}
+if(RCB==="unavailable"){fmsg($("#rcBankMsg"),RCC.bankDown);return}
+go("recover","id")},RM.matches?120:900)});
+$("#rcSample").addEventListener("click",function(){RCB="";rcBank.set(rcBank.st.bank||"Kuda",ADA_AC);rcBankChk(rcBank.st)});
+$("#rcUnres").addEventListener("click",function(){RCB="unresolved";rcBank.set(rcBank.st.bank||"Kuda",WRONG);rcBankChk(rcBank.st);$("#rcBankNext").click()});
+$("#rcUnav").addEventListener("click",function(){RCB="unavailable";rcBank.set(rcBank.st.bank||"Kuda",ADA_AC);rcBankChk(rcBank.st);$("#rcBankNext").click()});
 
-/* BVN or NIN: one field, used by recovery and by the Tier 2 upgrade */
-var ID_HELP={BVN:"It's in your bank's app, or on a bank statement.",NIN:"It's on your NIN slip or national ID card."},ID_BAD="22154670032";
-function idField(box,onOK){
-var mode="BVN",f=$(".fld",box),inp=$("input",f),lab=$(".js-idl",f),cnt=$(".cnt",f),h=$(".help",f),btn=$("[data-idgo]",box);
-function reset(){f.classList.remove("err");h.textContent=ID_HELP[mode];btn.disabled=false}
-function paint(){lab.textContent=mode;reset()}
-$$("[data-idm]",box).forEach(function(b){b.addEventListener("click",function(){mode=b.dataset.idm;$$("[data-idm]",box).forEach(function(x){x.setAttribute("aria-pressed",String(x===b))});paint()})});
-inp.addEventListener("input",function(){inp.value=inp.value.replace(/\D/g,"").slice(0,11);cnt.textContent=inp.value.length?inp.value.length+" of 11":"";reset()});
-function submit(){var v=inp.value;
-if(v.length!==11){f.classList.add("err");h.textContent=mode+" numbers have 11 digits. This one has "+v.length+".";return}
-h.innerHTML='<span class="chip pending">Checking your '+mode+'</span>';btn.disabled=true;
-later(function(){btn.disabled=false;
-if(v===ID_BAD||/^0+$/.test(v)){f.classList.add("err");h.textContent="The name on this "+mode+" doesn't match your bank account, Ada Okafor. Check the number, or use your "+(mode==="BVN"?"NIN":"BVN")+" instead.";return}
-onOK(mode)},RM.matches?150:1100)}
-btn.addEventListener("click",submit);
-$$("[data-idfill]",box).forEach(function(b){b.addEventListener("click",function(){inp.value=b.dataset.idfill;inp.dispatchEvent(new Event("input"));submit()})});
-return {reset:function(){inp.value="";cnt.textContent="";paint()},bad:function(){inp.value=ID_BAD;inp.dispatchEvent(new Event("input"));submit()}};
-}
-var rcId=idField($("#rcIdBox"),function(){go("recover","contact")});
+/* identity: a NIN or a BVN, the person picks. Three failed tries end the attempt (detail.step "dead").
+The web counts the refusals it has seen to show tries left; the API never says. */
+var RC_HELP="Use the "+IDN.nin+" or "+IDN.bvn+" you verified with. If you never verified one, use your "+IDN.nin+".",RCK="nin",RCX="";
+var rcIdF=$("#rcIdF"),rcIdIn=$("#rcIdIn"),rcIdH=$("#rcIdH");
+function rcIdPaint(){$(".js-idl",rcIdF).textContent=IDN[RCK];$$("[data-rcm]").forEach(function(x){x.setAttribute("aria-pressed",String(x.dataset.rcm===RCK))});
+rcIdF.classList.remove("err");rcIdH.textContent=RC_HELP;$("#rcIdGo").disabled=false}
+function rcIdReset(){RCX="";rcIdIn.value="";$(".cnt",rcIdF).textContent="";$("#rcIdForm").hidden=false;$("#rcIdDead").hidden=true;rcIdPaint()}
+function rcIdErr(t){rcIdF.classList.add("err");rcIdH.innerHTML=t}
+function rcNoMatch(){RC.tries=Math.max(0,RC.tries-1);
+if(!RC.tries){$("#rcIdForm").hidden=true;$("#rcIdDead").hidden=false;return}
+rcIdErr(RCC.noMatch+" "+(RC.tries===1?"1 try left.":RC.tries+" tries left.")+" Your money is safe.")}
+$$("[data-rcm]").forEach(function(b){b.addEventListener("click",function(){RCK=b.dataset.rcm;rcIdPaint()})});
+rcIdIn.addEventListener("input",function(){rcIdIn.value=rcIdIn.value.replace(/\D/g,"").slice(0,11);$(".cnt",rcIdF).textContent=rcIdIn.value.length?rcIdIn.value.length+" of 11":"";rcIdF.classList.remove("err");rcIdH.textContent=RC_HELP});
+$("#rcIdGo").addEventListener("click",function(){var v=rcIdIn.value,b=$("#rcIdGo");
+if(v.length!==11){rcIdErr("A "+IDN[RCK]+" is 11 digits. This one has "+v.length+".");return}
+rcIdH.innerHTML='<span class="chip pending">Checking</span>';b.disabled=true;
+later(function(){b.disabled=false;
+if(RCX==="unav"){RCX="";rcIdErr(RCC.idDown);return}
+if(RCX==="bad"||v===ID_BAD){rcNoMatch();return}
+RC.route="id";go("recover","contact")},RM.matches?150:1100)});
+$$("[data-rcfill]").forEach(function(b){b.addEventListener("click",function(){RCX=b.dataset.rcfill;rcIdIn.value=RCX==="bad"?ID_BAD:"12345678902";rcIdIn.dispatchEvent(new Event("input"));$("#rcIdGo").click()})});
+var ID_BAD="22154670032";
 
-/* new contact, then a code to it */
-var rcCode=codeField($("#rcCode"),function(v){if(v==="204817"){go("recover","held");return}
-rcCode.err();$("#rcCodeH").style.color="var(--warn)";$("#rcCodeH").textContent="That code isn't right. Check the newest message from Settle."});
+/* ---------- shared: ID and selfie capture (recover.photo, settings.tier3id) ----------
+On the web each row is an <input type="file" accept="image/jpeg,image/png" capture> (capture="user" for the
+selfie), downscaled to 2000 px JPEG before upload and never kept in storage. Here a tap stands in for the camera.
+Front and selfie are required (multipart front, selfie, optional back). */
+var SHOTS=[["front","Front of your ID","Passport, driver's licence, national ID card or voter's card, every corner in view."],
+["back","Back of your ID","Optional. Only if your ID has details on the back."],
+["selfie","A selfie","Your face in good light, so we can match it to the photo on your ID."]],CAPS={};
+function capture(host,onChange){var got={};
+function ready(){return !!(got.front&&got.selfie)}
+function paint(focus){host.innerHTML='<div class="capl" role="list">'+SHOTS.map(function(x){var on=!!got[x[0]];
+return '<div class="cap-r" role="listitem"><span class="shot'+(x[0]==="selfie"?" sf":"")+(on?" on":"")+'" role="img" aria-label="'+x[1]+(on?", taken":", not taken yet")+'"></span><b>'+x[1]+'</b>'+
+'<span class="s">'+(on?"Taken. Check it's sharp, with nothing covering it.":x[2])+'</span><button type="button" class="btn btn-quiet" data-shot="'+x[0]+'">'+(on?"Retake":"Take photo")+'</button></div>'}).join("")+
+'</div><p class="fmsg" role="status" hidden></p>';
+if(focus){var f=$('[data-shot="'+focus+'"]',host);if(f)try{f.focus({preventScroll:true})}catch(e){}}
+onChange(ready())}
+host.addEventListener("click",function(e){var b=e.target.closest("[data-shot]");if(!b)return;got[b.dataset.shot]=true;paint(b.dataset.shot)});
+paint();
+var api={ready:ready,fill:function(){got={front:true,back:true,selfie:true};paint()},reset:function(){got={};paint()},
+msg:function(t,calm){fmsg($(".fmsg",host),t,calm)}};
+CAPS[host.id]=api;return api}
+$$("[data-capfill]").forEach(function(b){b.addEventListener("click",function(){CAPS[b.dataset.capfill].fill()})});
+
+/* photo: sent, then on to the new contact. RATE_LIMITED here never names a count */
+var rcCap=capture($("#rcCap"),function(r){$("#rcPhGo").disabled=!r});
+function rcPhReset(){$("#rcPhForm").hidden=false;$("#rcPhSent").hidden=true;rcCap.reset()}
+function rcPhSend(fail){var b=$("#rcPhGo");rcCap.msg("");b.disabled=true;b.textContent="Sending";
+later(function(){b.disabled=false;b.textContent="Send for checking";
+if(fail){rcCap.msg(fail);return}
+RC.route="photo";$("#rcPhForm").hidden=true;$("#rcPhSent").hidden=false},RM.matches?120:1000)}
+$("#rcPhGo").addEventListener("click",function(){rcPhSend("")});
+$("#rcPhBad").addEventListener("click",function(){rcCap.fill();rcPhSend(RCC.unreadable)});
+$("#rcPhWait").addEventListener("click",function(){rcCap.fill();rcPhSend(RCC.photoWait)});
+
+/* new contact, then a code to it: done (proved) goes to held, awaiting_review to waiting */
+var rcCode=codeField($("#rcCode"),function(v){if(v==="204817"){go("recover",RC.route==="photo"?"waiting":"held");return}
+rcCodeErr(RCC.codeWrong)});
+function rcCodeErr(t,again){rcCode.err();var h=$("#rcCodeH");h.style.color="var(--warn)";h.innerHTML=t+(again?' <button class="btn btn-quiet linkish" id="rcAgain">Send a new code</button>':"");
+var a=$("#rcAgain");if(a)a.addEventListener("click",function(){rcCode.clear();$("#rcCode").classList.remove("err");h.style.color="";h.textContent="";dtoast("Sent again.")})}
 function rcCPaint(){var em=RC.cm==="email",i=$("#rcCIn");
 $$("[data-cm]").forEach(function(x){x.setAttribute("aria-pressed",String(x.dataset.cm===RC.cm))});
 $("#rcCF .lb").textContent=em?"New email":"New phone number";i.type=em?"email":"text";i.setAttribute("inputmode",em?"email":"tel");i.setAttribute("autocomplete",em?"email":"tel");
-i.placeholder=em?"you@example.com":"0800 000 0000";i.value="";$("#rcCF").classList.remove("err");$("#rcCF .help").textContent="";
+i.placeholder=em?"you@example.com":"0800 000 0000";i.value="";$("#rcCF").classList.remove("err");$("#rcCF .help").textContent="";fmsg($("#rcCMsg"),"");
 $("#rcCodeBox").hidden=true;$("#rcCNext").hidden=false;$("#rcCSample").textContent=em?"Use ada.okafor@gmail.com":"Use 0812 555 3017"}
 $$("[data-cm]").forEach(function(b){b.addEventListener("click",function(){RC.cm=b.dataset.cm;rcCPaint()})});
-$("#rcCIn").addEventListener("input",function(){$("#rcCF").classList.remove("err");$("#rcCF .help").textContent="";if(!$("#rcCodeBox").hidden){$("#rcCodeBox").hidden=true;$("#rcCNext").hidden=false}});
-$("#rcCNext").addEventListener("click",function(){var v=$("#rcCIn").value.trim(),f=$("#rcCF"),em=RC.cm==="email";
+$("#rcCIn").addEventListener("input",function(){$("#rcCF").classList.remove("err");$("#rcCF .help").textContent="";fmsg($("#rcCMsg"),"");if(!$("#rcCodeBox").hidden){$("#rcCodeBox").hidden=true;$("#rcCNext").hidden=false}});
+function rcSendCode(fail){var v=$("#rcCIn").value.trim(),f=$("#rcCF"),em=RC.cm==="email";
 var ok=em?emailOK(v):v.replace(/\D/g,"").length===11;
 if(!ok){f.classList.add("err");$(".help",f).textContent=em?emailErr(v):"Phone numbers here have 11 digits, like 0803 000 0000.";return}
-if(em?v.toLowerCase()==="ada@okafor.studio":v.replace(/\D/g,"")==="08031234417"){f.classList.add("err");$(".help",f).textContent="That's the one you lost access to. Use a new one.";return}
-f.classList.remove("err");$(".help",f).textContent="";RC.contact=v;rcFillNew();
-$("#rcCodeBox").hidden=false;$("#rcCNext").hidden=true;rcCode.clear();$("#rcCode").classList.remove("err");$("#rcCodeH").textContent="";
-resendTimer($("#rcResend"),function(){dtoast("Sent again.")});try{rcCode.ins[0].focus({preventScroll:true})}catch(e){}});
-$("#rcCSample").addEventListener("click",function(){$("#rcCIn").value=RC.cm==="email"?"ada.okafor@gmail.com":"0812 555 3017";$("#rcCNext").click()});
+if(fail==="inuse"){f.classList.add("err");$(".help",f).textContent=RCC.inUse;return}
+if(fail){fmsg($("#rcCMsg"),fail==="unsent"?RCC.sendFail:RCC.codesUsed);return}
+f.classList.remove("err");$(".help",f).textContent="";fmsg($("#rcCMsg"),"");RC.contact=v;rcFillNew();
+$("#rcCodeBox").hidden=false;$("#rcCNext").hidden=true;rcCode.clear();$("#rcCode").classList.remove("err");$("#rcCodeH").textContent="";$("#rcCodeH").style.color="";
+resendTimer($("#rcResend"),function(){dtoast("Sent again.")});try{rcCode.ins[0].focus({preventScroll:true})}catch(e){}}
+$("#rcCNext").addEventListener("click",function(){rcSendCode("")});
+$("#rcCSample").addEventListener("click",function(){$("#rcCIn").value=RC.cm==="email"?"ada.okafor@gmail.com":"0812 555 3017";rcSendCode("")});
 $("#rcFill").addEventListener("click",function(){rcCode.fill("204817")});
+
+/* waiting: the photo route waits for the check; a held recovery (a person must release it) promises no time */
+function rcWaiting(person){rcFillNew();$("#rwId").hidden=!!person;$("#rwHeld").hidden=!person}
+
+/* it wasn't me: GET /v1/not-me/status first; live shows Stop it; used and expired have their own views */
+function nmShow(k){$("#nmDone").hidden=k!=="done";$("#nmUsed").hidden=k!=="used";$("#nmExpired").hidden=k!=="expired"}
+$("#nmStop").addEventListener("click",function(){var b=$("#nmStop");b.disabled=true;b.textContent="Stopping";
+later(function(){b.disabled=false;b.textContent="Stop it";go("recover","notme")},RM.matches?100:900)});
 
 /* the hold: a day, counted down calmly */
 function heldClock(){rcFillNew();var T=86400,s=T,m=$("#holdMeter i");
@@ -3734,48 +4013,122 @@ function paint(){var h=Math.floor(s/3600),mi=Math.floor(s%3600/60),se=s%60;$("#h
 paint();every(function(){if(s>0){s--;paint()}},1000)}
 
 /* ---------- LIMITS ---------- */
-function limPaint(){var t=TIERS[LIM.tier],left=limLeft(),h="",i;
+function limPaint(){var t=TIERS[LIM.tier],left=limLeft(),h="",i,miss=LIM.tier>=2&&LIM.miss.length>0,ids=joinIds(["nin","bvn"]);
 $("#limLeft").innerHTML=staticAmt("$",left);
 $("#limMeter i").style.setProperty("--w",(left/t.day*100).toFixed(2)+"%");
 $("#limUsed").textContent=usd(LIM.used)+" used of "+usd(t.day);
-$("#stLim").textContent="Tier "+LIM.tier+", "+usd0(t.day)+" a day";$("#stCry").hidden=LIM.tier<2;
+$("#stLim").textContent="Tier "+LIM.tier+", "+usd0(t.day)+" a day";
+$("#stVer").textContent=LIM.tier<2?"Not yet":"Verified";
+/* the crypto disclosure: Tier 2 opens it. At Tier 1 it shows only after TIER_REQUIRED, with the verify link */
+var cryT1=LIM.tier<2&&LIM.cryAsk;$("#stCry").hidden=LIM.tier<2&&!cryT1;$("#stCryOpen").hidden=cryT1;$("#stCryTier").hidden=!cryT1;
+$(".js-hint",$("#stCryTier")).textContent="Verify your "+ids+" to raise your limit and open it.";
 for(i=1;i<=3;i++){var T=TIERS[i],here=i===LIM.tier,past=i<LIM.tier;
 h+='<div class="tier'+(past?' past':'')+'"><div class="tr"><b>Tier '+i+'</b><span class="tv">'+usd0(T.day)+' a day</span></div>'+
-'<p class="tw">'+T.what+(i===1?". Get paid, cash out and send.":i===2?". Takes about a minute.":". On request, reviewed by a person in 1 to 2 working days.")+'</p>';
+'<p class="tw">'+T.what+(i===1?". Get paid, cash out and send.":i===2?". Takes about two minutes.":". A person checks it. Most are done within an hour, always within a day.")+'</p>';
 if(here)h+='<div class="ta"><span class="chip settled">You\'re here</span></div>';
 else if(past)h+='<div class="ta"><span class="chip sent">Done</span></div>';
-else if(i===2)h+='<div class="ta"><button class="btn btn-ink" data-go="settings:verify">Verify with BVN or NIN</button></div>';
+else if(i===2)h+='<div class="ta"><button class="btn btn-ink" data-go="settings:verify">Verify your '+ids+'</button></div>';
 else if(LIM.tier<2)h+='<div class="ta"><span class="small">Open to you after Tier 2</span></div>';
-else if(LIM.t3)h+='<div class="ta"><span class="chip pending">Asked. We\'ve emailed you what to send.</span></div>';
-else h+='<div class="ta"><button class="btn btn-line" id="t3Ask">Ask for Tier 3</button></div><div id="t3Cfm"></div>';
+else if(miss)h+='<div class="ta"><span class="small">Opens when your '+ids+' are both on file</span></div>';
+else if(LIM.t3)h+='<div class="ta"><span class="chip pending">Checking. We\'ll email you.</span></div>';
+else h+='<div class="ta"><button class="btn btn-line" data-go="settings:tier3">Add an '+DOCN+'</button></div>';
 h+='</div>'}
 $("#tiers").innerHTML=h;recPaint()}
-$("#tiers").addEventListener("click",function(e){
-if(e.target.closest("#t3Ask")){var c=$("#t3Cfm");if(c.innerHTML){c.innerHTML="";return}
-c.innerHTML=cfmHTML("Ask for Tier 3?","We'll email ada@okafor.studio with what to send: a photo ID, and proof of address from the last three months, like a utility bill. A person reviews it, usually in 1 to 2 working days.",[["Ask for Tier 3","btn-ink","yes"],["Not now","btn-quiet","no"]]);
-c.style.marginTop="12px";var f=$("[data-cf]",c);if(f)try{f.focus({preventScroll:true})}catch(err){}return}
-var b=e.target.closest("[data-cf]");if(!b)return;if(b.dataset.cf==="yes"){LIM.t3=true;limPaint();dtoast("Asked. Check your email.")}else $("#t3Cfm").innerHTML=""});
-$("#limReset").addEventListener("click",function(){LIM.tier=1;LIM.t3=false;CK.done=false;limPaint()});
+$("#limReset").addEventListener("click",function(){LIM.tier=1;LIM.t3=false;LIM.miss=[];LIM.cryAsk=false;CK.done=false;limPaint()});
 
-/* verified: a Stage moment. Settle's coin turns to show hers; the limit rolls up */
-var tvId=idField($("#tvBox"),function(){LIM.tier=Math.max(2,LIM.tier);go("settings","verified")});
+/* ---------- SETTINGS: verify for Tier 2 ----------
+One 11-digit field per GET /v1/verify idKinds entry, NIN then BVN (no BVN field with tier2RequiresBvn off).
+A refusal sits on the field detail.kind names, or on the form when there is none. By code (Task 12 maps it):
+ ID_MISMATCH kind nin            nomatch, or nomatch3 when tier3Enabled (offers the document route)
+ ID_MISMATCH kind bvn            other (R5)          ID_MISMATCH reason "held"   held (R4)
+ ID_NOT_FOUND kind               notfound            ID_IN_USE kind              inuse
+ VERIFICATION_UNAVAILABLE kind   unchecked           ... with no kind            screen
+ idKinds [] (a step switched off), or VERIFICATION_UNAVAILABLE "off"          off (R6, no try again)
+ RATE_LIMITED: tries (Task 7b cap), budget (D6), busy (one check at a time): the API's words pass through
+ { review: true } or VERIFICATION_IN_REVIEW   review (D4)       { tier: 1 }   more (nothing was raised)
+ GET /v1/verify missing ["bvn"] / ["nin"] / ["nin","bvn"]   missing / missingnin / missingboth */
+var TV={kinds:["nin","bvn"],miss:[],x:""},tvNinF=$("#tvNinF"),tvBvnF=$("#tvBvnF");
+function mailSup(){return '<a class="linkish" href="mailto:'+SUPPORT+'">'+SUPPORT+'</a>'}
+var TV_HELP={nin:"It's on your "+IDN.nin+" slip or national ID card.",bvn:"Dial *565*0# from the phone number your bank has."};
+var TVC={
+nomatch:function(){return "The name on that "+IDN.nin+" doesn't match the name on your bank account. If it should, email "+mailSup()+"."},
+nomatch3:function(){return "The name on that "+IDN.nin+" doesn't match the name on your bank account. You can verify with a photo of your "+DOCN+" instead. <button class=\"linkish\" data-go=\"settings:tier3\">Use a photo</button>"},
+other:function(){return "That "+IDN.bvn+" doesn't belong to the person on that "+IDN.nin+". If your "+IDN.bvn+" and "+IDN.nin+" records differ, email "+mailSup()+"."},
+held:function(k){return "That isn't the "+IDN[k]+" already on your account."},
+notfound:function(k){return "We couldn't find that "+IDN[k]+". Check the number and try again."},
+inuse:function(k){return "That "+IDN[k]+" is already on another Settle account. If it's yours, email "+mailSup()+"."},
+unchecked:function(k){return "We couldn't check your "+IDN[k]+" right now, and this try doesn't count. Try again shortly."},
+screen:function(){return "We couldn't check your details right now, and this try doesn't count. Try again shortly. Your balance and limits are unchanged."},
+tries:function(){return "You've used today's tries. Try again tomorrow. Your balance and limits are unchanged."},
+budget:function(){return "You've reached the most checks we can run for you in a day. Try again in 24 hours. Your balance and limits are unchanged."},
+busy:function(){return "We're still checking your last try. Wait a minute, then try again."},
+invalid:function(k){return "A "+IDN[k]+" is 11 digits. Check it and try again."},
+more:function(){return "We saved your "+IDN.nin+". Your limit stays at "+usd0(TIERS[1].day)+" a day until your "+IDN.bvn+" is checked too."}};
+function tvField(k){return k==="nin"?tvNinF:tvBvnF}
+function tvHelp(k){var held=TV.miss.length&&TV.miss.indexOf(k)<0;return held?"The "+IDN[k]+" already on your account. Type it again so we can check the two together.":TV_HELP[k]}
+function tvClear(){[["nin",tvNinF,"#tvNinH"],["bvn",tvBvnF,"#tvBvnH"]].forEach(function(x){x[1].classList.remove("err");$(x[2]).textContent=tvHelp(x[0])});fmsg($("#tvMsg"),"")}
+function tvPaint(){var bvn=TV.kinds.indexOf("bvn")>=0,miss=TV.miss;
+tvState("form");tvBvnF.hidden=!bvn;
+$("#tvUnder").textContent=bvn?"Your "+IDN.nin+" gives us your name and date of birth. Your "+IDN.bvn+" must belong to the same person.":"Your "+IDN.nin+" gives us your name and date of birth.";
+if(miss.length){$("#tvTitle").textContent="Add your "+joinIds(miss)+".";$("#tvLede").textContent="Your limits stay the same. Nigerian rules ask for both your "+IDN.nin+" and your "+IDN.bvn+"."}
+else{$("#tvTitle").textContent="Raise your limit to "+usd0(TIERS[2].day)+" a day";$("#tvLede").textContent="Add your "+joinIds(TV.kinds)+". It takes about two minutes."}
+tvClear()}
+function tvReset(o){o=o||{};TV.kinds=o.kinds||["nin","bvn"];TV.miss=o.miss||[];TV.x="";$("#tvNin").value="";$("#tvBvn").value="";
+$$(".cnt",$("#tvForm")).forEach(function(c){c.textContent=""});$("#tvGo").disabled=false;tvPaint()}
+function tvState(k){$("#tvForm").hidden=k!=="form";$("#tvReview").hidden=k!=="review";$("#tvOff").hidden=k!=="off"}
+/* a refusal: on the field detail.kind names, else on the form */
+function tvRefuse(t,kind){tvClear();if(kind){var f=tvField(kind);f.classList.add("err");$(".help",f).innerHTML=t}else fmsg($("#tvMsg"),t)}
+function tvFill(){$("#tvNin").value="12345678902";if(TV.kinds.indexOf("bvn")>=0)$("#tvBvn").value="22190457731";["tvNin","tvBvn"].forEach(function(id){$("#"+id).dispatchEvent(new Event("input"))})}
+["tvNin","tvBvn"].forEach(function(id){var i=$("#"+id);i.addEventListener("input",function(){i.value=i.value.replace(/\D/g,"").slice(0,11);
+$(".cnt",i.closest(".fld")).textContent=i.value.length?i.value.length+" of 11":"";i.closest(".fld").classList.remove("err")})});
+$("#tvGo").addEventListener("click",function(){var n=$("#tvNin").value,b=$("#tvBvn").value,bvn=TV.kinds.indexOf("bvn")>=0,g=$("#tvGo");
+if(n.length!==11){tvRefuse(TVC.invalid("nin"),"nin");return}
+if(bvn&&b.length!==11){tvRefuse(TVC.invalid("bvn"),"bvn");return}
+tvClear();fmsg($("#tvMsg"),'<span class="chip pending">Checking</span>',true);g.disabled=true;
+later(function(){g.disabled=false;fmsg($("#tvMsg"),"");
+if(TV.x==="other"){tvRefuse(TVC.other(),"bvn");return}
+if(TV.x==="partial"){tvState("review");return}
+LIM.tier=Math.max(2,LIM.tier);LIM.miss=[];go("settings","verified")},RM.matches?150:1300)});
+$$("[data-tvfill]").forEach(function(b){b.addEventListener("click",function(){TV.x=b.dataset.tvfill;tvFill();$("#tvGo").click()})});
+
+/* verified: a Stage moment. Settle's coin turns to show hers; the limit rolls up. "Back to {flow}" when a money flow sent her */
 var tvCoin=new DrawnCoin($("#tvCoin"),{size:248,draw:true,back:"ada",letter:"SETTLEME.CASH/ADA · VERIFIED · "});
+var RET={cashout:"Back to your cash out",send:"Back to your send",crypto:"Back to sending to a wallet"};
 function sceneVerified(){var v=$("#tvDone"),amt=$("#tvAmt");LIM.tier=Math.max(2,LIM.tier);limPaint();
-$("#tvDoneBtn").textContent=LIM.ret==="cashout"?"Back to your cash out":LIM.ret==="send"?"Back to your send":"Done";
+$("#tvDoneBtn").textContent=RET[LIM.ret]||"Done";
+$("#tvDoneLine").textContent=LIM.tier>=3?"A person checked your "+DOCN+" and selfie against your bank name, Ada Okafor. Cash out and send up to "+usd0(TIERS[3].day)+" a day.":
+"Your "+joinIds(["nin","bvn"])+" matched your bank name, Ada Okafor. Cash out and send up to "+usd0(TIERS[2].day)+" a day.";
 tvCoin.set(0);v.classList.remove("s1");odo(amt,TIERS[LIM.tier].day);
 if(RM.matches){tvCoin.set(PI);tvCoin.draw();v.classList.add("s1");return}
 tvCoin.undraw();later(function(){tvCoin.draw()},200);
 later(function(){tvCoin.springTo(PI,0,null,true)},1900);
 later(function(){v.classList.add("s1")},2700);
 later(function(){roll(amt,TIERS[LIM.tier].day,{fromZero:true,base:1000})},2900)}
-$("#tvDoneBtn").addEventListener("click",function(){var r=LIM.ret;LIM.ret="";if(r==="cashout")go("cashout","amount");else if(r==="send")go("send","amount");else go("settings","limits")});
+$("#tvDoneBtn").addEventListener("click",function(){var r=LIM.ret;LIM.ret="";if(r==="cashout")go("cashout","amount");else if(r==="send")go("send","amount");else if(r==="crypto")go("crypto","amount");else go("settings","limits")});
+
+/* ---------- SETTINGS: Tier 3. Address, then the ID document and selfie (the capture recover.photo uses), then checking ----------
+POST /v1/verify/document: multipart front, selfie, optional back, and address { line1, line2?, city, state, country "NG" }.
+TIER_REQUIRED carries detail.missingIds ("bvn", "nin" or "nin,bvn"). The done state is settings.verified with Tier 3 numbers. */
+var T3F=[["t3L1F","t3L1"],["t3CityF","t3City"],["t3StateF","t3State"]];
+function t3Reset(){T3F.forEach(function(x){$("#"+x[0]).classList.remove("err")});fmsg($("#t3Msg"),"")}
+$("#t3Sample").addEventListener("click",function(){$("#t3L1").value="12 Admiralty Way";$("#t3L2").value="Flat 4";$("#t3City").value="Lekki";$("#t3State").value="Lagos";t3Reset()});
+function t3Check(){t3Reset();var miss=T3F.filter(function(x){return !$("#"+x[1]).value.trim()});
+miss.forEach(function(x){$("#"+x[0]).classList.add("err")});
+if(miss.length){fmsg($("#t3Msg"),"Add your street address, city and state in Nigeria. Your balance and limits are unchanged.");return false}return true}
+$("#t3Next").addEventListener("click",function(){if(t3Check())go("settings","tier3id")});
+var t3Cap=capture($("#t3Cap"),function(r){$("#t3Go").disabled=!r});
+$("#t3Go").addEventListener("click",function(){var b=$("#t3Go");t3Cap.msg("");b.disabled=true;b.textContent="Sending";
+later(function(){b.disabled=false;b.textContent="Send for checking";LIM.t3=true;go("settings","tier3sent")},RM.matches?120:1000)});
+function t3Required(miss){t3Cap.fill();t3Cap.msg("Add your "+joinIds(miss)+" first, then your "+DOCN+". Your balance and limits are unchanged.")}
 
 /* ---------- SETTINGS: recovery ---------- */
 var CK={done:false};
-function recPaint(){var t2=LIM.tier>=2,ready=t2?4:3;
-$("#rcWays").innerHTML=[["Email","ada@okafor.studio","Sign-in codes come here.",1],["Phone","0803 ··· 4417","Cash-out codes come here.",1],["Bank account","Kuda ···4821","Name verified with the bank. Always a way back in.",1],
-["BVN or NIN",t2?"Verified":"Not added",t2?"Gets you back in within minutes.":"Add it to get back in within minutes, without a photo ID.",t2]].map(function(w){
-return '<div class="pf"><div class="pf-r"><span class="k">'+w[0]+'</span><span class="v"'+(w[3]?'':' style="color:var(--ink-3)"')+'>'+w[1]+'</span>'+(w[3]?'':'<button class="btn btn-quiet" data-go="settings:verify">Add</button>')+'</div><p class="small">'+w[2]+'</p></div>'}).join("");
+function recPaint(){var t2=LIM.tier>=2,miss=t2&&LIM.miss.length>0,ready=t2&&!miss?4:3,ids=joinIds(["nin","bvn"]);
+var st=LIM.miss.length>1?"missingboth":LIM.miss[0]==="nin"?"missingnin":"missing";
+var idRow=miss?[ids,"Add your "+joinIds(LIM.miss),"Your limits stay the same. Nigerian rules ask for both.",0,st]:
+t2?[ids,"Verified","Gets you back in within minutes.",1]:[ids,"Not added","Add them to get back in within minutes, without a photo of your ID.",0,""];
+$("#rcWays").innerHTML=[["Email","ada@okafor.studio","Sign-in codes come here.",1],["Phone","0803 ··· 4417","Cash-out codes come here.",1],["Bank account","Kuda ···4821","Name verified with the bank. Always a way back in.",1],idRow].map(function(w){
+return '<div class="pf"><div class="pf-r"><span class="k">'+w[0]+'</span><span class="v"'+(w[3]?'':' style="color:var(--ink-3)"')+'>'+w[1]+'</span>'+(w[3]?'':'<button class="btn btn-quiet" data-go="settings:verify"'+(w[4]?' data-st="'+w[4]+'"':'')+'>Add</button>')+'</div><p class="small">'+w[2]+'</p></div>'}).join("");
 $("#ckState").textContent=ready+" of 4 ready";
 $("#ckWhen").textContent=CK.done?"Checked today":"Last checked: never";
 $("#ckMeter i").style.setProperty("--w",(ready/4*100)+"%");
@@ -3885,23 +4238,33 @@ resendTimer($("#suResend"),function(){dtoast("Sent again. Check your email.")})}
 "states.toast":function(){later(function(){dtoast("Link copied. Paste it in any chat.",0)},RM.matches?0:400)},
 "states.offline":function(){var b=$("#offRetry");b.disabled=false;b.textContent="Try again"},
 "send.pick":function(){SBAL=BAL;$("#uq").value="";uqCheck()},
-"recover.id":function(){rcId.reset()},
+"recover.start":function(){rcStart("")},
+"recover.bank":function(){RCB="";rcBank.set("Kuda","");rcBankChk(rcBank.st)},
+"recover.id":function(){RC.tries=3;rcIdReset()},
+"recover.photo":rcPhReset,
 "recover.contact":function(){rcCPaint()},
+"recover.waiting":function(){rcWaiting(false)},
+"recover.stop":function(){var b=$("#nmStop");b.disabled=false;b.textContent="Stop it"},
+"recover.notme":function(){nmShow("done")},
 "recover.held":heldClock,
 "recover.notice":rcFillNew,
-"settings.index":function(){limPaint();stCryOpen(false)},
+"settings.index":function(){LIM.cryAsk=false;limPaint();stCryOpen(false)},
 "crypto.list":function(){cryTier();cryPaint()},
 "crypto.add":function(){cryTier();caReset()},
-"crypto.amount":function(){cryTier();fillCry();renderPad("cry")},
+"crypto.amount":function(){cryTier();LIM.used=50;fillCry();renderPad("cry")},
 "crypto.confirm":function(){fillCry();cryRefuse(null)},
 "crypto.code":function(){cryCode.clear();cryCode.lock(false);resendTimer($("#cryResend"),function(){dtoast("Sent again.")})},
 "crypto.checking":function(){fillCry()},
 "crypto.back":function(){fillCry()},
 "crypto.done":function(){fillCry();sdRun($("#cryDoneView"))},
 "settings.limits":function(){var m=$("#limMeter");m.classList.add("fresh");$("i",m).style.setProperty("--w","100%");m.offsetWidth;m.classList.remove("fresh");later(limPaint,RM.matches?0:120)},
-"settings.verify":function(){tvId.reset()},
-"settings.verified":sceneVerified,
-"settings.recovery":recPaint
+"settings.verify":function(){tvReset(LIM.tier>=2&&LIM.miss.length?{miss:LIM.miss}:{})},
+"settings.verified":function(){if(LIM.tier>2)LIM.tier=2;sceneVerified()},
+"settings.tier3":t3Reset,
+"settings.tier3id":function(){t3Cap.reset()},
+"settings.tier3sent":function(){LIM.t3=true},
+"settings.recovery":recPaint,
+"states.paused":function(){psPaint("sends")}
 });
 
 /* deep-linkable states: #screen.sub.frame.theme.state */
@@ -3926,15 +4289,17 @@ var STATE={
 "settings.auto.on":function(){var t=$('[data-tg="auto"]');t.click()},
 "settings.security.confirm":function(){$("#sessOut").click()},
 "settings.delete.zero":function(){$("#delSim").click();$("#delIn").value="ada";delPaint()},
-"cashout.amount.limit":function(){pads.cash.v="400";renderPad("cash")},
+"cashout.amount.limit":function(){limAt(1,[],50);pads.cash.v="400";renderPad("cash")},
+"cashout.amount.limit3":function(){limAt(2,[],1500);pads.cash.v="800";renderPad("cash")},
+"cashout.amount.missing":function(){limAt(2,["bvn"],1500);pads.cash.v="800";renderPad("cash")},
 "cashout.slow.arrived":function(){clearTimers();$("#doneView").classList.add("run","slow","long");slowArrive()},
-"send.amount.limit":function(){SBAL=BAL;pads.send.v="400";renderPad("send")},
+"send.amount.limit":function(){limAt(1,[],50);SBAL=BAL;pads.send.v="400";renderPad("send")},
+"send.amount.limit3":function(){limAt(2,[],1500);SBAL=BAL;pads.send.v="800";renderPad("send")},
+"send.amount.skip":function(){limAt(1,[],50);SBAL=5000;pads.send.v="2500";renderPad("send")},
+"send.amount.missing":function(){limAt(2,["bvn"],1500);SBAL=BAL;pads.send.v="800";renderPad("send")},
 "send.confirm.short":function(){SBAL=50;pads.send.v="50";fillSend()},
 "pay.page.coin":function(){discOpen("coin",true)},
 "pay.page.crypto":function(){discOpen("crypto",true)},
-"recover.bank.wrong":function(){$("#rcWrong").click()},
-"recover.id.nomatch":function(){rcId.bad()},
-"settings.verify.nomatch":function(){tvId.bad()},
 "send.pick.unknown":function(){$("#uq").value="tundee";uqCheck()},
 "send.done.onway":function(){clearTimers();sdPhase($("#sendDoneView"),true)},
 "pay.page.hidden":function(){$$(".js-tropt").forEach(function(e){e.hidden=true})},
@@ -3952,8 +4317,69 @@ var STATE={
 "crypto.done.onway":function(){clearTimers();sdPhase($("#cryDoneView"),true)},
 "crypto.confirm.blocked":function(){cryRefuse("blocked")},
 "crypto.confirm.unchecked":function(){cryRefuse("unchecked")},
-"settings.limits.t3":function(){LIM.tier=Math.max(2,LIM.tier);later(function(){limPaint();$("#t3Ask").click()},RM.matches?10:200)}
+"settings.limits.t3":function(){limAt(2,[],50);LIM.t3=false;limPaint()},
+"settings.limits.t3sent":function(){limAt(2,[],50);LIM.t3=true;limPaint()},
+"settings.index.tier":function(){limAt(1,[],50);LIM.cryAsk=true;limPaint()},
+"crypto.amount.limit":function(){limAt(2,[],1500);pads.cry.v="800";fillCry();renderPad("cry")},
+"crypto.amount.missing":function(){limAt(2,["bvn"],1500);pads.cry.v="800";fillCry();renderPad("cry")},
+"pay.page.t1":function(){$("#trId").hidden=true},
+/* settings.verify: each refusal on the field detail.kind names */
+"settings.verify.ninonly":function(){tvReset({kinds:["nin"]})},
+"settings.verify.nomatch":function(){tvFill();tvRefuse(TVC.nomatch(),"nin")},
+"settings.verify.nomatch3":function(){tvFill();tvRefuse(TVC.nomatch3(),"nin")},
+"settings.verify.other":function(){tvFill();tvRefuse(TVC.other(),"bvn")},
+"settings.verify.held":function(){limAt(2,["bvn"],50);tvReset({miss:["bvn"]});tvFill();tvRefuse(TVC.held("nin"),"nin")},
+"settings.verify.notfound":function(){tvFill();tvRefuse(TVC.notfound("bvn"),"bvn")},
+"settings.verify.inuse":function(){tvFill();tvRefuse(TVC.inuse("nin"),"nin")},
+"settings.verify.unchecked":function(){tvFill();tvRefuse(TVC.unchecked("bvn"),"bvn")},
+"settings.verify.screen":function(){tvFill();tvRefuse(TVC.screen())},
+"settings.verify.off":function(){tvState("off")},
+"settings.verify.tries":function(){tvFill();tvRefuse(TVC.tries());$("#tvGo").disabled=true},
+"settings.verify.budget":function(){tvFill();tvRefuse(TVC.budget());$("#tvGo").disabled=true},
+"settings.verify.busy":function(){tvFill();tvRefuse(TVC.busy())},
+"settings.verify.invalid":function(){tvFill();$("#tvNin").value="1234567890";$("#tvNin").dispatchEvent(new Event("input"));$("#tvGo").click()},
+"settings.verify.review":function(){tvState("review")},
+"settings.verify.missing":function(){limAt(2,["bvn"],50);tvReset({miss:["bvn"]})},
+"settings.verify.missingnin":function(){limAt(2,["nin"],50);tvReset({miss:["nin"]})},
+"settings.verify.missingboth":function(){limAt(2,["nin","bvn"],50);tvReset({miss:["nin","bvn"]})},
+"settings.verify.more":function(){tvFill();fmsg($("#tvMsg"),TVC.more(),true)},
+"settings.verified.back":function(){clearTimers();LIM.ret="cashout";sceneVerified()},
+"settings.verified.t3":function(){clearTimers();LIM.tier=3;LIM.ret="";sceneVerified()},
+"settings.tier3.invalid":function(){["t3L1","t3L2","t3City","t3State"].forEach(function(id){$("#"+id).value=""});$("#t3Next").click()},
+"settings.tier3id.required":function(){limAt(2,["bvn"],50);t3Required(["bvn"])},
+"settings.recovery.missing":function(){limAt(2,["bvn"],50);recPaint()},
+/* recovery */
+"recover.start.off":function(){rcStart("off")},
+"recover.start.expired":function(){rcStart("expired")},
+"recover.bank.unresolved":function(){$("#rcUnres").click()},
+"recover.bank.unavailable":function(){$("#rcUnav").click()},
+"recover.id.nomatch":function(){rcIdIn.value=ID_BAD;RC.tries=3;rcNoMatch()},
+"recover.id.lasttry":function(){rcIdIn.value=ID_BAD;RC.tries=2;rcNoMatch()},
+"recover.id.dead":function(){RC.tries=1;rcNoMatch()},
+"recover.id.unavailable":function(){rcIdIn.value="12345678902";rcIdErr(RCC.idDown)},
+"recover.photo.taken":function(){rcCap.fill()},
+"recover.photo.sent":function(){rcCap.fill();$("#rcPhForm").hidden=true;$("#rcPhSent").hidden=false},
+"recover.photo.unreadable":function(){rcCap.fill();rcCap.msg(RCC.unreadable)},
+"recover.photo.wait":function(){rcCap.fill();rcCap.msg(RCC.photoWait)},
+"recover.contact.code":function(){$("#rcCSample").click()},
+"recover.contact.wrong":function(){$("#rcCSample").click();rcCode.fill("111111")},
+"recover.contact.expired":function(){$("#rcCSample").click();rcCodeErr(RCC.codeOld,true)},
+"recover.contact.codes":function(){$("#rcCIn").value="ada.okafor@gmail.com";rcSendCode("codes")},
+"recover.contact.unsent":function(){$("#rcCIn").value="ada.okafor@gmail.com";rcSendCode("unsent")},
+"recover.contact.inuse":function(){$("#rcCIn").value="ada.okafor@gmail.com";rcSendCode("inuse")},
+"recover.waiting.person":function(){rcWaiting(true)},
+"recover.notme.used":function(){nmShow("used")},
+"recover.notme.expired":function(){nmShow("expired")},
+"states.paused.payouts":function(){psPaint("payouts")},
+"states.paused.both":function(){psPaint("both")}
 };
+/* a state sets the tier it draws: tier, missing IDs, used today */
+function limAt(t,miss,used){LIM.tier=t;LIM.miss=miss;LIM.used=used;limPaint()}
+/* home.paused: an admin switch. Frozen wins over held, held over paused; receiving and the balance never change */
+function psPaint(k){var cash=k!=="sends",send=k!=="payouts",
+t=k==="both"?"Sending and cash-outs are paused right now. Your dollars are safe.":k==="payouts"?"Cash-outs are paused right now. Your dollars are safe.":"Sending is paused right now. Your dollars are safe.";
+$("#psLine").textContent=t;$("#psNote").textContent=t;$("#psCash").disabled=cash;$("#psSend").disabled=send;
+if(!send)$("#psSend").dataset.go="send:pick";if(!cash)$("#psCash").dataset.go="cashout:amount"}
 
 var hp=(location.hash||"").slice(1).split(".");
 if(hp[2]==="desktop")$("[data-frame=desktop]").click();

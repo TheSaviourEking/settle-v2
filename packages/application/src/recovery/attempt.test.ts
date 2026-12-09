@@ -5,7 +5,7 @@ import { lagosDayStart } from "@settle/domain";
 import type { BankDirectory, ContactRef, KycProvider, Logger, Notifier, UnitOfWork } from "@settle/ports";
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { notMeToken } from "../compliance/notices.js";
+import { contactChangeNotice, notMeToken } from "../compliance/notices.js";
 import { ID_CALLS_PER_DAY, ID_LOOKUPS_PER_DAY } from "../compliance/verifyId.js";
 import { resolveSession } from "../identity/sessions.js";
 import { issueSession } from "../identity/issue.js";
@@ -120,7 +120,7 @@ const pausing = (after: () => Promise<void>): UnitOfWork => {
 const failingNotifier: Notifier = { send: async () => unknown("timeout") };
 const SAFE_LINE = "Your money is safe.";
 /** What a wrong number answers on an attempt's first try. */
-const WRONG = rejected("RECOVERY_NO_MATCH", "We couldn't match those details. Check them and wait a minute before you try again. Your money is safe.");
+const WRONG = rejected("RECOVERY_NO_MATCH", "We couldn't match these details to a Settle account. Check the bank account and number, or use a photo of your ID. Wait a minute before you try again. Your money is safe.");
 const tierOf = async (id: string) => (await t.owner<{ tier: number }[]>`select tier from users where id = ${id}`)[0]?.tier;
 
 /** Holds verified numbers, as a past verification left them. */
@@ -580,7 +580,7 @@ describe("recoveryDocument", () => {
       clock.advance(31_000);
       const capped = await atIdentity(bank);
       const cap = await recoveryDocument(deps(), capped, { front: JPEG, selfie: JPEG });
-      expect(cap).toEqual(rejected("RATE_LIMITED", `You've tried too many times today. Try again tomorrow. ${SAFE_LINE}`));
+      expect(cap).toEqual(rejected("RATE_LIMITED", `You've sent photos too many times today. Try again tomorrow. ${SAFE_LINE}`));
       expect(await attempt(capped)).toMatchObject({ step: "identity", document_check_id: null });
       expect(calls.submit - before.submit).toBe(3);
       expect((await recoveryChecks()).length - before.checks).toBe(3);
@@ -595,7 +595,7 @@ describe("recoveryDocument", () => {
     const token = await atIdentity();
     for (let n = 0; n < 3; n++) expect(codeOf(await recoveryDocument(deps({ kyc: counted(refused) }), token, { front: JPEG, selfie: JPEG }))).toBe("UPLOAD_INVALID");
     expect(calls.submit).toBe(3);
-    expect(await recoveryDocument(deps(), token, { front: JPEG, selfie: JPEG })).toEqual(rejected("RATE_LIMITED", `You've tried too many times today. Try again tomorrow. ${SAFE_LINE}`));
+    expect(await recoveryDocument(deps(), token, { front: JPEG, selfie: JPEG })).toEqual(rejected("RATE_LIMITED", `You've sent photos too many times today. Try again tomorrow. ${SAFE_LINE}`));
     expect(calls.submit).toBe(3);
     expect(await attempt(token)).toMatchObject({ step: "identity", document_check_id: null });
   });
@@ -753,6 +753,25 @@ describe("recoveryContact and recoveryVerify", () => {
     expect(codeOf(await recoveryVerify(deps(), token, { code: code ?? "", userAgent: "x" }))).toBe("CODE_EXPIRED");
   });
 
+  it("a verify with no live code (its send failed, or a race cleared it) asks for a new one, and a new code works", async () => {
+    await holds(ADA, { bvn: BVN });
+    const token = await atIdentity();
+    await recoveryIdentity(deps(), token, { kind: "bvn", number: BVN });
+    expect(codeOf(await recoveryContact(deps({ notifier: failingNotifier }), token, NEW_EMAIL))).toBe("PROVIDER_UNAVAILABLE");
+    expect((await attempt(token))?.step).toBe("verify");
+    expect(await recoveryVerify(deps(), token, { code: "123456", userAgent: "x" })).toEqual(rejected("CODE_EXPIRED", "That code has expired. Ask for a new one."));
+    const done = await contactAndVerify(token);
+    expect(done.kind === "ok" && done.value.step).toBe("done");
+  });
+
+  it("too many codes is RATE_LIMITED and says the money is safe", async () => {
+    await holds(ADA, { bvn: BVN });
+    const token = await atIdentity();
+    await recoveryIdentity(deps(), token, { kind: "bvn", number: BVN });
+    for (let i = 0; i < 3; i++) expect(await recoveryContact(deps(), token, NEW_EMAIL)).toEqual(ok({ step: "verify" }));
+    expect(await recoveryContact(deps(), token, NEW_EMAIL)).toEqual(rejected("RATE_LIMITED", `Too many codes were sent. Wait a few minutes and try again. ${SAFE_LINE}`));
+  });
+
   it("every old session is revoked", async () => {
     await holds(ADA, { bvn: BVN });
     const sessions = [await oldSession(), await oldSession()];
@@ -790,6 +809,9 @@ describe("recoveryContact and recoveryVerify", () => {
       holdUntil: new Date(NOW.getTime() + 86_400_000),
       notMeExpiresAt: new Date(NOW.getTime() + 2_592_000_000),
     });
+    // recovery_complete tells the new contact when money can leave: the change's hold, nothing personal.
+    const complete = await contactChangeNotice({ uow: t.uow, notMeTokenSecret: SECRET, log: silent, reporter: { capture: () => {} } }, "recovery_complete", change.id);
+    expect(complete).toEqual({ ok: true, recipients: [NEW_EMAIL], data: { until: new Date(NOW.getTime() + 86_400_000).toISOString() } });
   });
 
   it("a document approved before the code is verified completes on verify", async () => {

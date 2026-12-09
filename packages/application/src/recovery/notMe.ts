@@ -10,14 +10,10 @@ export type NotMeDeps = { uow: UnitOfWork; clock: Clock; log: Logger };
 /** What the not-me page shows first: the link works, it was already pressed, or it has expired (or is unknown). */
 export type NotMeStatus = "live" | "used" | "expired";
 
-// COPY: Task 11
-const alreadyUsed = () =>
-  refuse("NOT_ME_USED", "You've already told us. Your account is frozen, so no money can leave it, and we'll be in touch.", { state: "used" });
-// COPY: Task 11
-const linkExpired = () =>
-  refuse("NOT_ME_USED", "This link has expired. If you didn't change your sign-in details, email support@settleme.cash and we'll freeze your account.", {
-    state: "expired",
-  });
+/** `recover.notme.used`. */
+const alreadyUsed = () => refuse("NOT_ME_USED", "This was already handled. Your money is safe.", { state: "used" });
+/** `recover.notme.expired`, for an expired or unknown token: it can't say whose money, so it promises nothing. */
+const linkExpired = () => refuse("NOT_ME_USED", "This link has expired. If something looks wrong, email support@settleme.cash.", { state: "expired" });
 
 /** Longer than any token we make (43 characters): never hashed, never looked up. */
 const TOKEN_MAX = 128;

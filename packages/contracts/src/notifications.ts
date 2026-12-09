@@ -86,11 +86,10 @@ function renderLimitReached(data: Record<string, string>): RenderedNotification 
   const idNames = d("idNames") || "ID";
   // A notice rendered from data without `nextAsk` asks for the Tier 2 IDs, as it did before.
   const ask = d("nextAsk") || `Verify your ${idNames}`;
-  // COPY: Task 11 (the small print of a Tier 3 ask)
   const small =
     next === "3"
-      ? "It takes a few minutes: a photo of your ID document, a selfie and your address."
-      : "It takes about two minutes. We check your number against your name and never store a copy of the card.";
+      ? "It takes a few minutes: your address, a photo of your ID document and a selfie. A person checks it, most within an hour."
+      : "It takes about two minutes. We check your numbers against your name and keep only the numbers, encrypted.";
   return cashoutEmail({
     subject: "You've reached today's limit",
     pre: next ? `Your money is safe. ${ask} to raise it to $${d(`t${next}`)} a day.` : "Your money is safe. The limit resets at midnight, Lagos time.",
@@ -123,23 +122,40 @@ function renderIdentityVerified(data: Record<string, string>): RenderedNotificat
 /**
  * `refused: "true"` is the variant for a check that did not pass (a document refused, or a check a person rejected),
  * one per `refusedKind`: `document` (also a refusal queued before the kind existed), `id` (an ID held by the person
- * screen) and `id_pair` (two IDs whose records did not agree).
+ * screen) and `id_pair` (two IDs whose records did not agree). Only the document variant talks about photos, and the
+ * `id` variant never says why. `id_pair` names the IDs from `ninName` and `bvnName` (the country config's names); without
+ * them it names neither.
  */
 function renderVerificationReview(data: Record<string, string>): RenderedNotification {
+  const kept = "so your limits stay as they were. Your balance is safe, and getting paid works as normal.";
   if (data["refused"] === "true") {
     const kind = data["refusedKind"];
     const subject = "We couldn't verify your details";
     const pre = "Your money is safe and your limits are unchanged.";
-    const safe = "The check didn't pass, so your limits stay as they were. Your balance is safe, and getting paid works as normal.";
-    // COPY: Task 11
-    if (kind === "id") return cashoutEmail({ subject, pre, lines: [safe, "If you think this is wrong, email support@settleme.cash."] });
-    // COPY: Task 11
-    if (kind === "id_pair") return cashoutEmail({ subject, pre, lines: [safe, "The records of your two IDs didn't agree. If they should, email support@settleme.cash."] });
-    // COPY: Task 11
-    return cashoutEmail({ subject, pre, lines: [safe, "You can try again from Settings, with clear photos taken in good light."] });
+    if (kind === "id") {
+      return cashoutEmail({ subject, pre, lines: [`We couldn't verify your details, ${kept}`, "If you think this is wrong, email support@settleme.cash and a person will look at it again."] });
+    }
+    if (kind === "id_pair") {
+      const nin = data["ninName"]?.trim();
+      const bvn = data["bvnName"]?.trim();
+      const lines =
+        nin && bvn
+          ? [`We couldn't confirm that your ${bvn} belongs to the person on your ${nin}, ${kept}`, `If your ${bvn} and ${nin} records differ, email support@settleme.cash.`]
+          : [`We couldn't confirm that your two IDs belong to the same person, ${kept}`, "If your ID records differ, email support@settleme.cash."];
+      return cashoutEmail({ subject, pre, lines });
+    }
+    return cashoutEmail({
+      subject,
+      pre,
+      lines: [`The photos of your ID document didn't pass the check, ${kept}`, "You can try again from Settings, Limits. Take each photo in good light, with the whole ID document in view."],
+    });
   }
-  // COPY: Task 11
-  return cashoutEmail({ subject: "We're checking your details", pre: "Your money is safe. We'll email you when the check is done.", lines: ["Nothing is lost and you don't need to do anything."] });
+  // The D4 in-review words: a screen review, a partial BVN match or a document with a person.
+  return cashoutEmail({
+    subject: "We're checking your details",
+    pre: "Your money is safe. We need a little longer to check. We'll email you within a day.",
+    lines: ["Your limits stay as they are until the check is done. Getting paid works as normal, and you don't need to do anything."],
+  });
 }
 
 /** The recovery hold notice, sent to each old contact. Copy from the `recover.held` design; `token` is derived by the handler. */
@@ -164,19 +180,37 @@ function renderContactChanged(data: Record<string, string>): RenderedNotificatio
   );
 }
 
-function renderRecoveryComplete(): RenderedNotification {
-  // COPY: Task 11
+/** Sent to the new contact when a recovery completes. `until` (ISO) is when money can leave again; without it, "a day". */
+function renderRecoveryComplete(data: Record<string, string>): RenderedNotification {
+  const until = lagosTime(data["until"] ?? "");
+  const unlock = until ? `Cash-outs and sends unlock at ${until}` : "Cash-outs and sends unlock a day after the change";
   return secure(
-    { subject: "You're back in your Settle account", pre: "Your money is safe. Cash-outs and sends are paused for a day.", lines: ["Recovery is finished. Getting paid works as normal."] },
-    "Settle: recovery is finished. Your money is safe. Cash-outs and sends are paused for a day.",
+    {
+      subject: "You're back in your Settle account",
+      pre: `Your money is safe. ${unlock}${until ? ", Lagos time" : ""}.`,
+      lines: [
+        "Account recovery is finished, and your sign-in codes come here now.",
+        "When sign-in details change, money waits a day, so a change that isn't the owner's can be stopped. Getting paid works as normal.",
+        "We told your old email and phone about the change.",
+      ],
+    },
+    `Settle: you're back in. Your money is safe. ${unlock}.`,
   );
 }
 
+/** Sent to the contacts a not-me press put back: the person who pressed it. */
 function renderAccountFrozen(): RenderedNotification {
-  // COPY: Task 11
   return secure(
-    { subject: "Your Settle account is frozen", pre: "Your money is safe. Nothing can leave your account until we have looked into it.", lines: ["We've signed out every device. Getting paid still works."] },
-    "Settle: your account is frozen. Your money is safe and nothing can leave it until we have looked into it.",
+    {
+      subject: "We stopped the change to your Settle account",
+      pre: "Your money is safe. Nothing can leave your account while we check.",
+      lines: [
+        "You told us the recent change to your sign-in details wasn't you. We put your old sign-in details back, signed out every device and froze your account.",
+        "Nothing can leave your account while we check. Your balance is safe, and getting paid still works.",
+        "We'll email you within a day to help you back in. If you need us sooner, email support@settleme.cash.",
+      ],
+    },
+    "Settle: we stopped the change to your sign-in details and froze your account. Your money is safe. We'll email you within a day.",
   );
 }
 
@@ -282,7 +316,7 @@ export function renderNotification(template: NotifyTemplate, data: Record<string
   if (template === "identity_verified") return renderIdentityVerified(data);
   if (template === "verification_review") return renderVerificationReview(data);
   if (template === "contact_changed") return renderContactChanged(data);
-  if (template === "recovery_complete") return renderRecoveryComplete();
+  if (template === "recovery_complete") return renderRecoveryComplete(data);
   if (template === "account_frozen") return renderAccountFrozen();
   const payer = data["payer"]?.trim() || "Someone";
   const amount = data["amount"] ?? "";

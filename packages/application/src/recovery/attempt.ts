@@ -40,8 +40,11 @@ const ELEVEN_DIGITS = /^\d{11}$/;
 const CODE_RE = /^\d{6}$/;
 const SAFE = "Your money is safe.";
 
-// COPY: Task 11 (recover.id). Every failed try answers exactly this, whatever failed and whoever the account is.
-const NO_MATCH = `We couldn't match those details. Check them and wait a minute before you try again. ${SAFE}`;
+/**
+ * The `recover.id` refusal. Every failed try answers exactly this, whatever failed and whoever the account is (D10),
+ * and it tells everyone to wait a minute, because a try within the minute is refused and counted.
+ */
+const NO_MATCH = `We couldn't match these details to a Settle account. Check the bank account and number, or use a photo of your ID. Wait a minute before you try again. ${SAFE}`;
 /** The third failure ends the attempt (`detail.step` "dead"), for a null user as for a real one. */
 const noMatch = (dead: boolean) => refuse("RECOVERY_NO_MATCH", NO_MATCH, dead ? { step: "dead" } : undefined);
 /** A step out of order. Its step is answered, except the internal `bank`. */
@@ -58,11 +61,10 @@ const unavailable = (kind?: IdKind) =>
   refuse("VERIFICATION_UNAVAILABLE", `We couldn't check that right now, and this try doesn't count. Try again shortly. ${SAFE}`, kind ? { kind } : undefined);
 const uploadInvalid = () => refuse("UPLOAD_INVALID", `Each photo must be a JPEG or PNG of at most 5 MB. Take them again and try once more. ${SAFE}`);
 const unreadable = () => refuse("UPLOAD_INVALID", `We couldn't use those photos. Take them again in good light, with the whole ${DOCUMENT_NAME} in view. ${SAFE}`);
-const codesUsed = () => refuse("RATE_LIMITED", "Too many codes were sent. Wait a few minutes and try again.");
-// COPY: Task 11. A document refusal is honest: its keys are the bank account's, the same whoever holds it.
+const codesUsed = () => refuse("RATE_LIMITED", `Too many codes were sent. Wait a few minutes and try again. ${SAFE}`);
+// A document refusal is honest: its keys are the bank account's, the same whoever holds it. Neither names a count.
 const documentWait = () => refuse("RATE_LIMITED", `Wait a minute before you try again. ${SAFE}`);
-// COPY: Task 11
-const documentsUsed = () => refuse("RATE_LIMITED", `You've tried too many times today. Try again tomorrow. ${SAFE}`);
+const documentsUsed = () => refuse("RATE_LIMITED", `You've sent photos too many times today. Try again tomorrow. ${SAFE}`);
 const sendFailed = () => refuse("PROVIDER_UNAVAILABLE", `We couldn't send the code. Try again shortly. ${SAFE}`);
 const codeInvalid = () => refuse("CODE_INVALID", "That code isn't right. Check it, or ask for a new one.");
 const codeExpired = () => refuse("CODE_EXPIRED", "That code has expired. Ask for a new one.");
@@ -452,7 +454,9 @@ export async function recoveryVerify(deps: RecoveryDeps, token: string, i: { cod
     const a = await r.recovery.attemptByTokenForUpdate(sha256Hex(token), now);
     if (!a) return stop(recoveryExpired());
     if (a.step !== "verify") return stop(wrongStep(a.step));
-    if (a.codeHmac === null || a.codeExpiresAt === null || a.newContact === null || a.codeAttempts >= RECOVERY_CODE_TRIES) return stop(codeInvalid());
+    // No live code (its send failed, or a race cleared it): the person needs a new one, so say so.
+    if (a.codeHmac === null || a.codeExpiresAt === null || a.newContact === null) return stop(codeExpired());
+    if (a.codeAttempts >= RECOVERY_CODE_TRIES) return stop(codeInvalid());
     if (a.codeExpiresAt.getTime() <= now.getTime()) return stop(codeExpired());
     if (!hexEqual(a.codeHmac, recoveryCodeHmac(deps.pepper, a.id, a.newContact, code))) {
       // Returned, not thrown: the spent try commits.

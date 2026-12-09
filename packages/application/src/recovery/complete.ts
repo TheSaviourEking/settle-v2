@@ -13,9 +13,7 @@ export type CompleteRecoveryDeps = { uow: UnitOfWork; clock: Clock; log: Logger;
 export const RECOVERY_SWEEP_BATCH = 20;
 
 const SAFE = "Your money is safe.";
-// COPY: Task 11
 export const recoveryOff = () => refuse("RECOVERY_OFF", `Account recovery isn't available right now. ${SAFE} Email support@settleme.cash and we'll help you get back in.`);
-// COPY: Task 11
 export const recoveryExpired = () => refuse("RECOVERY_EXPIRED", `This recovery has ended. Start again to get back into your account. ${SAFE}`);
 export const contactInUse = () => refuse("CONTACT_IN_USE", "This email or phone can't be used. Try another.");
 

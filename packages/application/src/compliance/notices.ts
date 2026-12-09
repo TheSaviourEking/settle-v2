@@ -58,7 +58,12 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
     const email = (await r.accounts.contactsOf(p.userId)).find((c) => c.kind === "email");
     if (!email) return { send: false, reason: "no_email" };
     const send = (data: Record<string, string>): ComplianceNotice => ({ send: true, to: email.value, template: p.template, data });
-    if (p.template === "verification_review") return send(p.refused ? { refused: "true", refusedKind: p.refusedKind ?? "document" } : {});
+    if (p.template === "verification_review") {
+      if (!p.refused) return send({});
+      const refusedKind = p.refusedKind ?? "document";
+      // A pair's refusal names both IDs; the names come from the country config, never the template.
+      return send(refusedKind === "id_pair" ? { refused: "true", refusedKind, ninName: ID_NAMES.nin, bvnName: ID_NAMES.bvn } : { refused: "true", refusedKind });
+    }
     const tiers = (await r.config.effective("limit_tiers", now)).value.tiers;
     const flags = (await r.config.effective("feature_flags", now)).value;
     if (p.template === "identity_verified") {
@@ -130,7 +135,8 @@ export async function contactChangeNotice(
   if (!isId(changeId)) return { ok: false, reason: "no_change" };
   const change = await deps.uow.run((r) => r.recovery.contactChangeById(changeId));
   if (!change) return { ok: false, reason: "no_change" };
-  if (template === "recovery_complete") return { ok: true, recipients: [change.newContact], data: {} };
+  // When money can leave again: the change's own hold, the same time `contact_changed` names.
+  if (template === "recovery_complete") return { ok: true, recipients: [change.newContact], data: { until: change.holdUntil.toISOString() } };
   if (template === "account_frozen") return { ok: true, recipients: change.oldContacts, data: {} };
   if (!deps.notMeTokenSecret) return { ok: false, reason: "no_secret" };
   const token = notMeToken(deps.notMeTokenSecret, changeId);

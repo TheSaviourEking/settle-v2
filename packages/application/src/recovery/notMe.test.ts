@@ -134,6 +134,7 @@ describe("notMe", () => {
     const fresh = await oldSession();
     const again = await notMe(deps(), { token });
     expect(used(again)).toEqual({ code: "NOT_ME_USED", state: "used" });
+    expect(again.kind === "rejected" && again.message).toBe("This was already handled. Your money is safe.");
     // Nothing changed: the freeze time, the case, the notices, the contacts and a session made since.
     expect(await frozenAt()).toEqual(first);
     expect(await cases()).toHaveLength(1);
@@ -211,7 +212,9 @@ describe("notMe", () => {
     const { changeId, token } = await recover(NEW_EMAIL);
     clock.advance(TTL_MS);
     expect(await notMeStatus(deps(), token)).toBe("expired");
-    expect(used(await notMe(deps(), { token }))).toEqual({ code: "NOT_ME_USED", state: "expired" });
+    const late = await notMe(deps(), { token });
+    expect(used(late)).toEqual({ code: "NOT_ME_USED", state: "expired" });
+    expect(late.kind === "rejected" && late.message).toBe("This link has expired. If something looks wrong, email support@settleme.cash.");
     expect(await contacts()).toEqual([NEW_EMAIL, ADA_PHONE]);
     expect(await frozenAt()).toBeNull();
     expect(await undoneAt(changeId)).toBeNull();
