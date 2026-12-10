@@ -314,7 +314,7 @@ describe("recoveryIdentity", () => {
     await holds(ADA, { nin: NIN });
     const token = await atIdentity();
     // Another real NIN with Ada's name: the lookup runs, but the stored NIN differs.
-    expect(codeOf(await recoveryIdentity(deps(), token, { kind: "nin", number: "12345678909" }))).toBe("RECOVERY_NO_MATCH");
+    expect(codeOf(await recoveryIdentity(deps(), token, { kind: "nin", number: OTHER_NIN }))).toBe("RECOVERY_NO_MATCH");
     later();
     expect(await recoveryIdentity(deps(), token, { kind: "nin", number: NIN })).toEqual(ok({ step: "contact" }));
     expect(calls.lookup).toBe(2);

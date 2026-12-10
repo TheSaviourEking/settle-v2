@@ -330,7 +330,7 @@ describe("a frozen account's recovery is held for ops", () => {
     expect(await changes()).toEqual([]);
   });
 
-  it("once the freeze is cleared and the attempt left in place (ops unfreeze --release-recoveries), the sweep completes it", async () => {
+  it("once the freeze is cleared and the attempt left in place (ops unfreeze --release-recovery), the sweep completes it", async () => {
     await freeze();
     const a = await at("contact");
     const code = await sendCode(a.token);

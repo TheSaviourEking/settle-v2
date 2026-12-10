@@ -123,16 +123,6 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
       return rows.length;
     },
 
-    async releaseAttemptsOf(userId, steps, at) {
-      if (!UUID.test(userId) || steps.length === 0) return 0;
-      const rows = await tx
-        .update(recoveryAttempts)
-        .set({ releasedAt: at })
-        .where(and(eq(recoveryAttempts.userId, userId), inArray(recoveryAttempts.step, [...steps])))
-        .returning({ id: recoveryAttempts.id });
-      return rows.length;
-    },
-
     async releaseAttempt(id, at) {
       if (!UUID.test(id)) return false;
       const rows = await tx
@@ -207,6 +197,15 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
       if (!UUID.test(id)) return null;
       const [row] = await tx.select().from(contactChanges).where(eq(contactChanges.id, id));
       return row ? toChange(row) : null;
+    },
+
+    async liveChangesAfter(userId, changeId) {
+      if (!UUID.test(userId) || !UUID.test(changeId)) return [];
+      return tx
+        .select({ id: contactChanges.id, createdAt: contactChanges.createdAt })
+        .from(contactChanges)
+        .where(and(eq(contactChanges.userId, userId), isNull(contactChanges.undoneAt), gt(contactChanges.id, changeId)))
+        .orderBy(asc(contactChanges.id));
     },
 
     async latestContactChange(userId, opts) {

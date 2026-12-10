@@ -1053,8 +1053,8 @@ export type RecoveryAttempt = {
   expiresAt: Date;
   createdAt: Date;
   /**
-   * When ops released it while unfreezing (`ops unfreeze --release-recoveries`), else null: the hold after "It
-   * wasn't me" no longer applies to it. Only the owner sets it.
+   * When ops released it (`ops recovery:release`, or `ops unfreeze --release-recovery <id>`), else null: the hold
+   * after "It wasn't me" no longer applies to it. Only the owner sets it.
    */
   releasedAt: Date | null;
 };
@@ -1127,13 +1127,9 @@ export interface RecoveryRepo {
   /** Moves the user's attempts at one of `steps` to `dead` (they are never completed). Returns how many. */
   endAttemptsOf(userId: string, steps: readonly RecoveryAttemptStep[]): Promise<number>;
   /**
-   * Marks the user's attempts at one of `steps` released at `at` (see `RecoveryAttempt.releasedAt`). Returns how
-   * many. Owner connection only (ops): the app role has no grant on the column, so it throws there.
-   */
-  releaseAttemptsOf(userId: string, steps: readonly RecoveryAttemptStep[], at: Date): Promise<number>;
-  /**
    * Marks one attempt released at `at`, only while it is at `awaiting_review` and not released yet (`ops
-   * recovery:release`). False otherwise, or for an unknown id. Owner connection only, as `releaseAttemptsOf`.
+   * recovery:release`, `ops unfreeze --release-recovery`). False otherwise, or for an unknown id. Owner connection
+   * only (ops): the app role has no grant on the column, so it throws there.
    */
   releaseAttempt(id: string, at: Date): Promise<boolean>;
   /** Applies `patch` only if the attempt is at `fromStep` (or one of them). False otherwise: nothing changes. */
@@ -1150,6 +1146,11 @@ export interface RecoveryRepo {
    * under the user-row lock), not by `createdAt`.
    */
   latestContactChange(userId: string, opts?: { live?: boolean }): Promise<ContactChange | null>;
+  /**
+   * The user's changes that are not undone and are newer by id than `changeId` (uuidv7: made later), oldest first:
+   * ids and times only, nothing sealed is opened. `ops unfreeze` refuses while a pressed change has any (C1).
+   */
+  liveChangesAfter(userId: string, changeId: string): Promise<Array<{ id: string; createdAt: Date }>>;
   /** Sets `undone_at` once. False if unknown or already undone. */
   markUndone(id: string, at: Date): Promise<boolean>;
   /** When the user's most recently undone change was undone ("It wasn't me"), or null if none ever was. */

@@ -1,7 +1,7 @@
 import { createFakeKyc, createFakeScreening, FixedClock, memoryStore } from "@settle/fakes";
 import { newId } from "@settle/contracts";
-import { completeAwaitingRecoveries, completeRecovery, recoveryIdentity, verifyTier2, type RecoveryDeps } from "@settle/application";
-import { createFieldCipher, createUnitOfWork } from "@settle/persistence";
+import { completeAwaitingRecoveries, completeRecovery, recoveryBankBuckets, recoveryIdentity, verifyTier2, type RecoveryDeps } from "@settle/application";
+import { createFieldCipher, createUnitOfWork, recoveryBankKey } from "@settle/persistence";
 import { useTestDb } from "@settle/persistence/testing";
 import type { Logger, UnitOfWork } from "@settle/ports";
 import { createHash } from "node:crypto";
@@ -184,7 +184,7 @@ describe("ops unfreeze", () => {
       const text = out.join("\n");
       expect(text).toContain(`held recovery ${ident} since ${NOW.toISOString()} via identity`);
       expect(text).toContain(`held recovery ${doc} since ${NOW.toISOString()} via document`);
-      expect(text).toMatch(/--release-recoveries/);
+      expect(text).toMatch(/--release-recovery <attemptId>/);
       expect(err.join("\n")).toMatch(/--yes/);
       expect([await stepOf(ident), await stepOf(doc)]).toEqual(["awaiting_review", "awaiting_review"]);
       expect((await userRow(ADA))?.frozen_at).toEqual(NOW);
@@ -194,7 +194,7 @@ describe("ops unfreeze", () => {
     it("after an unfreeze the held attempt is dead, and the sweep completes nothing", async () => {
       const held = await frozenWithHeld();
       expect(await runUnfreeze(["ada", "--note", "spoke to the owner on a call", "--yes"], io())).toBe(0);
-      expect(out).toContain(`user ${ADA} unfrozen; 0 not_me case(s) closed; 1 held recovery(ies) ended`);
+      expect(out).toContain(`user ${ADA} unfrozen; 0 not_me case(s) closed; 0 held recovery(ies) released for the sweep, 1 ended`);
       expect((await userRow(ADA))?.frozen_at).toBeNull();
       expect(await stepOf(held)).toBe("dead");
       expect(await sweep()).toBe(true);
@@ -203,10 +203,14 @@ describe("ops unfreeze", () => {
       expect(await t.owner`select value from contacts where user_id = ${ADA}`).toEqual([{ value: "ada@example.com" }]);
     });
 
-    it("with --release-recoveries the held attempt is left, and the sweep completes it", async () => {
+    it("with --release-recovery the named held attempt is left, and the sweep completes it", async () => {
       const held = await frozenWithHeld();
-      expect(await runUnfreeze(["ada", "--note", "the owner asked for it on a call", "--release-recoveries", "--yes"], io())).toBe(0);
-      expect(out).toContain(`user ${ADA} unfrozen; 0 not_me case(s) closed; 1 held recovery(ies) left for the sweep`);
+      expect(await runUnfreeze(["ada", "--note", "the owner asked for it on a call", "--release-recovery", held, "--yes"], io())).toBe(0);
+      expect(out).toContain(`user ${ADA} unfrozen; 0 not_me case(s) closed; 1 held recovery(ies) released for the sweep, 0 ended`);
+      expect(await audits()).toEqual([
+        { actor: "ops-cli:tester", action: "unfreeze", subject_id: ADA, note: "the owner asked for it on a call" },
+        { actor: "ops-cli:tester", action: "unfreeze:release-recovery", subject_id: held, note: "the owner asked for it on a call" },
+      ]);
       expect(await stepOf(held)).toBe("awaiting_review");
       expect(await sweep()).toBe(true);
       expect(await stepOf(held)).toBe("done");
@@ -216,16 +220,50 @@ describe("ops unfreeze", () => {
       ]);
     });
 
-    it("after a press, --release-recoveries marks the held attempt released, and the sweep completes it despite the 30-day hold", async () => {
+    it("after a press, --release-recovery marks the held attempt released, and the sweep completes it despite the 30-day hold", async () => {
       await pressed();
       const held = await frozenWithHeld();
-      expect(await runUnfreeze(["ada", "--note", "the owner started this recovery", "--release-recoveries", "--yes"], io())).toBe(0);
+      expect(await runUnfreeze(["ada", "--note", "the owner started this recovery", "--release-recovery", held, "--yes"], io())).toBe(0);
       const [row] = await t.owner<{ released_at: Date | null }[]>`select released_at from recovery_attempts where id = ${held}`;
       expect(row?.released_at).toEqual(NOW);
       expect(await sweep()).toBe(true);
       expect(await stepOf(held)).toBe("done");
       // The app role can never release an attempt itself.
       await expect(t.db.$client`update recovery_attempts set released_at = now() where id = ${held}`).rejects.toThrow(/permission denied/);
+    });
+
+    it("two held attempts, release one: the other ends", async () => {
+      const mine = await frozenWithHeld();
+      const other = await frozenWithHeld(true);
+      expect(await runUnfreeze(["ada", "--note", "the owner started the identity one", "--release-recovery", mine, "--yes"], io())).toBe(0);
+      expect(out).toContain(`user ${ADA} unfrozen; 0 not_me case(s) closed; 1 held recovery(ies) released for the sweep, 1 ended`);
+      expect([await stepOf(mine), await stepOf(other)]).toEqual(["awaiting_review", "dead"]);
+      const released = await t.owner<{ id: string; released_at: Date | null }[]>`select id, released_at from recovery_attempts`;
+      expect(released.find((r) => r.id === mine)?.released_at).toEqual(NOW);
+      expect(released.find((r) => r.id === other)?.released_at).toBeNull();
+      expect(await sweep()).toBe(true);
+      expect([await stepOf(mine), await stepOf(other)]).toEqual(["done", "dead"]);
+    });
+
+    it("a --release-recovery id that is not a held attempt of this user is refused, and nothing changes", async () => {
+      const held = await frozenWithHeld();
+      // Bob's own held attempt, an unknown id and a malformed one.
+      await t.owner`update users set frozen_at = ${NOW.toISOString()} where id = ${BOB}`;
+      const bobs = newId();
+      await uow.run(async (r) => {
+        await r.recovery.insertAttempt({ id: bobs, tokenSha256: bobs.replace(/-/g, "").padEnd(64, "0"), expiresAt: new Date(NOW.getTime() + 1_800_000), createdAt: NOW });
+        await r.recovery.advanceAttempt(bobs, "bank", { userId: BOB, step: "awaiting_review", identityPassedAt: NOW, newContact: { kind: "phone", value: NEW_PHONE } });
+      });
+      for (const id of [bobs, newId()]) {
+        err = [];
+        expect(await runUnfreeze(["ada", "--note", "the owner started it", "--release-recovery", id, "--yes"], io()), id).toBe(1);
+        expect(err.join("\n")).toContain(`${id} is not a held recovery of user ${ADA}`);
+      }
+      expect(await runUnfreeze(["ada", "--note", "x", "--release-recovery", "not-an-id", "--yes"], io())).toBe(1);
+      expect((await userRow(ADA))?.frozen_at).toEqual(NOW);
+      expect([await stepOf(held), await stepOf(bobs)]).toEqual(["awaiting_review", "awaiting_review"]);
+      expect(await t.owner`select 1 from recovery_attempts where released_at is not null`).toEqual([]);
+      expect(await audits()).toEqual([]);
     });
 
     it("after a press, an attempt held without a release stays held once unfrozen by other means", async () => {
@@ -235,6 +273,57 @@ describe("ops unfreeze", () => {
       expect(await sweep()).toBe(true);
       expect(await stepOf(held)).toBe("awaiting_review");
       expect(await t.owner`select 1 from contact_changes where undone_at is null`).toEqual([]);
+    });
+  });
+
+  describe("who to call: the pressed change", () => {
+    const OLD = [{ kind: "email" as const, value: "ada@example.com" }, { kind: "phone" as const, value: "+2348011112222" }];
+    /** A recovery change of Ada's made at `at`, and (with `press`) "It wasn't me" pressed on it: undone, a not_me case, frozen. */
+    async function changeOf(at: Date, press: boolean): Promise<string> {
+      const id = newId();
+      await uow.run(async (r) => {
+        await r.recovery.insertContactChange({
+          id, userId: ADA, attemptId: newId(), oldContacts: OLD, newContact: { kind: "email", value: "thief@new.example" },
+          notMeTokenSha256: `nm-${id}`, notMeExpiresAt: new Date(at.getTime() + 2_592_000_000), holdUntil: new Date(at.getTime() + 86_400_000), createdAt: at,
+        });
+        if (press) {
+          await r.recovery.markUndone(id, NOW);
+          await r.compliance.openCase({ id: newId(), userId: ADA, kind: "not_me", subjectId: id, openedAt: NOW });
+        }
+      });
+      if (press) await t.owner`update users set frozen_at = ${NOW.toISOString()} where id = ${ADA}`;
+      return id;
+    }
+
+    it("the dry run shows the pressed change and its old contacts masked, and audits that read", async () => {
+      const pressed = await changeOf(new Date(NOW.getTime() - 3_600_000), true);
+      expect(await runUnfreeze(["ada", "--note", "before calling the owner"], io())).toBe(1);
+      const text = out.join("\n");
+      expect(text).toContain(`pressed change ${pressed} made ${new Date(NOW.getTime() - 3_600_000).toISOString()}, pressed ${NOW.toISOString()}`);
+      expect(text).toContain("call the contacts the not-me notice went to: email a···@example.com, phone ···2222");
+      expect(text).not.toMatch(/newer live change/);
+      expect([...out, ...err].join("\n")).not.toMatch(/ada@example\.com|2348011112222|thief/);
+      expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "unfreeze:read-contacts", subject_id: ADA, note: "before calling the owner" }]);
+      expect((await userRow(ADA))?.frozen_at).toEqual(NOW);
+    });
+
+    it("unfreeze is refused while a newer recovery change is live, and allowed once it is undone", async () => {
+      const pressed = await changeOf(new Date(NOW.getTime() - 3 * 86_400_000), true);
+      const newer = await changeOf(new Date(NOW.getTime() - 86_400_000), false);
+      expect(await runUnfreeze(["ada", "--note", "before calling the owner"], io())).toBe(1);
+      expect(out.join("\n")).toContain(`newer live change ${newer} made ${new Date(NOW.getTime() - 86_400_000).toISOString()}`);
+      out = [];
+      err = [];
+      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(1);
+      expect(err.join("\n")).toContain(`a later recovery change (${newer}) installed a contact the account still carries`);
+      expect(err.join("\n")).toMatch(/press the later notice's link, or escalate to the founder/);
+      expect((await userRow(ADA))?.frozen_at).toEqual(NOW);
+      expect((await audits()).map((a) => a.action)).toEqual(["unfreeze:read-contacts"]);
+      expect(pressed).not.toBe(newer);
+      // The owner presses the newer change's link too: now nothing newer is live.
+      await uow.run((r) => r.recovery.markUndone(newer, NOW));
+      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(0);
+      expect((await userRow(ADA))?.frozen_at).toBeNull();
     });
   });
 
@@ -554,13 +643,22 @@ describe("ops recovery", () => {
       expect(text).not.toContain(dead);
       expect(out.at(-1)).toBe("2 recovery(ies) at awaiting_review");
       expect([...out, ...err].join("\n")).not.toContain(NEW_PHONE);
-      // Read only: nothing changes and nothing is audited.
+      // Nothing changes; the read opened contacts, so it is audited.
       expect([await stepOf(afterPress), await stepOf(frozen)]).toEqual(["awaiting_review", "awaiting_review"]);
-      expect(await audits()).toEqual([]);
+      expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "recovery:held", subject_id: "list", note: null }]);
+      // One user's only, audited with the user id and the note.
+      out = [];
+      expect(await runRecoveryHeld(["bob", "--note", "the owner called about a recovery"], io())).toBe(0);
+      expect(out.join("\n")).toContain(`attempt ${frozen} `);
+      expect(out.join("\n")).not.toContain(afterPress);
+      expect(out.at(-1)).toBe("1 recovery(ies) at awaiting_review");
+      expect((await audits()).at(-1)).toEqual({ actor: "ops-cli:tester", action: "recovery:held", subject_id: BOB, note: "the owner called about a recovery" });
     });
 
-    it("needs the PII keys and takes no arguments", async () => {
-      expect(await runRecoveryHeld(["ada"], io())).toBe(1);
+    it("needs the PII keys, takes at most one username, and refuses an unknown one", async () => {
+      expect(await runRecoveryHeld(["ada", "bob"], io())).toBe(1);
+      expect(await runRecoveryHeld(["nobody"], io())).toBe(1);
+      expect(err.join("\n")).toMatch(/no such user/);
       expect(await runRecoveryHeld([], io({ env: { DATABASE_URL: t.ownerUrl, SETTLE_ENV: "production" } }))).toBe(1);
       expect(err.join("\n")).toMatch(/PII_KEYS/);
     });
@@ -614,16 +712,24 @@ describe("ops recovery", () => {
       expect(await runRecoveryRelease([old, "--note", "x", "--yes"], io())).toBe(1);
       expect(err.join("\n")).toMatch(/older than 7 days/);
       const held = await attempt(ADA);
+      // The note guards, on a held attempt not yet released.
+      err = [];
+      expect(await runRecoveryRelease([held, "--yes"], io())).toBe(1);
+      expect(err.join("\n")).toMatch(/--note is required/);
+      err = [];
+      expect(await runRecoveryRelease([held, "--note", "called +2348031234567", "--yes"], io())).toBe(1);
+      expect(err.join("\n")).toMatch(/--note must not carry an ID, account or phone number/);
+      expect(await releasedAt(held)).toBeNull();
       expect(await runRecoveryRelease([held, "--note", "x", "--yes"], io())).toBe(0);
       err = [];
       expect(await runRecoveryRelease([held, "--note", "again", "--yes"], io())).toBe(1);
       expect(err.join("\n")).toMatch(/already released/);
-      // A frozen account: ops unfreeze --release-recoveries is the command.
+      // A frozen account: ops unfreeze --release-recovery <attemptId> is the command.
       err = [];
       await t.owner`update users set frozen_at = ${NOW.toISOString()} where id = ${ADA}`;
       const frozen = await attempt(ADA);
       expect(await runRecoveryRelease([frozen, "--note", "x", "--yes"], io())).toBe(1);
-      expect(err.join("\n")).toMatch(/ops:unfreeze .*--release-recoveries/);
+      expect(err.join("\n")).toContain(`--release-recovery ${frozen}`);
       expect(await releasedAt(frozen)).toBeNull();
       // Unknown or malformed ids.
       expect(await runRecoveryRelease([newId(), "--note", "x", "--yes"], io())).toBe(1);
@@ -672,6 +778,12 @@ describe("ops recovery", () => {
       expect(await recoveryIdentity(deps, owner, { kind: "bvn", number: BVN })).toMatchObject({ kind: "rejected", code: "RECOVERY_NO_MATCH" });
       expect(await checks()).toBe(3);
 
+      // Another bank account's recovery limits and a limit outside recovery, which the reset must not touch.
+      const cipher = createFieldCipher({ current: "k1", keys: { k1: KEY } });
+      const spared = [...recoveryBankBuckets(recoveryBankKey(cipher, "044", BANK.accountNumber)), `kyc:calls:${ADA}`];
+      for (const bucket of spared) await t.owner`insert into rate_events (bucket, at) values (${bucket}, ${NOW.toISOString()})`;
+      const sparedLeft = async () => (await t.owner<{ n: number }[]>`select count(*)::int as n from rate_events where bucket in ${t.owner(spared)}`)[0]?.n;
+
       // Without --yes: the target is named and nothing changes.
       expect(await runRecoveryResetBank([BANK.bankCode, BANK.accountNumber, "--note", "the owner called from the old phone"], io())).toBe(1);
       expect(out).toEqual([`database: ${target()}`]);
@@ -690,22 +802,31 @@ describe("ops recovery", () => {
       const [row] = await t.owner<{ bank_key: string }[]>`select distinct bank_key from recovery_attempts where bank_key is not null`;
       expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "recovery:reset-bank", subject_id: row?.bank_key, note: "the owner called from the old phone" }]);
       expect(JSON.stringify([out, err, await audits()])).not.toContain(BANK.accountNumber);
+      expect(await sparedLeft()).toBe(spared.length);
 
       // The owner's attempt can try again today, and passes.
       expect(await recoveryIdentity(deps, owner, { kind: "bvn", number: BVN })).toEqual({ kind: "ok", value: { step: "contact" } });
     });
 
     it("refuses a malformed bank code or account number, a missing note or an account number in it", async () => {
-      for (const argv of [
-        ["58x", "0123456789", "--note", "x", "--yes"],
-        ["058", "123", "--note", "x", "--yes"],
-        ["058", "--note", "x", "--yes"],
-        ["058", "0123456789", "--yes"],
-        ["058", "0123456789", "--note", "acct 0123456789", "--yes"],
-      ]) {
+      // The account has recovery limits recorded: each refusal below must leave them.
+      const buckets = recoveryBankBuckets(recoveryBankKey(createFieldCipher({ current: "k1", keys: { k1: KEY } }), "058", "0123456789"));
+      for (const bucket of buckets) await t.owner`insert into rate_events (bucket, at) values (${bucket}, ${NOW.toISOString()})`;
+      const left = async () => (await t.owner<{ n: number }[]>`select count(*)::int as n from rate_events where bucket like 'recovery:%'`)[0]?.n;
+      const cases: Array<[string[], string]> = [
+        [["58x", "0123456789", "--note", "x", "--yes"], "the bank code is 3 to 6 digits and the account number 10 digits"],
+        [["058", "123", "--note", "x", "--yes"], "the bank code is 3 to 6 digits and the account number 10 digits"],
+        [["058", "--note", "x", "--yes"], "expected a bank code and an account number"],
+        [["058", "0123456789", "--yes"], "--note is required"],
+        [["058", "0123456789", "--note", "acct 0123456789", "--yes"], "--note must not carry an ID, account or phone number"],
+      ];
+      for (const [argv, message] of cases) {
+        err = [];
         expect(await runRecoveryResetBank(argv, io()), argv.join(" ")).toBe(1);
+        expect(err.join("\n"), argv.join(" ")).toContain(message);
+        expect(await left(), argv.join(" ")).toBe(buckets.length);
+        expect(err.join("\n")).not.toContain("0123456789");
       }
-      expect(err.join("\n")).not.toContain("0123456789");
       expect(await audits()).toEqual([]);
     });
 

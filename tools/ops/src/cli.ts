@@ -45,10 +45,19 @@ function errorCode(e: unknown): string {
   return e instanceof Error ? e.name : "unknown";
 }
 
-/** Positionals, `--name value` options and `--flag` switches. Unknown options are an error: a typo never drops a safety flag. */
-function parse(argv: string[], options: readonly string[], flags: readonly string[] = []): { positional: string[]; values: Record<string, string>; flags: Set<string> } | { error: string } {
+/**
+ * Positionals, `--name value` options, `--flag` switches and `repeatable` options (`--name value` given any number of
+ * times, in `lists`). Unknown options are an error: a typo never drops a safety flag.
+ */
+function parse(
+  argv: string[],
+  options: readonly string[],
+  flags: readonly string[] = [],
+  repeatable: readonly string[] = [],
+): { positional: string[]; values: Record<string, string>; flags: Set<string>; lists: Record<string, string[]> } | { error: string } {
   const positional: string[] = [];
   const values: Record<string, string> = {};
+  const lists: Record<string, string[]> = {};
   const set = new Set<string>();
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] ?? "";
@@ -62,12 +71,14 @@ function parse(argv: string[], options: readonly string[], flags: readonly strin
       set.add(name);
       continue;
     }
-    if (!options.includes(name)) return { error: `unknown option ${JSON.stringify(a)}` };
+    const many = repeatable.includes(name);
+    if (!many && !options.includes(name)) return { error: `unknown option ${JSON.stringify(a)}` };
     const v = argv[++i];
     if (v === undefined || v.startsWith("--")) return { error: `--${name} needs a value` };
-    values[name] = v;
+    if (many) (lists[name] ??= []).push(v);
+    else values[name] = v;
   }
-  return { positional, values, flags: set };
+  return { positional, values, flags: set, lists };
 }
 
 function fail(io: CliIo, message: string, usage?: string): number {
@@ -312,7 +323,7 @@ export async function runKycDecide(argv: string[], io: CliIo): Promise<number> {
   });
 }
 
-const UNFREEZE_USAGE = "usage: pnpm ops:unfreeze <username> --note <text> [--release-recoveries] --yes";
+const UNFREEZE_USAGE = "usage: pnpm ops:unfreeze <username> --note <text> [--release-recovery <attemptId>]... --yes";
 
 /** The steps a recovery is held at while its account is frozen. */
 const HELD: readonly RecoveryAttemptStep[] = ["awaiting_review"];
@@ -320,62 +331,127 @@ const HELD: readonly RecoveryAttemptStep[] = ["awaiting_review"];
 /** One line per held recovery: id, when it started and its route. Never a contact. */
 function printHeld(io: CliIo, held: RecoveryAttemptSummary[]): void {
   for (const a of held) io.out(`held recovery ${a.id} since ${a.createdAt.toISOString()} via ${a.route}`);
-  if (held.length > 0) io.out(`${held.length} held recovery(ies): --yes ends them; --release-recoveries leaves them for the sweep to complete`);
+  if (held.length > 0) io.out(`${held.length} held recovery(ies): --yes ends them, except each named by --release-recovery <attemptId>, which the sweep then completes`);
+}
+
+/** The live recovery changes newer than a pressed one: a contact the account still carries that the press did not undo. */
+async function newerLive(r: Repos, userId: string): Promise<Array<{ id: string; createdAt: Date }>> {
+  const newer = new Map<string, { id: string; createdAt: Date }>();
+  for (const c of await r.compliance.openCasesOf(userId)) {
+    if (c.kind !== "not_me") continue;
+    for (const n of await r.recovery.liveChangesAfter(userId, c.subjectId)) newer.set(n.id, n);
+  }
+  return [...newer.values()];
 }
 
 /**
- * `pnpm ops:unfreeze <username> --note <text> [--release-recoveries] --yes`: clears `frozen_at`, closes the user's
- * open `not_me` cases and ends (moves to `dead`) the user's recoveries held at `awaiting_review`, with one audit
- * row, in one transaction. A recovery held while the account was frozen may be the very attacker the freeze
- * stopped, so by default it is never completed; `--release-recoveries` leaves them for the worker's sweep to
- * complete (only when the owner confirmed they started it) and marks them released (`released_at`), which lifts
- * the 30-day hold after "It wasn't me" for those attempts only. Before asking for `--yes` it lists the held
- * recoveries (id, start, route). Only the owner connection can: the app role is refused by a trigger.
+ * The dry run's account of each open `not_me` case: the pressed change (the case's subject), when it was made and
+ * pressed, the contacts it had replaced (masked: who to call, as the not-me notice reached them) and any newer live
+ * change. True when a snapshot was opened (a read of personal data, which the caller audits).
+ */
+async function printPressed(io: CliIo, r: Repos, userId: string): Promise<boolean> {
+  let opened = false;
+  for (const c of await r.compliance.openCasesOf(userId)) {
+    if (c.kind !== "not_me") continue;
+    const change = await r.recovery.contactChangeById(c.subjectId);
+    if (!change || change.userId !== userId) {
+      io.out(`not_me case ${c.id}: no contact change ${c.subjectId} of this user`);
+      continue;
+    }
+    opened = true;
+    io.out(`pressed change ${change.id} made ${iso(change.createdAt)}, pressed ${iso(change.undoneAt)}`);
+    const old = change.oldContacts.map((o) => `${o.kind} ${maskContact(o)}`).join(", ") || "none";
+    io.out(`call the contacts the not-me notice went to: ${old}`);
+    for (const n of await r.recovery.liveChangesAfter(userId, change.id)) io.out(`newer live change ${n.id} made ${iso(n.createdAt)}`);
+  }
+  return opened;
+}
+
+/**
+ * `pnpm ops:unfreeze <username> --note <text> [--release-recovery <attemptId>]... --yes`: clears `frozen_at`,
+ * closes the user's open `not_me` cases and ends (moves to `dead`) the user's recoveries held at `awaiting_review`,
+ * except each named by `--release-recovery`, with audit rows, in one transaction. A recovery held while the account
+ * was frozen may be the very attacker the freeze stopped, so by default it is never completed; `--release-recovery
+ * <attemptId>` (repeatable) leaves that one attempt for the worker's sweep to complete (only the one the owner
+ * confirmed on the call they started) and marks it released (`released_at`), which lifts the 30-day hold after "It
+ * wasn't me" for it only. An id that is not a held attempt of this user is refused, changing nothing.
+ *
+ * Without `--yes` (a dry run, which needs the PII keys) it prints, for each open `not_me` case, the pressed change
+ * (the case's subject): its time, the contacts it replaced masked (`a···@example.com`, `···2222`: the ones to call)
+ * and any newer live change; it audits that read (`unfreeze:read-contacts`, subject the user); then it lists the
+ * held recoveries. With `--yes` it refuses, with no override, while a recovery change newer than a pressed one is
+ * still live: the account still carries a contact that change installed. Only the owner connection can unfreeze:
+ * the app role is refused by a trigger.
  */
 export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
-  const args = parse(argv, ["note"], ["yes", "release-recoveries"]);
+  const args = parse(argv, ["note"], ["yes"], ["release-recovery"]);
   if ("error" in args) return fail(io, args.error, UNFREEZE_USAGE);
   const [username, ...extra] = args.positional;
   if (username === undefined || extra.length > 0) return fail(io, "expected one username", UNFREEZE_USAGE);
   const n = noteOf(args.values);
   if ("error" in n) return fail(io, n.error, UNFREEZE_USAGE);
+  const release = [...new Set(args.lists["release-recovery"] ?? [])];
+  const malformed = release.find((id) => !UUID.test(id));
+  if (malformed !== undefined) return fail(io, `--release-recovery takes an attempt id, not ${JSON.stringify(malformed)}`, UNFREEZE_USAGE);
   if (!args.flags.has("yes")) {
-    // What --yes would end, before asking for it (read only).
+    // Who to call and what --yes would end, before asking for it. The snapshot is sealed: the keys open it.
+    const cipher = cipherOf(io);
+    if (typeof cipher === "number") return cipher;
     const url = io.env.DATABASE_URL;
     if (url && POSTGRES_URL.test(url.trim())) {
-      await withDb(io, { what: "read the user's held recoveries" }, async (db) => {
+      await withDb(io, { what: "read the user's pressed changes and held recoveries" }, async (db) => {
         const userId = await userIdOf(db, username);
-        if (userId) printHeld(io, await uowOf(db).run((r) => r.recovery.attemptSummariesOf(userId, HELD)));
+        if (!userId) return 0;
+        await uowOf(db, cipher).run(async (r) => {
+          if (await printPressed(io, r, userId)) {
+            await r.compliance.audit({ at: io.now(), actor: actorOf(io), action: "unfreeze:read-contacts", subjectId: userId, note: n.note });
+          }
+          printHeld(io, await r.recovery.attemptSummariesOf(userId, HELD));
+        });
         return 0;
       });
     }
     const refused = confirmed(io, args.flags, UNFREEZE_USAGE);
     if (refused !== null) return refused;
   }
-  const release = args.flags.has("release-recoveries");
   return withDb(io, { what: "unfreeze", mutates: true }, async (db) => {
     const userId = await userIdOf(db, username);
     if (!userId) return fail(io, "no such user");
     const at = io.now();
     const actor = actorOf(io);
-    const done = await uowOf(db).run(async (r) => {
+    const done = await uowOf(db).run(async (r): Promise<string | { closed: number; released: number; ended: number }> => {
       const profile = await r.accounts.lockCashoutProfile(userId);
-      if (!profile?.frozenAt) return null;
+      if (!profile?.frozenAt) return `user ${userId} is not frozen`;
+      // Every check before any write: a refusal changes nothing.
+      const newer = await newerLive(r, userId);
+      if (newer.length > 0) {
+        return `a later recovery change (${newer.map((c) => c.id).join(", ")}) installed a contact the account still carries; have the owner press the later notice's link, or escalate to the founder`;
+      }
       const held = await r.recovery.attemptSummariesOf(userId, HELD);
+      const heldIds = new Set(held.map((a) => a.id));
+      const foreign = release.find((id) => !heldIds.has(id));
+      if (foreign !== undefined) return `${foreign} is not a held recovery of user ${userId}`;
       printHeld(io, held);
       await r.accounts.setFrozen(userId, null);
       let closed = 0;
       for (const c of await r.compliance.openCasesOf(userId)) {
         if (c.kind === "not_me" && (await r.compliance.closeCase(c.id, actor, n.note, at))) closed++;
       }
-      // Released attempts are marked (`released_at`), so the hold after "It wasn't me" no longer applies to them.
-      const ended = release ? (await r.recovery.releaseAttemptsOf(userId, HELD, at), 0) : await r.recovery.endAttemptsOf(userId, HELD);
-      await r.compliance.audit({ at, actor, action: release ? "unfreeze:release-recoveries" : "unfreeze", subjectId: userId, note: n.note });
-      return { closed, held: held.length, ended };
+      await r.compliance.audit({ at, actor, action: "unfreeze", subjectId: userId, note: n.note });
+      // A released attempt is marked (`released_at`), so the hold after "It wasn't me" no longer applies to it.
+      let ended = 0;
+      for (const a of held) {
+        if (release.includes(a.id)) {
+          if (!(await r.recovery.releaseAttempt(a.id, at))) throw new Error("a held recovery could not be released");
+          await r.compliance.audit({ at, actor, action: "unfreeze:release-recovery", subjectId: a.id, note: n.note });
+        } else if (await r.recovery.advanceAttempt(a.id, HELD, { step: "dead" })) {
+          ended++;
+        }
+      }
+      return { closed, released: release.length, ended };
     });
-    if (done === null) return fail(io, `user ${userId} is not frozen; nothing was changed`);
-    const recoveries = release ? `${done.held} held recovery(ies) left for the sweep` : `${done.ended} held recovery(ies) ended`;
-    io.out(`user ${userId} unfrozen; ${done.closed} not_me case(s) closed; ${recoveries}`);
+    if (typeof done === "string") return fail(io, `${done}; nothing was changed`);
+    io.out(`user ${userId} unfrozen; ${done.closed} not_me case(s) closed; ${done.released} held recovery(ies) released for the sweep, ${done.ended} ended`);
     return 0;
   });
 }
@@ -438,26 +514,37 @@ export async function runIdRelease(argv: string[], io: CliIo): Promise<number> {
   });
 }
 
-const HELD_USAGE = "usage: pnpm ops:recovery:held";
+const HELD_USAGE = "usage: pnpm ops:recovery:held [<username>] [--note <text>]";
 
 /**
- * `pnpm ops:recovery:held`: every recovery of a known user waiting at `awaiting_review`, oldest first, so ops can pick
- * one to release (`recovery:release`). One line each: the attempt id, the user id, when it started, its route,
+ * `pnpm ops:recovery:held [<username>] [--note <text>]`: every recovery of a known user (or of the one named) waiting
+ * at `awaiting_review`, oldest first, so ops can pick one to release (`recovery:release`). One line each: the attempt id, the user id, when it started, its route,
  * whether identity is proved (an ID try that passed, or an approved document) or still waits on a document, the new
  * contact masked (`···9999`, `a···@example.com`), and what holds it (`frozen`, `recent_change`, `after_not_me`, or
- * `none`: the sweep completes it once identity is proved), plus when ops released it. Read only and never audited;
- * it never prints a contact in full. Needs the PII keys to open the contact. Ops only: no route answers this.
+ * `none`: the sweep completes it once identity is proved), plus when ops released it. It changes nothing, but it opens
+ * sealed contacts, so each run is audited (`recovery:held`, subject the user id when one is named, else `list`; the
+ * note optional). It never prints a contact in full. Needs the PII keys to open the contact. Ops only: no route
+ * answers this.
  */
 export async function runRecoveryHeld(argv: string[], io: CliIo): Promise<number> {
-  const args = parse(argv, []);
+  const args = parse(argv, ["note"]);
   if ("error" in args) return fail(io, args.error, HELD_USAGE);
-  if (args.positional.length > 0) return fail(io, "ops:recovery:held takes no arguments", HELD_USAGE);
+  const [username, ...extra] = args.positional;
+  if (extra.length > 0) return fail(io, "expected at most one username", HELD_USAGE);
+  const n = args.values["note"] === undefined ? { note: null } : noteOf(args.values);
+  if ("error" in n) return fail(io, n.error, HELD_USAGE);
   const cipher = cipherOf(io);
   if (typeof cipher === "number") return cipher;
   return withDb(io, { what: "read held recoveries" }, async (db) => {
-    const ids = await db.$client<{ id: string }[]>`select id from recovery_attempts where step = 'awaiting_review' and user_id is not null order by created_at, id`;
+    const userId = username === undefined ? null : await userIdOf(db, username);
+    if (username !== undefined && userId === null) return fail(io, "no such user");
+    const ids = userId
+      ? await db.$client<{ id: string }[]>`select id from recovery_attempts where step = 'awaiting_review' and user_id = ${userId} order by created_at, id`
+      : await db.$client<{ id: string }[]>`select id from recovery_attempts where step = 'awaiting_review' and user_id is not null order by created_at, id`;
     const now = io.now();
     const lines = await uowOf(db, cipher).run(async (r) => {
+      // The read opens sealed contacts: audited first, in the same transaction.
+      await r.compliance.audit({ at: now, actor: actorOf(io), action: "recovery:held", subjectId: userId ?? "list", note: n.note });
       const ttl = (await r.config.effective("risk_settings", now)).value.notMeTokenTtlSeconds;
       const out: string[] = [];
       for (const { id } of ids) {
@@ -490,7 +577,7 @@ const RECOVERY_RELEASE_USAGE = "usage: pnpm ops:recovery:release <attemptId> --n
  *  - one not at `awaiting_review` (dead, done, or still under way);
  *  - one already released;
  *  - one older than `RECOVERY_AWAITING_MAX_MS` (7 days): the sweep ends it, and the person starts again;
- *  - one on a frozen account: `ops:unfreeze --release-recoveries` decides those;
+ *  - one on a frozen account: `ops:unfreeze --release-recovery <attemptId>` decides those;
  *  - one not held after "It wasn't me" (nothing to release; a `recent_change` hold ends by itself).
  * The worker's sweep then completes it, if nothing else holds it and its identity is proved. Needs the PII keys: the
  * attempt is read whole, its new contact included (never printed).
@@ -520,7 +607,7 @@ export async function runRecoveryRelease(argv: string[], io: CliIo): Promise<num
       if (a.step !== "awaiting_review") return `recovery ${a.id} is ${a.step}: only one held at awaiting_review can be released`;
       if (a.releasedAt !== null) return `recovery ${a.id} was already released at ${iso(a.releasedAt)}`;
       if (at.getTime() - a.createdAt.getTime() > RECOVERY_AWAITING_MAX_MS) return `recovery ${a.id} is older than 7 days: the sweep ends it, and the person starts again`;
-      if (frozen) return `user ${a.userId} is frozen: use pnpm ops:unfreeze <username> --release-recoveries`;
+      if (frozen) return `user ${a.userId} is frozen: use pnpm ops:unfreeze <username> --release-recovery ${a.id}`;
       const ttl = (await r.config.effective("risk_settings", at)).value.notMeTokenTtlSeconds;
       const holds = await recoveryHolds(r, { id: a.id, userId: a.userId, releasedAt: a.releasedAt }, { frozen, now: at, notMeTtlSeconds: ttl });
       if (!holds.includes("after_not_me")) return `recovery ${a.id} is not held after "It wasn't me" (holds: ${holds.join(", ") || "none"}); nothing to release`;
@@ -544,7 +631,9 @@ const RESET_BANK_USAGE = "usage: pnpm ops:recovery:reset-bank <bankCode> <accoun
  * persistence code the bank step uses (`recoveryBankKey`) and names the buckets with the application's
  * (`recoveryBankBuckets`). In one transaction, as the owner: deletes those buckets' events and audits
  * `recovery:reset-bank` with the key (never the number). An account with nothing recorded is refused, with no audit.
- * Needs the PII keys. A recovery that already ended (dead) stays ended: the person starts again.
+ * Needs the PII keys. A recovery that already ended (dead) stays ended: the person starts again. Run it as the owner
+ * like every ops command, by convention only: the app role may delete `rate_events` and insert `ops_audit`, so the
+ * database would not refuse it on the app URL.
  */
 export async function runRecoveryResetBank(argv: string[], io: CliIo): Promise<number> {
   const args = parse(argv, ["note"], ["yes"]);

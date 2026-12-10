@@ -101,12 +101,13 @@ export const RECOVERY_AWAITING_MAX_MS = 7 * 86_400_000;
  *     that row lock: a contact replaced meanwhile (a new code pending, or with `expectContact` any contact but
  *     the one whose code was entered) rolls it all back. A held attempt moves to `awaiting_review` and nothing
  *     else changes, logged once by attempt id when it is moved there from `verify`:
- *      - a frozen user's (`recovery.held_frozen`): ops unfreeze ends it, or with `--release-recoveries` leaves it
- *        for the sweep;
+ *      - a frozen user's (`recovery.held_frozen`): ops unfreeze ends it, or with `--release-recovery <id>` leaves
+ *        it for the sweep;
  *      - while the user's last live change is still in its hold period (`recovery.held_recent_change`): the sweep
  *        completes it once the hold has ended;
  *      - within `notMeTokenTtlSeconds` of a press of "It wasn't me" (`recovery.held_after_not_me`), unless ops
- *        released it (`releasedAt`, `ops unfreeze --release-recoveries`): in practice the 7-day bound ends it.
+ *        released it (`releasedAt`: `ops recovery:release` or `ops unfreeze --release-recovery`): it completes
+ *        by itself only if the 30 days after the press end within its 7 days.
  *     One already at `awaiting_review` stays there with nothing written or logged, so a document-route attempt
  *     (at `awaiting_review` since verify, its document approved later) is held without ever being logged as
  *     held; the sweep's own logs count its passes. The age bound still applies;

@@ -232,10 +232,9 @@ describe("recovery attempts", () => {
     expect(await t.uow.run((r) => r.recovery.endAttemptsOf(ADA, ["awaiting_review"]))).toBe(0);
   });
 
-  it("releaseAttemptsOf is the owner's only: the app role cannot set released_at", async () => {
+  it("released_at is the owner's only: the app role cannot set it", async () => {
     const a = await attempt();
     expect(await t.uow.run((r) => r.recovery.advanceAttempt(a.id, "bank", { userId: ADA, step: "awaiting_review" }))).toBe(true);
-    await expect(t.uow.run((r) => r.recovery.releaseAttemptsOf(ADA, ["awaiting_review"], NOW))).rejects.toThrow();
     await expect(t.db.$client`update recovery_attempts set released_at = now() where id = ${a.id}`).rejects.toThrow(/permission denied/);
     await t.owner`update recovery_attempts set released_at = ${NOW.toISOString()} where id = ${a.id}`;
     expect((await t.uow.run((r) => r.recovery.attemptById(a.id)))?.releasedAt).toEqual(NOW);
@@ -394,5 +393,24 @@ describe("contact changes", () => {
     expect((await t.uow.run((r) => r.recovery.latestContactChange(ADA, { live: true })))?.id).toBe(older.id);
     expect(await t.uow.run((r) => r.recovery.markUndone(older.id, NOW))).toBe(true);
     expect(await t.uow.run((r) => r.recovery.latestContactChange(ADA, { live: true }))).toBeNull();
+  });
+
+  it("liveChangesAfter lists the user's live changes newer by id than the one given, and nothing sealed", async () => {
+    const pressed = change({ createdAt: NOW });
+    const newer = change({ createdAt: at(MIN) });
+    const newest = change({ createdAt: at(2 * MIN) });
+    const bobs = change({ userId: BOB, createdAt: at(3 * MIN) });
+    await t.uow.run(async (r) => {
+      for (const c of [pressed, newer, newest, bobs]) await r.recovery.insertContactChange(c);
+      await r.recovery.markUndone(pressed.id, at(4 * MIN));
+    });
+    expect(await t.uow.run((r) => r.recovery.liveChangesAfter(ADA, pressed.id))).toEqual([
+      { id: newer.id, createdAt: at(MIN) },
+      { id: newest.id, createdAt: at(2 * MIN) },
+    ]);
+    await t.uow.run((r) => r.recovery.markUndone(newer.id, at(5 * MIN)));
+    expect(await t.uow.run((r) => r.recovery.liveChangesAfter(ADA, pressed.id))).toEqual([{ id: newest.id, createdAt: at(2 * MIN) }]);
+    expect(await t.uow.run((r) => r.recovery.liveChangesAfter(ADA, newest.id))).toEqual([]);
+    expect(await t.uow.run((r) => r.recovery.liveChangesAfter(ADA, "not-an-id"))).toEqual([]);
   });
 });

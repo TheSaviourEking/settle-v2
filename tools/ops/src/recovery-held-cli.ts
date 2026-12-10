@@ -1,7 +1,7 @@
 import { userInfo } from "node:os";
 import { main, runRecoveryHeld } from "./cli.js";
 
-// `pnpm ops:recovery:held`
+// `pnpm ops:recovery:held [<username>] [--note <text>]`
 process.exitCode = await main(runRecoveryHeld, process.argv.slice(2), {
   out: (l) => process.stdout.write(`${l}\n`),
   err: (l) => process.stderr.write(`${l}\n`),
