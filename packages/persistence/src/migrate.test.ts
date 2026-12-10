@@ -6,6 +6,9 @@ import { useTestDb } from "./test/harness.js";
 const t = useTestDb();
 // A role of its own: the real login role is cluster-wide and shared with parallel test packages.
 const ROLE = "settle_app_login_rotation_test";
+// And for the admin login: never rotate the shared one here.
+const ADMIN_ROLE = "settle_admin_login_migrate_test";
+const ADMIN = { adminPassword: "admin-password", adminLoginRole: ADMIN_ROLE };
 
 const canLogin = async (password: string): Promise<boolean> => {
   const u = new URL(t.ownerUrl);
@@ -24,13 +27,14 @@ const canLogin = async (password: string): Promise<boolean> => {
 
 afterAll(async () => {
   await t.owner.unsafe(`drop role if exists ${ROLE}`);
+  await t.owner.unsafe(`drop role if exists ${ADMIN_ROLE}`);
 });
 
 describe("migrate", () => {
   it("re-sets the login password on every run", async () => {
-    await migrate(t.ownerUrl, { appPassword: "first-password", loginRole: ROLE });
+    await migrate(t.ownerUrl, { appPassword: "first-password", loginRole: ROLE, ...ADMIN });
     expect(await canLogin("first-password")).toBe(true);
-    await migrate(t.ownerUrl, { appPassword: "second-password", loginRole: ROLE });
+    await migrate(t.ownerUrl, { appPassword: "second-password", loginRole: ROLE, ...ADMIN });
     expect(await canLogin("second-password")).toBe(true);
     expect(await canLogin("first-password")).toBe(false);
   });

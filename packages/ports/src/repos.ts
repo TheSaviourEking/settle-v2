@@ -1,4 +1,4 @@
-import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, RecoveryStep, TransferState, Usd, Versioned } from "@settle/contracts";
+import type { AccountKind, AdminRole, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, RecoveryStep, TransferState, Usd, Versioned } from "@settle/contracts";
 import type { SanctionsListVersion } from "./providers.js";
 
 export type LedgerEntryLine = {
@@ -944,6 +944,31 @@ export type PendingDocument = { id: string; userId: string | null; purpose: Chec
 /** Where the document poll left off: the last check it read. */
 export type DocumentCursor = { createdAt: Date; id: string };
 
+/** The audit log's categories (D17): users, reconciliation, fees, flags, the team, compliance cases, personal data. */
+export type AuditCategory = "USR" | "REC" | "FEE" | "FLG" | "TEAM" | "CASE" | "PII";
+
+/**
+ * One `ops_audit` row (D17). The ops CLI passes the first five fields only (its unfreeze, confirm-contacts and
+ * recovery-release rows, written through the application, also carry their action's `category`); an admin write adds
+ * who (`adminId`), the request (`requestId`), how they signed in (`auth`), its `category`, and what it changed
+ * (`target`, `before`, `after`). Never personal data: names things by id. The app role reads back only the CLI's
+ * columns (`audited`, `lastAuditAt`); the rest is the admin role's to read.
+ */
+export type AuditRow = {
+  at: Date;
+  actor: string;
+  action: string;
+  subjectId: string;
+  note: string | null;
+  adminId?: string;
+  category?: AuditCategory;
+  target?: string;
+  before?: string;
+  after?: string;
+  requestId?: string;
+  auth?: string;
+};
+
 /**
  * Identity checks, one ID per account, compliance cases, the ops audit and the once-a-day notices. Numbers,
  * addresses and contacts go in and come out in plaintext: persistence seals them (ADR 0009).
@@ -1017,8 +1042,8 @@ export interface ComplianceRepo {
   caseExists(userId: string, kind: CaseKind, subjectId: string): Promise<boolean>;
   /** False if the case is unknown or already closed. */
   closeCase(id: string, by: string, note: string | null, at: Date): Promise<boolean>;
-  /** Appends one row to the append-only `ops_audit`. */
-  audit(row: { at: Date; actor: string; action: string; subjectId: string; note: string | null }): Promise<void>;
+  /** Appends one row to the append-only `ops_audit`. An `unfreeze` row needs the owner or the admin role (D12). */
+  audit(row: AuditRow): Promise<void>;
   /**
    * Whether `ops_audit` already holds `action`, or `action` with an outcome (`{action}:{outcome}`), on `subjectId`:
    * an ops command re-run after a crash audits once, whatever its outcome was.
@@ -1466,7 +1491,123 @@ export interface AdjustmentRepo {
   setEntry(id: string, entryId: string): Promise<boolean>;
 }
 
+// ---- admins (Phase 6, D12: their own database role) -----------------------------------------------------
+
+export type AdminStatus = "invited" | "active" | "disabled";
+export type Admin = { id: string; email: string; name: string; role: AdminRole; status: AdminStatus; invitedBy: string | null; createdAt: Date };
+
+export type PasskeyAttachment = "platform" | "cross-platform";
+/** A stored passkey. Its public key is never logged. */
+export type AdminPasskey = {
+  id: string;
+  adminId: string;
+  /** base64url. */
+  credentialId: string;
+  publicKey: Uint8Array;
+  signCount: number;
+  transports: string[];
+  attachment: PasskeyAttachment | null;
+  name: string;
+  createdAt: Date;
+  lastUsedAt: Date | null;
+  revokedAt: Date | null;
+};
+
+/** A console session. Its token is held only by the browser: the database stores its sha256. */
+export type AdminSession = {
+  id: string;
+  adminId: string;
+  /** The passkey that signed it in. */
+  passkeyId: string;
+  createdAt: Date;
+  /** The absolute limit (12 h from sign-in). */
+  expiresAt: Date;
+  lastSeenAt: Date;
+  /** When the admin last confirmed with their passkey (sign-in counts). */
+  sudoAt: Date | null;
+  revokedAt: Date | null;
+  userAgent: string;
+};
+
+export type ChallengePurpose = "signin" | "join" | "sudo" | "add_passkey";
+/** An internal note on a user. Append-only: never edited or deleted. At most 500 characters. */
+export type AdminNote = { id: string; userId: string; adminId: string; text: string; createdAt: Date };
+
+/**
+ * Admins, passkeys, sessions, invites, WebAuthn challenges and notes. Only the admin role (`settle_admin_login`)
+ * reaches these tables: through the app role every call throws (permission denied). Tokens are stored as sha256
+ * only. Writes that can lose a uniqueness race report it as `false` instead of throwing.
+ */
+export interface AdminRepo {
+  adminById(id: string): Promise<Admin | null>;
+  /** Case-insensitive: emails are stored lowercased. */
+  adminByEmail(email: string): Promise<Admin | null>;
+  /** The email is lowercased. False (nothing written) when an admin already has it. */
+  insertAdmin(a: { id: string; email: string; name: string; role: AdminRole; status: AdminStatus; invitedBy: string | null; createdAt: Date }): Promise<boolean>;
+  /** False for an unknown admin. */
+  setRole(id: string, role: AdminRole): Promise<boolean>;
+  /** False for an unknown admin. */
+  setStatus(id: string, status: AdminStatus): Promise<boolean>;
+  /**
+   * How many admins are active Owners. Holds every such row (`FOR UPDATE`) for the rest of the transaction, so two
+   * Owners demoting or disabling each other at once cannot both pass the "last Owner" check.
+   */
+  activeOwners(): Promise<number>;
+  /** Every admin, oldest first. */
+  listAdmins(): Promise<Admin[]>;
+  /** False (nothing written) when the credential is already stored. */
+  insertPasskey(p: {
+    id: string;
+    adminId: string;
+    credentialId: string;
+    publicKey: Uint8Array;
+    signCount: number;
+    transports: string[];
+    attachment: PasskeyAttachment | null;
+    name: string;
+    createdAt: Date;
+  }): Promise<boolean>;
+  /** Revoked or not (the caller refuses a revoked one); null when unknown. */
+  passkeyByCredential(credentialId: string): Promise<AdminPasskey | null>;
+  /** The admin's unrevoked passkeys, oldest first. */
+  passkeysOf(adminId: string): Promise<AdminPasskey[]>;
+  /** Records a use: the new signature counter and `last_used_at`. */
+  touchPasskey(id: string, signCount: number, at: Date): Promise<void>;
+  /** False when unknown or already revoked. */
+  revokePasskey(id: string, at: Date): Promise<boolean>;
+  livePasskeyCount(adminId: string): Promise<number>;
+  /** `last_seen_at` starts at `createdAt`. */
+  insertSession(s: { id: string; adminId: string; tokenSha256: Uint8Array; passkeyId: string; createdAt: Date; expiresAt: Date; sudoAt: Date | null; userAgent: string }): Promise<void>;
+  /**
+   * The session, only while it is unrevoked, unexpired (`expiresAt > now`) and idle for less than `idleMs`
+   * (`lastSeenAt > now - idleMs`); it then moves `lastSeenAt` to `now`. Null otherwise. The caller passes
+   * `ADMIN_SESSION.idleMs`, so the idle rule lives in one place.
+   */
+  sessionByToken(tokenSha256: Uint8Array, now: Date, idleMs: number): Promise<AdminSession | null>;
+  /** Only an unrevoked session. False otherwise. */
+  setSudo(sessionId: string, at: Date): Promise<boolean>;
+  /** False when unknown or already revoked. */
+  revokeSession(id: string, at: Date): Promise<boolean>;
+  /** Revokes every live session of the admin; returns how many. */
+  revokeSessionsOf(adminId: string, at: Date): Promise<number>;
+  insertInvite(i: { tokenSha256: Uint8Array; adminId: string; expiresAt: Date }): Promise<void>;
+  /** Only an unused invite unexpired at `now`; null otherwise. */
+  inviteByToken(tokenSha256: Uint8Array, now: Date): Promise<{ adminId: string; expiresAt: Date } | null>;
+  /** Marks the invite used, once, while it is unexpired at `at`. False otherwise. */
+  useInvite(tokenSha256: Uint8Array, at: Date): Promise<boolean>;
+  insertChallenge(c: { id: string; purpose: ChallengePurpose; challenge: string; adminId: string | null; expiresAt: Date }): Promise<void>;
+  /**
+   * Single-use: marks the challenge used and returns it, only if it has this purpose, is unused and is unexpired at
+   * `now`. Null otherwise (and for every later call).
+   */
+  takeChallenge(id: string, purpose: ChallengePurpose, now: Date): Promise<{ challenge: string; adminId: string | null } | null>;
+  insertNote(n: { id: string; userId: string; adminId: string; text: string; createdAt: Date }): Promise<void>;
+  /** Newest first. */
+  notesOf(userId: string): Promise<AdminNote[]>;
+}
+
 export interface Repos {
+  admin: AdminRepo;
   recon: ReconRepo;
   adjustments: AdjustmentRepo;
   compliance: ComplianceRepo;

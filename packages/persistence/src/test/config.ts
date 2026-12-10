@@ -3,6 +3,9 @@ import { randomBytes } from "node:crypto";
 export const ADMIN_URL = process.env.TEST_DATABASE_URL ?? "postgres://settle:settle@localhost:54329/settle";
 export const APP_LOGIN = "settle_app_login";
 export const APP_PASSWORD = process.env.DATABASE_APP_PASSWORD ?? "settle_app";
+/** The admin service's login (D12). `ADMIN_URL` above is the superuser URL, not this role's. */
+export const ADMIN_LOGIN = "settle_admin_login";
+export const ADMIN_LOGIN_PASSWORD = process.env.DATABASE_ADMIN_PASSWORD ?? "settle_admin";
 
 const MAX_IDENT = 63;
 

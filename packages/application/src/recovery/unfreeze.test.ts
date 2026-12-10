@@ -168,6 +168,32 @@ describe("unfreezeUser", () => {
   });
 });
 
+describe("the console's actor (Task 11)", () => {
+  it("confirmContacts runs as settle_admin_login and every row carries the admin, request, auth and the action's category", async () => {
+    const t1 = await recovered(5, T_EMAIL);
+    const t2 = await recovered(3, T_PHONE);
+    await press(t2, 2);
+    const ADMIN = "0192f0a0-0000-7000-8000-0000000000c1";
+    const actor = { actor: `admin:${ADMIN}`, adminId: ADMIN, requestId: "req-1", auth: "platform" };
+    const out = await confirmContacts({ uow: t.adminUow, clock: new FixedClock(NOW) }, { userId: ADA, keep: { snapshotOf: t1 }, actor, note: "called the owner" });
+    expect(out).toMatchObject({ kind: "done" });
+    expect(await t.owner`select action, admin_id, request_id, auth, category from ops_audit order by at, id`).toEqual([
+      { action: "contacts:confirm", admin_id: ADMIN, request_id: "req-1", auth: "platform", category: "USR" },
+      { action: "unfreeze", admin_id: ADMIN, request_id: "req-1", auth: "platform", category: "USR" },
+    ]);
+  });
+
+  it("the CLI's actor gets each action's category; an actor's own category wins", async () => {
+    await recovered(5, T_EMAIL);
+    await confirmContactsRead(deps(), { userId: ADA, actor: ACTOR, note: "before calling" });
+    await confirmContactsRead(deps(), { userId: ADA, actor: { ...ACTOR, category: "CASE" }, note: "again" });
+    expect(await t.owner`select actor, category, admin_id from ops_audit order by note`).toEqual([
+      { actor: "ops-cli:tester", category: "CASE", admin_id: null },
+      { actor: "ops-cli:tester", category: "PII", admin_id: null },
+    ]);
+  });
+});
+
 describe("confirmContacts", () => {
   it("confirmContacts restores the chosen snapshot, revokes sessions, undoes live changes, ends held recoveries and unfreezes in one transaction", async () => {
     const t1 = await recovered(5, T_EMAIL);
