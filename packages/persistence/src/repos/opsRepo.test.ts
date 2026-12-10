@@ -4,6 +4,7 @@ import { useTestDb } from "../test/harness.js";
 
 const t = useTestDb();
 const at = (iso: string) => new Date(iso);
+const LONG_AGO = "2026-01-01T00:00:00Z";
 
 describe("opsRepo", () => {
   it("upserts heartbeats and reads them back", async () => {
@@ -40,5 +41,22 @@ describe("opsRepo", () => {
     await expect(t.db.$client`delete from journal_entries`).rejects.toThrow(/permission denied/);
     await expect(t.db.$client`delete from outbox`).rejects.toThrow(/permission denied/);
     await expect(t.db.$client`delete from deposits`).rejects.toThrow(/permission denied/);
+  });
+
+  it("retention purges recon_observations older than 30 days", async () => {
+    const run = newId();
+    await t.owner`insert into recon_runs (id, label, trigger, started_at, status) values (${run}, 'REC-1', 'scheduled', ${LONG_AGO}, 'running')`;
+    const now = at("2026-03-01T00:00:00Z");
+    const cutoff = new Date(now.getTime() - 30 * 86_400_000);
+    const obs = (subject: string, when: string) =>
+      t.owner`insert into recon_observations (run_id, kind, subject_key, direction, amount, at) values (${run}, 'wallet_shortfall', ${subject}, 'shortfall', 1, ${when})`;
+    await obs("a", LONG_AGO);
+    await obs("b", LONG_AGO);
+    await obs("c", "2026-02-15T00:00:00Z");
+    expect(await t.uow.run((r) => r.ops.purgeBatch("recon_observations", cutoff, 1))).toBe(1);
+    expect(await t.uow.run((r) => r.ops.purgeBatch("recon_observations", cutoff, 1000))).toBe(1);
+    expect(await t.owner`select subject_key from recon_observations`).toEqual([{ subject_key: "c" }]);
+    // The run and its cases are kept.
+    expect(await t.owner`select count(*)::int as n from recon_runs`).toEqual([{ n: 1 }]);
   });
 });

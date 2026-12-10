@@ -1,0 +1,100 @@
+import { usd } from "@settle/contracts";
+import type { Adjustment, AdjustmentRepo, StoredAdjustmentSpec } from "@settle/ports";
+import { and, desc, eq, isNull } from "drizzle-orm";
+import type { Tx } from "../db.js";
+import { adjustments } from "../schema/index.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** jsonb holds no bigint: the amount is stored as a decimal string (a CHECK ties it to the amount column). */
+const specToJson = (spec: StoredAdjustmentSpec): Record<string, string> =>
+  Object.fromEntries(Object.entries(spec).map(([k, v]) => [k, typeof v === "bigint" ? v.toString() : String(v)]));
+
+const specFromJson = (j: Record<string, string>): StoredAdjustmentSpec => {
+  const amount = j["amount"];
+  if (amount === undefined || !/^[0-9]+$/.test(amount)) throw new Error("stored adjustment spec has no amount");
+  return { ...j, amount: usd(BigInt(amount)) } as StoredAdjustmentSpec;
+};
+
+const toAdjustment = (r: typeof adjustments.$inferSelect): Adjustment => ({
+  id: r.id,
+  serial: r.serial,
+  template: r.template,
+  spec: specFromJson(r.spec),
+  amount: usd(r.amount),
+  userId: r.userId,
+  reconCaseId: r.reconCaseId,
+  reversesId: r.reversesId,
+  reason: r.reason,
+  proposedBy: r.proposedBy,
+  proposedAt: r.proposedAt,
+  status: r.status,
+  decidedBy: r.decidedBy,
+  decidedAt: r.decidedAt,
+  decisionNote: r.decisionNote,
+  entryId: r.entryId,
+});
+
+export function createAdjustmentRepo(tx: Tx): AdjustmentRepo {
+  return {
+    async propose(a) {
+      const spec = a.spec;
+      const specUser = "userId" in spec ? spec.userId : null;
+      const [row] = await tx
+        .insert(adjustments)
+        .values({
+          id: a.id,
+          template: spec.template,
+          spec: specToJson(spec),
+          amount: spec.amount,
+          userId: a.userId === undefined ? specUser : a.userId,
+          reconCaseId: a.reconCaseId ?? null,
+          reversesId: spec.template === "reverse" ? spec.of : null,
+          reason: a.reason,
+          proposedBy: a.proposedBy,
+          proposedAt: a.proposedAt,
+        })
+        .returning({ id: adjustments.id, serial: adjustments.serial });
+      if (!row) throw new Error("adjustment insert returned nothing");
+      return row;
+    },
+
+    async get(idOrSerial) {
+      const where = UUID.test(idOrSerial) ? eq(adjustments.id, idOrSerial) : eq(adjustments.serial, idOrSerial);
+      const [r] = await tx.select().from(adjustments).where(where);
+      return r ? toAdjustment(r) : null;
+    },
+
+    async list(f) {
+      const rows = await tx
+        .select()
+        .from(adjustments)
+        .where(f.status ? eq(adjustments.status, f.status) : undefined)
+        .orderBy(desc(adjustments.proposedAt), desc(adjustments.id));
+      return rows.map(toAdjustment);
+    },
+
+    async forUpdate(serial) {
+      const [r] = await tx.select().from(adjustments).where(eq(adjustments.serial, serial)).for("update");
+      return r ? toAdjustment(r) : null;
+    },
+
+    async decide(id, d) {
+      const rows = await tx
+        .update(adjustments)
+        .set({ status: d.status, decidedBy: d.by, decidedAt: d.at, decisionNote: d.note })
+        .where(and(eq(adjustments.id, id), eq(adjustments.status, "proposed")))
+        .returning({ id: adjustments.id });
+      return rows.length === 1;
+    },
+
+    async setEntry(id, entryId) {
+      const rows = await tx
+        .update(adjustments)
+        .set({ entryId })
+        .where(and(eq(adjustments.id, id), eq(adjustments.status, "approved"), isNull(adjustments.entryId)))
+        .returning({ id: adjustments.id });
+      return rows.length === 1;
+    },
+  };
+}

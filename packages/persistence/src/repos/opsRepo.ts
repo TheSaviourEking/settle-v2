@@ -39,6 +39,7 @@ export function createOpsRepo(tx: Tx): OpsRepo {
           where: sql`recovery_attempts a where a.expires_at < ${c}::timestamptz and not (a.step = 'awaiting_review' and exists (
             select 1 from identity_checks ic where ic.id = a.document_check_id and ic.status in ('pending', 'screen_review', 'review')))`,
         },
+        recon_observations: { table: sql`recon_observations`, where: sql`recon_observations where at < ${c}::timestamptz` },
       }[kind];
       const rows = await tx.execute(sql`
         delete from ${table} where ctid in (select ctid from ${where} limit ${limit}) returning 1`);

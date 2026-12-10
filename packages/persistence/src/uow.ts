@@ -16,6 +16,8 @@ import { createRecoveryRepo } from "./repos/recoveryRepo.js";
 import { createSanctionsRepo } from "./repos/sanctionsRepo.js";
 import { createLedgerRepo } from "./repos/ledgerRepo.js";
 import { createWebhookRepo } from "./repos/webhookRepo.js";
+import { createReconRepo } from "./repos/reconRepo.js";
+import { createAdjustmentRepo } from "./repos/adjustmentRepo.js";
 
 /**
  * `cipher` seals PII columns (bank account numbers, ID numbers, addresses, recovery contacts) in the repos;
@@ -50,5 +52,7 @@ function reposFor(tx: Tx, cipher: FieldCipher, onCaseOpened: (c: CaseOpened) => 
     payouts: createPayoutRepo(tx),
     transfers: createTransferRepo(tx),
     withdrawAddresses: createWithdrawAddressRepo(tx),
+    recon: createReconRepo(tx),
+    adjustments: createAdjustmentRepo(tx),
   };
 }

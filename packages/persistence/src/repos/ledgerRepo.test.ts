@@ -79,7 +79,8 @@ describe("LedgerRepo", () => {
     const { uow } = ctx;
     await ensureDepositAccounts(uow);
     const drafts = Array.from({ length: 20 }, (_, i): JournalDraft => ({
-      kind: "adjustment",
+      // Any kind but adjustment, which needs an approved adjustments row (0036).
+      kind: "opening_balance",
       idempotencyKey: `adj:${i}`,
       // Alternate posting order so naive insertion order would lock balance rows in opposite orders.
       postings: i % 2
@@ -121,7 +122,7 @@ describe("LedgerRepo", () => {
     await expect(
       db.$client.begin(async (tx) => {
         const [e] = await tx`insert into journal_entries (id, kind, idempotency_key, cause)
-          values (gen_random_uuid(), 'adjustment', 'raw', '{}') returning id`;
+          values (gen_random_uuid(), 'opening_balance', 'raw', '{}') returning id`;
         await tx`insert into postings (entry_id, account_key, amount) values (${e?.id}, ${USER}, 5)`;
       }),
     ).rejects.toThrow(/unbalanced/);
@@ -149,7 +150,7 @@ describe("LedgerRepo", () => {
     await expect(
       db.$client.begin(async (tx) => {
         const [e] = await tx`insert into journal_entries (id, kind, idempotency_key, cause, created_txid)
-          values (gen_random_uuid(), 'adjustment', 'forged', '{}', '99999999'::xid8) returning id, created_txid = pg_current_xact_id() as mine`;
+          values (gen_random_uuid(), 'opening_balance', 'forged', '{}', '99999999'::xid8) returning id, created_txid = pg_current_xact_id() as mine`;
         expect(e?.["mine"]).toBe(true);
         await tx`insert into postings (entry_id, account_key, amount) values (${e?.["id"]}, ${USER}, -1), (${e?.["id"]}, ${HOLDER}, 1)`;
       }),
@@ -183,7 +184,7 @@ describe("LedgerRepo", () => {
       db.$client.begin(async (tx) => {
         await tx`create temp table postings (entry_id uuid, amount numeric)`;
         const [e] = await tx`insert into journal_entries (id, kind, idempotency_key, cause)
-          values (gen_random_uuid(), 'adjustment', 'shadow', '{}') returning id`;
+          values (gen_random_uuid(), 'opening_balance', 'shadow', '{}') returning id`;
         await tx`insert into public.postings (entry_id, account_key, amount) values (${e?.id}, ${USER}, 5)`;
         await tx`set constraints all immediate`;
       }),
@@ -199,7 +200,7 @@ describe("LedgerRepo", () => {
       owner.begin(async (tx) => {
         await tx`create temp table postings (entry_id uuid, amount numeric)`;
         const [e] = await tx`insert into public.journal_entries (id, kind, idempotency_key, cause)
-          values (gen_random_uuid(), 'adjustment', 'shadow', '{}') returning id`;
+          values (gen_random_uuid(), 'opening_balance', 'shadow', '{}') returning id`;
         await tx`insert into public.postings (entry_id, account_key, amount) values (${e?.id}, ${USER}, 5)`;
         await tx`set constraints all immediate`;
       }),
@@ -211,7 +212,7 @@ describe("LedgerRepo", () => {
     await ensureDepositAccounts(uow);
     await uow.run((r) => r.ledger.post(deposit()));
     await expect(uow.run((r) => r.ledger.post(deposit(1n)))).rejects.toThrow(IdempotencyConflictError);
-    await expect(uow.run((r) => r.ledger.post({ ...deposit(), kind: "adjustment" }))).rejects.toThrow(
+    await expect(uow.run((r) => r.ledger.post({ ...deposit(), kind: "opening_balance" }))).rejects.toThrow(
       IdempotencyConflictError,
     );
     const reordered = { ...deposit(), postings: [...deposit().postings].reverse() };
