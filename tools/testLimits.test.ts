@@ -25,6 +25,11 @@ describe("database test concurrency", () => {
     expect(cfg).not.toMatch(/maxWorkers|minWorkers|hookTimeout/);
   });
 
+  it.each(dbPackages)("%s runs the stall watch, so a failure during a host freeze says so", (p) => {
+    const cfg = read(`${p}/vitest.config.ts`);
+    expect(cfg).toMatch(p === "packages/persistence" ? /setupFiles: \["\.\/src\/test\/stallWatchSetup\.ts"\]/ : /setupFiles: \["@settle\/persistence\/testing\/stall-watch"\]/);
+  });
+
   it("the shared limits cap each package at 2 workers and give the clone 5 minutes", async () => {
     const { DB_TEST_LIMITS } = (await import("../packages/persistence/src/test/vitestLimits")) as {
       DB_TEST_LIMITS: { maxWorkers: number; minWorkers: number; hookTimeout: number; testTimeout: number };

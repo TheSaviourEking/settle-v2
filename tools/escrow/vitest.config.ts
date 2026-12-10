@@ -10,5 +10,7 @@ export default defineConfig({
     testTimeout: 120_000,
     include: ["src/**/*.test.ts"],
     globalSetup: ["@settle/persistence/testing/global-setup"],
+    // Says "host stall: Ns" beside a failure that happened while the process was frozen (packages/persistence/src/test/stallWatchSetup.ts).
+    setupFiles: ["@settle/persistence/testing/stall-watch"],
   },
 });

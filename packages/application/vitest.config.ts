@@ -8,5 +8,7 @@ export default defineConfig({
     ...DB_TEST_LIMITS,
     include: ["src/**/*.test.ts"],
     globalSetup: ["@settle/persistence/testing/global-setup"],
+    // Says "host stall: Ns" beside a failure that happened while the process was frozen (packages/persistence/src/test/stallWatchSetup.ts).
+    setupFiles: ["@settle/persistence/testing/stall-watch"],
   },
 });

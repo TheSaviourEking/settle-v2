@@ -25,6 +25,10 @@
     "./testing/vitest-limits": {
       "types": "./dist/test/vitestLimits.d.ts",
       "default": "./dist/test/vitestLimits.js"
+    },
+    "./testing/stall-watch": {
+      "types": "./dist/test/stallWatchSetup.d.ts",
+      "default": "./dist/test/stallWatchSetup.js"
     }
   },
   "scripts": {

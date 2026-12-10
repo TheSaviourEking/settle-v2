@@ -1,12 +1,21 @@
 import postgres from "postgres";
 import { migrate } from "../migrate.js";
-import { ADMIN_URL, APP_PASSWORD, TEMPLATE_LOCK_ID, testDbNames, urlFor } from "./config.js";
+import { ADMIN_URL, APP_PASSWORD, startRun, runStartedAt, TEMPLATE_LOCK_ID, testDbNames, urlFor } from "./config.js";
 
-/** Vitest globalSetup: builds this package's migrated template database once per run. */
+/** A run's databases outlive it only when its process died before teardown; after this long they are dropped. */
+const LEFTOVER_AGE_MS = 24 * 3600_000;
+
+/**
+ * Vitest globalSetup (named `setup` and `teardown`, no default export: vitest ignores `teardown` beside a default):
+ * names this run (the test processes inherit the id), builds the package's migrated template database once, and
+ * drops the run's databases at teardown.
+ */
 export async function setup(): Promise<void> {
+  startRun();
   const { template } = testDbNames();
   const admin = postgres(ADMIN_URL, { max: 1, onnotice: () => {} });
   try {
+    await sweepLeftovers(admin);
     // Session-level lock: serialises template builds against clones from any package or process.
     await admin`select pg_advisory_lock(${TEMPLATE_LOCK_ID})`;
     await admin.unsafe(`drop database if exists ${template} with (force)`);
@@ -17,4 +26,32 @@ export async function setup(): Promise<void> {
   }
 }
 
-export default setup;
+/** Drops this package's databases of this run: its template, every worker's clone and anything a test derived from one. */
+export async function teardown(): Promise<void> {
+  const { prefix } = testDbNames();
+  const admin = postgres(ADMIN_URL, { max: 1, onnotice: () => {} });
+  try {
+    const rows = await admin<{ datname: string }[]>`
+      select datname from pg_database where left(datname, ${prefix.length + 1}) = ${`${prefix}_`}`;
+    for (const r of rows) await admin.unsafe(`drop database if exists ${quoteIdent(r.datname)} with (force)`);
+  } finally {
+    await admin.end();
+  }
+}
+
+/** Best effort: test databases of runs that started over a day ago (their process died before its teardown). */
+async function sweepLeftovers(admin: postgres.Sql): Promise<void> {
+  try {
+    const rows = await admin<{ datname: string }[]>`select datname from pg_database where left(datname, 12) = 'settle_test_'`;
+    const cutoff = Date.now() - LEFTOVER_AGE_MS;
+    for (const { datname } of rows) {
+      const started = runStartedAt(datname);
+      if (started === null || started.getTime() >= cutoff) continue;
+      await admin.unsafe(`drop database if exists ${quoteIdent(datname)} with (force)`).catch(() => {});
+    }
+  } catch {
+    // Never fail a run over another run's leftovers.
+  }
+}
+
+const quoteIdent = (name: string): string => `"${name.replace(/"/g, '""')}"`;
