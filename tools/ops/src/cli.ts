@@ -1,7 +1,7 @@
-import { settleCheck } from "@settle/application";
+import { identityProved, maskContact, RECOVERY_AWAITING_MAX_MS, recoveryBankBuckets, recoveryHolds, settleCheck } from "@settle/application";
 import { loadPiiEnv } from "@settle/config";
 import { newId } from "@settle/contracts";
-import { createDb, createUnitOfWork, fieldCipherForEnv, type Db, type FieldCipher } from "@settle/persistence";
+import { createDb, createUnitOfWork, fieldCipherForEnv, recoveryBankKey, type Db, type FieldCipher } from "@settle/persistence";
 import type { Logger, RecoveryAttemptStep, RecoveryAttemptSummary, Repos, UnitOfWork } from "@settle/ports";
 
 export type CliIo = {
@@ -9,8 +9,10 @@ export type CliIo = {
   err(line: string): void;
   /**
    * `DATABASE_URL` is the OWNER connection, as for `config:set`: only the table owner may clear a freeze, lower a
-   * tier or delete a verified ID. `SETTLE_ENV` and the PII keys are read only by `kyc:decide`, which opens a
-   * held ID number to apply it.
+   * tier, delete a verified ID or release a recovery. `SETTLE_ENV` and the PII keys are read only by the commands
+   * that open or index personal data: `kyc:decide` (it opens a held ID number to apply it), `recovery:held` and
+   * `recovery:release` (they read an attempt, whose new contact is sealed) and `recovery:reset-bank` (it computes a
+   * bank account's blind index).
    */
   env: { DATABASE_URL?: string | undefined; SETTLE_ENV?: string | undefined; PII_KEYS?: string | undefined; PII_KEY_CURRENT?: string | undefined };
   now(): Date;
@@ -205,6 +207,15 @@ export async function main(run: (argv: string[], io: CliIo) => Promise<number>, 
 
 const uowOf = (db: Db, cipher: FieldCipher = closedCipher): UnitOfWork => createUnitOfWork(db, { cipher, log: quiet });
 
+/** The field cipher from the PII keys, for the commands that open or index personal data; or the exit code of its refusal. */
+function cipherOf(io: CliIo): FieldCipher | number {
+  try {
+    return fieldCipherForEnv(loadPiiEnv({ SETTLE_ENV: io.env.SETTLE_ENV, PII_KEYS: io.env.PII_KEYS, PII_KEY_CURRENT: io.env.PII_KEY_CURRENT }));
+  } catch (e) {
+    return fail(io, e instanceof Error ? e.message.replace(/^Invalid environment:\s*/, "") : "the PII keys are not set");
+  }
+}
+
 async function userIdOf(db: Db, username: string): Promise<string | null> {
   const rows = await db.$client<{ id: string }[]>`select id from users where username = ${username.trim().toLowerCase()}`;
   return rows[0]?.id ?? null;
@@ -286,12 +297,8 @@ export async function runKycDecide(argv: string[], io: CliIo): Promise<number> {
   if (decision !== "approve" && decision !== "reject") return fail(io, "the decision is approve or reject", DECIDE_USAGE);
   const n = noteOf(args.values);
   if ("error" in n) return fail(io, n.error, DECIDE_USAGE);
-  let cipher: FieldCipher;
-  try {
-    cipher = fieldCipherForEnv(loadPiiEnv({ SETTLE_ENV: io.env.SETTLE_ENV, PII_KEYS: io.env.PII_KEYS, PII_KEY_CURRENT: io.env.PII_KEY_CURRENT }));
-  } catch (e) {
-    return fail(io, e instanceof Error ? e.message.replace(/^Invalid environment:\s*/, "") : "the PII keys are not set");
-  }
+  const cipher = cipherOf(io);
+  if (typeof cipher === "number") return cipher;
   // settleCheck runs more than one transaction (an ID approval applies, then audits): a failure can fall between.
   const run = { what: "decide the check", ifFailed: "the decision may be partly applied; run the same command again to finish it", mutates: true };
   return withDb(io, run, async (db) => {
@@ -427,6 +434,142 @@ export async function runIdRelease(argv: string[], io: CliIo): Promise<number> {
     });
     if (!released) return fail(io, `user ${userId} has no verified ${asked.join(" or ")}; nothing was changed`);
     io.out(`user ${userId}: ${released.join(" and ")} released, tier 1, frozen`);
+    return 0;
+  });
+}
+
+const HELD_USAGE = "usage: pnpm ops:recovery:held";
+
+/**
+ * `pnpm ops:recovery:held`: every recovery of a known user waiting at `awaiting_review`, oldest first, so ops can pick
+ * one to release (`recovery:release`). One line each: the attempt id, the user id, when it started, its route,
+ * whether identity is proved (an ID try that passed, or an approved document) or still waits on a document, the new
+ * contact masked (`···9999`, `a···@example.com`), and what holds it (`frozen`, `recent_change`, `after_not_me`, or
+ * `none`: the sweep completes it once identity is proved), plus when ops released it. Read only and never audited;
+ * it never prints a contact in full. Needs the PII keys to open the contact. Ops only: no route answers this.
+ */
+export async function runRecoveryHeld(argv: string[], io: CliIo): Promise<number> {
+  const args = parse(argv, []);
+  if ("error" in args) return fail(io, args.error, HELD_USAGE);
+  if (args.positional.length > 0) return fail(io, "ops:recovery:held takes no arguments", HELD_USAGE);
+  const cipher = cipherOf(io);
+  if (typeof cipher === "number") return cipher;
+  return withDb(io, { what: "read held recoveries" }, async (db) => {
+    const ids = await db.$client<{ id: string }[]>`select id from recovery_attempts where step = 'awaiting_review' and user_id is not null order by created_at, id`;
+    const now = io.now();
+    const lines = await uowOf(db, cipher).run(async (r) => {
+      const ttl = (await r.config.effective("risk_settings", now)).value.notMeTokenTtlSeconds;
+      const out: string[] = [];
+      for (const { id } of ids) {
+        const a = await r.recovery.attemptById(id);
+        if (!a || a.userId === null) continue;
+        const frozen = (await r.accounts.getCashoutProfile(a.userId))?.frozenAt != null;
+        const holds = await recoveryHolds(r, { id: a.id, userId: a.userId, releasedAt: a.releasedAt }, { frozen, now, notMeTtlSeconds: ttl });
+        const route = a.documentCheckId === null ? "identity" : "document";
+        const identity = (await identityProved(r, a)) ? "proved" : "pending";
+        const contact = a.newContact ? maskContact(a.newContact) : "none";
+        const released = a.releasedAt ? ` released=${iso(a.releasedAt)}` : "";
+        out.push(`attempt ${a.id} user=${a.userId} since=${iso(a.createdAt)} via=${route} identity=${identity} contact=${contact} hold=${holds.join(",") || "none"}${released}`);
+      }
+      return out;
+    });
+    for (const l of lines) io.out(l);
+    io.out(`${lines.length} recovery(ies) at awaiting_review`);
+    return 0;
+  });
+}
+
+const RECOVERY_RELEASE_USAGE = "usage: pnpm ops:recovery:release <attemptId> --note <text> --yes";
+
+/**
+ * `pnpm ops:recovery:release <attemptId> --note <text> --yes`: lifts the 30-day hold after "It wasn't me" from one
+ * recovery, for a real owner who lost their contacts again (call the old contact first). In one transaction, as the
+ * owner, under the user-row lock (as `finishRecovery` takes it): sets the attempt's `released_at` (set once) and
+ * audits `recovery:release` with the attempt id. No freeze is needed or changed. It refuses, changing nothing:
+ *  - an unknown attempt, or one with no user;
+ *  - one not at `awaiting_review` (dead, done, or still under way);
+ *  - one already released;
+ *  - one older than `RECOVERY_AWAITING_MAX_MS` (7 days): the sweep ends it, and the person starts again;
+ *  - one on a frozen account: `ops:unfreeze --release-recoveries` decides those;
+ *  - one not held after "It wasn't me" (nothing to release; a `recent_change` hold ends by itself).
+ * The worker's sweep then completes it, if nothing else holds it and its identity is proved. Needs the PII keys: the
+ * attempt is read whole, its new contact included (never printed).
+ */
+export async function runRecoveryRelease(argv: string[], io: CliIo): Promise<number> {
+  const args = parse(argv, ["note"], ["yes"]);
+  if ("error" in args) return fail(io, args.error, RECOVERY_RELEASE_USAGE);
+  const [attemptId, ...extra] = args.positional;
+  if (attemptId === undefined || extra.length > 0 || !UUID.test(attemptId)) return fail(io, "expected one attempt id", RECOVERY_RELEASE_USAGE);
+  const n = noteOf(args.values);
+  if ("error" in n) return fail(io, n.error, RECOVERY_RELEASE_USAGE);
+  // The attempt is read whole, its new contact sealed: the keys open it (it is never printed).
+  const cipher = cipherOf(io);
+  if (typeof cipher === "number") return cipher;
+  const refused = confirmed(io, args.flags, RECOVERY_RELEASE_USAGE);
+  if (refused !== null) return refused;
+  return withDb(io, { what: "release the recovery", mutates: true }, async (db) => {
+    const at = io.now();
+    const actor = actorOf(io);
+    const done = await uowOf(db, cipher).run(async (r): Promise<string | null> => {
+      const seen = await r.recovery.attemptById(attemptId);
+      if (!seen || seen.userId === null) return `no recovery ${attemptId} of a known user`;
+      // The user-row lock first, as finishRecovery takes it, then the attempt read again.
+      const frozen = (await r.accounts.lockCashoutProfile(seen.userId))?.frozenAt != null;
+      const a = await r.recovery.attemptById(attemptId);
+      if (!a || a.userId === null) return `no recovery ${attemptId} of a known user`;
+      if (a.step !== "awaiting_review") return `recovery ${a.id} is ${a.step}: only one held at awaiting_review can be released`;
+      if (a.releasedAt !== null) return `recovery ${a.id} was already released at ${iso(a.releasedAt)}`;
+      if (at.getTime() - a.createdAt.getTime() > RECOVERY_AWAITING_MAX_MS) return `recovery ${a.id} is older than 7 days: the sweep ends it, and the person starts again`;
+      if (frozen) return `user ${a.userId} is frozen: use pnpm ops:unfreeze <username> --release-recoveries`;
+      const ttl = (await r.config.effective("risk_settings", at)).value.notMeTokenTtlSeconds;
+      const holds = await recoveryHolds(r, { id: a.id, userId: a.userId, releasedAt: a.releasedAt }, { frozen, now: at, notMeTtlSeconds: ttl });
+      if (!holds.includes("after_not_me")) return `recovery ${a.id} is not held after "It wasn't me" (holds: ${holds.join(", ") || "none"}); nothing to release`;
+      if (!(await r.recovery.releaseAttempt(a.id, at))) return `recovery ${a.id} could not be released`;
+      await r.compliance.audit({ at, actor, action: "recovery:release", subjectId: a.id, note: n.note });
+      return null;
+    });
+    if (done !== null) return fail(io, `${done}; nothing was changed`);
+    io.out(`attempt ${attemptId} released; the next sweep completes it`);
+    return 0;
+  });
+}
+
+const RESET_BANK_USAGE = "usage: pnpm ops:recovery:reset-bank <bankCode> <accountNumber> --note <text> --yes";
+
+/**
+ * `pnpm ops:recovery:reset-bank <bankCode> <accountNumber> --note <text> --yes`: clears the recovery limits of one
+ * bank account (the daily try cap, the call budget, the minute guard and the document cap and guard), for a real
+ * owner locked out for the day because someone spent the account's tries. Recovery keys every limit on the account's
+ * key (`bank_key`, its bank code and blind index), which SQL cannot compute, so this command computes it with the
+ * persistence code the bank step uses (`recoveryBankKey`) and names the buckets with the application's
+ * (`recoveryBankBuckets`). In one transaction, as the owner: deletes those buckets' events and audits
+ * `recovery:reset-bank` with the key (never the number). An account with nothing recorded is refused, with no audit.
+ * Needs the PII keys. A recovery that already ended (dead) stays ended: the person starts again.
+ */
+export async function runRecoveryResetBank(argv: string[], io: CliIo): Promise<number> {
+  const args = parse(argv, ["note"], ["yes"]);
+  if ("error" in args) return fail(io, args.error, RESET_BANK_USAGE);
+  const [bankCode, accountNumber, ...extra] = args.positional;
+  if (bankCode === undefined || accountNumber === undefined || extra.length > 0) return fail(io, "expected a bank code and an account number", RESET_BANK_USAGE);
+  // The bank step's own checks: a bank code of 3 to 6 digits and a 10-digit account number.
+  if (!/^\d{3,6}$/.test(bankCode) || !/^\d{10}$/.test(accountNumber)) return fail(io, "the bank code is 3 to 6 digits and the account number 10 digits", RESET_BANK_USAGE);
+  const n = noteOf(args.values);
+  if ("error" in n) return fail(io, n.error, RESET_BANK_USAGE);
+  const cipher = cipherOf(io);
+  if (typeof cipher === "number") return cipher;
+  const refused = confirmed(io, args.flags, RESET_BANK_USAGE);
+  if (refused !== null) return refused;
+  const key = recoveryBankKey(cipher, bankCode, accountNumber);
+  return withDb(io, { what: "reset the bank account's recovery limits", mutates: true }, async (db) => {
+    const at = io.now().toISOString();
+    const cleared = await db.$client.begin(async (sql) => {
+      const gone = await sql`delete from rate_events where bucket in ${sql(recoveryBankBuckets(key))} returning bucket`;
+      if (gone.length === 0) return 0;
+      await sql`insert into ops_audit (id, at, actor, action, subject_id, note) values (${newId()}, ${at}::timestamptz, ${actorOf(io)}, 'recovery:reset-bank', ${key}, ${n.note})`;
+      return gone.length;
+    });
+    if (cleared === 0) return fail(io, `no recovery limits recorded for that account at bank ${bankCode}; nothing was changed`);
+    io.out(`bank ${bankCode}: ${cleared} recovery limit event(s) cleared`);
     return 0;
   });
 }

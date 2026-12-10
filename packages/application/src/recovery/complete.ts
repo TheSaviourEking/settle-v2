@@ -64,6 +64,27 @@ async function pressedRecently(r: Repos, userId: string, a: { releasedAt: Date |
   return undone !== null && now.getTime() - undone.getTime() < ttlSeconds * 1000;
 }
 
+/** Why a recovery that proved identity is held at `awaiting_review` instead of completing. */
+export type RecoveryHold = "frozen" | "recent_change" | "after_not_me";
+
+/**
+ * Every hold on an attempt of `userId` now, in the order `finishRecovery` checks them (it acts on the first): the
+ * account frozen (`frozen`, read by the caller), another attempt's live change still in its hold period, a press of
+ * "It wasn't me" within `notMeTtlSeconds` unless ops released this attempt. Empty: nothing holds it. Read only;
+ * `ops recovery:held` lists them and `ops recovery:release` lifts only `after_not_me`.
+ */
+export async function recoveryHolds(
+  r: Repos,
+  a: { id: string; userId: string; releasedAt: Date | null },
+  o: { frozen: boolean; now: Date; notMeTtlSeconds: number },
+): Promise<RecoveryHold[]> {
+  const holds: RecoveryHold[] = [];
+  if (o.frozen) holds.push("frozen");
+  if (await recentChangeHolds(r, a.userId, a.id, o.now)) holds.push("recent_change");
+  if (await pressedRecently(r, a.userId, a, o.now, o.notMeTtlSeconds)) holds.push("after_not_me");
+  return holds;
+}
+
 const HELD_EVENT = { frozen: "recovery.held_frozen", recent_change: "recovery.held_recent_change", after_not_me: "recovery.held_after_not_me" } as const;
 
 /** An attempt waiting longer than this (from its start) is never completed: the sweep moves it to `dead`. */
@@ -136,13 +157,7 @@ export async function finishRecovery(
       // Held, changing nothing: a frozen account (someone pressed "It wasn't me", or ops froze it), until ops
       // unfreezes (which ends held attempts unless told to release them); or an account whose last recovery
       // change is still in its hold period (one change per hold, so the owner's not-me link stays the latest).
-      const hold = frozen
-        ? "frozen"
-        : (await recentChangeHolds(r, userId, before.id, now))
-          ? "recent_change"
-          : (await pressedRecently(r, userId, before, now, risk.notMeTokenTtlSeconds))
-            ? "after_not_me"
-            : null;
+      const hold = (await recoveryHolds(r, { id: before.id, userId, releasedAt: before.releasedAt }, { frozen, now, notMeTtlSeconds: risk.notMeTokenTtlSeconds }))[0] ?? null;
       // Already held: nothing is written or logged again on later passes.
       if (hold !== null && before.step === "awaiting_review") return ok({ step: "awaiting_review" as const });
       if (!(await r.recovery.advanceAttempt(before.id, fromSteps, { step: hold !== null ? "awaiting_review" : "done" }))) {

@@ -1,7 +1,10 @@
 import { newId } from "@settle/contracts";
 import type { NewContactChange } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
+import { createDb } from "../db.js";
+import { createUnitOfWork } from "../uow.js";
 import { testCipher, useTestDb } from "../test/index.js";
+import { recoveryBankKey } from "./recoveryRepo.js";
 
 const t = useTestDb();
 const ADA = "0192f0a0-0000-7000-8000-000000000001";
@@ -236,6 +239,41 @@ describe("recovery attempts", () => {
     await expect(t.db.$client`update recovery_attempts set released_at = now() where id = ${a.id}`).rejects.toThrow(/permission denied/);
     await t.owner`update recovery_attempts set released_at = ${NOW.toISOString()} where id = ${a.id}`;
     expect((await t.uow.run((r) => r.recovery.attemptById(a.id)))?.releasedAt).toEqual(NOW);
+  });
+
+  it("releaseAttempt marks one attempt at awaiting_review released, once, and only as the owner", async () => {
+    const [a, b, c] = [await attempt(), await attempt(), await attempt()];
+    await t.uow.run(async (r) => {
+      await r.recovery.advanceAttempt(a.id, "bank", { userId: ADA, step: "awaiting_review" });
+      await r.recovery.advanceAttempt(b.id, "bank", { userId: ADA, step: "awaiting_review" });
+      await r.recovery.advanceAttempt(c.id, "bank", { userId: ADA, step: "dead" });
+    });
+    await expect(t.uow.run((r) => r.recovery.releaseAttempt(a.id, NOW))).rejects.toThrow();
+    const ownerDb = createDb(t.ownerUrl, { max: 1 });
+    try {
+      const silent = { info: () => {}, warn: () => {}, error: () => {}, child: () => silent };
+      const owner = createUnitOfWork(ownerDb, { cipher: testCipher(), log: silent });
+      expect(await owner.run((r) => r.recovery.releaseAttempt(a.id, NOW))).toBe(true);
+      // Set once, only at awaiting_review, and a malformed id is no attempt.
+      expect(await owner.run((r) => r.recovery.releaseAttempt(a.id, at(MIN)))).toBe(false);
+      expect(await owner.run((r) => r.recovery.releaseAttempt(c.id, NOW))).toBe(false);
+      expect(await owner.run((r) => r.recovery.releaseAttempt("not-an-id", NOW))).toBe(false);
+    } finally {
+      await ownerDb.$client.end();
+    }
+    const released = await t.owner<{ id: string; released_at: Date | null }[]>`select id, released_at from recovery_attempts`;
+    const of = (id: string) => released.find((x) => x.id === id)?.released_at;
+    expect([of(a.id), of(b.id), of(c.id)]).toEqual([NOW, null, null]);
+  });
+
+  it("recoveryBankKey is the key the bank step stores", async () => {
+    const a = await attempt();
+    const bank = { bankCode: "058", accountNumber: "0123456789" };
+    await t.uow.run((r) => r.recovery.advanceAttempt(a.id, "bank", { step: "identity", bank }));
+    const stored = (await t.uow.run((r) => r.recovery.attemptById(a.id)))?.bankKey;
+    expect(recoveryBankKey(testCipher(), bank.bankCode, bank.accountNumber)).toBe(stored);
+    expect(recoveryBankKey(testCipher(), "058", "0123456780")).not.toBe(stored);
+    expect(recoveryBankKey(testCipher(), "044", bank.accountNumber)).not.toBe(stored);
   });
 
   it("the open-attempts-by-user index exists", async () => {

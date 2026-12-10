@@ -1131,6 +1131,11 @@ export interface RecoveryRepo {
    * many. Owner connection only (ops): the app role has no grant on the column, so it throws there.
    */
   releaseAttemptsOf(userId: string, steps: readonly RecoveryAttemptStep[], at: Date): Promise<number>;
+  /**
+   * Marks one attempt released at `at`, only while it is at `awaiting_review` and not released yet (`ops
+   * recovery:release`). False otherwise, or for an unknown id. Owner connection only, as `releaseAttemptsOf`.
+   */
+  releaseAttempt(id: string, at: Date): Promise<boolean>;
   /** Applies `patch` only if the attempt is at `fromStep` (or one of them). False otherwise: nothing changes. */
   advanceAttempt(id: string, fromStep: RecoveryAttemptStep | readonly RecoveryAttemptStep[], patch: RecoveryAttemptPatch): Promise<boolean>;
   /** Every user with an account of `bankCode` and `accountNumber` (looked up by blind index), verified or not. */

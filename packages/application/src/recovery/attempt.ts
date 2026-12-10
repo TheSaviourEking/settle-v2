@@ -96,7 +96,12 @@ const subjectOf = (a: RecoveryAttempt): string => a.userId ?? a.id;
  * an attempt that resolved a user and one that did not; the user's own Tier 2/3 counters are never read here. An
  * attempt past `bank` always has its key; the attempt id only stands in for one that somehow has none.
  */
-const bankBucket = (prefix: string, a: RecoveryAttempt): string => (a.bankKey !== null ? `${prefix}:bank:${a.bankKey}` : `${prefix}:attempt:${a.id}`);
+const bankBucket = (prefix: BankLimit, a: RecoveryAttempt): string => (a.bankKey !== null ? `${prefix}:bank:${a.bankKey}` : `${prefix}:attempt:${a.id}`);
+/** The limits keyed on the step-1 bank account: the daily try cap, the call budget, the minute guard, the document cap and guard. */
+const BANK_LIMITS = ["recovery:tries", "recovery:calls", "recovery:lookup", "recovery:documents", "recovery:document"] as const;
+type BankLimit = (typeof BANK_LIMITS)[number];
+/** Every rate bucket recovery keeps for one bank account key (`bankKey`): what `ops recovery:reset-bank` clears. */
+export const recoveryBankBuckets = (bankKey: string): string[] => BANK_LIMITS.map((p) => `${p}:bank:${bankKey}`);
 type Bucket = { bucket: string; limit: number; windowMs: number };
 
 /**

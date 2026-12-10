@@ -11,7 +11,7 @@ import { resolveSession } from "../identity/sessions.js";
 import { issueSession } from "../identity/issue.js";
 import { detailOf } from "../payouts/refusal.js";
 import { NOTIFY_SECURITY } from "../transfers/withdrawAddresses.js";
-import { recoveryBank, recoveryCheckup, recoveryContact, recoveryDocument, recoveryIdentity, recoveryStatus, recoveryVerify, startRecovery, type RecoveryDeps } from "./attempt.js";
+import { recoveryBank, recoveryBankBuckets, recoveryCheckup, recoveryContact, recoveryDocument, recoveryIdentity, recoveryStatus, recoveryVerify, startRecovery, type RecoveryDeps } from "./attempt.js";
 import { completeAwaitingRecoveries, completeRecovery } from "./complete.js";
 
 const t = useTestDb();
@@ -314,7 +314,7 @@ describe("recoveryIdentity", () => {
     await holds(ADA, { nin: NIN });
     const token = await atIdentity();
     // Another real NIN with Ada's name: the lookup runs, but the stored NIN differs.
-    expect(codeOf(await recoveryIdentity(deps(), token, { kind: "nin", number: OTHER_NIN }))).toBe("RECOVERY_NO_MATCH");
+    expect(codeOf(await recoveryIdentity(deps(), token, { kind: "nin", number: "12345678909" }))).toBe("RECOVERY_NO_MATCH");
     later();
     expect(await recoveryIdentity(deps(), token, { kind: "nin", number: NIN })).toEqual(ok({ step: "contact" }));
     expect(calls.lookup).toBe(2);
@@ -636,6 +636,20 @@ describe("recoveryDocument", () => {
     const token = await atIdentity();
     expect(codeOf(await recoveryDocument(deps(), token, { front: new Uint8Array([1, 2, 3, 4]), selfie: JPEG }))).toBe("UPLOAD_INVALID");
     expect(calls.submit).toBe(0);
+  });
+});
+
+describe("recoveryBankBuckets", () => {
+  it("names every limit a recovery spends on its bank account, and nothing else", async () => {
+    const token = await atIdentity();
+    const key = (await t.owner<{ bank_key: string }[]>`select bank_key from recovery_attempts where token_sha256 = ${sha(token)}`)[0]?.bank_key ?? "";
+    // A NIN try (the try cap, the call budget and the minute guard), then a document (its cap and guard).
+    expect(codeOf(await recoveryIdentity(deps(), token, { kind: "nin", number: "12345678909" }))).toBe("RECOVERY_NO_MATCH");
+    later();
+    expect(await recoveryDocument(deps(), token, { front: JPEG, selfie: JPEG })).toEqual(ok({ step: "contact" }));
+    const spent = (await t.owner<{ bucket: string }[]>`select distinct bucket from rate_events where bucket like 'recovery:%' order by bucket`).map((r) => r.bucket);
+    expect(spent).toEqual([...recoveryBankBuckets(key)].sort());
+    expect(recoveryBankBuckets(key)).toHaveLength(5);
   });
 });
 

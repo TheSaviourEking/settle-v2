@@ -13,6 +13,13 @@ const LABEL = {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * A step-1 bank account as recovery keys its limits (`recovery_attempts.bank_key`): the bank code and the account
+ * number's blind index, the keying `bank_accounts` uses. Never the number itself. The bank step stores it, and the
+ * ops CLI finds a bank account's recovery limits by it (`ops:recovery:reset-bank`): the one place it is computed.
+ */
+export const recoveryBankKey = (cipher: FieldCipher, bankCode: string, accountNumber: string): string => `${bankCode}:${cipher.index(accountNumber)}`;
+
 /** Contacts are sealed on write and opened on read: callers never see sealed values. */
 export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
   const toAttempt = (r: typeof recoveryAttempts.$inferSelect): RecoveryAttempt => ({
@@ -126,12 +133,22 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
       return rows.length;
     },
 
+    async releaseAttempt(id, at) {
+      if (!UUID.test(id)) return false;
+      const rows = await tx
+        .update(recoveryAttempts)
+        .set({ releasedAt: at })
+        .where(and(eq(recoveryAttempts.id, id), eq(recoveryAttempts.step, "awaiting_review"), isNull(recoveryAttempts.releasedAt)))
+        .returning({ id: recoveryAttempts.id });
+      return rows.length === 1;
+    },
+
     async advanceAttempt(id, fromStep, patch: RecoveryAttemptPatch) {
       if (!UUID.test(id)) return false;
       const { newContact, bank, ...rest } = patch;
       const set: Partial<typeof recoveryAttempts.$inferInsert> = { ...rest };
       // The same keying as bank_accounts (bank code and blind index): the number itself is never stored here.
-      if (bank !== undefined) set.bankKey = `${bank.bankCode}:${cipher.index(bank.accountNumber)}`;
+      if (bank !== undefined) set.bankKey = recoveryBankKey(cipher, bank.bankCode, bank.accountNumber);
       if (newContact !== undefined) {
         set.newContactKind = newContact?.kind ?? null;
         set.newContactValueSealed = newContact === null ? null : cipher.seal(newContact.value, LABEL.attemptContact);

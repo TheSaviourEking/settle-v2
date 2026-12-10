@@ -23,8 +23,18 @@ export {
   recoveryVerify,
   RECOVERY_CODE_TRIES,
   RECOVERY_IDENTITY_TRIES,
+  recoveryBankBuckets,
   startRecovery,
   type RecoveryDeps,
 } from "./recovery/attempt.js";
-export { completeAwaitingRecoveries, completeRecovery, RECOVERY_AWAITING_MAX_MS, RECOVERY_SWEEP_BATCH, type CompleteRecoveryDeps } from "./recovery/complete.js";
+export {
+  completeAwaitingRecoveries,
+  completeRecovery,
+  identityProved,
+  RECOVERY_AWAITING_MAX_MS,
+  RECOVERY_SWEEP_BATCH,
+  recoveryHolds,
+  type CompleteRecoveryDeps,
+  type RecoveryHold,
+} from "./recovery/complete.js";
 export { notMe, notMeStatus, type NotMeDeps, type NotMeStatus } from "./recovery/notMe.js";
