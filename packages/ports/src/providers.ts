@@ -239,6 +239,16 @@ export interface ChainObserver {
     addresses: string[],
     fromBlock: bigint,
   ): Promise<Outcome<{ transfers: ObservedTransfer[]; scannedTo: bigint }>>;
+  /**
+   * The on-chain balance of every enabled token for `chain`, for each of `addresses`, read at `atBlock`.
+   * One entry per address and token that was read. An address that could not be read is MISSING from
+   * `ok`, never reported as 0. At most 50 addresses per call (more is `rejected`).
+   */
+  tokenBalances(
+    chain: Chain,
+    addresses: string[],
+    atBlock: bigint,
+  ): Promise<Outcome<Array<{ address: string; asset: Asset; amount: Usd }>>>;
 }
 
 export interface BankDirectory {

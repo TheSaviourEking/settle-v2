@@ -3,12 +3,14 @@ import {
   ok,
   rejected,
   unknown,
+  type Asset,
   type Chain,
   type Outcome,
+  type Usd,
 } from "@settle/contracts";
 import type { ChainObserver, ObservedTransfer } from "@settle/ports";
 import { createRpcClient, DEFAULT_TIMEOUT_MS, type RpcClient } from "./rpc.js";
-import { findToken, toUsd } from "./tokens.js";
+import { findToken, toUsd, TOKENS } from "./tokens.js";
 
 export const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 export const MAX_BLOCK_RANGE = 2_000n;
@@ -124,6 +126,8 @@ async function headOf(rpc: RpcClient): Promise<Outcome<bigint>> {
   return ok(BigInt(r.value));
 }
 
+const BALANCE_OF = "0x70a08231";
+const BALANCE_WORD = /^0x[0-9a-fA-F]{1,64}$/;
 const pad = (address: string) => `0x${"0".repeat(24)}${address.slice(2)}`;
 const hex = (n: bigint) => `0x${n.toString(16)}`;
 
@@ -244,6 +248,41 @@ export function createEvmObserver(cfg: EvmObserverConfig): ChainObserver {
         scannedTo = end;
       }
       return ok({ transfers, scannedTo });
+    },
+
+    /**
+     * `eth_call balanceOf(address)` at `atBlock` for every enabled token on `chain`, in one JSON-RPC batch.
+     * A failed or malformed item leaves that address and token out: an unread balance is never 0.
+     */
+    async tokenBalances(chain, addresses, atBlock) {
+      const rpc = client(chain);
+      if (!rpc) return rejected("CHAIN_NOT_CONFIGURED", `no RPC configured for ${chain}`);
+      if (addresses.length > MAX_ADDRESSES) return rejected("TOO_MANY_ADDRESSES", `at most ${MAX_ADDRESSES} addresses per call`);
+      if (atBlock < 0n) return rejected("INVALID_BLOCK", "atBlock must not be negative");
+      const wanted = [...new Set(addresses.map((a) => normalizeAddress(chain, a)))];
+      if (wanted.some((a) => !ADDRESS.test(a))) return rejected("INVALID_ADDRESS", "address must be 20 bytes of hex");
+      const tokens = TOKENS.filter((t) => t.enabled && t.chain === chain);
+
+      const queries: Array<{ address: string; asset: Asset; decimals: number }> = [];
+      const calls: Array<{ method: string; params: unknown[] }> = [];
+      for (const address of wanted) {
+        for (const t of tokens) {
+          queries.push({ address, asset: t.asset, decimals: t.decimals });
+          calls.push({
+            method: "eth_call",
+            params: [{ to: t.contract, data: `${BALANCE_OF}${address.slice(2).padStart(64, "0")}` }, hex(atBlock)],
+          });
+        }
+      }
+      const r = await rpc.batch(calls);
+      if (r.kind !== "ok") return r;
+      const out: Array<{ address: string; asset: Asset; amount: Usd }> = [];
+      queries.forEach((q, i) => {
+        const item = r.value[i];
+        if (!item || !item.ok || typeof item.result !== "string" || !BALANCE_WORD.test(item.result)) return;
+        out.push({ address: q.address, asset: q.asset, amount: toUsd(BigInt(item.result), q.decimals) });
+      });
+      return ok(out);
     },
   };
 }

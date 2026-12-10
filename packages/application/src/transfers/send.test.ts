@@ -178,6 +178,7 @@ const observerOf = () => ({
   transfersInTx: (c: "base", h: string) => chain.transfersInTx(c, h),
   txReceipt: (c: "base", h: string) => chain.txReceipt(c, h),
   transfersTo: (c: "base", a: string[], f: bigint) => chain.transfersTo(c, a, f),
+  tokenBalances: (c: "base", a: string[], b: bigint) => chain.tokenBalances(c, a, b),
 });
 
 /** The fake chain read at most 10 000 blocks per scan, recording where each scan started. */
@@ -187,6 +188,7 @@ const windowedObserver = () => {
     head: (c: "base") => chain.head(c),
     transfersInTx: (c: "base", h: string) => chain.transfersInTx(c, h),
     txReceipt: (c: "base", h: string) => chain.txReceipt(c, h),
+    tokenBalances: (c: "base", a: string[], b: bigint) => chain.tokenBalances(c, a, b),
     transfersTo: async (c: "base", a: string[], from: bigint) => {
       starts.push(from);
       const r = await chain.transfersTo(c, a, from);
