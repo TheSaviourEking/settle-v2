@@ -113,6 +113,20 @@ describe("checkWithdrawAddress", () => {
     expect(screenCalls).toBe(0);
   });
 
+  it("a frozen account hears it is frozen, not TIER_REQUIRED, at any tier (141)", async () => {
+    for (const tier of [1, 2]) {
+      await t.owner`update users set tier = ${tier}, frozen_at = ${NOW} where id = ${ADA}`;
+      const c = await checkWithdrawAddress(deps(), ADA, { address: LEDGER });
+      expect(codeOf(c), `tier ${tier}`).toBe("ACCOUNT_FROZEN");
+      expect(c.kind === "rejected" && c.message).toMatch(/frozen.*Nothing was saved\. Your balance is safe\./);
+    }
+    expect(await rows()).toEqual([]);
+    expect(screenCalls).toBe(0);
+    // Withdrawals switched off still say so first: no crypto word for a frozen account either.
+    await config("feature_flags", 2, { ...FLAGS, withdrawalsEnabled: false });
+    expect(codeOf(await checkWithdrawAddress(deps(), ADA, { address: LEDGER }))).toBe("WITHDRAWALS_OFF");
+  });
+
   it("withdrawals switched off refuse with WITHDRAWALS_OFF", async () => {
     await config("feature_flags", 2, { ...FLAGS, withdrawalsEnabled: false });
     expect(codeOf(await checkWithdrawAddress(deps(), ADA, { address: LEDGER }))).toBe("WITHDRAWALS_OFF");
@@ -203,6 +217,15 @@ describe("addWithdrawAddress", () => {
     expect((await addWithdrawAddress(deps(), ADA, { pendingId: p1, code: c1 })).kind).toBe("ok");
     // A code is used once.
     expect(codeOf(await addWithdrawAddress(deps(), ADA, { pendingId: p1, code: c1 }))).not.toBe("ok");
+  });
+
+  it("an account frozen between the check and the code is refused as frozen, and nothing is added (141)", async () => {
+    const pendingId = await check();
+    const code = await codeFor(pendingId);
+    await t.owner`update users set frozen_at = ${NOW} where id = ${ADA}`;
+    expect(codeOf(await addWithdrawAddress(deps(), ADA, { pendingId, code }))).toBe("ACCOUNT_FROZEN");
+    expect((await rows())[0]?.state).toBe("pending");
+    expect(await t.owner`select 1 from outbox where topic = ${NOTIFY_SECURITY}`).toHaveLength(0);
   });
 
   it("a code for another user's pending address does not add it", async () => {

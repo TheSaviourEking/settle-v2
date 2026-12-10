@@ -49,6 +49,20 @@ export function withdrawalsAllowed(flags: FeatureFlags, profile: Pick<CashoutPro
   return null;
 }
 
+/**
+ * Saving an address: `withdrawalsAllowed`, except that a frozen account hears it is frozen before any tier hint
+ * (D9, deferred item 141): telling a frozen Tier 2 person to verify would send them the wrong way. Withdrawals
+ * switched off still answer WITHDRAWALS_OFF first, so a frozen account sees no crypto word either.
+ */
+export async function addressSaveAllowedAt(r: Repos, profile: Pick<CashoutProfile, "tier" | "frozenAt">, now: Date): Promise<Outcome<never> | null> {
+  const flags = (await r.config.effective("feature_flags", now)).value;
+  if (!flags.withdrawalsEnabled) return withdrawalsOff();
+  if (profile.frozenAt !== null) {
+    return refuse("ACCOUNT_FROZEN", "Your account is frozen while we look into it, so you can't add an address. Nothing was saved. Your balance is safe.");
+  }
+  return withdrawalsAllowed(flags, profile, (await r.config.effective("limit_tiers", now)).value);
+}
+
 /** `withdrawalsAllowed` with the flags and limits in force at `now`. */
 export async function withdrawalsAllowedAt(r: Repos, profile: Pick<CashoutProfile, "tier">, now: Date): Promise<Outcome<never> | null> {
   return withdrawalsAllowed((await r.config.effective("feature_flags", now)).value, profile, (await r.config.effective("limit_tiers", now)).value);
@@ -96,7 +110,7 @@ const viewOf = (a: WithdrawAddressRecord, now: Date): WithdrawAddressView => {
 
 /**
  * Step 1 of adding an address: checks it and stores it `pending` for ten minutes, ready for a step-up code
- * bound to its id. Refuses, storing nothing: withdrawals off or below Tier 2; a malformed address or a bad
+ * bound to its id. Refuses, storing nothing: withdrawals off, the account frozen, or below Tier 2; a malformed address or a bad
  * EIP-55 checksum (ADDRESS_INVALID); a Settle wallet (ADDRESS_IS_SETTLE_USER); an address already saved
  * (CONFLICT); and anything screening does not call `clear`. Checking a pending address again replaces it.
  */
@@ -109,7 +123,7 @@ export async function checkWithdrawAddress(
   const gate = await deps.uow.run(async (r) => {
     const profile = await r.accounts.getCashoutProfile(userId);
     if (!profile) return refuse("NOT_FOUND", "Not found");
-    return withdrawalsAllowedAt(r, profile, now);
+    return addressSaveAllowedAt(r, profile, now);
   });
   if (gate) return gate;
 
@@ -146,7 +160,7 @@ export async function checkWithdrawAddress(
 async function pendingGate(r: Repos, userId: string, pendingId: string, now: Date): Promise<Outcome<never> | null> {
   const profile = await r.accounts.getCashoutProfile(userId);
   if (!profile) return refuse("NOT_FOUND", NOT_FOUND);
-  const allowed = await withdrawalsAllowedAt(r, profile, now);
+  const allowed = await addressSaveAllowedAt(r, profile, now);
   if (allowed) return allowed;
   const row = await r.withdrawAddresses.get(userId, pendingId);
   if (!row || row.state !== "pending") return refuse("NOT_FOUND", NOT_FOUND);
