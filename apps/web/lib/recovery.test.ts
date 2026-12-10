@@ -249,7 +249,7 @@ describe("the not-me done screen (M3)", () => {
       expect(NOT_ME_DONE[k].title).toBe("We froze your money. It's safe.");
       expect(NOT_ME_DONE[k].rest).not.toContain("codes go where they went before");
     }
-    // No contact value and no provider name in any of it.
-    expect(JSON.stringify(NOT_ME_DONE)).not.toMatch(/@|\+234|Dojah|OnSwitch|Resend|Twilio|Termii/);
+    // No contact value in any of it (tools/providerNames.test.ts keeps provider names out of apps/web).
+    expect(JSON.stringify(NOT_ME_DONE)).not.toMatch(/@|\+234/);
   });
 });
