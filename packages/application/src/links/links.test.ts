@@ -208,7 +208,7 @@ describe("requests addressed to a user", () => {
     expect(await createLink(late, U1, { amount: parseUsd("5"), requestFrom: "@Bob" })).toEqual({
       kind: "rejected",
       code: "RATE_LIMITED",
-      message: "You've asked Bob a few times today. Try again tomorrow.",
+      message: "You've asked Bob a few times today. Nothing was changed. Try again tomorrow.",
     });
     expect(await rows(REQ)).toHaveLength(3);
     expect(await listLinks(deps(), U1)).toHaveLength(3);

@@ -55,7 +55,7 @@ export async function createIntent(
     // Serialise per payee so concurrent creates cannot overshoot the cap.
     await r.links.lockIntents(payee.userId);
     if ((await r.links.countLiveIntents(payee.userId, now)) >= MAX_LIVE_INTENTS) {
-      return rejected("RATE_LIMITED", "Too many open payments for this person. Try again later.");
+      return rejected("RATE_LIMITED", "Too many open payments for this person. Nothing was changed. Try again later.");
     }
     await r.links.insertIntent({
       id: intentId,

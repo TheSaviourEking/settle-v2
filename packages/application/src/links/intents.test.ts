@@ -220,7 +220,11 @@ describe("createIntent", () => {
     await setup();
     const c = clock();
     for (let k = 0; k < 20; k++) await createIntent(deps({ clock: c }), input());
-    expect(code(await createIntent(deps({ clock: c }), input()))).toBe("RATE_LIMITED");
+    expect(await createIntent(deps({ clock: c }), input())).toMatchObject({
+      kind: "rejected",
+      code: "RATE_LIMITED",
+      message: "Too many open payments for this person. Nothing was changed. Try again later.",
+    });
     await t.owner`update payer_intents set status = 'matched' where id in (select id from payer_intents limit 1)`;
     expect((await createIntent(deps({ clock: c }), input())).kind).toBe("ok");
     c.advance(2 * 60 * 60_000); // all remaining expire

@@ -103,7 +103,7 @@ describe("POST /links rate limits", () => {
     for (let i = 0; i < 3; i++) expect((await api.call("POST", "/v1/links", { cookie: ada.token, json: { amount: "5000000", requestFrom: "bob" } })).status).toBe(200);
     const res = await api.call("POST", "/v1/links", { cookie: ada.token, json: { amount: "5000000", requestFrom: "bob" } });
     expect(res.status).toBe(429);
-    expect((await json(res))["error"]).toMatchObject({ code: "RATE_LIMITED", message: "You've asked Bob Okafor a few times today. Try again tomorrow." });
+    expect((await json(res))["error"]).toMatchObject({ code: "RATE_LIMITED", message: "You've asked Bob Okafor a few times today. Nothing was changed. Try again tomorrow." });
     expect(await api.t.owner`select 1 from outbox where topic = 'notify.request_received'`).toHaveLength(3);
   });
 });
