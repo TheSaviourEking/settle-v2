@@ -36,13 +36,20 @@ const quote = (over: Partial<TransferQuoteRecord> = {}): TransferQuoteRecord => 
   ...over,
 });
 
+/**
+ * Serials are UNIQUE: a counter, not random bits (the last 4 hex digits of an id are only 16 random bits, so two
+ * makes in one test could draw the same serial).
+ */
+let serialSeq = 0;
+const nextSerial = (): string => `STL-${(++serialSeq).toString(36).toUpperCase().padStart(4, "0")}-0001`;
+
 /** Quote + transfer through the app role's repo. */
 async function make(over: Partial<NewTransfer> = {}, qOver: Partial<TransferQuoteRecord> = {}): Promise<NewTransfer> {
   const q = quote({ ...qOver, ...(over.userId ? { userId: over.userId } : {}), ...(over.amountUsd ? { amountUsd: over.amountUsd } : {}) });
   const n: NewTransfer = {
     id: newId(),
     userId: q.userId,
-    serial: `STL-${newId().slice(-4).toUpperCase()}-0001`,
+    serial: nextSerial(),
     quoteId: q.id,
     kind: q.kind,
     recipientUserId: q.recipientUserId,

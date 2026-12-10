@@ -90,7 +90,11 @@ describe("configRepo", () => {
     // And 0029 version 5 of risk_settings (the sanctions list guards): its config part only, as for 0014.
     const sanctions = readFileSync(fileURLToPath(new URL("../../migrations/0029_sanctions_list.sql", import.meta.url)), "utf8");
     await t.owner.unsafe(sanctions.slice(sanctions.indexOf("INSERT INTO config_versions")));
-    const effective = <K extends ConfigKind>(k: K) => t.uow.run((r) => r.config.effective(k, new Date(Date.now() + 1_000))); // the migrations take effect at their run time
+    // The migrations take effect at their run time, in database time: read a second later by the same clock, never the
+    // host's (the database's clock can run ahead of it).
+    const [clock] = await t.owner<{ at: Date }[]>`select now() + interval '1 second' as at`;
+    if (!clock) throw new Error("no database time");
+    const effective = <K extends ConfigKind>(k: K) => t.uow.run((r) => r.config.effective(k, clock.at));
     expect(await effective("fee_schedule")).toEqual({ version: 1, value: { cashoutFeeBps: 80 } });
     expect((await effective("limit_tiers")).value).toEqual({
       tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } },
