@@ -1,13 +1,13 @@
 import postgres from "postgres";
 import { describe, expect, it } from "vitest";
 import { runMigrator } from "./migrateCli.js";
-import { APP_LOGIN, APP_PASSWORD, urlFor } from "./test/config.js";
+import { ADMIN_LOGIN_PASSWORD, APP_LOGIN, APP_PASSWORD, urlFor } from "./test/config.js";
 import { useTestDb } from "./test/harness.js";
 
 const t = useTestDb();
 // The login role is cluster-wide and shared with parallel test packages: never rotate it here.
 const opts = { rotatePassword: false };
-const env = () => ({ DATABASE_URL: t.ownerUrl, SETTLE_ENV: "ci", DATABASE_APP_PASSWORD: APP_PASSWORD });
+const env = () => ({ DATABASE_URL: t.ownerUrl, SETTLE_ENV: "ci", DATABASE_APP_PASSWORD: APP_PASSWORD, DATABASE_ADMIN_PASSWORD: ADMIN_LOGIN_PASSWORD });
 const fakeSchema = async (): Promise<boolean> =>
   Boolean((await t.owner<{ n: string | null }[]>`select to_regnamespace('fake')::text as n`)[0]?.n);
 
@@ -36,7 +36,7 @@ describe("runMigrator (the migrate one-off)", () => {
   it("--with-fakes is refused on production and with SETTLE_ENV unset, before anything is applied", async () => {
     // An unreachable database: a refusal that came after migrate() started would be a connection error.
     const nowhere = "postgres://owner:owner@127.0.0.1:1/nowhere";
-    const prod = { DATABASE_URL: nowhere, SETTLE_ENV: "production", DATABASE_APP_PASSWORD: "x".repeat(32) };
+    const prod = { DATABASE_URL: nowhere, SETTLE_ENV: "production", DATABASE_APP_PASSWORD: "x".repeat(32), DATABASE_ADMIN_PASSWORD: "z".repeat(32) };
     await expect(runMigrator(["--with-fakes"], prod, opts)).rejects.toThrow(/--with-fakes is refused when SETTLE_ENV=production/);
     await expect(runMigrator(["--", "--with-fakes"], { DATABASE_URL: nowhere }, opts)).rejects.toThrow(/--with-fakes needs SETTLE_ENV/);
     // And against a real database, nothing fake appears.
@@ -50,6 +50,11 @@ describe("runMigrator (the migrate one-off)", () => {
     expect(await runMigrator(["--no-fakes"], env(), opts)).toMatch(/up to date|applied/);
     expect(await fakeSchema()).toBe(false);
     await expect(runMigrator(["--no-fakes", "--with-fakes"], env(), opts)).rejects.toThrow(/--no-fakes.*--with-fakes|--with-fakes.*--no-fakes/);
+  });
+
+  it("needs DATABASE_ADMIN_PASSWORD on production, before anything is applied", async () => {
+    const nowhere = "postgres://owner:owner@127.0.0.1:1/nowhere";
+    await expect(runMigrator([], { DATABASE_URL: nowhere, SETTLE_ENV: "production", DATABASE_APP_PASSWORD: "x".repeat(32) }, opts)).rejects.toThrow(/DATABASE_ADMIN_PASSWORD is required/);
   });
 
   it("needs DATABASE_URL and refuses unknown flags", async () => {

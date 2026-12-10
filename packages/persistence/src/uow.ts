@@ -18,6 +18,7 @@ import { createLedgerRepo } from "./repos/ledgerRepo.js";
 import { createWebhookRepo } from "./repos/webhookRepo.js";
 import { createReconRepo } from "./repos/reconRepo.js";
 import { createAdjustmentRepo } from "./repos/adjustmentRepo.js";
+import { createAdminRepo } from "./repos/adminRepo.js";
 
 /**
  * `cipher` seals PII columns (bank account numbers, ID numbers, addresses, recovery contacts) in the repos;
@@ -37,6 +38,7 @@ export function createUnitOfWork(db: Db, opts: { cipher: FieldCipher; log: Logge
 
 function reposFor(tx: Tx, cipher: FieldCipher, onCaseOpened: (c: CaseOpened) => void): Repos {
   return {
+    admin: createAdminRepo(tx),
     compliance: createComplianceRepo(tx, cipher, onCaseOpened),
     recovery: createRecoveryRepo(tx, cipher),
     sanctions: createSanctionsRepo(tx),

@@ -273,7 +273,22 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
     },
 
     async audit(row) {
-      await tx.insert(opsAudit).values({ id: newId(), ...row });
+      // Column by column: a caller's wider actor (an AdminActor's role, name or session) never reaches the row.
+      await tx.insert(opsAudit).values({
+        id: newId(),
+        at: row.at,
+        actor: row.actor,
+        action: row.action,
+        subjectId: row.subjectId,
+        note: row.note,
+        adminId: row.adminId ?? null,
+        category: row.category ?? null,
+        target: row.target ?? null,
+        before: row.before ?? null,
+        after: row.after ?? null,
+        requestId: row.requestId ?? null,
+        auth: row.auth ?? null,
+      });
     },
 
     async audited(action, subjectId) {

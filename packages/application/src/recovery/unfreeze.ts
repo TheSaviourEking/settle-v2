@@ -1,4 +1,4 @@
-import type { Clock, ContactRef, RecoveryAttemptStep, RecoveryAttemptSummary, Repos, UnitOfWork } from "@settle/ports";
+import type { AuditCategory, AuditRow, Clock, ContactRef, RecoveryAttemptStep, RecoveryAttemptSummary, Repos, UnitOfWork } from "@settle/ports";
 import { maskContact } from "../compliance/notices.js";
 import { notMeChain, type NotMeChain } from "./chain.js";
 import { RECOVERY_AWAITING_MAX_MS, recoveryHolds } from "./complete.js";
@@ -7,7 +7,25 @@ import { RECOVERY_AWAITING_MAX_MS, recoveryHolds } from "./complete.js";
  * Who an ops or admin action is audited as. Spread into every audit row this module writes, so a wider actor (the
  * console's admin id, request id and auth) reaches the row with no edit here.
  */
-export type AuditActor = { actor: string };
+export type AuditActor = { actor: string; adminId?: string; requestId?: string; auth?: string; category?: AuditCategory };
+
+/** The audit category of each action this module writes, used when the actor names none (the CLI's). */
+export const UNFREEZE_AUDIT_CATEGORY = {
+  unfreeze: "USR",
+  "unfreeze:release-recovery": "USR",
+  "contacts:confirm": "USR",
+  "unfreeze:read-contacts": "PII",
+  "contacts:read": "PII",
+  "recovery:release": "CASE",
+} as const satisfies Record<string, AuditCategory>;
+type UnfreezeAuditAction = keyof typeof UNFREEZE_AUDIT_CATEGORY;
+
+/** One audit row of this module: the actor spread in, its category defaulting to the action's. */
+const auditRow = (actor: AuditActor, row: { at: Date; action: UnfreezeAuditAction; subjectId: string; note: string | null }): AuditRow => ({
+  ...actor,
+  category: actor.category ?? UNFREEZE_AUDIT_CATEGORY[row.action],
+  ...row,
+});
 
 /** Unfreezing and releasing run on the owner connection only: the app role is refused by database triggers. */
 export type UnfreezeDeps = { uow: UnitOfWork; clock: Clock };
@@ -72,7 +90,7 @@ export function chainLines(c: NotMeChain, now: Date): string[] {
 
 /** The audit of a read that opened the user's sealed recovery changes. */
 const auditRead = (r: Repos, at: Date, actor: AuditActor, userId: string, note: string): Promise<void> =>
-  r.compliance.audit({ ...actor, at, action: "unfreeze:read-contacts", subjectId: userId, note });
+  r.compliance.audit(auditRow(actor, { at, action: "unfreeze:read-contacts", subjectId: userId, note }));
 
 /**
  * What an unfreeze would decide on, read only: the chain's lines (`chainLines`) and the user's held recoveries. The
@@ -127,7 +145,7 @@ export async function unfreezeUser(deps: UnfreezeDeps, i: { userId: string; acto
     for (const c of await r.compliance.openCasesOf(userId)) {
       if (c.kind === "not_me" && (await r.compliance.closeCase(c.id, actor.actor, note, at))) closed++;
     }
-    await r.compliance.audit({ ...actor, at, action: "unfreeze", subjectId: userId, note });
+    await r.compliance.audit(auditRow(actor, { at, action: "unfreeze", subjectId: userId, note }));
     let released = 0;
     let ended = 0;
     const skipped: string[] = [];
@@ -136,7 +154,7 @@ export async function unfreezeUser(deps: UnfreezeDeps, i: { userId: string; acto
         // Under the user-row lock nothing else moves it: false means ops released it before (recovery:release).
         if (await r.recovery.releaseAttempt(a.id, at)) {
           released++;
-          await r.compliance.audit({ ...actor, at, action: "unfreeze:release-recovery", subjectId: a.id, note });
+          await r.compliance.audit(auditRow(actor, { at, action: "unfreeze:release-recovery", subjectId: a.id, note }));
         } else {
           skipped.push(a.id);
         }
@@ -176,7 +194,7 @@ export async function releaseRecovery(deps: UnfreezeDeps, i: { attemptId: string
     const holds = await recoveryHolds(r, { id: a.id, userId: a.userId, releasedAt: a.releasedAt }, { frozen, now: at, notMeTtlSeconds: ttl });
     if (!holds.includes("after_not_me")) return `recovery ${a.id} is not held after "It wasn't me" (holds: ${holds.join(", ") || "none"}); nothing to release`;
     if (!(await r.recovery.releaseAttempt(a.id, at))) return `recovery ${a.id} could not be released`;
-    await r.compliance.audit({ ...i.actor, at, action: "recovery:release", subjectId: a.id, note: i.note });
+    await r.compliance.audit(auditRow(i.actor, { at, action: "recovery:release", subjectId: a.id, note: i.note }));
     return null;
   });
 }
@@ -190,7 +208,7 @@ export async function releaseRecovery(deps: UnfreezeDeps, i: { attemptId: string
 export async function confirmContactsRead(deps: UnfreezeDeps, i: { userId: string; actor: AuditActor; note: string; snapshotOf?: string }): Promise<string[]> {
   const now = deps.clock.now();
   return deps.uow.run(async (r) => {
-    await r.compliance.audit({ ...i.actor, at: now, action: "contacts:read", subjectId: i.userId, note: i.note });
+    await r.compliance.audit(auditRow(i.actor, { at: now, action: "contacts:read", subjectId: i.userId, note: i.note }));
     const { chain } = await userChain(r, i.userId, now);
     const lines = [
       `current contacts: ${contactsLine(await r.accounts.contactsOf(i.userId))}`,
@@ -255,8 +273,8 @@ export async function confirmContacts(
       for (const c of await r.compliance.openCasesOf(userId)) if (c.kind === "not_me") await r.compliance.closeCase(c.id, actor.actor, note, at);
       // The change kept, then the reason, cut so the whole note stays within NOTE_MAX.
       const prefix = `kept ${kept}: `;
-      await r.compliance.audit({ ...actor, at, action: "contacts:confirm", subjectId: userId, note: `${prefix}${note.slice(0, NOTE_MAX - prefix.length)}` });
-      await r.compliance.audit({ ...actor, at, action: "unfreeze", subjectId: userId, note });
+      await r.compliance.audit(auditRow(actor, { at, action: "contacts:confirm", subjectId: userId, note: `${prefix}${note.slice(0, NOTE_MAX - prefix.length)}` }));
+      await r.compliance.audit(auditRow(actor, { at, action: "unfreeze", subjectId: userId, note }));
       return { kind: "done", revoked, undone, ended };
     });
   } catch (e) {

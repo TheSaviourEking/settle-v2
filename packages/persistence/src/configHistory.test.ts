@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb, type Db } from "./db.js";
 import { migrate } from "./migrate.js";
 import { createConfigRepo } from "./repos/configRepo.js";
-import { ADMIN_URL, APP_PASSWORD, testDbNames, urlFor } from "./test/config.js";
+import { ADMIN_LOGIN_PASSWORD, ADMIN_URL, APP_PASSWORD, testDbNames, urlFor } from "./test/config.js";
 
 /**
  * Every stored config version must stay readable: a payout, send or quote names the version it was made under, and
@@ -25,7 +25,7 @@ beforeAll(async () => {
   } finally {
     await admin.end();
   }
-  await migrate(urlFor(NAME), { appPassword: APP_PASSWORD, rotatePassword: false });
+  await migrate(urlFor(NAME), { appPassword: APP_PASSWORD, adminPassword: ADMIN_LOGIN_PASSWORD, rotatePassword: false });
   db = createDb(urlFor(NAME), { max: 1 });
 }, 120_000);
 
