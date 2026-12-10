@@ -77,7 +77,7 @@ describe("notify.compliance", () => {
       expect(await notifyCompliance(h.deps(), msg({ template: "verification_review", userId, checkId: newId(), refused: true, refusedKind }))).toEqual({ do: "complete" });
       const [m] = await sentOf("verification_review");
       // A pair's refusal names both IDs, from the country config.
-      expect(m?.data).toEqual(refusedKind === "id_pair" ? { refused: "true", refusedKind, ninName: "NIN", bvnName: "BVN" } : { refused: "true", refusedKind });
+      expect(m?.data).toEqual(refusedKind === "id_pair" ? { refused: "true", refusedKind, ninLabel: "NIN", bvnLabel: "BVN" } : { refused: "true", refusedKind });
       const text = renderNotification("verification_review", m?.data ?? {}).text;
       expect(text).not.toMatch(/photo/i);
       if (refusedKind === "id_pair") expect(text).toContain("We couldn't confirm that your BVN belongs to the person on your NIN");

@@ -123,8 +123,9 @@ function renderIdentityVerified(data: Record<string, string>): RenderedNotificat
  * `refused: "true"` is the variant for a check that did not pass (a document refused, or a check a person rejected),
  * one per `refusedKind`: `document` (also a refusal queued before the kind existed), `id` (an ID held by the person
  * screen) and `id_pair` (two IDs whose records did not agree). Only the document variant talks about photos, and the
- * `id` variant never says why. `id_pair` names the IDs from `ninName` and `bvnName` (the country config's names); without
- * them it names neither.
+ * `id` variant never says why. `id_pair` names the IDs from `ninLabel` and `bvnLabel`: the country config's ID labels
+ * ("NIN", "BVN"), never a person's name (the BVN record in a rejected pair is someone else's). Without them it names
+ * neither.
  */
 function renderVerificationReview(data: Record<string, string>): RenderedNotification {
   const kept = "so your limits stay as they were. Your balance is safe, and getting paid works as normal.";
@@ -136,8 +137,8 @@ function renderVerificationReview(data: Record<string, string>): RenderedNotific
       return cashoutEmail({ subject, pre, lines: [`We couldn't verify your details, ${kept}`, "If you think this is wrong, email support@settleme.cash and a person will look at it again."] });
     }
     if (kind === "id_pair") {
-      const nin = data["ninName"]?.trim();
-      const bvn = data["bvnName"]?.trim();
+      const nin = data["ninLabel"]?.trim();
+      const bvn = data["bvnLabel"]?.trim();
       const lines =
         nin && bvn
           ? [`We couldn't confirm that your ${bvn} belongs to the person on your ${nin}, ${kept}`, `If your ${bvn} and ${nin} records differ, email support@settleme.cash.`]
@@ -191,7 +192,7 @@ function renderRecoveryComplete(data: Record<string, string>): RenderedNotificat
       lines: [
         "Account recovery is finished, and your sign-in codes come here now.",
         "When sign-in details change, money waits a day, so a change that isn't the owner's can be stopped. Getting paid works as normal.",
-        "We told your old email and phone about the change.",
+        "We told the email and phone that were on your account before the change.",
       ],
     },
     `Settle: you're back in. Your money is safe. ${unlock}.`,
@@ -203,14 +204,14 @@ function renderAccountFrozen(): RenderedNotification {
   return secure(
     {
       subject: "We stopped the change to your Settle account",
-      pre: "Your money is safe. Nothing can leave your account while we check.",
+      pre: "Your money is safe. It can't leave your account while we check, and you can still sign in.",
       lines: [
-        "You told us the recent change to your sign-in details wasn't you. We put your old sign-in details back, signed out every device and froze your account.",
-        "Nothing can leave your account while we check. Your balance is safe, and getting paid still works.",
-        "We'll email you within a day to help you back in. If you need us sooner, email support@settleme.cash.",
+        "You told us the recent change to your sign-in details wasn't you. We put your old sign-in details back and signed out every device.",
+        "Money can't leave your account while we check. You can still sign in, your balance is safe, and getting paid works as normal.",
+        "We'll email you when money can leave again. If you need us sooner, email support@settleme.cash.",
       ],
     },
-    "Settle: we stopped the change to your sign-in details and froze your account. Your money is safe. We'll email you within a day.",
+    "Settle: we stopped the change to your sign-in details. Your money is safe, but it can't leave your account while we check. We'll email you.",
   );
 }
 

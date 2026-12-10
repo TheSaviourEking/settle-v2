@@ -325,7 +325,8 @@ describe("recoveryIdentity", () => {
     for (const bank of [NOBODY_BANK, ADA_BANK]) {
       const token = await atIdentity(bank);
       const out = await recoveryIdentity(deps({ kyc: counted(none) }), token, { kind: "nin", number: NIN });
-      expect(codeOf(out)).toBe("VERIFICATION_UNAVAILABLE");
+      // No retry is promised: the other ways in are named instead, the same for every account (R6).
+      expect(out).toMatchObject({ kind: "rejected", message: `We can't check a NIN right now. Use your BVN if you verified one, or a photo of your ID. ${SAFE_LINE}` });
       expect(detailOf(out)).toEqual({ kind: "nin" });
       expect((await attempt(token))?.identity_tries).toBe(0);
     }
@@ -812,6 +813,24 @@ describe("recoveryContact and recoveryVerify", () => {
     // recovery_complete tells the new contact when money can leave: the change's hold, nothing personal.
     const complete = await contactChangeNotice({ uow: t.uow, notMeTokenSecret: SECRET, log: silent, reporter: { capture: () => {} } }, "recovery_complete", change.id);
     expect(complete).toEqual({ ok: true, recipients: [NEW_EMAIL], data: { until: new Date(NOW.getTime() + 86_400_000).toISOString() } });
+  });
+
+  it("both notices name the later unlock when an earlier, longer money-out lock already runs past the hold", async () => {
+    const longer = new Date(NOW.getTime() + 3 * 86_400_000);
+    await t.uow.run((r) => r.accounts.extendMoneyOutLock(ADA, longer));
+    await holds(ADA, { bvn: BVN });
+    const token = await atIdentity();
+    await recoveryIdentity(deps(), token, { kind: "bvn", number: BVN });
+    await contactAndVerify(token);
+    const [change] = await t.owner<{ id: string }[]>`select id from contact_changes where user_id = ${ADA}`;
+    if (!change) throw new Error("no change");
+    const notice = (template: "contact_changed" | "recovery_complete") =>
+      contactChangeNotice({ uow: t.uow, notMeTokenSecret: SECRET, log: silent, reporter: { capture: () => {} } }, template, change.id);
+    for (const template of ["contact_changed", "recovery_complete"] as const) {
+      const n = await notice(template);
+      if (!n.ok) throw new Error(`no notice: ${n.reason}`);
+      expect(n.data["until"]).toBe(longer.toISOString());
+    }
   });
 
   it("a document approved before the code is verified completes on verify", async () => {

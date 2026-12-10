@@ -61,8 +61,9 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
     if (p.template === "verification_review") {
       if (!p.refused) return send({});
       const refusedKind = p.refusedKind ?? "document";
-      // A pair's refusal names both IDs; the names come from the country config, never the template.
-      return send(refusedKind === "id_pair" ? { refused: "true", refusedKind, ninName: ID_NAMES.nin, bvnName: ID_NAMES.bvn } : { refused: "true", refusedKind });
+      // A pair's refusal names both kinds of ID. `ninLabel` and `bvnLabel` are the country config's ID labels ("NIN",
+      // "BVN"), never a person's name: the BVN record in a rejected pair belongs to someone else.
+      return send(refusedKind === "id_pair" ? { refused: "true", refusedKind, ninLabel: ID_NAMES.nin, bvnLabel: ID_NAMES.bvn } : { refused: "true", refusedKind });
     }
     const tiers = (await r.config.effective("limit_tiers", now)).value.tiers;
     const flags = (await r.config.effective("feature_flags", now)).value;
@@ -133,10 +134,16 @@ export async function contactChangeNotice(
   changeId: string,
 ): Promise<ContactChangeNotice> {
   if (!isId(changeId)) return { ok: false, reason: "no_change" };
-  const change = await deps.uow.run((r) => r.recovery.contactChangeById(changeId));
-  if (!change) return { ok: false, reason: "no_change" };
-  // When money can leave again: the change's own hold, the same time `contact_changed` names.
-  if (template === "recovery_complete") return { ok: true, recipients: [change.newContact], data: { until: change.holdUntil.toISOString() } };
+  const read = await deps.uow.run(async (r) => {
+    const c = await r.recovery.contactChangeById(changeId);
+    return c ? { change: c, lock: (await r.accounts.getCashoutProfile(c.userId))?.moneyOutLockedUntil ?? null } : null;
+  });
+  if (!read) return { ok: false, reason: "no_change" };
+  const { change, lock } = read;
+  // When money can leave again: the later of the change's hold and the lock already on the account, the value
+  // `extendMoneyOutLock` keeps, so a longer earlier lock is never promised away. Both notices name the same time.
+  const until = (lock && lock.getTime() > change.holdUntil.getTime() ? lock : change.holdUntil).toISOString();
+  if (template === "recovery_complete") return { ok: true, recipients: [change.newContact], data: { until } };
   if (template === "account_frozen") return { ok: true, recipients: change.oldContacts, data: {} };
   if (!deps.notMeTokenSecret) return { ok: false, reason: "no_secret" };
   const token = notMeToken(deps.notMeTokenSecret, changeId);
@@ -152,7 +159,7 @@ export async function contactChangeNotice(
     data: {
       token,
       changedAt: change.createdAt.toISOString(),
-      until: change.holdUntil.toISOString(),
+      until,
       what: change.newContact.kind === "email" ? "email" : "phone number",
       masked: maskContact(change.newContact),
     },

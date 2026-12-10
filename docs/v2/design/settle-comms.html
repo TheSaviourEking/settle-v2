@@ -548,7 +548,7 @@ box-shadow:0 0 0 1px var(--line),0 0 0 6px var(--raised),0 0 0 7px var(--line),0
 <div><dt>The first channel is a flag</dt><dd>Each event reads <code>comms.first.&lt;event&gt;</code> from the admin console. It can be <code>push</code> or <code>email</code>, and <code>sms</code> is allowed only for codes and security events, which the console enforces. Changing a flag affects only new events, so nothing already sent gets sent again.</dd></div>
 <div><dt>Fallback</dt><dd>If push is first and the device doesn't acknowledge it within 2 minutes, or the person has no device signed in, or they've turned off notifications at the OS level, the email goes out as the first channel. A money event that already sends a record email doesn't send it twice.</dd></div>
 <div><dt>Codes go where you asked</dt><dd>A sign-in code goes to whatever you typed, email or phone, and nowhere else. Settle never sends a code by push, because a push can show on a lock screen in someone else's hand.</dd></div>
-<div><dt>Security goes everywhere</dt><dd>A sign-in change and new sign-ins go to every channel the account has at that moment, including the old email and phone after a recovery. The person being recovered has to be able to say "It wasn't me" from whichever device they still hold.</dd></div>
+<div><dt>Security goes everywhere</dt><dd>A sign-in change and new sign-ins go to every channel the account has at that moment, including the email and phone that were on it before a recovery. The person being recovered has to be able to say "It wasn't me" from whichever device they still hold.</dd></div>
 <div><dt>What people control</dt><dd>Settings, Notifications lets people turn off Requests, Limits, the monthly statement and news. Money in and out and security stay on and are shown as locked switches, as the app already does. Hiding amounts on the lock screen is a separate switch.</dd></div>
 </dl>
 </section>
@@ -754,10 +754,10 @@ body:function(P){return eyebrow(P,"You've moved")+efig(P,eamt(P,"$",2000))+
 elede(P,"today, the most Tier 2 allows. Your balance of $1,648.50 is safe, and the limit resets at midnight, Lagos time.",12)+
 '<div style="height:12px"></div>'+esmall(P,"Getting paid isn't affected. People can keep paying your link, and the money lands in your balance as usual.",8)+
 ekv(P,[["Tier 1, bank name verified","$200 a day"],["Tier 2, NIN and BVN","$2,000 a day"],["Tier 3, ID document","$10,000 a day","strong"]])+
-'<div style="height:30px"></div>'+ebtn(P,"Raise my limit","app.settleme.cash/settings/verify/tier3")+
+'<div style="height:30px"></div>'+ebtn(P,"Raise my limit","app.settleme.cash/settings/verify")+
 esmall(P,"It takes a few minutes: your address, a photo of your ID document and a selfie. A person checks it, most within an hour.",16)},
 foot:"You get limit emails so a payment is never turned away without you knowing. Turn them off in Settings, Notifications.",
-note:"<code>nextTier</code> 3, <code>nextAsk</code> \"Add an ID document\". If someone without both Tier 2 IDs opens the Tier 3 form anyway, it refuses with <code>TIER_REQUIRED</code> and the line \"Add your BVN first, then your ID document.\" (built from <code>detail.missingIds</code>)."},
+note:"<code>nextTier</code> 3, <code>nextAsk</code> \"Add an ID document\". The button goes to <code>/settings/verify</code>, the one way in, which sends a Tier 2 user with no ID missing on to the Tier 3 step. If someone without both Tier 2 IDs opens the Tier 3 form anyway, it refuses with <code>TIER_REQUIRED</code> and the line \"Add your BVN first, then your ID document.\" (built from <code>detail.missingIds</code>)."},
 
 {id:"limitnone",g:"Limits",label:"Limit reached, no ask",subject:"You've reached today's limit",pre:"Your money is safe. The limit resets at midnight, Lagos time.",to:"ada@okafor.studio",time:"15:10",
 body:function(P){return eyebrow(P,"You've moved")+efig(P,eamt(P,"$",2000))+
@@ -802,33 +802,33 @@ body:function(P){return ehd(P,"We couldn't verify your details.")+
 elede(P,"We couldn't confirm that your BVN belongs to the person on your NIN, so your limits stay as they were. Your balance is safe, and getting paid works as normal.",16)+
 esmall(P,"If your BVN and NIN records differ, email "+emailSup(P)+".",18)},
 foot:FOOT_SEC,
-note:"<code>refusedKind</code> \"id_pair\": a pair a person rejected. The ID names come in the data as <code>ninName</code> and <code>bvnName</code> from the country config; without them the email says \"your two IDs\" instead."},
+note:"<code>refusedKind</code> \"id_pair\": a pair a person rejected. The ID labels come in the data as <code>ninLabel</code> and <code>bvnLabel</code>: the country config's ID labels, never a person's name. Without them the email says \"your two IDs\" instead."},
 
 {id:"changed",g:"Security",label:"Sign-in details changed",subject:"Your Settle sign-in details changed",pre:"The phone number on your account was changed at 21:14 on 16 Nov 2026.",to:"ada@okafor.studio",time:"21:14",
 body:function(P){return ehd(P,"Your Settle sign-in details changed.")+
-elede(P,"The phone number on your Settle account was changed at 21:14 on 16 Nov 2026, through account recovery, to 0812 ··· 3017.",16)+
+elede(P,"The phone number on your Settle account was changed at 21:14 on 16 Nov 2026, through account recovery, to ···3017.",16)+
 epanel(P,"To keep your money safe, cash-outs and sends are paused until 21:14 on 17 Nov 2026. Getting paid works as normal.")+
 elede(P,"If this was you, there's nothing to do. If it wasn't, stop it now. Nothing can leave your account before then.",22)+
-'<div style="height:28px"></div>'+ebtn(P,"It wasn't me","settleme.cash/not-me?t=kX3vQ9pLm2RtWxEy")},
+'<div style="height:28px"></div>'+ebtn(P,"It wasn't me","settleme.cash/not-me?t=kX3vQ9bT2mLwR7nYc4ZpA8sHe1uJf6GdV0oNiKqWxEy")},
 foot:"We sent this to the email that was on your account before the change. "+FOOT_SEC,
-note:"<code>contact_changed</code>, sent to each old contact when a recovery finishes and the day's hold starts. The button and the plain-text part carry the full <code>settleme.cash/not-me?t=</code> link, single use and valid for the hold. It opens Stop this change? with no sign-in. It never names the new contact in full, and the panel saying where the money is is the only tinted block."},
+note:"<code>contact_changed</code>, sent to each old contact when a recovery finishes and the day's hold starts. The button and the plain-text part carry the full <code>settleme.cash/not-me?t=</code> link (a 43-character token), single use and valid for 30 days (<code>notMeTokenTtlSeconds</code>). It opens Stop this change? with no sign-in. The new contact is masked as <code>maskContact</code> masks it: the last 4 digits of a phone, or the first letter and domain of an email. It never names the new contact in full, and the panel saying where the money is is the only tinted block."},
 
 {id:"complete",g:"Security",label:"Back in",subject:"You're back in your Settle account",pre:"Your money is safe. Cash-outs and sends unlock at 21:14 on 17 Nov 2026, Lagos time.",to:"ada.okafor@gmail.com",time:"21:14",
 body:function(P){return ehd(P,"You're back in your Settle account.")+
 epanel(P,"Your money is safe. Cash-outs and sends unlock at 21:14 on 17 Nov 2026, Lagos time.")+
 elede(P,"Account recovery is finished, and your sign-in codes come here now.",22)+
 elede(P,"When sign-in details change, money waits a day, so a change that isn't the owner's can be stopped. Getting paid works as normal.",8)+
-esmall(P,"We told your old email and phone about the change.",18)},
+esmall(P,"We told the email and phone that were on your account before the change.",18)},
 foot:FOOT_SEC,
 note:"<code>recovery_complete</code>, sent to the new contact. <code>until</code> is when money can leave again; without it the line reads \"a day after the change\"."},
 
-{id:"frozen",g:"Security",label:"Change stopped",subject:"We stopped the change to your Settle account",pre:"Your money is safe. Nothing can leave your account while we check.",to:"ada@okafor.studio",time:"21:40",
+{id:"frozen",g:"Security",label:"Change stopped",subject:"We stopped the change to your Settle account",pre:"Your money is safe. It can't leave your account while we check, and you can still sign in.",to:"ada@okafor.studio",time:"21:40",
 body:function(P){return ehd(P,"We stopped the change to your Settle account.")+
-elede(P,"You told us the recent change to your sign-in details wasn't you. We put your old sign-in details back, signed out every device and froze your account.",16)+
-epanel(P,"Nothing can leave your account while we check. Your balance is safe, and getting paid still works.")+
-elede(P,"We'll email you within a day to help you back in. If you need us sooner, email "+emailSup(P)+".",22)},
+elede(P,"You told us the recent change to your sign-in details wasn't you. We put your old sign-in details back and signed out every device.",16)+
+epanel(P,"Money can't leave your account while we check. You can still sign in, your balance is safe, and getting paid works as normal.")+
+elede(P,"We'll email you when money can leave again. If you need us sooner, email "+emailSup(P)+".",22)},
 foot:FOOT_SEC,
-note:"<code>account_frozen</code>, sent to the restored contacts after \"It wasn't me\". Home shows the frozen banner until support lifts it."},
+note:"<code>account_frozen</code>, sent to the restored contacts after \"It wasn't me\". Only money leaving is frozen: signing in still works. It promises no time, because no decision sets one. Home shows the frozen banner until support lifts it."},
 
 {id:"device",g:"Security",label:"New device sign-in",subject:"New sign-in to Settle on a Pixel 8",pre:"Near Lagos, 21:40 WAT. If this wasn't you, sign it out.",to:"ada@okafor.studio",time:"21:41",
 body:function(P){return ehd(P,"Your account was opened on a new device.")+
@@ -915,9 +915,9 @@ $$("[data-amts]").forEach(function(b){b.addEventListener("click",function(){hide
    3. SMS
    ===================================================================== */
 var SMS_CODE="Your Settle code is 482 913. It expires in 10 minutes. Don't share it with anyone. settleme.cash\n\n@settleme.cash #482913";
-var SMS_REC="Settle: your sign-in details changed at 21:14 on 16 Nov 2026. Money can't leave your account until 21:14 on 17 Nov 2026. Not you? Open settleme.cash/not-me?t=kX3vQ9pLm2RtWxEy";
+var SMS_REC="Settle: your sign-in details changed at 21:14 on 16 Nov 2026. Money can't leave your account until 21:14 on 17 Nov 2026. Not you? Open settleme.cash/not-me?t=kX3vQ9bT2mLwR7nYc4ZpA8sHe1uJf6GdV0oNiKqWxEy";
 var SMS_BACK="Settle: you're back in. Your money is safe. Cash-outs and sends unlock at 21:14 on 17 Nov 2026.";
-var SMS_FROZEN="Settle: we stopped the change to your sign-in details and froze your account. Your money is safe. We'll email you within a day.";
+var SMS_FROZEN="Settle: we stopped the change to your sign-in details. Your money is safe, but it can't leave your account while we check. We'll email you.";
 var GSM=/^[A-Za-z0-9 \n\r@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ!"#¤%&'()*+,\-.\/:;<=>?¡ÄÖÑÜ§¿äöñüà]*$/;
 function smsSpec(txt){var g=GSM.test(txt),n=txt.length,seg=g?(n<=160?1:Math.ceil(n/153)):(n<=70?1:Math.ceil(n/67));return {gsm:g,n:n,seg:seg}}
 function linkify(t){return esc(t).replace(/(settleme\.cash\/(?:x\/[A-Z0-9-]+|not-me\?t=[A-Za-z0-9]+))/g,"<u>$1</u>").replace(/(482 913)/,'<span class="cd">$1</span>')}
@@ -935,7 +935,7 @@ var d='<div class="pcol"><p class="cap">Android Messages, sign-in details change
 $("#smsPhones").innerHTML=a+b+c+d;
 function card(title,txt,rows){var s=smsSpec(txt);return '<div class="smsc"><p class="lbl"><span>'+title+'</span><span>'+s.n+' characters · '+(s.gsm?"GSM-7":"Unicode")+' · '+s.seg+' segment'+(s.seg>1?"s":"")+'</span></p><pre>'+esc(txt)+'</pre><dl>'+rows.map(function(r){return '<dt>'+r[0]+'</dt><dd>'+r[1]+'</dd>'}).join("")+'</dl></div>'}
 $("#smsSpec").innerHTML=card("Sign-in code",SMS_CODE,[["Sent when","Someone signs in or signs up with a phone number. Never by push."],["Expires","10 minutes, single use. 5 wrong tries ends it."],["Resend","Allowed after 30 s, up to 3 times an hour. Resending makes the old code invalid."],["Bound line","Must be the last line, exactly <code>@settleme.cash #482913</code>, with no trailing text."]])+
-card("Sign-in details changed",SMS_REC,[["Sent to","Each old phone number when a recovery finishes and the day's hold starts."],["Link","The full <code>settleme.cash/not-me?t=</code> link, single use, valid for the hold. It opens Stop this change? with no sign-in."],["Length","Two segments: the full link is worth the second one. Times are Lagos time."],["Never","An amount, a code, the new contact in full, or a reason to reply."]])+
+card("Sign-in details changed",SMS_REC,[["Sent to","Each old phone number when a recovery finishes and the day's hold starts."],["Link","The full <code>settleme.cash/not-me?t=</code> link with its 43-character token, single use, valid for 30 days (<code>notMeTokenTtlSeconds</code>). It opens Stop this change? with no sign-in."],["Length","Two segments: the full link is worth the second one. Times are Lagos time."],["Never","An amount, a code, the new contact in full, or a reason to reply."]])+
 card("Back in",SMS_BACK,[["Sent to","The new phone number when a recovery finishes."],["Never","A link. Nothing to tap."]])+
 card("Change stopped",SMS_FROZEN,[["Sent to","The restored phone number after \"It wasn't me\"."],["Never","A link, or a reason the account was frozen beyond the change."]]);}
 
@@ -1013,7 +1013,7 @@ var PREF=[
 ["Monthly statement","1st of the month",N,F,N,"Yes","statement"],
 ["Security"],
 ["New device sign-in","Push to every other device",S,S,N,"No","new_device"],
-["Sign-in details changed","To the old email and phone, with the not-me link",S,S,S,"No","contact_changed"],
+["Sign-in details changed","To the contacts on the account before the change, with the not-me link",S,S,S,"No","contact_changed"],
 ["Back in","To the new contact",N,S,S,"No","recovery_complete"],
 ["Change stopped","To the restored contacts",N,S,S,"No","account_frozen"]
 ];

@@ -217,7 +217,7 @@ describe("Phase 5 copy (Task 11)", () => {
   });
 
   it("verification_review refused, refusedKind id_pair: the BVN does not belong to the person on the NIN, names from the data", () => {
-    const r = renderNotification("verification_review", { refused: "true", refusedKind: "id_pair", ninName: "NIN", bvnName: "BVN" });
+    const r = renderNotification("verification_review", { refused: "true", refusedKind: "id_pair", ninLabel: "NIN", bvnLabel: "BVN" });
     expect(r.subject).toBe("We couldn't verify your details");
     expect(r.text).toContain("We couldn't confirm that your BVN belongs to the person on your NIN, so your limits stay as they were. Your balance is safe, and getting paid works as normal.");
     expect(r.text).toContain("If your BVN and NIN records differ, email support@settleme.cash.");
@@ -261,12 +261,13 @@ describe("Phase 5 copy (Task 11)", () => {
     expect(r.text).toContain("Your NIN and BVN matched the name on your bank account, so payers now see Identity verified on your link.");
   });
 
-  it("recovery_complete says where the codes go, when money can leave, and that the old contacts were told", () => {
+  it("recovery_complete says where the codes go, when money can leave, and who was told, without claiming both kinds were old", () => {
     const r = renderNotification("recovery_complete", { until: "2026-12-09T13:32:00.000Z" });
     expect(r.subject).toBe("You're back in your Settle account");
     expect(r.text).toContain("Your money is safe. Cash-outs and sends unlock at 14:32 on 9 Dec 2026, Lagos time.");
     expect(r.text).toContain("Account recovery is finished, and your sign-in codes come here now.");
-    expect(r.text).toContain("We told your old email and phone about the change.");
+    expect(r.text).toContain("We told the email and phone that were on your account before the change.");
+    expect(r.text).not.toContain("your old email and phone");
     expect(r.sms).toBe("Settle: you're back in. Your money is safe. Cash-outs and sends unlock at 14:32 on 9 Dec 2026.");
   });
 
@@ -276,13 +277,17 @@ describe("Phase 5 copy (Task 11)", () => {
     expect(r.sms).toBe("Settle: you're back in. Your money is safe. Cash-outs and sends unlock a day after the change.");
   });
 
-  it("account_frozen says what was undone, that nothing can leave, and what happens next", () => {
+  it("account_frozen says what was undone, that money can't leave but signing in works, and promises no time", () => {
     const r = renderNotification("account_frozen", {});
     expect(r.subject).toBe("We stopped the change to your Settle account");
-    expect(r.text).toContain("Your money is safe. Nothing can leave your account while we check.");
-    expect(r.text).toContain("You told us the recent change to your sign-in details wasn't you. We put your old sign-in details back, signed out every device and froze your account.");
-    expect(r.text).toContain("We'll email you within a day to help you back in. If you need us sooner, email support@settleme.cash.");
-    expect(r.sms).toBe("Settle: we stopped the change to your sign-in details and froze your account. Your money is safe. We'll email you within a day.");
+    expect(r.text).toContain("Your money is safe. It can't leave your account while we check, and you can still sign in.");
+    expect(r.text).toContain("You told us the recent change to your sign-in details wasn't you. We put your old sign-in details back and signed out every device.");
+    expect(r.text).toContain("Money can't leave your account while we check. You can still sign in, your balance is safe, and getting paid works as normal.");
+    expect(r.text).toContain("We'll email you when money can leave again. If you need us sooner, email support@settleme.cash.");
+    expect(r.sms).toBe("Settle: we stopped the change to your sign-in details. Your money is safe, but it can't leave your account while we check. We'll email you.");
+    for (const t of [r.text, r.sms]) {
+      expect(t).not.toMatch(/within a day|help you back in/);
+    }
   });
 
   it("the Security SMS fit one GSM-7 segment, except contact_changed, which carries the whole not-me link", () => {

@@ -54,8 +54,16 @@ const badNumber = (kind: IdKind) => refuse("VALIDATION", `A ${ID_NAMES[kind]} is
 const badBank = () => refuse("VALIDATION", "Choose your bank and enter your 10-digit account number.");
 const bankUnresolved = () => refuse("BANK_ACCOUNT_UNRESOLVED", "We couldn't find that bank account. Check the bank and the number and try again.");
 const bankUnavailable = () => refuse("PROVIDER_UNAVAILABLE", `We couldn't check that bank account right now. Try again shortly. ${SAFE}`);
-/** The provider cannot answer this kind at all: no try is spent and no retry is promised. */
-const notOffered = (kind: IdKind) => refuse("VERIFICATION_UNAVAILABLE", `We can't check a ${ID_NAMES[kind]} right now. ${SAFE}`, { kind });
+/**
+ * The provider cannot answer this kind at all: no try is spent and no retry is promised (R6). It names the other ways
+ * in instead, the same words for every account. The web shows this message as it comes.
+ */
+const notOffered = (kind: IdKind) =>
+  refuse(
+    "VERIFICATION_UNAVAILABLE",
+    `We can't check a ${ID_NAMES[kind]} right now. Use your ${ID_NAMES[kind === "nin" ? "bvn" : "nin"]} if you verified one, or a photo of your ID. ${SAFE}`,
+    { kind },
+  );
 /** No answer this time: no try is spent. The same for every account (D6, pre-flight C8). */
 const unavailable = (kind?: IdKind) =>
   refuse("VERIFICATION_UNAVAILABLE", `We couldn't check that right now, and this try doesn't count. Try again shortly. ${SAFE}`, kind ? { kind } : undefined);
