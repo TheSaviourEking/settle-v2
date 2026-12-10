@@ -677,7 +677,7 @@ addL({type:"deposit",u:"halima",amt:75,status:"pending",min:65,cp:"Olivia Brown,
 L.sort(function(a,b){return a.min-b.min});
 L.forEach(function(o){
   var u=o.u,a=o.amt;
-  if(o.type==="deposit")o.legs=[["provider:onswitch/wallet",a,0],[acct("user",u),0,a]];
+  if(o.type==="deposit")o.legs=[["provider:wallet",a,0],[acct("user",u),0,a]];
   else if(o.type==="cashout")o.legs=[[acct("user",u),a,0],["clearing:payouts",0,a]];
   else if(o.type==="fee")o.legs=[["clearing:payouts",a,0],["revenue:fees/cashout",0,a]];
   else if(o.type==="transfer")o.legs=[[acct("user",o.from),a,0],[acct("user",u),0,a]];
@@ -695,8 +695,8 @@ var LBY={};L.forEach(function(o){LBY[o.sn]=o});
 var ISSUES=[
  {id:"D-2291",sev:"critical",type:"Negative balance",u:"segun",drift:-12.40,age:"2 h 14 min",detail:"Ledger balance is −$12.40 after a reversed deposit. Account is suspended.",ledger:-12.40,wallet:0.00,fix:false},
  {id:"D-2290",sev:"critical",type:"Balance variance",u:"kemi",drift:250.00,age:"38 min",detail:"Ledger says $3,410.75, provider wallet holds $3,160.75. Above the $1.00 auto-fix limit.",ledger:3410.75,wallet:3160.75,fix:false},
- {id:"D-2288",sev:"warn",type:"Stuck settlement",u:"emeka",drift:120.00,age:"52 min",detail:"Cash-out payout initiated, no status from OnSwitch after 15 minutes.",sn:null,ledger:15.40,wallet:15.40,fix:false},
- {id:"D-2287",sev:"warn",type:"Missing deposit",u:"halima",drift:75.00,age:"1 h 05 min",detail:"Deposit confirmed by OnSwitch but no ledger credit. Webhook may have been missed.",ledger:1210.00,wallet:1285.00,fix:true},
+ {id:"D-2288",sev:"warn",type:"Stuck settlement",u:"emeka",drift:120.00,age:"52 min",detail:"Cash-out payout initiated, no status from the provider after 15 minutes.",sn:null,ledger:15.40,wallet:15.40,fix:false},
+ {id:"D-2287",sev:"warn",type:"Missing deposit",u:"halima",drift:75.00,age:"1 h 05 min",detail:"Deposit confirmed by the provider but no ledger credit. Webhook may have been missed.",ledger:1210.00,wallet:1285.00,fix:true},
  {id:"D-2284",sev:"warn",type:"Stuck settlement",u:"ibrahim",drift:40.00,age:"3 h 02 min",detail:"Incoming payment completed at the provider, credit missed on our side.",ledger:940.20,wallet:980.20,fix:true},
  {id:"D-2292",sev:"info",type:"Balance variance",u:"nkechi",drift:0.38,age:"12 min",detail:"Rounding drift from a rate quote. Under the $1.00 auto-fix limit.",ledger:431.00,wallet:431.38,fix:true},
  {id:"D-2279",sev:"info",type:"Orphaned session",u:"blessing",drift:0,age:"6 h 40 min",detail:"Checkout session open for 6 hours with no payment. Safe to close.",ledger:64.00,wallet:64.00,fix:true},
@@ -765,7 +765,7 @@ function targeting(f){
 }
 var FHIST={
  "send.enabled":[["Yesterday 16:04","ifeoma","Rollout 10% → 25%","No send failures in 48 h at 10%."],["12 Nov, 11:20","ifeoma","Rollout 0% → 10%","Start rollout after QA sign-off."],["10 Nov, 09:02","daniel","Added @ada, @tunde","Internal testers."]],
- "payouts.enabled":[["14 Nov, 02:11","daniel","Off → On","OnSwitch incident INC-88 resolved."],["14 Nov, 01:37","daniel","On → Off (kill switch)","OnSwitch payouts returning 502s."]]
+ "payouts.enabled":[["14 Nov, 02:11","daniel","Off → On","Provider incident INC-88 resolved."],["14 Nov, 01:37","daniel","On → Off (kill switch)","Provider payouts returning 502s."]]
 };
 
 /* audit */
@@ -783,8 +783,8 @@ var AUD=[
  ["Yesterday 11:15","amara","Unlocked code lockout","@funmi","Locked, 5 failed codes","Unlocked","New phone, codes went to the old one.","USR"],
  ["Yesterday 10:02","daniel","Changed role","Kenji Watanabe","Support","Read-only","Moving to finance audit.","TEAM"],
  ["Yesterday 09:40","daniel","Invited admin","priya@settleme.cash","","Read-only","External auditor for Q4.","TEAM"],
- ["14 Nov, 02:11","daniel","Used kill switch","payouts.enabled","Off","On","OnSwitch incident INC-88 resolved.","FLG"],
- ["14 Nov, 01:37","daniel","Used kill switch","payouts.enabled","On","Off","OnSwitch payouts returning 502s.","FLG"],
+ ["14 Nov, 02:11","daniel","Used kill switch","payouts.enabled","Off","On","Provider incident INC-88 resolved.","FLG"],
+ ["14 Nov, 01:37","daniel","Used kill switch","payouts.enabled","On","Off","Provider payouts returning 502s.","FLG"],
  ["13 Nov, 17:20","lukas","Resolved discrepancy","D-2266, @bayo","Open","Resolved","Duplicate webhook, ledger already correct.","REC"],
  ["13 Nov, 14:05","sofia","Added internal note","@ada","","“Asked about invoice links, sent help article.”","Support context.","USR"],
  ["13 Nov, 10:48","ifeoma","Reinstated user","@chinedu","Suspended","Active","Dispute closed in our favour.","USR"],
@@ -879,7 +879,7 @@ function vOverview(p){
   '</div>'+
   '<div class="grid2">'+
    '<section><div class="sect"><h2>Money held against provider wallets</h2><span class="small">Tolerance $50.00</span></div>'+
-    '<div class="held"><span class="k">Held for users, from the ledger</span><span class="k">OnSwitch wallets, total</span><span class="k">Variance</span>'+
+    '<div class="held"><span class="k">Held for users, from the ledger</span><span class="k">Provider wallets, total</span><span class="k">Variance</span>'+
     '<span class="v">'+bigAmt(1284112.40)+'</span><span class="v">'+bigAmt(1284098.15)+'</span><span class="v">'+bigAmt(-14.25)+'</span></div>'+
     spark(variance,{zero:0,hi:50,lo:-50,band:true,label:"Variance over 14 days, between minus 14 dollars 25 and plus 3 dollars 40"})+
     '<div class="sparkax"><span>3 Nov</span><span>Dashed lines: ±$50.00 tolerance</span><span>Today, −$14.25</span></div>'+
@@ -893,9 +893,9 @@ function vOverview(p){
     '</div>'+
     '<div class="sect"><h2>Provider health</h2><span class="small">Last 60 minutes</span></div>'+
     '<div class="health">'+
-     '<div class="row"><span><b>OnSwitch API: healthy</b><span class="small">p50 182 ms, p95 640 ms. A spike to 412 ms at 13:40.</span></span>'+spark(lat,{cls:"spark mini",w:120,h:28,label:"API latency, last hour"})+'</div>'+
-     '<div class="row"><span><b>OnSwitch webhooks: lagging</b><span class="small">p95 lag 6.1 s, normal is under 10 s. Last received 12 s ago.</span></span>'+spark([2,2.4,2.1,3,4.2,5.1,6.1,5.8,6.1],{cls:"spark mini",w:120,h:28,label:"Webhook lag, last hour"})+'</div>'+
-     '<div class="row"><span><b>OnSwitch payouts: healthy</b><span class="small">Median payout 38 s. 1 stuck over 15 min.</span></span><span class="chip ok">Up</span></div>'+
+     '<div class="row"><span><b>Provider API: healthy</b><span class="small">p50 182 ms, p95 640 ms. A spike to 412 ms at 13:40.</span></span>'+spark(lat,{cls:"spark mini",w:120,h:28,label:"API latency, last hour"})+'</div>'+
+     '<div class="row"><span><b>Provider webhooks: lagging</b><span class="small">p95 lag 6.1 s, normal is under 10 s. Last received 12 s ago.</span></span>'+spark([2,2.4,2.1,3,4.2,5.1,6.1,5.8,6.1],{cls:"spark mini",w:120,h:28,label:"Webhook lag, last hour"})+'</div>'+
+     '<div class="row"><span><b>Provider payouts: healthy</b><span class="small">Median payout 38 s. 1 stuck over 15 min.</span></span><span class="chip ok">Up</span></div>'+
      '<div class="row"><span><b>Bank name lookup: healthy</b><span class="small">p95 1.2 s, 0 errors.</span></span><span class="chip ok">Up</span></div>'+
     '</div>'+
    '</section>'+
@@ -903,12 +903,12 @@ function vOverview(p){
   '<div class="sect"><h2>Needs attention</h2><span class="small">Stuck cash-outs, and failed cash-outs with a refund pending</span></div>'+
   tableWrap(th("Payment")+th("User")+th("Amount",1)+th("State")+th("Age")+th("Bank")+th("Next step"),
     queue.map(function(o){return '<tr data-href="#ledger/'+o.sn+'" tabindex="0"><td><span class="who">'+paym(o.sn)+'<span class="sn">'+o.sn+'</span></span></td><td>'+userCell(o.u,24)+'</td>'+num(o.amt)+
-      '<td>'+(o.refundPending?chip("failed","Failed, refund pending"):chip(o.status))+'</td><td>'+o.min+' min</td><td class="ink2">'+esc(o.bank||"")+'</td><td class="act">'+(o.status==="stuck"?"Check status with OnSwitch":o.refundPending?"Refund posts when OnSwitch confirms":"Waiting on provider")+'</td></tr>'}).join(""),"free")+
+      '<td>'+(o.refundPending?chip("failed","Failed, refund pending"):chip(o.status))+'</td><td>'+o.min+' min</td><td class="ink2">'+esc(o.bank||"")+'</td><td class="act">'+(o.status==="stuck"?"Check status with the provider":o.refundPending?"Refund posts when the provider confirms":"Waiting on provider")+'</td></tr>'}).join(""),"free")+
   '</div>';
   return h;
   function kpi(t,v,money,lbl,wk,wkl){return '<div class="kpi"><h3>'+t+'</h3><div class="fig">'+(money?bigAmt(v):v)+'</div><p class="lbl">'+lbl+'</p><div class="wk"><span>'+wkl+'</span><b>'+wk+'</b></div></div>'}
 }
-function errBanner(){return '<div class="banner" role="alert"><b>Couldn’t load provider wallet balances</b><p>OnSwitch returned 503 at 14:31. Variance below uses balances from 14:26. Nothing has moved; reconciliation retries on its own in 3 minutes.</p><div class="acts"><button class="btn sm btn-line" data-act="retry">Retry now</button></div></div>'}
+function errBanner(){return '<div class="banner" role="alert"><b>Couldn’t load provider wallet balances</b><p>The provider returned 503 at 14:31. Variance below uses balances from 14:26. Nothing has moved; reconciliation retries on its own in 3 minutes.</p><div class="acts"><button class="btn sm btn-line" data-act="retry">Retry now</button></div></div>'}
 
 /* ---------- 2. Users ---------- */
 function filteredUsers(){var q=S.userQ.trim().toLowerCase().replace(/^@/,"");
@@ -943,11 +943,11 @@ function vUser(u,sub){var x=UBY[u];if(!x)return notFound("No user called @"+esc(
   '</div>'+
   confirmBlock("suspend",{title:susp?"Reinstate "+esc(x.name)+"?":"Suspend "+esc(x.name)+"?",why:susp?"They can sign in, get paid and cash out again.":"They can’t sign in, cash out or send. Incoming payments are still credited and held. Their payment page says they can’t receive payments right now.",btn:susp?"Reinstate user":"Suspend user",run:function(r){var b=x.status;x.status=susp?"active":"suspended";audit(susp?"Reinstated user":"Suspended user","@"+u,cap(b),cap(x.status),r,"USR");return susp?"Reinstated":"Suspended"}})+
   confirmBlock("lockout",{title:"Unlock code lockout for "+esc(x.name)+"?",why:"They were locked out after 5 wrong sign-in codes. Unlocking lets them request a new code now instead of in 30 minutes. Confirm who you spoke to.",btn:"Unlock",run:function(r){x.lockout=false;audit("Unlocked code lockout","@"+u,"Locked, 5 failed codes","Unlocked",r,"USR");return "Unlocked"}})+
-  confirmBlock("provision",{title:"Resend wallet provisioning?",why:"Asks OnSwitch to create the deposit addresses again. Existing addresses keep working; nothing is moved.",btn:"Resend provisioning",run:function(r){audit("Resent wallet provisioning","@"+u,"Provisioned","Provisioning queued",r,"USR");return "Provisioning queued"}})+
+  confirmBlock("provision",{title:"Resend wallet provisioning?",why:"Asks the provider to create the deposit addresses again. Existing addresses keep working; nothing is moved.",btn:"Resend provisioning",run:function(r){audit("Resent wallet provisioning","@"+u,"Provisioned","Provisioning queued",r,"USR");return "Provisioning queued"}})+
   confirmBlock("note",{title:"Add an internal note",why:"Only admins see notes. Users never do.",btn:"Add note",ph:"The note, for example: Called about a missing payment, ticket S-4480",run:function(r){NOTES.unshift({u:u,by:"ifeoma",t:"Just now",text:r});audit("Added internal note","@"+u,"","“"+r+"”","Note","USR");return "Note added"}})+
   '<div class="ugrid"><div>'+
    '<div class="sect"><h2>Balance</h2><span class="small">Derived from '+(mine.length+41)+' ledger entries</span></div>'+
-   (br?'<p class="bigbal">'+bigAmt(rec)+'</p><p class="small">'+(Math.abs(rec-br.tot)<.005?"Matches the OnSwitch wallet at 14:30.":"")+'</p>'+
+   (br?'<p class="bigbal">'+bigAmt(rec)+'</p><p class="small">'+(Math.abs(rec-br.tot)<.005?"Matches the provider wallet at 14:30.":"")+'</p>'+
    '<dl class="kv kt" style="margin-top:12px">'+br.rows.map(function(r){return '<div><dt>'+r[0]+'</dt><dd class="num">'+usd(r[1])+'</dd></div>'}).join("")+'<div class="tot"><dt>Balance</dt><dd>'+usd(br.tot)+'</dd></div></dl>':'<p class="small" style="padding:12px 0;border-top:1px solid var(--line)">On the waitlist. No ledger account until '+COUNTRY[x.cc]+' goes live.</p>')+
    '<div class="sect"><h2>Activity</h2><a class="small link" href="#ledger">All money movements</a></div>'+
    (mine.length?tableWrap(th("Payment")+th("Time")+th("Type")+th("Amount",1)+th("Status"),mine.map(function(o){var inc=o.type==="deposit"||o.type==="refund"||o.type==="adjustment"||(o.type==="transfer"&&o.u===u);
@@ -993,13 +993,13 @@ function fillLedger(sel){
   $("#ltable").innerHTML=tableWrap(th("Payment")+th("Time")+th("Type")+th("Journal legs")+th("Amount",1)+th("Status")+th("Provider ref"),body);
   paintMarks($("#ltable"))}
 function timeline(o){var t=[],m=o.min,s=function(dm,sec,ms){return clock(m-dm,sec,ms)};
-  if(o.type==="deposit"){t=[["done",s(0,11,204),"Webhook received","OnSwitch deposit.confirmed, "+o.ref],["done",s(0,11,231),"Matched to @"+o.u+"’s wallet","Base network, 1 confirmation"],["done",s(0,11,260),"Ledger posted","2 legs, balanced"],["done",s(0,11,402),"Receipt issued, "+o.sn,"Payer and receiver copies carry the same Mark"],["done",s(0,12,10),"Notified @"+o.u,"“"+first(o.cp?o.cp.split(" ")[0]:"Someone")+" paid you "+usd(o.amt)+"”"]];
-    if(o.status==="pending")t=[["done",s(0,11,204),"Webhook received","OnSwitch deposit.pending, "+o.ref],["wait",s(-65,0,0),"Waiting for confirmation","No deposit.confirmed in 65 min. Flagged as D-2287."]];}
+  if(o.type==="deposit"){t=[["done",s(0,11,204),"Webhook received","Provider deposit.confirmed, "+o.ref],["done",s(0,11,231),"Matched to @"+o.u+"’s wallet","Base network, 1 confirmation"],["done",s(0,11,260),"Ledger posted","2 legs, balanced"],["done",s(0,11,402),"Receipt issued, "+o.sn,"Payer and receiver copies carry the same Mark"],["done",s(0,12,10),"Notified @"+o.u,"“"+first(o.cp?o.cp.split(" ")[0]:"Someone")+" paid you "+usd(o.amt)+"”"]];
+    if(o.status==="pending")t=[["done",s(0,11,204),"Webhook received","Provider deposit.pending, "+o.ref],["wait",s(-65,0,0),"Waiting for confirmation","No deposit.confirmed in 65 min. Flagged as D-2287."]];}
   else if(o.type==="cashout"){var g=r2(o.amt*RATE),fee=r2(g*.008);
-    t=[["done",s(0,2,118),"Quote locked","$1 = ₦1,381.20, fee 0.80%, expires in 60 s. Quote Q-"+o.sn.slice(4,8)],["done",s(0,9,640),"Code confirmed","Sign-in code, 6 digits"],["done",s(0,9,702),"Ledger posted","Funds moved to clearing:payouts"],["done",s(0,10,15),"Payout initiated","OnSwitch payout.create, "+o.ref+", "+ngn(r2(g-fee))+" to "+o.bank]];
+    t=[["done",s(0,2,118),"Quote locked","$1 = ₦1,381.20, fee 0.80%, expires in 60 s. Quote Q-"+o.sn.slice(4,8)],["done",s(0,9,640),"Code confirmed","Sign-in code, 6 digits"],["done",s(0,9,702),"Ledger posted","Funds moved to clearing:payouts"],["done",s(0,10,15),"Payout initiated","Provider payout.create, "+o.ref+", "+ngn(r2(g-fee))+" to "+o.bank]];
     if(o.status==="settled")t=t.concat([["done",s(0,14,880),"Provider status: processing",""],["done",s(0,47,301),"Provider status: successful","Bank confirmed credit"],["done",s(0,47,330),"Fee recognised",usd(r2(o.amt*.008))+" to revenue:fees/cashout"+(o.feeSn?", "+o.feeSn:"")],["done",s(0,47,410),"Notified @"+o.u,"“"+ngn(r2(g-fee))+" arrived in 38 s”"]]);
     else if(o.status==="stuck")t=t.concat([["done",s(0,14,880),"Provider status: processing",""],["bad",s(-37,0,0),"No status change for 52 min","Flagged as D-2288 after 15 min. Polling every 60 s."]]);
-    else if(o.status==="failed")t=t.concat([["done",s(0,14,880),"Provider status: processing",""],["bad",s(-1,2,77),"Provider status: failed","Beneficiary bank unavailable (code 91)"],["wait",s(-1,2,140),"Refund queued","Posts when OnSwitch confirms the reversal. User told their money is safe."]]);
+    else if(o.status==="failed")t=t.concat([["done",s(0,14,880),"Provider status: processing",""],["bad",s(-1,2,77),"Provider status: failed","Beneficiary bank unavailable (code 91)"],["wait",s(-1,2,140),"Refund queued","Posts when the provider confirms the reversal. User told their money is safe."]]);
     else if(o.status==="refunded")t=t.concat([["bad",s(-4,30,5),"Provider status: failed","Bank declined credit (code 57)"],["done",s(-5,0,12),"Refunded",(o.refundSn||"")+", "+usd(o.amt)+" back in balance"]]);
     else t=t.concat([["wait",s(0,14,880),"Provider status: processing","Usually under a minute"]]);}
   else if(o.type==="transfer")t=[["done",s(0,3,9),"Requested by @"+o.from,"“"+o.note+"”"],["done",s(0,3,40),"Code confirmed",""],["done",s(0,3,52),"Ledger posted","Internal, no provider involved"],["done",s(0,4,0),"Notified both","@"+o.from+" and @"+o.u]];
@@ -1022,7 +1022,7 @@ function ledgerDrawer(sn){var o=LBY[sn];if(!o)return;
   '</tbody><tfoot><tr><td>Total</td><td class="num">'+usd(tot)+'</td><td class="num">'+usd(tot)+'</td></tr></tfoot></table>'+
   '<div class="sect"><h2>Timeline</h2><span class="small">WAT, to the millisecond</span></div>'+
   '<ol class="tl">'+timeline(o).map(function(e){return '<li class="'+e[0]+'"><time>'+e[1]+'</time><span><b>'+esc(e[2])+'</b>'+(e[3]?'<span class="d">'+esc(e[3])+'</span>':'')+'</span></li>'}).join("")+'</ol>';
-  var f=o.status==="stuck"?'<button class="btn sm btn-ink" data-act="poll">Check status with OnSwitch</button><a class="btn sm btn-line" href="#recon/D-2288">Open D-2288</a>':
+  var f=o.status==="stuck"?'<button class="btn sm btn-ink" data-act="poll">Check status with the provider</button><a class="btn sm btn-line" href="#recon/D-2288">Open D-2288</a>':
     o.refundPending?'<button class="btn sm btn-line" data-act="poll">Check refund status</button>':'';
   openDrawer('Payment <span class="sn" style="margin-left:6px">'+o.sn+'</span>',b,f,function(){if(/^#ledger\//.test(location.hash))nav("#ledger",true)});
   function kv(k,v){return '<div><dt>'+k+'</dt><dd>'+v+'</dd></div>'}
@@ -1033,11 +1033,11 @@ var recSev="all";
 function vRecon(){
   var open=ISSUES.filter(function(d){return d.state==="open"||d.state==="escalated"});
   var c={all:open.length};open.forEach(function(d){c[d.sev]=(c[d.sev]||0)+1});
-  return '<div class="view"><div class="ph"><div><h1>Reconciliation</h1><p class="sub">Every 15 minutes the ledger is checked against OnSwitch for each user: balance variance, stuck settlements, missing deposits, orphaned sessions and negative balances.</p></div>'+
+  return '<div class="view"><div class="ph"><div><h1>Reconciliation</h1><p class="sub">Every 15 minutes the ledger is checked against the provider for each user: balance variance, stuck settlements, missing deposits, orphaned sessions and negative balances.</p></div>'+
   '<div class="acts">'+(can(P.resolve)?'<button class="btn sm btn-ink" data-act="runnow"'+(S.recRunning?' disabled':'')+'>'+(S.recRunning?"Running":"Run now")+'</button>':'')+'</div></div>'+
   '<div class="sect" style="margin-top:8px"><h2>Last run, REC-1116-1430</h2><span class="small">43 s, 1,284 users, 4 shards</span></div>'+
   '<ol class="run runp">'+
-   [["14:30:00.004","Started","Scheduled, 4 shards"],["14:30:02.118","Balances read","1,284 users from the ledger"],["14:30:29.540","Provider checked","1,284 wallets, 6 pending payouts from OnSwitch"],["14:30:41.902","Found 8","2 critical, 3 warn, 3 info. 1 new"],["14:30:42.310","Auto-fixed 1","@zainab, $0.42 under the $1.00 limit",1],["14:30:43.006","Finished","Next run 14:45"]].map(function(e){return '<li'+(e[3]?' class="hollow"':'')+'><time>'+e[0]+'</time><b>'+e[1]+'</b><span>'+e[2]+'</span></li>'}).join("")+'</ol>'+
+   [["14:30:00.004","Started","Scheduled, 4 shards"],["14:30:02.118","Balances read","1,284 users from the ledger"],["14:30:29.540","Provider checked","1,284 wallets, 6 pending payouts from the provider"],["14:30:41.902","Found 8","2 critical, 3 warn, 3 info. 1 new"],["14:30:42.310","Auto-fixed 1","@zainab, $0.42 under the $1.00 limit",1],["14:30:43.006","Finished","Next run 14:45"]].map(function(e){return '<li'+(e[3]?' class="hollow"':'')+'><time>'+e[0]+'</time><b>'+e[1]+'</b><span>'+e[2]+'</span></li>'}).join("")+'</ol>'+
   '<div class="sect"><h2>Open discrepancies</h2><div class="tabs" role="group" aria-label="Severity">'+["all","critical","warn","info"].map(function(s){return '<button data-rsev="'+s+'" aria-pressed="'+(recSev===s)+'">'+(s==="all"?"All":cap(s))+'<span class="c">'+(c[s]||0)+'</span></button>'}).join("")+'</div></div>'+
   '<div id="rtable"></div>'+
   '<div class="sect"><h2>Runs</h2><span class="small">Today</span></div>'+
@@ -1046,13 +1046,13 @@ function vRecon(){
   '</div>'}
 function fillRecon(sel){var rows=ISSUES.filter(function(d){return (d.state==="open"||d.state==="escalated")&&(recSev==="all"||d.sev===recSev)});
   var body=S.recRunning?skRows(7,6,[50,60,70,40,30,50,40]):rows.length?rows.map(function(d){return '<tr data-href="#recon/'+d.id+'" tabindex="0"'+(sel===d.id?' class="is-sel"':'')+'><td>'+sev(d.sev)+'</td><td>'+d.id+'</td><td>'+d.type+'</td><td>'+userCell(d.u,24)+'</td><td class="num">'+(d.drift?usd(d.drift):'<span class="z">$0.00</span>')+'</td><td class="ink2">'+d.age+'</td><td>'+(d.state==="escalated"?chip("stuck","Escalated"):'<span class="act">'+(d.fix?"Auto-fix available":"Needs a person")+'</span>')+'</td></tr>'}).join("")
-    :emptyRow(7,"Nothing open"+(recSev!=="all"?" at "+recSev:""),"The ledger matches OnSwitch for every user checked in the last run.");
+    :emptyRow(7,"Nothing open"+(recSev!=="all"?" at "+recSev:""),"The ledger matches the provider for every user checked in the last run.");
   $("#rtable").innerHTML=tableWrap(th("Severity")+th("ID")+th("Type")+th("User")+th("Drift",1)+th("Age")+th("State"),body,"free");paintMarks($("#rtable"))}
 function reconDrawer(id,mode){var d=IBY[id];if(!d)return;var x=UBY[d.u];
   var after=d.wallet,fixAmt=r2(d.wallet-d.ledger);
   var b='<div class="dseal">'+pm(d.u,56)+'<div><p>'+sev(d.sev)+'</p><p style="font-size:20px;font-weight:500;letter-spacing:-.015em;margin-top:4px">'+d.type+'</p><p class="small">'+d.id+', open '+d.age+'</p></div></div>'+
   '<p style="font-size:14px;max-width:56ch">'+esc(d.detail)+'</p>'+
-  '<dl class="kv kt" style="margin-top:16px"><div><dt>User</dt><dd><a class="link" href="#users/'+d.u+'">'+esc(x.name)+', @'+d.u+'</a></dd></div><div><dt>Ledger balance</dt><dd class="num">'+usd(d.ledger)+'</dd></div><div><dt>OnSwitch wallet</dt><dd class="num">'+usd(d.wallet)+'</dd></div><div class="tot"><dt>Drift</dt><dd>'+usd(d.drift)+'</dd></div>'+(d.sn?'<div><dt>Payment</dt><dd><a class="link" href="#ledger/'+d.sn+'">'+d.sn+'</a></dd></div>':'')+'</dl>'+
+  '<dl class="kv kt" style="margin-top:16px"><div><dt>User</dt><dd><a class="link" href="#users/'+d.u+'">'+esc(x.name)+', @'+d.u+'</a></dd></div><div><dt>Ledger balance</dt><dd class="num">'+usd(d.ledger)+'</dd></div><div><dt>Provider wallet</dt><dd class="num">'+usd(d.wallet)+'</dd></div><div class="tot"><dt>Drift</dt><dd>'+usd(d.drift)+'</dd></div>'+(d.sn?'<div><dt>Payment</dt><dd><a class="link" href="#ledger/'+d.sn+'">'+d.sn+'</a></dd></div>':'')+'</dl>'+
   '<div id="dry" '+(mode==="preview"?'':'hidden')+'><div class="sect"><h2>Auto-fix preview</h2><span class="small">Dry run. Nothing has been posted.</span></div>'+
    (d.fix?'<div class="ba"><div><h4>Before</h4><dl class="kv"><div><dt>Ledger</dt><dd class="num">'+usd(d.ledger)+'</dd></div><div><dt>Wallet</dt><dd class="num">'+usd(d.wallet)+'</dd></div><div><dt>Drift</dt><dd class="num">'+usd(d.drift)+'</dd></div></dl></div><div><h4>After</h4><dl class="kv"><div><dt>Ledger</dt><dd class="num">'+usd(after)+'</dd></div><div><dt>Wallet</dt><dd class="num">'+usd(d.wallet)+'</dd></div><div><dt>Drift</dt><dd class="num">$0.00</dd></div></dl></div></div>'+
     '<p class="small">'+(d.type==="Orphaned session"?"Closes the checkout session. No journal entry.":fixAmt?"Posts one adjustment: Dr suspense:adjustments "+usd(Math.abs(fixAmt))+", Cr user:@"+d.u+"/available "+usd(Math.abs(fixAmt))+". The user is not notified.":"Marks the provider window as expired. No journal entry.")+'</p>'+
@@ -1090,7 +1090,7 @@ function feeValid(cc,k,f){var s=SBY[k],nv=parseFloat(f.val);return !isNaN(nv)&&n
 function vFees(p){
   var parts=(p||"").split("/");if(parts[0]==="readonly"){S.role="Support";syncRole()}
   else if(parts[0]&&SBY[parts[0]]){if(S.feeSel!==parts[0]||S.feeStep==="idle"||!S.feeForm){S.feeSel=parts[0];S.feeForm={val:"",when:"at",date:"2026-11-16",time:"18:00",reason:""};S.feeStep="form"}
-    if(parts[1]==="review"){S.feeForm={val:parts[0]==="cashout_fee"?"0.90":String(cur(S.corr,parts[0]).val*1.5),when:"at",date:"2026-11-16",time:"18:00",reason:"Payout cost up 0.1 pt since OnSwitch’s November price change, ref PC-09."};S.feeStep="review"}}
+    if(parts[1]==="review"){S.feeForm={val:parts[0]==="cashout_fee"?"0.90":String(cur(S.corr,parts[0]).val*1.5),when:"at",date:"2026-11-16",time:"18:00",reason:"Payout cost up 0.1 pt since the provider’s November price change, ref PC-09."};S.feeStep="review"}}
   var ro=!can(P.fees),cc=S.corr,co=CORR.filter(function(x){return x.id===cc})[0];
   var h='<div class="view"><div class="ph"><div><h1>Fees and limits</h1><p class="sub">Every value is versioned and effective-dated. A quote locks the fee and rate the user saw, and each ledger entry records the fee actually applied.</p></div></div>'+
   (ro?'<div class="ro" role="note"><b>You don’t have permission to change fees</b><p>Fees and limits need Owner or Operations. You’re viewing as '+S.role+'. Ask Daniel Mensah (Owner) or Lukas Novák (Operations) to make a change.</p></div>':'')+
@@ -1154,7 +1154,7 @@ function vFlag(key,sub){var f=FBY[key];if(!f)return notFound("No flag called "+e
   '<div class="seg" role="group" aria-label="Environment"><button aria-pressed="true">Production</button><button aria-pressed="false" data-act="staging">Staging</button></div></div>';
   if(f.kill){h+='<section class="kill" aria-labelledby="killh"><div><h2 id="killh">Kill switch</h2><p>'+esc(f.killText)+'</p></div><div style="text-align:right"><p class="state">'+(f.on?"On":"Off")+'</p></div>'+
     (can(P.kill)?'<div style="grid-column:1/-1"><button class="btn sm '+(f.on?'btn-ink':'btn-line')+'" data-cf-open="kill">'+(f.on?"Turn off "+killNoun(f)+" now":"Turn "+killNoun(f)+" back on")+'</button></div>':'<p class="small" style="grid-column:1/-1">Kill switches need Owner or Operations.</p>')+'</section>'+
-    confirmBlock("kill",{title:f.on?"Turn off "+killNoun(f)+" for everyone?":"Turn "+killNoun(f)+" back on?",why:f.on?"Takes effect within 5 seconds and overrides every rule. A banner shows across the console until it is back on. Nothing else needs confirming; this is for emergencies.":"Rules and rollout apply again as they were.",btn:f.on?"Turn off now":"Turn back on",ph:"Incident or reason, for example: OnSwitch payouts returning 502s, INC-91",run:function(r){var was=f.on;f.on=!f.on;audit("Used kill switch",f.key,was?"On":"Off",f.on?"On":"Off",r,"FLG");FHIST[f.key]=(FHIST[f.key]||[]);FHIST[f.key].unshift(["Just now","ifeoma",(was?"On → Off":"Off → On")+" (kill switch)",r]);syncKill();return f.on?killNoun(f)[0].toUpperCase()+killNoun(f).slice(1)+" back on":killNoun(f)[0].toUpperCase()+killNoun(f).slice(1)+" turned off"}})}
+    confirmBlock("kill",{title:f.on?"Turn off "+killNoun(f)+" for everyone?":"Turn "+killNoun(f)+" back on?",why:f.on?"Takes effect within 5 seconds and overrides every rule. A banner shows across the console until it is back on. Nothing else needs confirming; this is for emergencies.":"Rules and rollout apply again as they were.",btn:f.on?"Turn off now":"Turn back on",ph:"Incident or reason, for example: provider payouts returning 502s, INC-91",run:function(r){var was=f.on;f.on=!f.on;audit("Used kill switch",f.key,was?"On":"Off",f.on?"On":"Off",r,"FLG");FHIST[f.key]=(FHIST[f.key]||[]);FHIST[f.key].unshift(["Just now","ifeoma",(was?"On → Off":"Off → On")+" (kill switch)",r]);syncKill();return f.on?killNoun(f)[0].toUpperCase()+killNoun(f).slice(1)+" back on":killNoun(f)[0].toUpperCase()+killNoun(f).slice(1)+" turned off"}})}
   if(d.step==="review"){var df=flagDiff(f,d);
     h+='<div class="review" style="margin-top:16px"><h3>Review changes to '+f.key+'</h3><p class="small" style="margin-top:4px">Production. Takes effect within 5 seconds of confirming.</p>'+
     '<div class="tw free" style="margin-top:12px"><table class="t"><thead><tr>'+th("Setting")+th("Now")+th("After")+'</tr></thead><tbody>'+df.map(function(x){return '<tr><td>'+x[0]+'</td><td class="muted">'+esc(x[1])+'</td><td><b style="font-weight:500">'+esc(x[2])+'</b></td></tr>'}).join("")+'</tbody></table></div>'+
@@ -1326,7 +1326,7 @@ document.addEventListener("click",function(e){var t=e.target;
     else if(a==="lclear"){S.ledType="all";S.ledStatus="all";render()}
     else if(a==="aclear"){S.audQ="";S.audBy="all";S.audCat="all";render()}
     else if(a==="retry"){toast("Retrying. Balances refresh in a few seconds.");S.error=false;if(parse().param==="error")nav("#overview",true);else render()}
-    else if(a==="poll")toast("Asked OnSwitch for the latest status. Still processing.");
+    else if(a==="poll")toast("Asked the provider for the latest status. Still processing.");
     else if(a==="dry"){var dr=$("#dry");dr.hidden=false;dr.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"})}
     else if(a==="runnow"){S.recRunning=true;render();setTimeout(function(){S.recRunning=false;audit("Started reconciliation run","All users","","REC-1116-1433","Manual run from the console.","REC");if(parse().scr==="recon")render();toast("Run finished in 41 s. Nothing new found.")},1600)}
     else if(a==="feeback"){S.feeStep="form";$("#feeForm").innerHTML=feeLeft(false);wireView();$("#fv").focus()}
