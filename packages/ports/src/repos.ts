@@ -486,7 +486,10 @@ export interface OpsRepo {
 export interface ConfigRepo {
   /** The highest version of `kind` whose `effectiveFrom` is at or before `at`. Throws `ConfigMissingError` if none. */
   effective<K extends ConfigKind>(kind: K, at: Date): Promise<Versioned<ConfigValue<K>>>;
-  /** Exactly `version` of `kind`, whether or not it is in effect. Throws `ConfigMissingError` if it does not exist. */
+  /**
+   * Exactly `version` of `kind`, whether or not it is in effect. Throws `ConfigMissingError` if it does not exist. A
+   * version stored before a key was added reads that key as the default its migration seeded (`CONFIG_READ_SHAPES`).
+   */
   atVersion<K extends ConfigKind>(kind: K, version: number): Promise<Versioned<ConfigValue<K>>>;
   /**
    * Appends the next version of `kind` (validated against its shape). The app role cannot do this:

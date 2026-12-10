@@ -14,8 +14,10 @@ import {
   payoutFakes,
   seedConfig,
   seedPayout,
+  seedPhase4Config,
   setFlags,
 } from "../testing/payouts.js";
+import { getPayout } from "@settle/application";
 import { payoutFund } from "./payoutFund.js";
 import { payoutInitiate, payoutInitiateDead, PAYOUT_INITIATE_MAX_ATTEMPTS } from "./payoutInitiate.js";
 
@@ -72,6 +74,21 @@ describe("payout.initiate", () => {
     // A repeat delivery does nothing more.
     expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "complete" });
     expect(seen).toHaveLength(1);
+  });
+
+  it("a payout made under a risk version from before migration 0026 still reads and initiates (I1)", async () => {
+    await seedPhase4Config(h);
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const p = await seedPayout(h, clock, { amount: "50.00" });
+    const stored = await h.t.owner<{ value: Record<string, unknown> }[]>`select value from config_versions where kind = 'risk_settings' and version = 1`;
+    expect(stored[0]?.value).not.toHaveProperty("recoveryHoldSeconds");
+    expect((await payout(h, p.payoutId)).riskVersion).toBe(1);
+
+    const read = await getPayout(deps, p.userId, p.payoutId);
+    expect(read).toMatchObject({ kind: "ok", value: { id: p.payoutId, serial: p.serial } });
+    expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "complete" });
+    expect(await payout(h, p.payoutId)).toMatchObject({ state: "initiated" });
   });
 
   it("drift past tolerance cancels before funding", async () => {

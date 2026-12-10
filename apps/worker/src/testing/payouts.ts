@@ -27,6 +27,22 @@ export async function seedConfig(h: Harness, flags: Partial<FeatureFlags> = {}):
   await config(h, "feature_flags", 1, { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true, ...flags }, "1970-01-01");
 }
 
+/**
+ * Version 1 of `risk_settings` and `limit_tiers` as Phase 4 stored them (before migration 0026 added keys), and a
+ * whole version 2 of each in effect now: a payout made under version 1 must still read and move (I1).
+ */
+export async function seedPhase4Config(h: Harness): Promise<void> {
+  const phase5Keys = new Set(["recoveryHoldSeconds", "recoveryAttemptSeconds", "notMeTokenTtlSeconds", "bvnMinConfidence", "sanctionsMinAddresses", "sanctionsMaxDropPct"]);
+  const phase4Risk = Object.fromEntries(Object.entries(RISK).filter(([k]) => !phase5Keys.has(k)));
+  const phase4Limits = { tiers: Object.fromEntries(Object.entries(LIMITS.tiers).map(([k, t]) => [k, { dailyUsd: t.dailyUsd, perTxUsd: t.perTxUsd }])) };
+  await config(h, "fee_schedule", 1, { cashoutFeeBps: 80 }, "1970-01-01");
+  await config(h, "limit_tiers", 1, phase4Limits, "1970-01-01");
+  await config(h, "risk_settings", 1, phase4Risk, "1970-01-01");
+  await config(h, "feature_flags", 1, { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true }, "1970-01-01");
+  await config(h, "limit_tiers", 2, LIMITS, "2000-01-01");
+  await config(h, "risk_settings", 2, RISK, "2000-01-01");
+}
+
 /** Appends a feature_flags version in effect from `from`. */
 export async function setFlags(h: Harness, version: number, flags: FeatureFlags, from: Date): Promise<void> {
   await config(h, "feature_flags", version, flags, from);

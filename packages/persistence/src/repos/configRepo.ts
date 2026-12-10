@@ -1,4 +1,4 @@
-import { CONFIG_SHAPES, ConfigMissingError, type ConfigKind, type ConfigValue, type Versioned } from "@settle/contracts";
+import { CONFIG_READ_SHAPES, CONFIG_SHAPES, ConfigMissingError, type ConfigKind, type ConfigValue, type Versioned } from "@settle/contracts";
 import type { ConfigRepo } from "@settle/ports";
 import { and, desc, eq, lte, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
@@ -23,7 +23,8 @@ export function createConfigRepo(tx: Tx): ConfigRepo {
         .from(configVersions)
         .where(and(eq(configVersions.kind, kind), eq(configVersions.version, version)));
       if (!row) throw new ConfigMissingError(kind);
-      return { version: row.version, value: CONFIG_SHAPES[kind].parse(row.value) as ConfigValue<K> };
+      // History: a version may predate keys added since (each reads as the default its migration seeded).
+      return { version: row.version, value: CONFIG_READ_SHAPES[kind].parse(row.value) as ConfigValue<K> };
     },
 
     async insert(kind, value, meta) {

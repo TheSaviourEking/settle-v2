@@ -147,6 +147,57 @@ export const CONFIG_SHAPES: { [K in ConfigKind]: z.ZodType<ConfigValueMap[K], z.
   feature_flags: featureFlagsShape,
 };
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * Every key added to a kind after its first version (migration 0014), with the default the migration that added it
+ * seeded: 0020 (Phase 4), then 0026, 0028 and 0029 (Phase 5). A version stored before a key existed lacks it.
+ */
+const ADDED_RISK_KEYS = {
+  sendFeeBufferBps: 15_000,
+  sendFeeMinUsd: "0.10",
+  minSendUsd: "1.00",
+  sendStaleSeconds: 120,
+  sendResolveSeconds: 86_400,
+  withdrawCoolingOffSeconds: 86_400,
+  recoveryHoldSeconds: 86_400,
+  recoveryAttemptSeconds: 1_800,
+  notMeTokenTtlSeconds: 2_592_000,
+  bvnMinConfidence: 90,
+  sanctionsMinAddresses: 1_000,
+  sanctionsMaxDropPct: 20,
+} as const;
+const ADDED_FLAGS = { sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true } as const;
+/** `inDailyUsd` per tier (0026). */
+const ADDED_IN_DAILY: Readonly<Record<string, string>> = { "1": "1000.00", "2": "10000.00", "3": "50000.00" };
+
+/** The stored value with each missing added key filled in; a stored key always wins. */
+const withAdded = (added: Readonly<Record<string, unknown>>) => (v: unknown) => (isRecord(v) ? { ...added, ...v } : v);
+function withAddedTiers(v: unknown): unknown {
+  const tiers = isRecord(v) ? v["tiers"] : undefined;
+  if (!isRecord(v) || !isRecord(tiers)) return v;
+  const filled = Object.fromEntries(
+    Object.entries(tiers).map(([k, t]) => {
+      const inDaily = ADDED_IN_DAILY[k];
+      return [k, isRecord(t) && inDaily !== undefined ? { inDailyUsd: inDaily, ...t } : t];
+    }),
+  );
+  return { ...v, tiers: filled };
+}
+
+/**
+ * The shapes for reading a stored version back (`ConfigRepo.atVersion`): a payout, send or quote names the version it
+ * was made under, which may predate keys added since. Each added key a version lacks reads as the default its
+ * migration seeded; everything else is checked as strictly as `CONFIG_SHAPES`. Never for writing or for the version
+ * in effect: those use `CONFIG_SHAPES`, so a value missing a key is refused there.
+ */
+export const CONFIG_READ_SHAPES: { [K in ConfigKind]: z.ZodType<ConfigValueMap[K], z.ZodTypeDef, unknown> } = {
+  fee_schedule: feeScheduleShape,
+  limit_tiers: z.preprocess(withAddedTiers, limitTiersShape),
+  risk_settings: z.preprocess(withAdded(ADDED_RISK_KEYS), riskSettingsShape),
+  feature_flags: z.preprocess(withAdded(ADDED_FLAGS), featureFlagsShape),
+};
+
 export const isConfigKind = (s: string): s is ConfigKind => (CONFIG_KINDS as readonly string[]).includes(s);
 
 export type Versioned<T> = { version: number; value: T };
