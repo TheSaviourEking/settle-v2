@@ -46,10 +46,10 @@ describe("migration 0034 (M5): released_at is set once, by the owner only", () =
     // Refused by the column grant (0031) or the trigger: either way the app never releases an attempt.
     expect(await dbError(t.db.$client`update recovery_attempts set released_at = now() where id = ${id}`)).toMatch(/permission denied|only ops can release/);
     expect(await releasedAt(id)).toBeNull();
-    const row = { id: randomUUID(), token_sha256: randomUUID(), step: "awaiting_review", expires_at: new Date(Date.now() + 3_600_000).toISOString(), released_at: new Date().toISOString() };
+    const plain = { id: randomUUID(), token_sha256: randomUUID(), step: "awaiting_review", expires_at: new Date(Date.now() + 3_600_000).toISOString() };
+    const row = { ...plain, released_at: new Date().toISOString() };
     expect(await dbError(t.db.$client`insert into recovery_attempts ${t.db.$client(row)}`)).toMatch(/only ops can release a recovery attempt/);
     // An insert without a release still works.
-    const { released_at: _, ...plain } = row;
     await t.db.$client`insert into recovery_attempts ${t.db.$client(plain)}`;
   });
 
