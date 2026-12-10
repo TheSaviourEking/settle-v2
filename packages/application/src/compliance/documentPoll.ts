@@ -72,16 +72,24 @@ async function enqueueRefusal(r: Repos, c: Check & { kind: CheckKind }, userId: 
   await enqueueNotice(r, `verification_review:${c.id}:refused`, { template: "verification_review", userId, checkId: c.id, refused: true, refusedKind }, at);
 }
 
+/** The steps a recovery waiting on its document can be at: a rejected document ends it from any of them. */
+const DOCUMENT_WAITING_STEPS = ["contact", "verify", "awaiting_review"] as const;
+
 /**
  * Rejects a check (for a Tier 2 try, its anchor, and its BVN row with it), closes its cases and tells the person.
- * The refusal is told only to a signed-in person checking their own tier; a recovery stays silent (its attempt
- * shows it). False if the check was already final.
+ * The refusal is told only to a signed-in person checking their own tier; a recovery stays silent: its attempt is
+ * moved to `dead` in the same transaction (from `contact`, `verify` or `awaiting_review`), so the page shows the
+ * ended attempt instead of waiting for an outcome that never comes. False if the check was already final.
  */
 async function refuseCheck(r: Repos, c: Check & { kind: CheckKind }, by: By, at: Date): Promise<boolean> {
   if (!(await r.compliance.decideCheck(c.id, "rejected", at))) return false;
   if (c.kind !== "document") {
     const pair = await r.compliance.pairOf(c.id);
     if (pair) await r.compliance.decideCheck(pair.id, "rejected", at);
+  }
+  if (c.purpose === "recovery") {
+    const attempt = await r.recovery.attemptByDocumentCheck(c.id);
+    if (attempt) await r.recovery.advanceAttempt(attempt.id, DOCUMENT_WAITING_STEPS, { step: "dead" });
   }
   await closeCasesOf(r, c, by, at);
   if (c.userId !== null && c.purpose !== "recovery") await enqueueRefusal(r, c, c.userId, at);

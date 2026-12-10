@@ -308,7 +308,7 @@ describe("pollDocuments: recovery documents", () => {
     (await t.owner<{ id: string }[]>`select id from bank_accounts where user_id = ${userId} and account_number_last4 = ${accountNumber.slice(-4)}`)[0]?.id;
 
   /** A recovery attempt that submitted a document, as `recoveryDocument` leaves it (step `contact`). */
-  async function recoveryDocument(o: { attemptUser?: string; bankAccountId?: string; step?: "contact" | "dead"; identityPassedAt?: Date } = {}) {
+  async function recoveryDocument(o: { attemptUser?: string; bankAccountId?: string; step?: "contact" | "verify" | "awaiting_review" | "dead"; identityPassedAt?: Date } = {}) {
     const doc = await pendingDocument({ purpose: "recovery" });
     const attemptId = newId();
     const bankAccountId = o.bankAccountId ?? (await accountId(ADA, "0123456789"));
@@ -335,6 +335,31 @@ describe("pollDocuments: recovery documents", () => {
     expect(await t.owner`select 1 from compliance_cases`).toEqual([]);
     expect(await outbox()).toEqual([]);
   }
+
+  it("a document the vendor rejects ends its recovery in the same transaction, whatever step it waits at (M2)", async () => {
+    for (const step of ["contact", "verify", "awaiting_review"] as const) {
+      const doc = await recoveryDocument({ step });
+      await kyc.setDocumentResult(doc.ref, "rejected");
+      expect(await pollDocuments(deps())).toBe(true);
+      expect(await statusOf(doc.id)).toBe("rejected");
+      expect((await attempt(doc.attemptId))?.step).toBe("dead");
+    }
+    // A recovery stays silent: no refusal email.
+    expect(await outbox()).toEqual([]);
+  });
+
+  it("ops rejecting a recovery document ends its attempt; a failure ending it rolls the rejection back (M2)", async () => {
+    const doc = await recoveryDocument({ step: "awaiting_review" });
+    const failing: UnitOfWork = {
+      run: (fn) => t.uow.run((r) => fn({ ...r, recovery: { ...r.recovery, advanceAttempt: () => Promise.reject(new Error("db")) } })),
+    };
+    await expect(settleCheck(deps({ uow: failing }), doc.id, "reject", BY)).rejects.toThrow("db");
+    expect(await statusOf(doc.id)).toBe("pending");
+    expect((await attempt(doc.attemptId))?.step).toBe("awaiting_review");
+    expect(codeOf(await settleCheck(deps(), doc.id, "reject", BY))).toBe("ok");
+    expect(await statusOf(doc.id)).toBe("rejected");
+    expect((await attempt(doc.attemptId))?.step).toBe("dead");
+  });
 
   it("(a) an attempt resolved to another user than the check's is rejected without asking the provider", async () => {
     await rejectedUnasked(await recoveryDocument({ attemptUser: BOB }));
@@ -400,8 +425,9 @@ describe("pollDocuments: recovery documents", () => {
     await kyc.setDocumentResult(doc.ref, "approved", ADA_NAME);
     expect(await pollDocuments(deps({ completeRecovery: complete }))).toBe(true);
     expect(await statusOf(doc.id)).toBe("rejected");
-    expect(await attempt(attemptId)).toEqual({ step: "awaiting_review", identity_passed_at: null });
-    expect(await complete(attemptId)).toEqual({ kind: "ok", value: { step: "awaiting_review" } });
+    // The rejection ends the attempt (M2): the page shows it ended instead of waiting for ever.
+    expect(await attempt(attemptId)).toEqual({ step: "dead", identity_passed_at: null });
+    expect(await complete(attemptId)).toEqual({ kind: "ok", value: { step: "dead" } });
     expect(await contactChanges()).toEqual([]);
   });
 

@@ -119,7 +119,9 @@ part-way says so: run the same command again to finish it.
   belongs to the NIN's person (spelling, a missing middle name, a married name); reject when it does not. Approve
   claims both numbers, stores them and applies Tier 2; if either number is now verified on another account the
   answer is `ID_IN_USE`, the try is closed as a mismatch, and the user is told.
-- Reject sends the user the refusal email for a tier check.
+- Reject sends the user the refusal email for a tier check. Rejecting a recovery document (by the vendor or by you)
+  ends its attempt (`dead`) in the same transaction and sends nothing: the person's page shows the attempt ended, and
+  they start again.
 
 ## 4. The BVN requirement
 
