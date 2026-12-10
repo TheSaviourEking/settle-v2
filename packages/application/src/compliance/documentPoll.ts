@@ -202,6 +202,9 @@ async function pollOne(deps: DocumentPollDeps, d: PendingDocument, newCaseId: ()
     if (await deps.uow.run((r) => refuseCheck(r, asDocument(d), byPoll, deps.clock.now()))) deps.log.info("kyc.document", { checkId: d.id, outcome: "rejected" });
     return true;
   }
+  // A provider may carry its verdict in the stored reference without authenticating it; that is safe only while such
+  // a provider returns no name, so this check always holds the document for a person. If a provider that does so ever
+  // returns a name, its verdict must be authenticated first, or approval rests on an unauthenticated reference.
   if (status === "review" || name === null || !names.some((n) => namesMatch(name, n) === "match")) {
     await holdForReview(deps, d, newCaseId());
     return true;

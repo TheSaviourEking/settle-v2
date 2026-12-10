@@ -36,7 +36,14 @@ option for money and identity, and never lets an answer say whether an account e
   reads back. The name the analysis read is never stored (D5), so `documentResult` always answers `name: null`, and
   the poll holds every document that is not rejected for a person (`document_review`). A clean Tier 3 or recovery
   document therefore always waits for review with this vendor; automatic approval needs a way to carry the name
-  that does not store it.
+  that does not store it. The verdict in the `providerRef` is not authenticated: it is trusted only because the
+  name is always null. Before any change returns a name, the verdict must be authenticated (an HMAC over
+  `checkId:status`, or a sealed column). A reference the adapter never minted answers `unknown`, never a refusal.
+  A different face is refused only when scored below 60 on clean images (the vendor's lower cutoff); between 60 and
+  the `match` cutoff, or with an image flag set or missing, a person looks.
+- **Full-name split not built:** no endpoint the adapter uses returns the name as one string (the NIN lookup returns
+  first, middle and last; the analysis name is never stored). A future endpoint swap that returns one string must
+  add the split rule from the brief, with tests.
 
 ### Our name match (D3)
 

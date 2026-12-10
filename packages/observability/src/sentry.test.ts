@@ -1,6 +1,6 @@
 import * as Sentry from "@sentry/node";
 import { afterEach, describe, expect, it } from "vitest";
-import { createSentryReporter, scrubBreadcrumb, scrubEvent } from "./sentry.js";
+import { createSentryReporter, scrubBreadcrumb, scrubEvent, scrubTransaction } from "./sentry.js";
 
 // A syntactically valid placeholder; the injected transport means nothing is ever sent.
 const FAKE_DSN = "https://public@o0.ingest.invalid/0";
@@ -78,6 +78,76 @@ describe("scrubBreadcrumb and transactions", () => {
     expect(tx.request?.url).toBe("https://x.test/pay/ada");
     expect(tx.request?.query_string).toBeUndefined();
     expect(tx.extra).toEqual({ token: "[redacted]" });
+  });
+});
+
+// An outgoing identity check carries a government-record name and date of birth in its query (the vendor documents
+// only GET). Every place Sentry copies an outgoing URL's query must lose it.
+const ID_QUERY = "?bvn=22345678901&first_name=Adaeze&last_name=Okafor&dob=1991-03-14";
+const ID_URL = `https://kyc.vendor.test/api/v1/kyc/bvn${ID_QUERY}`;
+const LEAKS = ["Adaeze", "Okafor", "1991-03-14", "first_name", "dob="];
+const expectNoIdentity = (v: unknown): void => {
+  const text = JSON.stringify(v);
+  for (const leak of LEAKS) expect(text, leak).not.toContain(leak);
+};
+
+describe("outgoing request queries", () => {
+  it("a breadcrumb carrying a name and dob in http.query leaves with neither", () => {
+    const b = scrubBreadcrumb({
+      category: "fetch",
+      type: "http",
+      data: { method: "GET", url: ID_URL, "http.query": ID_QUERY, "http.fragment": "#dob=1991-03-14", "url.query": ID_QUERY, "url.full": ID_URL, "http.url": ID_URL, status_code: 200 },
+    });
+    expectNoIdentity(b);
+    expect(b.data).toEqual({ method: "GET", url: "https://kyc.vendor.test/api/v1/kyc/bvn", "url.full": "https://kyc.vendor.test/api/v1/kyc/bvn", "http.url": "https://kyc.vendor.test/api/v1/kyc/bvn", status_code: 200 });
+  });
+
+  it("an event's breadcrumbs lose the query even if one skipped beforeBreadcrumb", () => {
+    const out = scrubEvent({ type: undefined, breadcrumbs: [{ category: "fetch", data: { url: ID_URL, "http.query": ID_QUERY, "http.fragment": "#x" } }] });
+    expectNoIdentity(out);
+    expect(out.breadcrumbs?.[0]?.data).toEqual({ url: "https://kyc.vendor.test/api/v1/kyc/bvn" });
+  });
+
+  it("a transaction's spans and trace context lose the query", () => {
+    const out = scrubTransaction({
+      type: "transaction",
+      transaction: "POST /v1/verify/id",
+      contexts: { trace: { trace_id: "t", span_id: "s", data: { "url.full": ID_URL, "url.query": ID_QUERY } } },
+      spans: [
+        {
+          span_id: "s1",
+          trace_id: "t",
+          start_timestamp: 0,
+          description: `GET ${ID_URL}`,
+          data: { "http.query": ID_QUERY, "http.fragment": "#x", "url.query": ID_QUERY, "url.full": ID_URL, "http.url": ID_URL, url: ID_URL, "http.method": "GET" },
+        },
+      ],
+    });
+    expectNoIdentity(out);
+    expect(out.spans?.[0]?.description).toBe("GET https://kyc.vendor.test/api/v1/kyc/bvn");
+    expect(out.spans?.[0]?.data).toEqual({ "url.full": "https://kyc.vendor.test/api/v1/kyc/bvn", "http.url": "https://kyc.vendor.test/api/v1/kyc/bvn", url: "https://kyc.vendor.test/api/v1/kyc/bvn", "http.method": "GET" });
+  });
+
+  it("what the transport receives carries no identity query from a fetch breadcrumb", async () => {
+    const sent: string[] = [];
+    const reporter = createSentryReporter(FAKE_DSN, {
+      service: "api",
+      env: "ci",
+      transport: () => ({
+        send: async (envelope) => {
+          sent.push(JSON.stringify(envelope));
+          return {};
+        },
+        flush: async () => true,
+      }),
+    });
+    Sentry.addBreadcrumb({ category: "fetch", type: "http", data: { method: "GET", url: ID_URL, "http.query": ID_QUERY, status_code: 200 } });
+    reporter.capture(new Error("boom"));
+    await Sentry.flush(2000);
+    const all = sent.join("\n");
+    expect(all).toContain("boom");
+    expect(all).toContain("kyc.vendor.test/api/v1/kyc/bvn");
+    for (const leak of LEAKS) expect(all, leak).not.toContain(leak);
   });
 });
 

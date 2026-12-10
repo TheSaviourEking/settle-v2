@@ -44,9 +44,9 @@ export type Http = {
 
 const silent: Logger = { info() {}, warn() {}, error() {}, child: () => silent };
 
-/** Internal category of a non-200 answer, for logs only. */
-function category(status: number): string {
-  if (status >= 300 && status < 400) return "route";
+/** Internal category of a non-200 answer, for logs only. A 404 that is not JSON is a wrong path (an HTML page). */
+function category(status: number, json: unknown): string {
+  if ((status >= 300 && status < 400) || (status === 404 && json === undefined)) return "route";
   if (status === 401 || status === 403) return "config";
   if (status === 402) return "funding";
   if (status === 429) return "throttled";
@@ -101,7 +101,7 @@ export function createHttp(c: HttpConfig): Http {
         const a = await untilAborted(work(), signal);
         const fields = { op: r.op, status: a.status, requestId: a.requestId, json: a.json !== undefined };
         if (a.status === 200) log.info("kyc.vendor", fields);
-        else log.warn("kyc.vendor", { ...fields, category: category(a.status) });
+        else log.warn("kyc.vendor", { ...fields, category: category(a.status, a.json) });
         return { kind: "answer", status: a.status, json: a.json };
       } catch (e) {
         // The error itself is never logged: its message could carry the URL, and with it an ID number.

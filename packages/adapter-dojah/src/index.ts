@@ -16,5 +16,5 @@ export function createDojah(c: DojahConfig): { kyc: KycProvider; screening: Pick
 
 export { BASE_URL, DEADLINE_MS } from "./http.js";
 export { normaliseDob } from "./dates.js";
-export { FACE_MIN_CONFIDENCE } from "./kyc.js";
+export { FACE_MIN_CONFIDENCE, FACE_REJECT_BELOW } from "./kyc.js";
 export { MATCH_THRESHOLD } from "./screening.js";

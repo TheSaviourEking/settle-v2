@@ -1,8 +1,9 @@
 import { kycConformance } from "@settle/fakes/conformance";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { normaliseDob } from "./dates.js";
 import { DEADLINE_MS } from "./http.js";
-import { API_KEY, APP_ID, bodyOf, callTo, capture, hang, JPEG, json, makeDojah, PNG, recorded, type Handler } from "./testkit.js";
+import { createDojah } from "./index.js";
+import { API_KEY, APP_ID, bodyOf, callTo, capture, fakeFetch, hang, JPEG, json, makeDojah, PNG, recorded, type Handler } from "./testkit.js";
 
 // Conformance numbers are this file's own (nothing is shared with the fakes).
 const SEEDED_NIN = "31415926535";
@@ -22,6 +23,7 @@ const routes: Handler = (url, init) => {
   return recorded("html_404");
 };
 
+// setUnrecognisedDocumentStatus stays unsupplied: the vendor answers documents synchronously and reports no later status.
 kycConformance(() => makeDojah(routes).kyc, "dojah", {
   seedIdentity: async () => ({ kind: "nin", number: SEEDED_NIN }),
   setLookupTimeout: async () => ({ kind: "nin", number: SLOW_NIN }),
@@ -38,8 +40,15 @@ describe("manifest", () => {
     expect(makeDojah(routes).kyc.manifest).toEqual({ provider: "dojah", idKinds: ["nin"], confirmKinds: ["bvn"], documents: true });
   });
 
-  it("every call has the 10 s deadline by default", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("every call has the 10 s deadline by default", async () => {
     expect(DEADLINE_MS).toBe(10_000);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    await createDojah({ apiKey: API_KEY, appId: APP_ID, fetch: fakeFetch(routes).fetch }).kyc.lookupId({ kind: "nin", number: SEEDED_NIN });
+    expect(timeout).toHaveBeenCalledWith(10_000);
   });
 });
 
@@ -134,6 +143,16 @@ describe("lookupId", () => {
     }
     // The same name under both spellings is no conflict.
     expect((await one(ninWith({ first_name: "John", firstname: "John", last_name: "Musa" })).kyc.lookupId({ kind: "nin", number: "1" })).kind).toBe("ok");
+  });
+
+  it("two spellings that differ only in case or Unicode form agree, and the first spelling's casing is kept", async () => {
+    const lookup = (entity: Record<string, unknown>) => one(ninWith(entity)).kyc.lookupId({ kind: "nin", number: "1" });
+    expect(await lookup({ first_name: "Adaeze", firstname: "ADAEZE", last_name: "Okafor" })).toMatchObject({ kind: "ok", value: { name: { first: "Adaeze", last: "Okafor" } } });
+    const nfc = "Ad\u00e9";
+    const nfd = "Ade\u0301";
+    expect(await lookup({ first_name: nfc, firstname: nfd, last_name: "Okafor" })).toMatchObject({ kind: "ok", value: { name: { first: nfc } } });
+    // A blank spelling is absent: the other one stands.
+    expect(await lookup({ first_name: "John", middle_name: "", middlename: "Doe", last_name: "Musa" })).toMatchObject({ kind: "ok", value: { name: { middle: "Doe" } } });
   });
 
   it("only an explicit no record is NOT_FOUND, and the vendor's text never crosses the port", async () => {
@@ -354,7 +373,19 @@ describe("submitDocument and documentResult", () => {
     // A different face on clean images: rejected.
     expect(await verdict(docRoutes(valid, photoWith({ match: false, confidence_value: 12 })))).toEqual({ status: "rejected", name: null });
     // A different face, but an image flag is set: a person looks.
-    expect(await verdict(docRoutes(valid, photoWith({ match: false, sunglasses: true })))).toEqual({ status: "review", name: null });
+    expect(await verdict(docRoutes(valid, photoWith({ match: false, confidence_value: 12, sunglasses: true })))).toEqual({ status: "review", name: null });
+    // A different face with the image flags missing (an older shape): a person looks.
+    const unflagged = () => {
+      const b = bodyOf("photoid_ok");
+      Object.assign(b.entity.selfie, { match: false, confidence_value: 12 });
+      for (const f of ["photoId_glare", "photoId_image_blurry", "selfie_glare", "selfie_image_blurry", "sunglasses"]) Reflect.deleteProperty(b.entity.selfie, f);
+      return json(b);
+    };
+    expect(await verdict(docRoutes(valid, unflagged))).toEqual({ status: "review", name: null });
+    // A different face scored where the vendor's cutoff is ambiguous (60 to 90): a person looks, never rejected.
+    expect(await verdict(docRoutes(valid, photoWith({ match: false, confidence_value: 75 })))).toEqual({ status: "review", name: null });
+    expect(await verdict(docRoutes(valid, photoWith({ match: false, confidence_value: 60 })))).toEqual({ status: "review", name: null });
+    expect(await verdict(docRoutes(valid, photoWith({ match: false, confidence_value: 59.9 })))).toEqual({ status: "rejected", name: null });
     // A match below 90: a person looks.
     expect(await verdict(docRoutes(valid, photoWith({ confidence_value: 89.9 })))).toEqual({ status: "review", name: null });
     // An invalid document (overall_status 0): review, never rejected, even with a readable name.
@@ -394,10 +425,10 @@ describe("submitDocument and documentResult", () => {
     for (const h of answers) expect(await verdict(h)).toBe("unknown");
   });
 
-  it("documentResult on a ref this adapter never minted is NOT_FOUND", async () => {
+  it("documentResult on a ref this adapter never minted is unknown, never a rejection", async () => {
     const kyc = makeDojah(routes).kyc;
     for (const ref of ["doc_never-submitted", "doc_x:mystery", "doc_:approved", "other_x:approved", ""]) {
-      expect(await kyc.documentResult(ref), ref).toMatchObject({ kind: "rejected", code: "NOT_FOUND" });
+      expect(await kyc.documentResult(ref), ref).toMatchObject({ kind: "unknown" });
     }
   });
 });
@@ -416,6 +447,16 @@ describe("logs", () => {
     for (const secret of [API_KEY, SEEDED_NIN, "30000000001", "22345678901", "John", "Musa", "1982-01-01", Buffer.from(JPEG).toString("base64"), "Record Not Found"]) {
       expect(text, secret).not.toContain(secret);
     }
+  });
+
+  it("a 404 that is not JSON is logged as a wrong path; a JSON 404 is an answer", async () => {
+    const categoryOf = async (h: Handler): Promise<unknown> => {
+      const { log, lines } = capture();
+      await makeDojah(h, { log }).kyc.lookupId({ kind: "nin", number: "1" });
+      return lines.map((l) => JSON.parse(l) as [string, Record<string, unknown>]).find(([e]) => e === "kyc.vendor")?.[1]["category"];
+    };
+    expect(await categoryOf(() => recorded("html_404"))).toBe("route");
+    expect(await categoryOf(() => recorded("nin_not_found_404"))).toBe("answered");
   });
 
   it("an unexpected shape logs the status and the top-level key names only", async () => {

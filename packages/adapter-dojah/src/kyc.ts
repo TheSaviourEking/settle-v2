@@ -5,29 +5,35 @@ import { objectOf, type CallResult, type Http } from "./http.js";
 
 /** Our own text: the vendor's never crosses the port (`unwrap` may show a rejection's message to a client). */
 const NO_RECORD = "No record for that number";
-const NO_CHECK = "No such document check";
 
 /** Lookup kinds the vendor still sells over the API: full BVN lookup is closed to new API customers. */
 const ID_KINDS: Array<"nin"> = ["nin"];
 
 const failed = (what: string, r: Extract<CallResult, { kind: "failed" }>) => unknown<never>(`${what}: ${r.reason}`);
 
-/** A name field: trimmed with inner whitespace collapsed, casing kept. `undefined` when absent or null, null when not text. */
+/**
+ * A name field: trimmed with inner whitespace collapsed, casing kept. `undefined` when absent, null or blank; null
+ * when not text.
+ */
 function text(v: unknown): string | null | undefined {
   if (v === undefined || v === null) return undefined;
   if (typeof v !== "string") return null;
-  return v.trim().replace(/\s+/g, " ");
+  return v.trim().replace(/\s+/g, " ") || undefined;
 }
 
+/** Two spellings name the same value when they differ only in case or Unicode form (`JOHN` and `John`). */
+const sameName = (x: string, y: string): boolean => x.normalize("NFC").toLowerCase() === y.normalize("NFC").toLowerCase();
+
 /**
- * The one value of a field the vendor spells two ways (`first_name` or `firstname`). `undefined` when neither is
- * present, `false` when one is not text or the two differ: an unrecognised record.
+ * The one value of a field the vendor spells two ways (`first_name` or `firstname`), in the first spelling's casing.
+ * `undefined` when neither is present, `false` when one is not text or the two differ beyond case and Unicode form:
+ * an unrecognised record.
  */
 function spelled(entity: Record<string, unknown>, a: string, b: string): string | undefined | false {
   const x = text(entity[a]);
   const y = text(entity[b]);
   if (x === null || y === null) return false;
-  if (x !== undefined && y !== undefined && x !== y) return false;
+  if (x !== undefined && y !== undefined && !sameName(x, y)) return false;
   return x ?? y;
 }
 
@@ -41,7 +47,7 @@ function personOf(entity: Record<string, unknown>): { name: PersonName; dob: str
   const last = spelled(entity, "last_name", "surname");
   if (first === false || middle === false || last === false || !first || !last) return null;
   const dob = normaliseDob(entity["date_of_birth"] ?? entity["birthdate"] ?? entity["dateOfBirth"]);
-  return { name: { first, middle: middle || null, last }, dob };
+  return { name: { first, middle: middle ?? null, last }, dob };
 }
 
 /** A lookup's explicit "no record" (the vendor's docs: 404, or 400 saying "not found"). A wrong path is never one. */
@@ -90,6 +96,11 @@ type DocStatus = "approved" | "rejected" | "review";
 const DOC_STATUSES: ReadonlySet<string> = new Set<DocStatus>(["approved", "rejected", "review"]);
 /** The vendor's own cutoff is ambiguous (60 or 90): below this a matching face still goes to a person. */
 export const FACE_MIN_CONFIDENCE = 90;
+/**
+ * The vendor's lower reading of a "successful match": only a different face scored below it, on clean images, is
+ * rejected. Between this and its `match` cutoff a person looks, so the ambiguity never blames the user.
+ */
+export const FACE_REJECT_BELOW = 60;
 const QUALITY_FLAGS = ["photoId_glare", "photoId_image_blurry", "selfie_glare", "selfie_image_blurry", "sunglasses"] as const;
 
 const isJpeg = (b: Uint8Array): boolean => b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
@@ -112,7 +123,8 @@ function nameRead(textData: unknown): boolean {
 
 /**
  * The document verdict from the two synchronous answers, or null when either is not a shape we recognise. Ordered:
- * a different face on clean images is `rejected`; a different face with any image flag set, a face match below
+ * a different face scored below `FACE_REJECT_BELOW` with all five image flags present and false is `rejected`; any
+ * other different face (a flag set or missing, or a score the vendor's cutoff leaves ambiguous), a face match below
  * `FACE_MIN_CONFIDENCE`, a document the analysis calls invalid (its only published example is a missing expiry
  * date) or no trusted name read is `review`; only a valid document, a sure face match and a readable name is
  * `approved`.
@@ -124,7 +136,7 @@ function verdictOf(analysis: unknown, photo: unknown): DocStatus | null {
   const match = selfie?.["match"];
   const confidence = selfie?.["confidence_value"];
   if (!a || !selfie || (overall !== 0 && overall !== 1) || typeof match !== "boolean" || typeof confidence !== "number" || !Number.isFinite(confidence)) return null;
-  if (!match) return QUALITY_FLAGS.every((f) => selfie[f] === false) ? "rejected" : "review";
+  if (!match) return confidence < FACE_REJECT_BELOW && QUALITY_FLAGS.every((f) => selfie[f] === false) ? "rejected" : "review";
   if (confidence < FACE_MIN_CONFIDENCE || overall === 0 || !nameRead(a["text_data"])) return "review";
   return "approved";
 }
@@ -134,6 +146,12 @@ const REF_PREFIX = "doc_";
  * The vendor's document API is synchronous and keeps nothing, while the port polls `documentResult` from another
  * process. So the verdict travels in the reference itself: `doc_{ref}:{status}`. It carries our check id and the
  * verdict only, never a name or anything the vendor said about the person (names are never stored).
+ *
+ * The verdict is unauthenticated text, trusted only because `documentResult` always answers `name: null`, so the
+ * poll holds even an "approved" ref for a person. **If `name` ever becomes non-null, the ref's verdict must be
+ * authenticated first** (bound to its check id, for example an HMAC over `checkId:status`, or kept in a sealed
+ * column): otherwise any string ending `:approved` would approve a document unseen. `statusOfRef` does not check that
+ * the id in the ref is the row's id.
  */
 const docRef = (ref: string, status: DocStatus): string => `${REF_PREFIX}${ref}:${status}`;
 function statusOfRef(providerRef: string): DocStatus | null {
@@ -215,8 +233,8 @@ export function createDojahKyc(http: Http): KycProvider {
 
     async documentResult(providerRef) {
       const status = statusOfRef(providerRef);
-      // A reference this adapter never minted is a definite answer: there is no such check.
-      if (!status) return rejected("NOT_FOUND", NO_CHECK);
+      // A reference this adapter never minted is no answer: a broken or foreign ref shows as a stale poll loop.
+      if (!status) return unknown("document: not a reference this adapter minted");
       return ok({ status, name: null });
     },
   };
