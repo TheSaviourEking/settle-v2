@@ -27,7 +27,7 @@ Rules shared by every command:
 | Command | Changes | `ops_audit` action | PII |
 |---|---|---|---|
 | `pnpm ops:cases [--open]` | nothing | none | no |
-| `pnpm ops:case:close <caseId> --note <text>` | closes one case | `case:close` (subject: the case) | no |
+| `pnpm ops:case:close <caseId> --note <text>` | closes one case; refuses a `not_me` case (`ops unfreeze` closes it) | `case:close` (subject: the case) | no |
 | `pnpm ops:kyc:decide <checkId> approve\|reject --note <text>` | decides a check (section 3) | `kyc:decide:approve`, `kyc:decide:reject`, or `kyc:decide:approve:{outcome}` when the outcome differs (`id_in_use`, `id_mismatch`, `mismatch`, `rejected_no_target`) (subject: the check, the NIN row for a pair) | yes |
 | `pnpm ops:unfreeze <username> --note <text> [--release-recovery <attemptId>]... --yes` | clears the freeze (section 5) | `unfreeze` (subject: the user), plus `unfreeze:release-recovery` per released attempt (subject: the attempt); the dry run (no `--yes`) audits `unfreeze:read-contacts` (subject: the user) | yes |
 | `pnpm ops:id:release <username> [--kind bvn\|nin] --note <text> --yes` | frees verified IDs (section 7) | `id:release:nin`, `id:release:bvn` or `id:release:nin+bvn` (subject: the user) | no |
@@ -55,7 +55,7 @@ pnpm ops:cases --open     # one line each: id, kind, status, user, subject, open
 | `id_review` | the NIN check id | the BVN confirmed only partly, or below `bvnMinConfidence` | Decide the check with `kyc:decide` (section 3). |
 | `document_review` | the document check id | the vendor answered `review`, or the check was still pending after 72 h | Decide the check with `kyc:decide` (section 3). |
 | `receive_over_threshold` | the Lagos day | the user's received total for the day first passed their tier's `inDailyUsd` | Look at that day's deposits; close it with a note (below). Nothing was held. |
-| `not_me` | the contact change id | someone pressed "It wasn't me" | Section 5. `ops unfreeze` closes it. |
+| `not_me` | the contact change id | someone pressed "It wasn't me" | Section 5. Only `ops unfreeze` closes it: `case:close` refuses. |
 
 Read a check and its pair (never the number):
 
@@ -130,17 +130,28 @@ Before any unfreeze:
    # call the contacts of the earliest change's snapshot: email a···@example.com, phone ···2222
    # held recovery <attempt id> since <time> via identity|document
    ```
-   It builds the **chain**: the pressed change of every open `not_me` case, plus every recovery change of the user
-   made within 30 days (`notMeTokenTtlSeconds`) of one already in it, both ways, until nothing new joins. Each change's
-   snapshot holds every contact the account had then, so an attacker contact from one change rides along in every
-   later change's snapshot; presses clean the account only when they undo the changes newest first. The dry run
-   audits its read (`unfreeze:read-contacts`). `--yes` refuses, with no override and nothing written, unless the
-   verdict is `clean`:
+   It builds the **chain** from every press since the user's last unfreeze (and every open `not_me` case's pressed
+   change), adding until nothing new joins:
+   - every recovery change of the user made within a change's own window of one already in it, both ways (the window
+     is 30 days, `notMeTokenTtlSeconds`, or the longer link that change was given: lowering the setting never
+     shrinks it);
+   - every older change still live whose new contact is in the snapshot of the chain's earliest change, however old
+     (that contact is on the account once the chain is undone). This also catches the owner's own old recovery whose
+     contact is still on the account: the founder then decides.
+
+   Each change's snapshot holds every contact the account had then, so an attacker contact from one change rides
+   along in every later change's snapshot; presses clean the account only when they undo the changes newest first.
+   The dry run audits its read (`unfreeze:read-contacts`), and so does a refused `--yes`. `--yes` refuses, with no
+   override and nothing else written, unless the verdict is `clean`:
    - **refused (a)**: a change in the chain is still live, so its contact may be on the account. If every listed link
      still works, the owner presses those links, newest first (each is then the latest live change, and its press
      restores its own snapshot); run the dry run again. If any link expired: escalate to the founder.
    - **refused (b)**: a link was pressed out of order (a newer change was live at that press, so it restored
      nothing). No press can fix it: escalate to the founder.
+
+   When the founder repairs an account by hand instead, they clear `frozen_at`, close the `not_me` cases and insert
+   an `ops_audit` row with action `unfreeze` (subject: the user) in the same `psql` transaction: presses before that
+   row no longer seed the chain, so a later freeze is judged on its own.
 
    **Call the contacts of the earliest change's snapshot**, as the dry run prints them, never the ones `select … from
    contacts` shows. The dry run masks them: once the verdict is `clean` the account's contacts are exactly that
@@ -149,6 +160,9 @@ Before any unfreeze:
    every `not_me` case's change (`changeId`) must show `restored` = `all`; anything else: escalate to the founder.
    **Never unfreeze on an inbound request alone** (an email or a call from a contact not on that snapshot): that is
    exactly what an attacker would send.
+   If the dry run or `--yes` fails with `could not …` for one user while it works for others, a change of
+   theirs may be sealed under a retired PII key: the check fails closed. Leave the account frozen and escalate to the
+   founder.
 2. **Review what was added since the earliest change in the chain**, and remove anything that is not the owner's. Key
    the window on the earliest change (the first `change` line of the dry run), not on the pressed or the latest one:
    ```sql

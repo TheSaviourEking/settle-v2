@@ -157,9 +157,12 @@ Supporting rules:
 A change's snapshot holds every contact the account had at that moment, so an attacker contact installed by change A
 rides along in the snapshot of every later change B, and a press restores a snapshot only when its change is the
 latest live one (an older change's press restores nothing). Presses therefore clean the account only when they undo
-the changes newest first. `ops unfreeze` builds the chain from the pressed change of every open `not_me` case, adding
-every change of the user made within `notMeTokenTtlSeconds` of one already in it, both ways, until nothing joins
-(`notMeChain`), and `--yes` refuses, with no override, while (a) a change in the chain is still live (the owner
+the changes newest first. `ops unfreeze` builds the chain (`notMeChain`) from every press since the user's last
+unfreeze and every open `not_me` case (`ops case:close` refuses those, so closing one never disarms the gate), adding
+until nothing joins every change made within a change's own window of one already in it, both ways (the window is
+`max(notMeTokenTtlSeconds now, that change's link lifetime)`, so lowering the setting never shrinks it), and, by
+provenance, every older live change whose new contact is in the earliest change's snapshot, whatever its age (a
+time window alone misses an attacker contact older than one TTL that rides into that snapshot). `--yes` refuses, with no override, while (a) a change in the chain is still live (the owner
 presses those links newest first if they all still work; else the founder decides) or (b) a change was pressed out
 of order, a newer change being live (or undone at or after it) at its press (only the founder decides). Ops calls the
 earliest change's snapshot, which the dry run prints masked and which the account's contacts equal once the check
@@ -193,8 +196,8 @@ note) in the same transaction. The ops tool connects as the owner, which grants 
 phone number, a date or an email address (the CLI refuses it).
 
 - Reads are not audited (`ops cases`), except a read that decrypts personal data: `ops recovery:held` (action
-  `recovery:held`, subject the user id when one is named, else `list`) and the `ops unfreeze` dry run, which opens the
-  chain's changes (`unfreeze:read-contacts`, subject the user).
+  `recovery:held`, subject the user id when one is named, else `list`) and `ops unfreeze`'s chain read, in the dry run
+  and on a refused `--yes` (`unfreeze:read-contacts`, subject the user, in its own transaction on a refusal).
 - `subject_id` holds a case, check, user or recovery attempt id, or, for `recovery:reset-bank`, a bank account's key
   (bank code and blind index, never the number). That index stays for ever in an append-only table; `bank_accounts`
   keeps the same index, so it adds no exposure. Migration 0027's column comment ("a case, check or user id") predates
