@@ -948,9 +948,11 @@ export type DocumentCursor = { createdAt: Date; id: string };
 export type AuditCategory = "USR" | "REC" | "FEE" | "FLG" | "TEAM" | "CASE" | "PII";
 
 /**
- * One `ops_audit` row (D17). The ops CLI passes the first five fields only; an admin write adds who (`adminId`), the
- * request (`requestId`), how they signed in (`auth`), its `category`, and what it changed (`target`, `before`,
- * `after`). Never personal data: names things by id.
+ * One `ops_audit` row (D17). The ops CLI passes the first five fields only (its unfreeze, confirm-contacts and
+ * recovery-release rows, written through the application, also carry their action's `category`); an admin write adds
+ * who (`adminId`), the request (`requestId`), how they signed in (`auth`), its `category`, and what it changed
+ * (`target`, `before`, `after`). Never personal data: names things by id. The app role reads back only the CLI's
+ * columns (`audited`, `lastAuditAt`); the rest is the admin role's to read.
  */
 export type AuditRow = {
   at: Date;

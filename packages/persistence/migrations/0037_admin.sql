@@ -1,6 +1,9 @@
 -- Phase 6 (Reconciliation and admin), D12 and D17: the admin service's own database role, the admin identities,
 -- passkeys, sessions, invites, WebAuthn challenges and notes, and the wider audit. Runs as the owner.
 -- Tokens are stored as sha256 only. Times come from the application clock.
+-- The audit's new columns are null on the ops CLI's rows, except `category`: the unfreeze, confirm-contacts and
+-- recovery-release rows the CLI writes through the application carry the category of their action (USR, PII for
+-- the contact reads, CASE for recovery:release). admin_id, request_id and auth stay null on them.
 
 -- ---- the role ------------------------------------------------------------------------------------
 -- The admin privilege group. NOLOGIN: admin-api connects as settle_admin_login, a member created by the migrator
@@ -171,7 +174,8 @@ CREATE TRIGGER admin_notes_no_truncate
   FOR EACH STATEMENT EXECUTE FUNCTION ops_audit_append_only();
 
 -- ---- ops_audit (D17) -----------------------------------------------------------------------------
--- One audit log: CLI rows leave the new columns null.
+-- One audit log. CLI rows leave admin_id, request_id and auth null (and category too, but for the rows the CLI writes
+-- through the application, which carry their action's category).
 ALTER TABLE ops_audit
   ADD COLUMN admin_id   uuid,
   ADD COLUMN category   text CHECK (category IN ('USR', 'REC', 'FEE', 'FLG', 'TEAM', 'CASE', 'PII')),
@@ -189,7 +193,9 @@ CREATE INDEX ops_audit_category_idx ON ops_audit (category, at) WHERE category I
 REVOKE ALL ON admins, admin_passkeys, admin_sessions, admin_invites, webauthn_challenges, admin_notes FROM PUBLIC;
 
 GRANT INSERT ON config_versions TO settle_admin;
-GRANT SELECT, INSERT, UPDATE, DELETE ON admins, admin_passkeys, admin_sessions, admin_invites, webauthn_challenges TO settle_admin;
+-- No DELETE on admins: an admin is disabled, never deleted (the audit names them by id).
+GRANT SELECT, INSERT, UPDATE ON admins TO settle_admin;
+GRANT SELECT, INSERT, UPDATE, DELETE ON admin_passkeys, admin_sessions, admin_invites, webauthn_challenges TO settle_admin;
 GRANT SELECT, INSERT ON admin_notes TO settle_admin;
 GRANT SELECT, INSERT ON adjustments TO settle_admin;
 GRANT UPDATE (status, decided_by, decided_at, decision_note, entry_id) ON adjustments TO settle_admin;
@@ -200,3 +206,10 @@ GRANT UPDATE (status, escalated_by, escalated_at, resolved_by, resolved_at, reso
 -- separate gate.
 GRANT UPDATE (released_at) ON recovery_attempts TO settle_admin;
 -- No sequence sits behind a default in the admin tables: every id is the application's uuid.
+
+-- ops_audit: the customer api and the worker read only what `audited` and `lastAuditAt` need, the columns a CLI row
+-- has; who did it in the console, from which request and what it changed are the admin role's to read. INSERT
+-- (0027) stays table-wide.
+REVOKE SELECT ON ops_audit FROM settle_app;
+GRANT SELECT (id, at, actor, action, subject_id, note) ON ops_audit TO settle_app;
+GRANT SELECT ON ops_audit TO settle_admin;

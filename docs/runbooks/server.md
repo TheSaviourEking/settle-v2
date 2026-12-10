@@ -135,23 +135,30 @@ chmod 600 .env env/*.env
 
 | Group | Names |
 |---|---|
-| Owner login | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL`, `DATABASE_APP_PASSWORD` |
+| Owner login | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL`, `DATABASE_APP_PASSWORD`, `DATABASE_ADMIN_PASSWORD` |
 | WAL-G | `WALG_S3_PREFIX`, `AWS_ENDPOINT`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `WALG_LIBSODIUM_KEY` (64 hex), `WALG_COMPRESSION_METHOD=zstd` |
 | Monitoring | `SENTRY_DSN` (enables the backup cron check-in) |
 
-The two database URLs (the host is always `postgres`, the service name on the environment's network):
+The database URLs (the host is always `postgres`, the service name on the environment's network):
 
 ```sh
 # env/{environment}.owner.env: the owner, for the migrator only
 DATABASE_URL=postgres://<POSTGRES_USER>:<POSTGRES_PASSWORD>@postgres:5432/<POSTGRES_DB>
 # env/{environment}.env: the app login the api and worker use
 DATABASE_APP_URL=postgres://settle_app_login:<DATABASE_APP_PASSWORD>@postgres:5432/<POSTGRES_DB>
+# admin-api's env file only: the admin login (never on the api or worker)
+DATABASE_ADMIN_URL=postgres://settle_admin_login:<DATABASE_ADMIN_PASSWORD>@postgres:5432/<POSTGRES_DB>
 ```
 
 - `DATABASE_APP_PASSWORD` (owner file) and the password inside `DATABASE_APP_URL` (app file) **must be the same
   string**: the migrator sets the login's password from the first, the api and worker log in with the second. It
   must be at least 24 printable-ASCII characters and not the development password. Use one that needs no URL
   escaping, for example `openssl rand -hex 24`. The same goes for `POSTGRES_PASSWORD` inside `DATABASE_URL`.
+- `DATABASE_ADMIN_PASSWORD` (owner file) and the password inside `DATABASE_ADMIN_URL` (admin-api's file) follow the
+  same rule: the same string in both, at least 24 printable-ASCII characters, not a development password, generated
+  the same way (`openssl rand -hex 24`). It must **differ** from `DATABASE_APP_PASSWORD`: the migrator refuses equal
+  passwords, so a leaked api credential never opens the admin role. Without it the `migrate` one-off refuses to run on
+  staging and production, before applying anything.
 - **`BASE_START_BLOCK`** is required with `PROVIDERS=real` and has no default there (a default would scan Base from
   its genesis). At the first deploy of an environment, set it to the current Base block, read from the Alchemy RPC
   without printing the URL (it carries the key):

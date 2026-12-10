@@ -177,6 +177,30 @@ describe("migration 0037: settle_admin and settle_privileged", () => {
     expect(await dbError(t.owner`insert into ops_audit ${t.owner({ ...auditRow("x"), category: "OTHER" })}`)).toMatch(/check constraint/);
   });
 
+  it("the app login reads only the CLI columns of ops_audit; the admin login reads them all", async () => {
+    await t.adminUow.run((r) =>
+      r.compliance.audit({ at: NOW, actor: `admin:${ADMIN}`, action: "pii:reveal:email", subjectId: ADA, note: "n", adminId: ADMIN, category: "PII", before: "b", after: "a", requestId: "req", auth: "platform" }),
+    );
+    for (const col of ["admin_id", "category", "target", "before", "after", "request_id", "auth"]) {
+      expect(await codeOf(t.db.$client.unsafe(`select ${col} from ops_audit`)), col).toBe("42501");
+    }
+    expect(await codeOf(t.db.$client`select * from ops_audit`)).toBe("42501");
+    expect(await codeOf(t.db.$client`select id, at, actor, action, subject_id, note from ops_audit`)).toBe("ok");
+    // The app's read paths still work as the app login.
+    expect(await t.uow.run((r) => r.compliance.audited("pii:reveal", ADA))).toBe(true);
+    expect(await t.uow.run((r) => r.compliance.lastAuditAt("pii:reveal:email", ADA))).toEqual(NOW);
+    await t.uow.run((r) => r.compliance.audit({ at: NOW, actor: "ops-cli:t", action: "kyc:decide", subjectId: ADA, note: null }));
+    const all = await t.adminDb.$client`select admin_id, category, before, after, request_id, auth from ops_audit where admin_id is not null`;
+    expect(all).toEqual([{ admin_id: ADMIN, category: "PII", before: "b", after: "a", request_id: "req", auth: "platform" }]);
+  });
+
+  it("an admin is never deleted, not even by the admin login", async () => {
+    await t.owner`insert into admins (id, email, name, role, status, created_at) values (${ADMIN}, 'ops@settle.test', 'Ops', 'owner', 'active', ${NOW})`;
+    expect(await codeOf(t.adminDb.$client`delete from admins where id = ${ADMIN}`)).toBe("42501");
+    expect(await codeOf(t.db.$client`delete from admins where id = ${ADMIN}`)).toBe("42501");
+    expect(await codeOf(t.adminDb.$client`update admins set status = 'disabled' where id = ${ADMIN}`)).toBe("ok");
+  });
+
   it("the admin login can release a held recovery; the app login cannot", async () => {
     const id = await heldAttempt();
     expect(await dbError(t.uow.run((r) => r.recovery.releaseAttempt(id, NOW)))).toMatch(/permission denied|only ops can release/);
@@ -327,13 +351,12 @@ describe("every admin write path's statements run as settle_admin_login", () => 
     });
   });
 
-  it("unlock codes and delete from every admin table (raw statements)", async () => {
+  it("unlock codes and delete from every admin table but admins (raw statements)", async () => {
     const sql = t.adminDb.$client;
     await sql
       .begin(async (q) => {
         await q`delete from rate_events where bucket = ${"code:contact:email:ada@example.com"} or bucket = ${`stepup:user:${ADA}`}`;
         for (const table of ["webauthn_challenges", "admin_invites", "admin_sessions", "admin_passkeys"]) await q.unsafe(`delete from ${table}`);
-        await q`delete from admins where id = ${CHECKER}`;
         throw new Rollback();
       })
       .catch((e: unknown) => {
