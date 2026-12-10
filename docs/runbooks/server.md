@@ -192,6 +192,12 @@ whenever a file changes: `deploy/.env`, and for each environment `env/{environme
 
 Disaster recovery ([restore.md](restore.md)) restores these files from the password manager first.
 
+The api and the worker must hold the same `NOT_ME_TOKEN_SECRET`. The first to start stores an HMAC fingerprint of it
+in `secret_fingerprints` (never the secret); a process started with a different value refuses to start with
+"NOT_ME_TOKEN_SECRET differs from the one another Settle process (api or worker) started with". Fix the env file, not
+the table. To rotate the secret on purpose (every link already sent stops working): stop the api and the worker,
+`delete from secret_fingerprints where name = 'not_me_token'` as the owner, set the new value in both, start both.
+
 ## 8. Start Caddy
 
 Bootstrap created both Docker networks (`settle-staging`, `settle-production`), so Caddy starts now, **before the

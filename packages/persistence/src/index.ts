@@ -7,3 +7,4 @@ export * as schema from "./schema/index.js";
 export { createConfigRepo } from "./repos/configRepo.js";
 export { recoveryBankKey } from "./repos/recoveryRepo.js";
 export type { Tx } from "./db.js";
+export { assertSharedSecret, type SharedSecretName } from "./secretFingerprint.js";

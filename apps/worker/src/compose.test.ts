@@ -216,6 +216,24 @@ describe("composeWorker with PROVIDERS=real", () => {
   });
 });
 
+describe("the shared not-me secret (M4)", () => {
+  it("refuses to start when NOT_ME_TOKEN_SECRET differs from the one the api started with", async () => {
+    const p = providerFetch({ head: 1_000_000n });
+    const first = await composeWorker(env(REAL), { db: t.db, log, fetch: p.fetch });
+    await first.close();
+    const [row] = await t.owner<{ n: number }[]>`select count(*)::int as n from secret_fingerprints where name = 'not_me_token'`;
+    expect(row?.n).toBe(1);
+    const other = "another-not-me-token-secret-0123456789";
+    const err = await composeWorker(env({ ...REAL, NOT_ME_TOKEN_SECRET: other }), { db: t.db, log, fetch: p.fetch }).then(
+      (c) => c.close(),
+      (e: unknown) => e as Error,
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(/NOT_ME_TOKEN_SECRET differs/);
+    expect((err as Error).message).not.toContain(other);
+  });
+});
+
 describe("composeWorker offramp and transfer wiring", () => {
   beforeAll(async () => {
     await migrateFakes(t.ownerUrl);
@@ -366,7 +384,8 @@ describe("composeWorker connections", () => {
   it("never connects as the owner", async () => {
     for (const src of [BASE, REAL]) {
       opened.urls.length = 0;
-      const { close } = await composeWorker({ ...env(src), databaseUrl: OWNER_URL }, { log, fetch: providerFetch().fetch });
+      // No not-me secret: its boot check would query APP_URL, which is never a real database here.
+      const { close } = await composeWorker({ ...env(src), databaseUrl: OWNER_URL, notMeTokenSecret: undefined }, { log, fetch: providerFetch().fetch });
       await close();
       expect(opened.urls).toEqual([APP_URL]);
     }

@@ -33,7 +33,7 @@ import {
   createFakeWallet,
   createFakeWatcher,
 } from "@settle/fakes";
-import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
+import { assertSharedSecret, createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { createSentryReporter, loggerFromEnv, noopReporter } from "@settle/observability";
 import type {
   AddressWatcher,
@@ -202,6 +202,16 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
   const http: HttpOpt = opts.fetch ? { fetch: opts.fetch } : {};
   const clock = opts.clock ?? systemClock;
   const db = opts.db ?? createDb(env.databaseAppUrl);
+  // The api builds the "It wasn't me" link token's hash and the worker the link: both must hold the same secret.
+  // A mismatch refuses to start (M4); the error names only the env variable.
+  if (env.notMeTokenSecret) {
+    try {
+      await assertSharedSecret(db, "not_me_token", "NOT_ME_TOKEN_SECRET", env.notMeTokenSecret);
+    } catch (err) {
+      if (!opts.db) await db.$client.end();
+      throw err;
+    }
+  }
 
   let wallet: WalletProvider;
   let offramp: OfframpProvider;

@@ -20,7 +20,7 @@ import {
 import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
 import { renderNotification } from "@settle/contracts";
 import { createFakeBanks, createFakeChain, createFakeFlagOverlay, createFakeKyc, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeUsers, createFakeVault, createFakeWallet } from "@settle/fakes";
-import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
+import { assertSharedSecret, createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { loggerFromEnv } from "@settle/observability";
 import type { BankDirectory, Clock, EmailSender, KycProvider, Logger, Notifier, OfframpProvider, ScreeningProvider, SmsSender, WalletProvider } from "@settle/ports";
 import type { Hono } from "hono";
@@ -167,6 +167,16 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
   const logger = opts.logger ?? loggerFromEnv("api", env);
   const http: HttpOpt = opts.fetch ? { fetch: opts.fetch } : {};
   const db = opts.db ?? createDb(env.databaseAppUrl);
+  // The api builds the "It wasn't me" link token's hash and the worker the link: both must hold the same secret.
+  // A mismatch refuses to start (M4); the error names only the env variable.
+  if (env.notMeTokenSecret) {
+    try {
+      await assertSharedSecret(db, "not_me_token", "NOT_ME_TOKEN_SECRET", env.notMeTokenSecret);
+    } catch (err) {
+      if (!opts.db) await db.$client.end();
+      throw err;
+    }
+  }
   let uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env), log: logger });
 
   let wallet: WalletProvider;

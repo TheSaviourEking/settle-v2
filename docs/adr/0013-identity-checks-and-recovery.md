@@ -210,6 +210,9 @@ passes, never the account's current contacts.
   latest), revokes every session, freezes the account, opens a `not_me` case and tells the pressed change's old
   contacts. It answers `{ frozen: true }` and nothing else.
 - Without `NOT_ME_TOKEN_SECRET` recovery is off (`RECOVERY_OFF`); freezing always works.
+- The api hashes the token and the worker builds the link, so both must hold the same secret. At boot each stores or
+  compares an HMAC fingerprint of it (`secret_fingerprints`, migration 0033, app role SELECT and INSERT only) and
+  refuses to start on a mismatch, naming only the variable (final fix wave M4). A rotation is an owner step.
 - A frozen account still receives, signs in and reads. Only the ops CLI, connecting as the table owner, clears
   `frozen_at` or shortens a money-out lock: a trigger (`users_money_out_guard`) refuses the app role.
 

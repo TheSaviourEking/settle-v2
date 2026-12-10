@@ -257,6 +257,21 @@ describe("production gates", () => {
     }
   });
 
+  it("refuses to start when NOT_ME_TOKEN_SECRET differs from the one another process started with (M4)", async () => {
+    const env = realEnv();
+    await withComposed(env, async () => {});
+    // A restart with the same secret starts; a different one refuses, naming only the variable.
+    await withComposed(env, async () => {});
+    const other = "another-not-me-token-secret-0123456789";
+    const err = await compose({ ...env, notMeTokenSecret: other }, { db: t.db, logger: quiet }).then(
+      () => undefined,
+      (e: unknown) => e as Error,
+    );
+    expect(err?.message).toMatch(/NOT_ME_TOKEN_SECRET differs/);
+    expect(err?.message).not.toContain(other);
+    expect(err?.message).not.toContain(REAL.NOT_ME_TOKEN_SECRET);
+  });
+
   it("SETTLE_ENV=production refuses fake or none email and sms at compose, even if loadEnv was bypassed", async () => {
     const env = testEnv(t.ownerUrl, PROD);
     for (const v of ["fake", "none"] as const) {
@@ -334,7 +349,8 @@ describe("wiring", () => {
   it("compose never connects as the owner", async () => {
     for (const over of [{}, REAL]) {
       opened.urls.length = 0;
-      const env = { ...testEnv(t.ownerUrl, over), databaseUrl: OWNER_URL, databaseAppUrl: APP_URL };
+      // No not-me secret: its boot check would query APP_URL, which is never a real database here.
+      const env = { ...testEnv(t.ownerUrl, over), databaseUrl: OWNER_URL, databaseAppUrl: APP_URL, notMeTokenSecret: undefined };
       const c = await compose(env, { logger: quiet, fetch: providerFetch().fetch });
       await c.close();
       expect(opened.urls).toEqual([APP_URL]);
