@@ -1,6 +1,6 @@
 import { usd } from "@settle/contracts";
 import type { Adjustment, AdjustmentRepo, StoredAdjustmentSpec } from "@settle/ports";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { adjustments } from "../schema/index.js";
 
@@ -76,6 +76,14 @@ export function createAdjustmentRepo(tx: Tx): AdjustmentRepo {
 
     async forUpdate(serial) {
       const [r] = await tx.select().from(adjustments).where(eq(adjustments.serial, serial)).for("update");
+      return r ? toAdjustment(r) : null;
+    },
+
+    async liveReversalOf(id) {
+      const [r] = await tx
+        .select()
+        .from(adjustments)
+        .where(and(eq(adjustments.reversesId, id), inArray(adjustments.status, ["proposed", "approved"])));
       return r ? toAdjustment(r) : null;
     },
 

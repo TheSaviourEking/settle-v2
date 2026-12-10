@@ -9,3 +9,11 @@ export {
   type ReconRunOutcome,
   type ReconRunPayload,
 } from "./run.js";
+export {
+  ADJUSTMENT_EXPIRY_MS,
+  cancelAdjustment,
+  decideAdjustment,
+  proposeAdjustment,
+  type AdjustmentDeps,
+  type ProposedSpec,
+} from "./adjustments.js";

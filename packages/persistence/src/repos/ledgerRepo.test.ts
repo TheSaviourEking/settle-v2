@@ -45,6 +45,14 @@ describe("LedgerRepo", () => {
     });
   });
 
+  it("exists says whether an account exists", async () => {
+    const { uow } = ctx;
+    expect(await uow.run((r) => r.ledger.exists(HOLDER))).toBe(false);
+    await ensureDepositAccounts(uow);
+    expect(await uow.run((r) => r.ledger.exists(HOLDER))).toBe(true);
+    expect(await uow.run((r) => r.ledger.exists(userAvailable("u2")))).toBe(false);
+  });
+
   it("round-trips amounts beyond Number precision exactly", async () => {
     const { uow } = ctx;
     await ensureDepositAccounts(uow);

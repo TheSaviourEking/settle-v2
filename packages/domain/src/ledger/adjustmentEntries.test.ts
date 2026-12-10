@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import { usd, type JournalDraft } from "@settle/contracts";
 import { externalFeeSweeps, settleFeeWallet, settleLosses, settleSuspense, userAvailable } from "./accounts.js";
-import { adjustmentEntry, needsOwner, reverseEntry, type AdjustmentSpec } from "./adjustmentEntries.js";
+import { adjustmentEntry, debitedUsers, needsOwner, reverseEntry, type AdjustmentSpec } from "./adjustmentEntries.js";
 
 const HOLDER = "holder:pool:acc1:USDC";
 
@@ -86,6 +86,35 @@ describe("reverseEntry", () => {
     expect(r.kind).toBe("adjustment");
     expect(r.idempotencyKey).toBe("adjustment:a4");
     expect(r.cause).toEqual({ adjustmentId: "a4", template: "reverse", reverses: "a3" });
+  });
+});
+
+describe("debitedUsers", () => {
+  const u = (template: "credit_user" | "debit_user") => adjustmentEntry({ template, userId: "u1", holderKey: HOLDER, amount: usd(7n) }, "a5");
+  const toUser = adjustmentEntry({ template: "suspense_to_user", userId: "u1", amount: usd(9n) }, "a6");
+
+  it("names each user whose available balance an entry debits, with the amount (P16)", () => {
+    expect(debitedUsers(u("debit_user"))).toEqual([{ userId: "u1", amount: 7n }]);
+    expect(debitedUsers(reverseEntry(u("credit_user"), "a7"))).toEqual([{ userId: "u1", amount: 7n }]);
+    expect(debitedUsers(reverseEntry(toUser, "a8"))).toEqual([{ userId: "u1", amount: 9n }]);
+  });
+
+  it("is empty for an entry that debits no user's available balance", () => {
+    expect(debitedUsers(u("credit_user"))).toEqual([]);
+    expect(debitedUsers(toUser)).toEqual([]);
+    expect(debitedUsers(reverseEntry(u("debit_user"), "a9"))).toEqual([]);
+    for (const spec of [
+      { template: "holder_loss", holderKey: HOLDER, amount: usd(1n) },
+      { template: "holder_surplus", holderKey: HOLDER, amount: usd(1n) },
+      { template: "fee_wallet_sweep", amount: usd(1n) },
+    ] as const) {
+      expect(debitedUsers(adjustmentEntry(spec, "b1"))).toEqual([]);
+      expect(debitedUsers(reverseEntry(adjustmentEntry(spec, "b1"), "b2"))).toEqual([]);
+    }
+  });
+
+  it("never names a reserved account", () => {
+    expect(debitedUsers({ kind: "adjustment", idempotencyKey: "adjustment:x", cause: {}, postings: [{ accountKey: "user:u1:reserved", amount: 3n }, { accountKey: HOLDER, amount: -3n }] })).toEqual([]);
   });
 });
 

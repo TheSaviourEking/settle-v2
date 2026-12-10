@@ -148,6 +148,8 @@ describe("adjustments", () => {
       r.adjustments.propose({ id: newId(), spec: { template: "reverse", of: a.id, amount: usd(75_000_000n) }, userId: ADA, reason: "wrong user", proposedBy: MAKER, proposedAt: NOW }),
     );
     expect(await t.uow.run((r) => r.adjustments.get(rev.id))).toMatchObject({ template: "reverse", reversesId: a.id, userId: ADA });
+    expect((await t.uow.run((r) => r.adjustments.liveReversalOf(a.id)))?.id).toBe(rev.id);
+    expect(await t.uow.run((r) => r.adjustments.liveReversalOf(rev.id))).toBeNull();
     expect(await dbError(asOwner((r) =>
       r.adjustments.propose({ id: newId(), spec: { template: "reverse", of: a.id, amount: usd(75_000_000n) }, reason: "again", proposedBy: MAKER, proposedAt: NOW }),
     ))).toMatch(/adjustments_one_live_reversal/);

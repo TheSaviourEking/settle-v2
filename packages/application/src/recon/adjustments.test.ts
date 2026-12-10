@@ -1,0 +1,425 @@
+import { newId, usd, type AdminActor, type AdminRole, type Outcome, type Usd } from "@settle/contracts";
+import { holder, transferReserveEntry, userAvailable, userReserved, type AdjustmentSpec } from "@settle/domain";
+import { FixedClock } from "@settle/fakes";
+import { useTestDb } from "@settle/persistence/testing";
+import type { Repos, UnitOfWork } from "@settle/ports";
+import { beforeEach, describe, expect, it } from "vitest";
+import { cancelAdjustment, decideAdjustment, proposeAdjustment } from "./adjustments.js";
+
+const t = useTestDb();
+const ADA = "0192f0a0-0000-7000-8000-000000000001";
+const MAKER = "0192f0a0-0000-7000-8000-0000000000a1";
+const CHECKER = "0192f0a0-0000-7000-8000-0000000000a2";
+const BOSS = "0192f0a0-0000-7000-8000-0000000000a3";
+const DEMOTED = "0192f0a0-0000-7000-8000-0000000000a4";
+const NOW = new Date("2026-12-10T10:00:00Z");
+const MIN = 60_000;
+const DAY = 86_400_000;
+const HOLDER = holder("fake", "acct-ada", "USDC");
+const $ = (dollars: number): Usd => usd(BigInt(Math.round(dollars * 1_000_000)));
+const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90, sanctionsMinAddresses: 1000, sanctionsMaxDropPct: 20 };
+
+const actor = (adminId: string, role: AdminRole, sessionId = `session-${adminId.slice(-2)}`): AdminActor => ({
+  adminId,
+  role,
+  name: `admin ${adminId.slice(-2)}`,
+  sessionId,
+  requestId: `req-${adminId.slice(-2)}`,
+  auth: "platform",
+});
+const MAKER_A = actor(MAKER, "operations");
+const CHECKER_A = actor(CHECKER, "operations");
+const BOSS_A = actor(BOSS, "owner");
+
+let clock: FixedClock;
+const deps = (uow: UnitOfWork = t.adminUow) => ({ uow, clock });
+
+const credit = (amount: Usd = $(75)): AdjustmentSpec => ({ template: "credit_user", userId: ADA, holderKey: HOLDER, amount });
+const debit = (amount: Usd): AdjustmentSpec => ({ template: "debit_user", userId: ADA, holderKey: HOLDER, amount });
+
+function value<T>(o: Outcome<T>): T {
+  if (o.kind !== "ok") throw new Error(`expected ok, got ${JSON.stringify(o)}`);
+  return o.value;
+}
+const code = (o: Outcome<unknown>) => (o.kind === "rejected" ? o.code : o.kind);
+
+async function propose(spec: AdjustmentSpec | { template: "reverse"; of: string } = credit(), extra: { reconCaseSerial?: string } = {}, by = MAKER_A): Promise<string> {
+  return value(await proposeAdjustment(deps(), by, { spec, reason: "missed deposit, see the provider statement", ...extra })).serial;
+}
+const approve = (serial: string, by = CHECKER_A, uow?: UnitOfWork) => decideAdjustment(deps(uow), by, { serial, decision: "approve", note: "checked the statement" });
+/** Proposes and approves (by the checker): the serial. */
+async function posted(spec: AdjustmentSpec | { template: "reverse"; of: string } = credit()): Promise<string> {
+  const serial = await propose(spec);
+  value(await approve(serial));
+  return serial;
+}
+
+const row = async (serial: string) =>
+  (await t.owner<{ id: string; status: string; decided_by: string | null; decision_note: string | null; entry_id: string | null; reverses_id: string | null }[]>`
+    select id, status, decided_by, decision_note, entry_id, reverses_id from adjustments where serial = ${serial}`)[0];
+const entries = () => t.owner<{ id: string; idempotency_key: string }[]>`select id, idempotency_key from journal_entries where kind = 'adjustment' order by created_at, id`;
+const postingsOf = (entryId: string) => t.owner<{ account_key: string; amount: string }[]>`select account_key, amount::text from postings where entry_id = ${entryId} order by account_key`;
+const available = () => t.uow.run((r) => r.ledger.balance(userAvailable(ADA)));
+const audits = () =>
+  t.owner<{ action: string; subject_id: string; admin_id: string | null; category: string | null; target: string | null; after: string | null; request_id: string | null; auth: string | null }[]>`
+    select action, subject_id, admin_id, category, target, after, request_id, auth from ops_audit order by at, id`;
+const caseEvents = async (serial: string) =>
+  (await t.owner<{ event: string; actor: string }[]>`
+    select e.event, e.actor from recon_case_events e join recon_cases c on c.id = e.case_id where c.serial = ${serial} order by e.at, e.event`).map((e) => e.event);
+const caseRow = async (serial: string) =>
+  (await t.owner<{ status: string; adjustment_id: string | null }[]>`select status, adjustment_id from recon_cases where serial = ${serial}`)[0];
+
+/** Opens a discrepancy case on Ada's holder, as a recon run would, then moves the clock on a minute: its serial. */
+async function openCase(): Promise<string> {
+  const runId = newId();
+  const at = clock.now();
+  const serial = await t.uow.run(async (r) => {
+    await r.recon.startRun({ id: runId, label: "REC-1210-1000", trigger: "scheduled", requestedBy: null, startedAt: at, staleBefore: new Date(at.getTime() - DAY) });
+    const c = await r.recon.openOrUpdateCase({ kind: "wallet_surplus", subjectKey: HOLDER, userId: ADA, severity: "warn", amount: $(75), ledger: 0n, chain: $(75), runId, at });
+    return c.serial;
+  });
+  clock.advance(MIN);
+  return serial;
+}
+
+/** Ada spends `amount` of her available balance (a send reserved: `amount` less a one-micro buffer, plus the buffer). */
+const spend = (amount: Usd) =>
+  t.uow.run(async (r) => {
+    await r.ledger.ensureAccount(userReserved(ADA), "user_reserved");
+    await r.ledger.post(transferReserveEntry({ transferId: newId(), userId: ADA, amount: usd(amount - 1n), buffer: usd(1n) }));
+  });
+
+/** The admin unit of work with some repos' methods replaced, to make a step fail mid-transaction. */
+const failing = (over: (r: Repos) => Partial<Repos>): UnitOfWork => ({ run: (fn) => t.adminUow.run((r) => fn({ ...r, ...over(r) })) });
+
+beforeEach(async () => {
+  clock = new FixedClock(NOW);
+  await t.owner`insert into users (id, username, display_name) values (${ADA}, 'ada', 'Ada')`;
+  await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
+    values ('risk_settings', 1, ${t.owner.json(RISK as never)}, '1970-01-01', 'seed', 'test')`;
+  await t.owner`insert into admins (id, email, name, role, status, created_at) values
+    (${MAKER}, 'maker@settle.test', 'Maker', 'operations', 'active', ${NOW}),
+    (${CHECKER}, 'checker@settle.test', 'Checker', 'operations', 'active', ${NOW}),
+    (${BOSS}, 'boss@settle.test', 'Boss', 'owner', 'active', ${NOW}),
+    (${DEMOTED}, 'demoted@settle.test', 'Demoted', 'support', 'active', ${NOW})`;
+  await t.uow.run(async (r) => {
+    await r.ledger.ensureAccount(HOLDER, "holder");
+    await r.ledger.ensureAccount(userAvailable(ADA), "user_available");
+  });
+});
+
+describe("adjustments: maker and checker", () => {
+  it("a proposed credit_user approved by another operations admin posts one balanced entry and resolves its case", async () => {
+    const caseSerial = await openCase();
+    const serial = await propose(credit(), { reconCaseSerial: caseSerial });
+    expect(serial).toBe("ADJ-1001");
+    expect(await row(serial)).toMatchObject({ status: "proposed", entry_id: null });
+    expect(await entries()).toEqual([]);
+    clock.advance(MIN);
+
+    const out = value(await approve(serial));
+    expect(out.status).toBe("approved");
+    const all = await entries();
+    expect(all).toHaveLength(1);
+    expect(out.entryId).toBe(all[0]?.id);
+    expect(await postingsOf(out.entryId ?? "")).toEqual([
+      { account_key: HOLDER, amount: "75000000" },
+      { account_key: userAvailable(ADA), amount: "-75000000" },
+    ]);
+    expect(await available()).toBe($(75));
+    const adj = await row(serial);
+    expect(await caseRow(caseSerial)).toEqual({ status: "resolved", adjustment_id: adj?.id });
+    expect(await caseEvents(caseSerial)).toEqual(["opened", "adjustment_proposed", "adjustment_posted", "resolved"]);
+    expect(await audits()).toEqual([
+      { action: "adjustment:propose", subject_id: serial, admin_id: MAKER, category: "REC", target: serial, after: "credit_user $75.00", request_id: "req-a1", auth: "platform" },
+      { action: "adjustment:approve", subject_id: serial, admin_id: CHECKER, category: "REC", target: serial, after: "credit_user $75.00", request_id: "req-a2", auth: "platform" },
+    ]);
+  });
+
+  it("the maker cannot approve from another session", async () => {
+    const serial = await propose();
+    const out = await approve(serial, actor(MAKER, "operations", "another-session"));
+    expect(code(out)).toBe("ADJUSTMENT_SAME_ADMIN");
+    expect(await row(serial)).toMatchObject({ status: "proposed", decided_by: null });
+    expect(await entries()).toEqual([]);
+  });
+
+  it("an approver demoted to Support is refused", async () => {
+    const serial = await propose();
+    // The session still says operations; the database says support.
+    const out = await approve(serial, actor(DEMOTED, "operations"));
+    expect(code(out)).toBe("ADMIN_FORBIDDEN");
+    expect(await row(serial)).toMatchObject({ status: "proposed" });
+    expect(await entries()).toEqual([]);
+    expect((await audits()).map((a) => a.action)).toEqual(["adjustment:propose"]);
+  });
+
+  it("an admin disabled since signing in is refused", async () => {
+    const serial = await propose();
+    await t.owner`update admins set status = 'disabled' where id = ${CHECKER}`;
+    expect(code(await approve(serial))).toBe("ADMIN_FORBIDDEN");
+  });
+
+  it("$100.00 needs an owner; $99.99 does not", async () => {
+    const big = await propose(credit($(100)));
+    expect(code(await approve(big))).toBe("ADJUSTMENT_NEEDS_OWNER");
+    expect(await row(big)).toMatchObject({ status: "proposed" });
+    expect(value(await approve(big, BOSS_A)).status).toBe("approved");
+
+    const small = await propose(credit($(99.99)));
+    expect(value(await approve(small)).status).toBe("approved");
+    expect(await available()).toBe($(199.99));
+  });
+
+  it("debit_user beyond the available balance is refused and posts nothing", async () => {
+    await posted(credit($(20)));
+    const serial = await propose(debit($(20.01)));
+    expect(code(await approve(serial))).toBe("ADJUSTMENT_INSUFFICIENT");
+    expect(await row(serial)).toMatchObject({ status: "proposed", entry_id: null });
+    expect(await entries()).toHaveLength(1);
+    expect(await available()).toBe($(20));
+
+    const exact = await propose(debit($(20)));
+    expect(value(await approve(exact)).status).toBe("approved");
+    expect(await available()).toBe(0n);
+  });
+
+  it("reversing a credit_user beyond the available balance is refused and posts nothing", async () => {
+    const original = await posted(credit($(75)));
+    await spend($(50));
+    const reversal = await propose({ template: "reverse", of: original });
+    expect(code(await approve(reversal))).toBe("ADJUSTMENT_INSUFFICIENT");
+    expect(await row(reversal)).toMatchObject({ status: "proposed", entry_id: null });
+    expect(await entries()).toHaveLength(1);
+    expect(await available()).toBe($(25));
+  });
+
+  it("reversing a suspense_to_user beyond the available balance is refused (P16)", async () => {
+    const original = await posted({ template: "suspense_to_user", userId: ADA, amount: $(10) });
+    await spend($(5));
+    const reversal = await propose({ template: "reverse", of: original });
+    expect(code(await approve(reversal))).toBe("ADJUSTMENT_INSUFFICIENT");
+    expect(await entries()).toHaveLength(1);
+  });
+
+  it("approving twice posts once", async () => {
+    const serial = await propose();
+    value(await approve(serial));
+    expect(code(await approve(serial))).toBe("ADJUSTMENT_NOT_PENDING");
+    expect(code(await approve(serial, BOSS_A))).toBe("ADJUSTMENT_NOT_PENDING");
+    expect(await entries()).toHaveLength(1);
+    expect(await available()).toBe($(75));
+  });
+
+  it("an approval records entry_id through setEntry", async () => {
+    const serial = await propose();
+    const out = value(await approve(serial));
+    const adj = await row(serial);
+    expect(adj).toMatchObject({ status: "approved", decided_by: CHECKER, decision_note: "checked the statement", entry_id: out.entryId });
+    expect(await entries()).toEqual([{ id: out.entryId, idempotency_key: `adjustment:${adj?.id}` }]);
+  });
+
+  it("a reversal negates the original and needs its own approval", async () => {
+    const original = await posted(credit($(75)));
+    const reversal = await propose({ template: "reverse", of: original });
+    const orig = await row(original);
+    expect(await row(reversal)).toMatchObject({ status: "proposed", reverses_id: orig?.id, entry_id: null });
+    expect(await entries()).toHaveLength(1);
+    expect(await available()).toBe($(75));
+
+    expect(code(await approve(reversal, MAKER_A))).toBe("ADJUSTMENT_SAME_ADMIN");
+    const out = value(await approve(reversal));
+    expect(await postingsOf(out.entryId ?? "")).toEqual([
+      { account_key: HOLDER, amount: "-75000000" },
+      { account_key: userAvailable(ADA), amount: "75000000" },
+    ]);
+    expect(await available()).toBe(0n);
+    expect((await audits()).map((a) => [a.action, a.after])).toEqual([
+      ["adjustment:propose", "credit_user $75.00"],
+      ["adjustment:approve", "credit_user $75.00"],
+      ["adjustment:propose", "reverse $75.00"],
+      ["adjustment:approve", "reverse $75.00"],
+    ]);
+  });
+
+  it("a proposal older than 7 days expires", async () => {
+    const caseSerial = await openCase();
+    const serial = await propose(credit(), { reconCaseSerial: caseSerial });
+    clock.advance(7 * DAY - 1);
+    const young = await propose(credit($(1)));
+    clock.advance(1);
+    expect(code(await approve(serial))).toBe("ADJUSTMENT_EXPIRED");
+    expect(await row(serial)).toMatchObject({ status: "cancelled", decided_by: null, decision_note: "expired", entry_id: null });
+    expect(await caseEvents(caseSerial)).toEqual(["opened", "adjustment_proposed", "adjustment_cancelled"]);
+    expect(await caseRow(caseSerial)).toMatchObject({ status: "open" });
+    expect(code(await decideAdjustment(deps(), CHECKER_A, { serial, decision: "reject", note: "late" }))).toBe("ADJUSTMENT_NOT_PENDING");
+    expect(await entries()).toEqual([]);
+    // One a millisecond short of 7 days still decides.
+    expect(value(await approve(young)).status).toBe("approved");
+  });
+
+  it("a rejection appends adjustment_rejected to the linked case", async () => {
+    const caseSerial = await openCase();
+    const serial = await propose(credit(), { reconCaseSerial: caseSerial });
+    clock.advance(MIN);
+    const out = value(await decideAdjustment(deps(), CHECKER_A, { serial, decision: "reject", note: "wrong holder" }));
+    expect(out).toEqual({ status: "rejected" });
+    expect(await row(serial)).toMatchObject({ status: "rejected", decided_by: CHECKER, decision_note: "wrong holder", entry_id: null });
+    expect(await caseEvents(caseSerial)).toEqual(["opened", "adjustment_proposed", "adjustment_rejected"]);
+    expect(await caseRow(caseSerial)).toMatchObject({ status: "open", adjustment_id: null });
+    expect(await entries()).toEqual([]);
+    expect((await audits()).map((a) => [a.action, a.admin_id, a.category])).toEqual([
+      ["adjustment:propose", MAKER, "REC"],
+      ["adjustment:reject", CHECKER, "REC"],
+    ]);
+  });
+
+  it("the maker can cancel their own proposal; another admin cannot", async () => {
+    const caseSerial = await openCase();
+    const serial = await propose(credit(), { reconCaseSerial: caseSerial });
+    clock.advance(MIN);
+    expect(code(await cancelAdjustment(deps(), CHECKER_A, { serial, note: "not yours" }))).toBe("ADMIN_FORBIDDEN");
+    expect(code(await cancelAdjustment(deps(), BOSS_A, { serial, note: "not yours" }))).toBe("ADMIN_FORBIDDEN");
+    expect(await row(serial)).toMatchObject({ status: "proposed" });
+
+    expect(value(await cancelAdjustment(deps(), MAKER_A, { serial, note: "typo in the amount" }))).toEqual({ status: "cancelled" });
+    expect(await row(serial)).toMatchObject({ status: "cancelled", decided_by: MAKER, decision_note: "typo in the amount" });
+    expect(await caseEvents(caseSerial)).toEqual(["opened", "adjustment_proposed", "adjustment_cancelled"]);
+    expect((await audits()).map((a) => [a.action, a.admin_id, a.category, a.target])).toEqual([
+      ["adjustment:propose", MAKER, "REC", serial],
+      ["adjustment:cancel", MAKER, "REC", serial],
+    ]);
+    expect(code(await cancelAdjustment(deps(), MAKER_A, { serial, note: "again" }))).toBe("ADJUSTMENT_NOT_PENDING");
+    expect(code(await approve(serial))).toBe("ADJUSTMENT_NOT_PENDING");
+  });
+
+  it("a reason with an account number is refused", async () => {
+    const out = await proposeAdjustment(deps(), MAKER_A, { spec: credit(), reason: "credit to acct 0123456789" });
+    expect(code(out)).toBe("ADMIN_REASON_PII");
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: credit(), reason: "   " }))).toBe("ADMIN_REASON_REQUIRED");
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: credit(), reason: "x".repeat(501) }))).toBe("ADMIN_REASON_REQUIRED");
+    expect(await t.owner`select id from adjustments`).toEqual([]);
+    const serial = await propose();
+    expect(code(await decideAdjustment(deps(), CHECKER_A, { serial, decision: "approve", note: "called +2348031234567" }))).toBe("ADMIN_REASON_PII");
+    expect(code(await cancelAdjustment(deps(), MAKER_A, { serial, note: "" }))).toBe("ADMIN_REASON_REQUIRED");
+    expect(await row(serial)).toMatchObject({ status: "proposed" });
+    expect(await audits()).toHaveLength(1);
+  });
+
+  it("every step writes its audit row in the same transaction", async () => {
+    const caseSerial = await openCase();
+    const serial = await propose(credit(), { reconCaseSerial: caseSerial });
+    const boom = failing((r) => ({ ledger: { ...r.ledger, post: async () => Promise.reject(new Error("post failed")) } }));
+    await expect(approve(serial, CHECKER_A, boom)).rejects.toThrow("post failed");
+    expect(await row(serial)).toMatchObject({ status: "proposed", decided_by: null, entry_id: null });
+    expect((await audits()).map((a) => a.action)).toEqual(["adjustment:propose"]);
+    expect(await caseRow(caseSerial)).toMatchObject({ status: "open", adjustment_id: null });
+    expect(await caseEvents(caseSerial)).toEqual(["opened", "adjustment_proposed"]);
+    expect(await entries()).toEqual([]);
+
+    // The proposal's own audit row rolls back with it too.
+    const noAudit = failing((r) => ({ compliance: { ...r.compliance, audit: async () => Promise.reject(new Error("audit failed")) } }));
+    await expect(proposeAdjustment(deps(noAudit), MAKER_A, { spec: credit(), reconCaseSerial: caseSerial, reason: "second try" })).rejects.toThrow("audit failed");
+    expect(await t.owner`select serial from adjustments`).toEqual([{ serial }]);
+    expect(await caseEvents(caseSerial)).toEqual(["opened", "adjustment_proposed"]);
+  });
+
+  it("approve, post and setEntry happen in one transaction: a refused setEntry undoes the post", async () => {
+    const serial = await propose();
+    const noEntry = failing((r) => ({ adjustments: { ...r.adjustments, setEntry: async () => false } }));
+    await expect(approve(serial, CHECKER_A, noEntry)).rejects.toThrow();
+    expect(await row(serial)).toMatchObject({ status: "proposed", entry_id: null });
+    expect(await entries()).toEqual([]);
+    expect(await available()).toBe(0n);
+  });
+});
+
+describe("adjustments: proposing", () => {
+  it("needs adjustments.propose", async () => {
+    expect(code(await proposeAdjustment(deps(), actor(DEMOTED, "support"), { spec: credit(), reason: "missed deposit" }))).toBe("ADMIN_FORBIDDEN");
+    expect(code(await proposeAdjustment(deps(), actor(DEMOTED, "read_only"), { spec: credit(), reason: "missed deposit" }))).toBe("ADMIN_FORBIDDEN");
+    expect(await t.owner`select id from adjustments`).toEqual([]);
+  });
+
+  it("an amount above the largest adjustment is refused", async () => {
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: credit($(10_000.01)), reason: "missed deposit" }))).toBe("ADJUSTMENT_TOO_LARGE");
+    expect(await propose(credit($(10_000)))).toBe("ADJ-1001");
+  });
+
+  it("every account the spec names must exist", async () => {
+    const ghost = "0192f0a0-0000-7000-8000-0000000000ff";
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "credit_user", userId: ADA, holderKey: holder("fake", "nobody", "USDC"), amount: $(1) }, reason: "missed deposit" }))).toBe("NOT_FOUND");
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "suspense_to_user", userId: ghost, amount: $(1) }, reason: "missed deposit" }))).toBe("NOT_FOUND");
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "holder_loss", holderKey: "user:x:available", amount: $(1) }, reason: "missed deposit" }))).toBe("VALIDATION");
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: credit(usd(0n)), reason: "missed deposit" }))).toBe("VALIDATION");
+    // The settle-side counterparts need not exist: approval creates them.
+    const serial = await propose({ template: "holder_surplus", holderKey: HOLDER, amount: $(3) });
+    value(await approve(serial));
+    expect(await t.uow.run((r) => r.ledger.balance("settle:suspense"))).toBe($(3));
+  });
+
+  it("links a case: appends adjustment_proposed; an unknown or resolved case is refused", async () => {
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: credit(), reconCaseSerial: "D-9999", reason: "missed deposit" }))).toBe("NOT_FOUND");
+    const caseSerial = await openCase();
+    await t.adminUow.run((r) => r.recon.resolve(caseSerial, { by: CHECKER, note: "explained", at: NOW }));
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: credit(), reconCaseSerial: caseSerial, reason: "missed deposit" }))).toBe("RECON_CASE_RESOLVED");
+    expect(await t.owner`select id from adjustments`).toEqual([]);
+  });
+
+  it("reverse needs an approved, posted adjustment", async () => {
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "reverse", of: "ADJ-9999" }, reason: "undo" }))).toBe("NOT_FOUND");
+    const pending = await propose();
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "reverse", of: pending }, reason: "undo" }))).toBe("ADJUSTMENT_NOT_PENDING");
+    value(await decideAdjustment(deps(), CHECKER_A, { serial: pending, decision: "reject", note: "no" }));
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "reverse", of: pending }, reason: "undo" }))).toBe("ADJUSTMENT_NOT_PENDING");
+  });
+
+  it("a reversal cannot be reversed, and an original is reversed at most once", async () => {
+    const original = await posted();
+    const first = await propose({ template: "reverse", of: original });
+    // A second reversal while the first is pending.
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "reverse", of: original }, reason: "undo again" }))).toBe("ADJUSTMENT_NOT_PENDING");
+    value(await approve(first));
+    // A second reversal once the first is approved.
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "reverse", of: original }, reason: "undo again" }))).toBe("ADJUSTMENT_NOT_PENDING");
+    // Reversing the reversal.
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "reverse", of: first }, reason: "redo" }))).toBe("ADJUSTMENT_NOT_PENDING");
+    expect(await t.owner`select serial from adjustments order by serial`).toEqual([{ serial: original }, { serial: first }]);
+  });
+
+  it("a rejected or cancelled reversal frees the original for another", async () => {
+    const original = await posted();
+    const first = await propose({ template: "reverse", of: original });
+    value(await cancelAdjustment(deps(), MAKER_A, { serial: first, note: "wrong reason" }));
+    const second = await propose({ template: "reverse", of: original });
+    value(await approve(second));
+    expect(await available()).toBe(0n);
+  });
+});
+
+describe("adjustments: approving a reversal re-checks its original under the lock", () => {
+  /** Stores a row straight through the repo, past the use case's checks, as a stale or tampered proposal would be. */
+  const rawPropose = (spec: Parameters<Repos["adjustments"]["propose"]>[0]["spec"]) =>
+    t.adminUow.run((r) => r.adjustments.propose({ id: newId(), spec, userId: ADA, reason: "raw", proposedBy: MAKER, proposedAt: NOW }));
+
+  it("refuses to approve the reversal of an original that has no entry_id", async () => {
+    const original = await rawPropose(credit());
+    await t.adminUow.run((r) => r.adjustments.decide(original.id, { status: "approved", by: CHECKER, at: NOW, note: "never posted" }));
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "reverse", of: original.serial }, reason: "undo" }))).toBe("ADJUSTMENT_NOT_PENDING");
+    const reversal = await rawPropose({ template: "reverse", of: original.id, amount: $(75) });
+    expect(code(await approve(reversal.serial))).toBe("ADJUSTMENT_NOT_PENDING");
+    expect(await row(reversal.serial)).toMatchObject({ status: "proposed", entry_id: null });
+    expect(await entries()).toEqual([]);
+  });
+
+  it("refuses to approve the reversal of a reversal", async () => {
+    const original = await posted();
+    const first = await propose({ template: "reverse", of: original });
+    value(await approve(first));
+    const firstId = (await row(first))?.id ?? "";
+    const again = await rawPropose({ template: "reverse", of: firstId, amount: $(75) });
+    expect(code(await approve(again.serial))).toBe("ADJUSTMENT_NOT_PENDING");
+    expect(await entries()).toHaveLength(2);
+    expect(await available()).toBe(0n);
+  });
+});

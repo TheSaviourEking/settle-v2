@@ -1,4 +1,4 @@
-import type { JournalDraft, Usd } from "@settle/contracts";
+import { usd, type JournalDraft, type Usd } from "@settle/contracts";
 import { assertSegment, externalFeeSweeps, settleFeeWallet, settleLosses, settleSuspense, userAvailable } from "./accounts.js";
 import { draftEntry } from "./entry.js";
 
@@ -80,6 +80,22 @@ export function reverseEntry(original: JournalDraft, adjustmentId: string): Jour
     postings: original.postings.map((p) => ({ accountKey: p.accountKey, amount: -p.amount })),
     cause: { adjustmentId, template: "reverse", reverses },
   });
+}
+
+const USER_AVAILABLE = /^user:([^:]+):available$/;
+
+/**
+ * Each user whose available balance the entry debits (a positive posting on `user:{id}:available`), with the amount:
+ * `debit_user`, and the reversal of `credit_user` or `suspense_to_user` (P16). The caller refuses the entry when a
+ * user's balance is below it (D10: no debt model).
+ */
+export function debitedUsers(d: JournalDraft): Array<{ userId: string; amount: Usd }> {
+  const out: Array<{ userId: string; amount: Usd }> = [];
+  for (const p of d.postings) {
+    const userId = USER_AVAILABLE.exec(p.accountKey)?.[1];
+    if (userId !== undefined && p.amount > 0n) out.push({ userId, amount: usd(p.amount) });
+  }
+  return out;
 }
 
 /** True when an adjustment is large enough to require an owner's sign-off. */

@@ -55,6 +55,11 @@ export function createLedgerRepo(tx: Tx): LedgerRepo {
       return { entryId: entry.id, created: true };
     },
 
+    async exists(key) {
+      const [row] = await tx.select({ key: ledgerAccounts.key }).from(ledgerAccounts).where(eq(ledgerAccounts.key, key));
+      return row !== undefined;
+    },
+
     async balance(key) {
       const kind = await accountKind(key);
       const [row] = await tx.select({ sum: accountBalances.sum }).from(accountBalances).where(eq(accountBalances.accountKey, key));
