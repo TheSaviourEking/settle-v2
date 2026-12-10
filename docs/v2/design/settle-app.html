@@ -1699,7 +1699,7 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <!-- RECOVERY 2b: photo ID and selfie (the capture is shared with settings.tier3id) -->
 <section class="view" data-view="recover.photo" aria-label="Recovery, step 2 of 3: photo ID">
 <div class="su">
-<div class="su-top"><button class="btn btn-quiet" data-go="recover:id">Back</button><span class="micro">2 of 3</span></div>
+<div class="su-top"><button class="btn btn-quiet" id="rcPhBack" data-go="recover:id">Back</button><span class="micro">2 of 3</span></div>
 <div class="su-prog" aria-hidden="true"><i style="width:66.6%"></i></div>
 <div id="rcPhForm" class="su">
 <h1 class="title">A photo of your ID</h1>
@@ -1741,10 +1741,10 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 
 <!-- RECOVERY 4: the protective hold -->
 <section class="view" data-view="recover.held" aria-label="You're back in">
-<div class="flow">
+<div class="flow" id="rhMain">
 <div class="done-top" style="margin:8px 0 20px">
 <svg class="check" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="21"/><path d="M14 22.5l5.5 5.5L30.5 16"/></svg>
-<p class="lede" id="rhLede">You're back in, Ada.</p>
+<p class="lede">You're back in, Ada.</p>
 </div>
 <p class="rc-h">Your money is safe. Cash&#8209;outs and sends unlock at 14:32 tomorrow.</p>
 <div class="meter" id="holdMeter"><i style="--w:100%"></i></div>
@@ -1756,7 +1756,6 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <div><dt>Codes now go to</dt><dd class="js-rcnew">ada.okafor@gmail.com</dd></div>
 </dl>
 <p class="small" style="margin-top:12px">When sign-in details change, money waits a day. If someone else did this, the real owner has time to stop it.</p>
-<p class="fmsg calm" id="rhSign" hidden>Sign in with your new email or phone to see your account.</p>
 <h2 class="st-h">We told the email and phone that were on your account</h2>
 <div class="mail sm" aria-label="Preview of the email to your old address">
 <div class="mail-h"><span>To</span><span>Your old email</span><span>Subject</span><span>Your Settle sign-in details changed</span></div>
@@ -1764,8 +1763,18 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <div class="row2"><button class="btn btn-line" data-go="recover:notice">Open it</button></div>
 </div>
 <p class="small">If a phone was on your account before the change, it got a text with the same news.</p>
-<p class="sim"><span>Note:</span><span class="nt"><code>{ step: "done" }</code> with a session goes to your dollars. When the worker finished the recovery first there is no session cookie, so the button signs in instead.</span></p>
-<div class="flowfoot"><button class="btn btn-ink block" id="rhGo" data-go="states:hold">Go to your dollars</button></div>
+<p class="sim"><span>Note:</span><span class="nt"><code>{ step: "done" }</code> with a session draws this, from what the page already knows. With no session, see "Done, no session".</span></p>
+<div class="flowfoot"><button class="btn btn-ink block" data-go="states:hold">Go to your dollars</button></div>
+</div>
+<div class="flow" id="rhSign" hidden>
+<div class="done-top" style="margin:8px 0 20px">
+<svg class="check" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="21"/><path d="M14 22.5l5.5 5.5L30.5 16"/></svg>
+<p class="lede">You're back in.</p>
+</div>
+<p class="rc-h">Sign in with your new email or phone.</p>
+<p class="lede" style="margin-top:12px">For your safety, money can't leave your account for a short while. We've emailed you the details.</p>
+<p class="sim"><span>Note:</span><span class="nt">The worker finished this recovery first, so the page got only <code>{ step: "done" }</code> and no session. It knows no unlock time, hold start or contact, so it shows none.</span></p>
+<div class="flowfoot"><button class="btn btn-ink block" data-go="signin:who">Sign in</button></div>
 </div>
 </section>
 
@@ -1782,7 +1791,7 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <div class="js-rcknown"><dt>Your codes will go to</dt><dd class="js-rcmask">a···@gmail.com</dd></div>
 </dl>
 <p class="small" style="margin-top:12px">You can close this page. When you're back in, cash-outs and sends wait a day, as after any change to sign-in details.</p>
-<p class="sim"><span>Note:</span><span class="nt">Picked by route. The photo route always shows "We're checking your ID", the same words for every account, so it reveals nothing. On the ID route, <code>awaiting_review</code> shows "We're checking your account" with no time. The contact is the one typed on this page, masked. It is never stored or fetched, so after a reload or in a new tab the line reads "your new email or phone".</span></p>
+<p class="sim"><span>Note:</span><span class="nt">How <code>awaiting_review</code> picks its copy. Photo route on this page: "We're checking your ID", the same words for every account. ID route on this page: "We're checking your account", with no time. After a reload or in a new tab the page can't tell the route: it shows "After a reload", which holds for both, with no time and no reason. The contact is the one typed on this page, masked, and it is never stored or fetched.</span></p>
 <div class="flowfoot"><button class="btn btn-line block" data-go="welcome:welcome">Close</button></div>
 </div>
 <div class="flow" id="rwHeld" hidden>
@@ -1796,7 +1805,20 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <div class="js-rcknown"><dt>We'll message</dt><dd class="js-rcmask">a···@gmail.com</dd></div>
 </dl>
 <p class="small" style="margin-top:12px">You can close this page. We'll message you when you're back in.</p>
-<p class="sim"><span>Note:</span><span class="nt">Picked by route. The photo route always shows "We're checking your ID", the same words for every account, so it reveals nothing. On the ID route, <code>awaiting_review</code> shows "We're checking your account" with no time. The contact is the one typed on this page, masked. It is never stored or fetched, so after a reload or in a new tab the line reads "your new email or phone".</span></p>
+<p class="sim"><span>Note:</span><span class="nt">How <code>awaiting_review</code> picks its copy. Photo route on this page: "We're checking your ID", the same words for every account. ID route on this page: "We're checking your account", with no time. After a reload or in a new tab the page can't tell the route: it shows "After a reload", which holds for both, with no time and no reason. The contact is the one typed on this page, masked, and it is never stored or fetched.</span></p>
+<div class="flowfoot"><button class="btn btn-line block" data-go="welcome:welcome">Close</button></div>
+</div>
+<div class="flow" id="rwReload" hidden>
+<div style="height:12px"></div>
+<p class="small"><span class="chip pending">Checking</span></p>
+<h1 class="title" style="margin-top:12px">We're checking your account.</h1>
+<p class="lede" style="margin-top:12px">We'll message your new email or phone when you're back in. If you haven't heard from us by this time tomorrow, email <a class="linkish js-support"></a>.</p>
+<dl class="kv" style="margin-top:24px">
+<div><dt>Your money</dt><dd>Safe, where you left it</dd></div>
+<div><dt>Getting paid</dt><dd>Works now</dd></div>
+</dl>
+<p class="small" style="margin-top:12px">You can close this page.</p>
+<p class="sim"><span>Note:</span><span class="nt">How <code>awaiting_review</code> picks its copy. Photo route on this page: "We're checking your ID", the same words for every account. ID route on this page: "We're checking your account", with no time. After a reload or in a new tab the page can't tell the route: it shows "After a reload", which holds for both, with no time and no reason. The contact is the one typed on this page, masked, and it is never stored or fetched.</span></p>
 <div class="flowfoot"><button class="btn btn-line block" data-go="welcome:welcome">Close</button></div>
 </div>
 </section>
@@ -2143,7 +2165,7 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <li><b>What they can't do:</b> they don't let us see your bank accounts or balances, or move money.</li>
 </ul>
 <p class="sim"><span>Prototype:</span><button class="btn btn-quiet" data-tvfill="ok">Use sample numbers</button><button class="btn btn-quiet" data-tvfill="other">A BVN that's someone else's</button><button class="btn btn-quiet" data-tvfill="partial">A BVN that only partly matches</button></p>
-<p class="sim"><span>Note:</span><span class="nt"><code>/settings/verify</code> is the one way in, from Limits, the in-flow hint and the limit email. It routes by tier: a Tier 2 user with no ID missing goes to the Tier 3 step when <code>tier3Enabled</code> is on, and everyone else gets this form. Each refusal shows the API's <code>message</code> as it comes, on the field <code>detail.kind</code> names or on the form. Verify is never disabled by a refusal.</span></p>
+<p class="sim"><span>Note:</span><span class="nt"><code>/settings/verify</code> is the one way in, from Limits, the in-flow hint and the limit email. It routes by tier. Tier 3 goes to Verified. Tier 2 with a Tier 3 case open goes to the in-review state. Tier 2 missing an ID goes to "Add your {missing}". Tier 2 with nothing missing goes to the Tier 3 step when <code>tier3Enabled</code> is on. Tier 1 gets this form. Each refusal shows the API's <code>message</code> as it comes, on the field <code>detail.kind</code> names or on the form. Verify is never disabled by a refusal.</span></p>
 </div>
 <div id="tvReview" hidden>
 <p class="small"><span class="chip pending">Checking</span></p>
@@ -3217,7 +3239,7 @@ var IDN={nin:"NIN",bvn:"BVN"},DOCN="ID document";
 function joinIds(ks){return ks.map(function(k){return IDN[k]}).join(" and ")}
 var TIERS=[null,{day:200,what:"Your name, checked with your bank"},{day:2000,what:"Your "+IDN.nin+" and "+IDN.bvn},{day:10000,what:"An "+DOCN+" and your address"}];
 /* miss: GET /v1/verify missing (a Tier 2 user without both IDs); t3: a Tier 3 case open; wd: withdrawals switched on */
-var LIM={tier:1,used:50,ret:"",t3:false,miss:[],wd:true};
+var LIM={tier:1,used:50,ret:"",t3:false,miss:[],wd:true,t3on:true};
 function limLeft(){return r2(Math.max(0,TIERS[LIM.tier].day-LIM.used))}
 function usd0(v){return "$"+v.toLocaleString("en-US")}
 var NETC=0.05,SBAL=BAL;
@@ -3232,8 +3254,15 @@ function limLine(overLim,flow,v){var left=limLeft(),h;
 if(!overLim)return usd(left)+" left of today's "+usd0(TIERS[LIM.tier].day)+' limit. <button class="btn btn-quiet linkish" data-go="settings:limits">Limits</button>';
 h=verifyHint(v);
 return "You can move <b>"+usd(left)+"</b> more today."+(h?" "+h[0]+' <button class="btn btn-quiet linkish" data-raise="'+flow+'" data-to="'+h[1]+'">Verify</button>':"")}
-/* /settings/verify is the one way in (D20): a Tier 2 user with no ID missing goes on to the Tier 3 step */
-function verifyEntry(){go("settings",LIM.tier>=2&&!LIM.miss.length&&!LIM.t3&&LIM.tier<3?"tier3":"verify")}
+/* /settings/verify is the one way in (D20), routed by tier:
+   Tier 3 -> settings.verified; Tier 2 with a Tier 3 case open -> the in-review state; Tier 2 missing an ID ->
+   settings.verify.missing; Tier 2 with nothing missing and tier3Enabled -> the Tier 3 step; Tier 1 -> the Tier 2 form */
+function verifyEntry(){
+if(LIM.tier>=3){go("settings","verified");return}
+if(LIM.tier===2&&LIM.t3){go("settings","verify");tvState("review");return}
+if(LIM.tier===2&&LIM.miss.length){go("settings","verify");applySt(LIM.miss.length>1?"missingboth":LIM.miss[0]==="nin"?"missingnin":"missing");return}
+if(LIM.tier===2&&LIM.t3on){go("settings","tier3");return}
+go("settings","verify")}
 document.addEventListener("click",function(e){var b=e.target.closest("[data-raise]");if(!b)return;LIM.ret=b.dataset.raise;verifyEntry()});
 
 var rcp=null;
@@ -3511,7 +3540,7 @@ APP SCREENS: sign up, sign in, request, receipt, settings, states
 Object.assign(SUBS,{
 signup:[["country","Country"],["bank","Bank account"],["email","Email"],["username","Username"],["code","Code"],["done","Done"]],
 signin:[["who","Account"],["code","Code"]],
-recover:[["start","Can't get your code?"],["start","Recovery off","off"],["start","Attempt timed out","expired"],["start","Too many requests","ip"],["bank","Bank account"],["bank","Bank doesn't know it","unresolved"],["bank","Couldn't check","unavailable"],["bank","Too many requests","ip"],["id","NIN or BVN"],["id","Doesn't match","nomatch"],["id","Last try","lasttry"],["id","Doesn't match, after a reload","reload"],["id","Attempt ended","dead"],["id","Couldn't check","unavailable"],["id","Can't check a NIN","off"],["id","Too many requests","ip"],["photo","Photo ID and selfie"],["photo","Photos taken","taken"],["photo","Sent for checking","sent"],["photo","Can't use them","unreadable"],["photo","Sent twice in a minute","wait"],["photo","Too many today","used"],["contact","New email or phone"],["contact","Back on this step (CONFLICT)","resumed"],["contact","Code","code"],["contact","Wrong code","wrong"],["contact","Code expired","expired"],["contact","Too many codes","codes"],["contact","Couldn't send","unsent"],["contact","Can't use that one","inuse"],["held","24-hour hold"],["held","Done, no session: sign in","signin"],["waiting","Checking your ID"],["waiting","After a reload","reload"],["waiting","Held for a person","person"],["notice","Notice to old contact"],["stop","Stop the change"],["notme","It wasn't me"],["notme","Already handled","used"],["notme","Link expired","expired"]],
+recover:[["start","Can't get your code?"],["start","Recovery off","off"],["start","Attempt timed out","expired"],["start","Too many requests","ip"],["bank","Bank account"],["bank","Bank doesn't know it","unresolved"],["bank","Couldn't check","unavailable"],["bank","Too many requests","ip"],["id","NIN or BVN"],["id","Doesn't match","nomatch"],["id","Last try","lasttry"],["id","Doesn't match, after a reload","reload"],["id","Attempt ended","dead"],["id","Couldn't check","unavailable"],["id","Can't check a NIN","off"],["id","Too many requests","ip"],["photo","Photo ID and selfie"],["photo","Photos taken","taken"],["photo","Sent for checking","sent"],["photo","Can't use them","unreadable"],["photo","Sent twice in a minute","wait"],["photo","Too many today","used"],["contact","New email or phone"],["contact","Back on this step (CONFLICT)","resumed"],["contact","Code","code"],["contact","Wrong code","wrong"],["contact","Code expired","expired"],["contact","Too many codes","codes"],["contact","Couldn't send","unsent"],["contact","Can't use that one","inuse"],["held","24-hour hold"],["held","Done, no session: sign in","signin"],["waiting","Checking your ID"],["waiting","Held for a person","person"],["waiting","After a reload","reload"],["notice","Notice to old contact"],["stop","Stop the change"],["notme","It wasn't me"],["notme","Already handled","used"],["notme","Link expired","expired"]],
 request:[["amount","Amount"],["amount","Ask someone on Settle","ask"],["amount","Unknown username","unknown"],["link","Link"],["status","Sent and for you"],["status","Paid","paid"],["status","Not now","notnow"]],
 receipt:[["receipt","Public receipt"]],
 crypto:[["list","Addresses"],["list","No addresses yet","empty"],["add","Add an address"],["add","Checking","check"],["add","Code","code"],["add","Added","added"],["add","We can't send to it","refused"],["add","Couldn't check","unchecked"],["add","Someone on Settle","onsettle"],["amount","Amount"],["amount","Over today's limit","limit"],["amount","An ID missing","missing"],["confirm","Confirm"],["confirm","Address blocked","blocked"],["confirm","Couldn't check","unchecked"],["code","Code"],["done","Sent"],["done","On its way","onway"],["checking","Checking"],["back","Back in balance"]],
@@ -3917,7 +3946,7 @@ codeWrong:"That code isn't right. Check it, or ask for a new one.",
 codeOld:"That code has expired. Ask for a new one.",
 photosUsed:"You've sent photos too many times today. Try again tomorrow. Your money is safe.",
 idOff:function(k){return "We can't check a "+IDN[k]+" right now. Use your "+IDN[k==="nin"?"bvn":"nin"]+" if you verified one, or a photo of your ID. Your money is safe."},
-perIp:"Too many requests. Try again later.",
+perIp:"Too many requests. Nothing was changed. Try again later.",
 resumed:"You'd already got this far on this recovery, so you're back on this step. Your money is safe.",
 off:"Account recovery isn't available right now. Your money is safe. Email "+SUPPORT+" and we'll help you get back in.",
 ended:"This recovery has ended. Start again to get back into your account. Your money is safe."};
@@ -3995,11 +4024,13 @@ $$("[data-capfill]").forEach(function(b){b.addEventListener("click",function(){C
 
 /* photo: sent, then on to the new contact. RATE_LIMITED here never names a count */
 var rcCap=capture($("#rcCap"),function(r){$("#rcPhGo").disabled=!r});
-function rcPhReset(){$("#rcPhForm").hidden=false;$("#rcPhSent").hidden=true;rcCap.reset()}
+/* before sending, Back returns to the ID step (the same step); once sent the attempt has moved on, so it is Start again */
+function rcPhSentShow(sent){$("#rcPhForm").hidden=sent;$("#rcPhSent").hidden=!sent;var b=$("#rcPhBack");b.textContent=sent?"Start again":"Back";b.dataset.go=sent?"recover:start":"recover:id"}
+function rcPhReset(){rcPhSentShow(false);rcCap.reset()}
 function rcPhSend(fail){var b=$("#rcPhGo");rcCap.msg("");b.disabled=true;b.textContent="Sending";
 later(function(){b.disabled=false;b.textContent="Send for checking";
 if(fail){rcCap.msg(fail);return}
-RC.route="photo";$("#rcPhForm").hidden=true;$("#rcPhSent").hidden=false},RM.matches?120:1000)}
+RC.route="photo";rcPhSentShow(true)},RM.matches?120:1000)}
 $("#rcPhGo").addEventListener("click",function(){rcPhSend("")});
 $("#rcPhBad").addEventListener("click",function(){rcCap.fill();rcPhSend(RCC.unreadable)});
 $("#rcPhWait").addEventListener("click",function(){rcCap.fill();rcPhSend(RCC.photoWait)});
@@ -4029,8 +4060,9 @@ $("#rcCSample").addEventListener("click",function(){$("#rcCIn").value=RC.cm==="e
 $("#rcFill").addEventListener("click",function(){rcCode.fill("204817")});
 
 /* waiting: the photo route waits for the check; a held recovery (a person must release it) promises no time */
-/* picked by route: photo route "checking your ID" (one copy for every account); ID route awaiting_review "checking your account" */
-function rcWaiting(person,reload){RC.typed=!reload;rcFillNew();$("#rwId").hidden=!!person;$("#rwHeld").hidden=!person}
+/* awaiting_review: "photo" (photo route on this page, one copy for every account), "person" (ID route on this page,
+   no time), "reload" (the page can't tell the route: no time, no reason, the support line) */
+function rcWaiting(k){RC.typed=k!=="reload";rcFillNew();$("#rwId").hidden=k!=="photo";$("#rwHeld").hidden=k!=="person";$("#rwReload").hidden=k!=="reload"}
 
 /* it wasn't me: GET /v1/not-me/status first; live shows Stop it; used and expired have their own views */
 function nmShow(k){$("#nmDone").hidden=k!=="done";$("#nmUsed").hidden=k!=="used";$("#nmExpired").hidden=k!=="expired"}
@@ -4100,7 +4132,7 @@ inreview:function(){return "We're already checking your details and will email y
 tries:function(){return "You've used today's tries. You can try again after midnight, Lagos time. "+TV_SAFE+" Getting paid is never paused by a limit."},
 budget:function(){return "You've reached the most checks we can run for you in a day. Try again in 24 hours. "+TV_SAFE+" Getting paid is never paused by a limit."},
 busy:function(){return "Wait a minute and try again. "+TV_SAFE},
-ip:function(){return "Too many requests. Try again later."},
+ip:function(){return "Too many requests. Nothing was changed. Try again later."},
 invalid:function(k){return "A "+IDN[k]+" is 11 digits. Check it and try again. "+TV_SAFE},
 same:function(){return "Your "+IDN.nin+" and "+IDN.bvn+" are different numbers. Check them and try again. "+TV_SAFE},
 more:function(){return "We saved your "+IDN.nin+". Your limit stays at "+usd0(TIERS[1].day)+" a day until your "+IDN.bvn+" is checked too."}};
@@ -4294,10 +4326,10 @@ resendTimer($("#suResend"),function(){dtoast("Sent again. Check your email.")})}
 "recover.id":function(){RC.tries=3;RC.known=true;rcIdReset()},
 "recover.photo":rcPhReset,
 "recover.contact":function(){rcCPaint()},
-"recover.waiting":function(){rcWaiting(false,false)},
+"recover.waiting":function(){rcWaiting("photo")},
 "recover.stop":function(){var b=$("#nmStop");b.disabled=false;b.textContent="Stop it"},
 "recover.notme":function(){nmShow("done")},
-"recover.held":function(){$("#rhLede").textContent="You're back in, Ada.";$("#rhSign").hidden=true;var b=$("#rhGo");b.textContent="Go to your dollars";b.dataset.go="states:hold";heldClock()},
+"recover.held":function(){$("#rhMain").hidden=false;$("#rhSign").hidden=true;heldClock()},
 "states.hold":function(){holdPaint(true)},
 "recover.notice":rcFillNew,
 "settings.index":function(){LIM.wd=true;limPaint();stCryOpen(false)},
@@ -4427,20 +4459,20 @@ var STATE={
 "recover.id.off":function(){rcIdIn.value="12345678902";rcIdErr(RCC.idOff("nin"))},
 "recover.id.ip":function(){rcIdIn.value="12345678902";rcIdErr(RCC.perIp)},
 "recover.photo.taken":function(){rcCap.fill()},
-"recover.photo.sent":function(){rcCap.fill();$("#rcPhForm").hidden=true;$("#rcPhSent").hidden=false},
+"recover.photo.sent":function(){rcCap.fill();rcPhSentShow(true)},
 "recover.photo.unreadable":function(){rcCap.fill();rcCap.msg(RCC.unreadable)},
 "recover.photo.wait":function(){rcCap.fill();rcCap.msg(RCC.photoWait)},
 "recover.photo.used":function(){rcCap.fill();rcCap.msg(RCC.photosUsed)},
 "recover.contact.resumed":function(){fmsg($("#rcCMsg"),RCC.resumed,true)},
-"recover.held.signin":function(){$("#rhLede").textContent="You're back in your account.";$("#rhSign").hidden=false;var b=$("#rhGo");b.textContent="Sign in";b.dataset.go="signin:who"},
-"recover.waiting.reload":function(){rcWaiting(false,true)},
+"recover.held.signin":function(){clearTimers();$("#rhMain").hidden=true;$("#rhSign").hidden=false},
+"recover.waiting.reload":function(){rcWaiting("reload")},
 "recover.contact.code":function(){$("#rcCSample").click()},
 "recover.contact.wrong":function(){$("#rcCSample").click();rcCode.fill("111111")},
 "recover.contact.expired":function(){$("#rcCSample").click();rcCodeErr(RCC.codeOld,true)},
 "recover.contact.codes":function(){$("#rcCIn").value="ada.okafor@gmail.com";rcSendCode("codes")},
 "recover.contact.unsent":function(){$("#rcCIn").value="ada.okafor@gmail.com";rcSendCode("unsent")},
 "recover.contact.inuse":function(){$("#rcCIn").value="ada.okafor@gmail.com";rcSendCode("inuse")},
-"recover.waiting.person":function(){rcWaiting(true,false)},
+"recover.waiting.person":function(){rcWaiting("person")},
 "recover.notme.used":function(){nmShow("used")},
 "recover.notme.expired":function(){nmShow("expired")},
 "states.paused.payouts":function(){psPaint("payouts")},

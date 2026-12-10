@@ -37,6 +37,12 @@ export const ipOf = (c: Context, deps: Pick<AppDeps, "env">): string => clientIp
  * Per-route, per-IP limit on the same `rate_events` table and advisory-lock path the identity
  * use cases use (`consumeRate`). Rejecting records nothing.
  */
+/**
+ * The words every route limit answers with: payer routes share them, so they stay neutral and say nothing about an
+ * account, and they say what happened to the request (LOCKED: every failure says where things stand).
+ */
+export const RATE_LIMITED_MESSAGE = "Too many requests. Nothing was changed. Try again later.";
+
 export const limitByIp =
   (deps: Pick<AppDeps, "env" | "uow" | "clock">, rule: RateRule): MiddlewareHandler =>
   async (c, next) => {
@@ -44,7 +50,7 @@ export const limitByIp =
     const allowed = await deps.uow.run((r) =>
       r.identity.consumeRate([{ bucket: `route:${rule.name}:ip:${ip}`, limit: rule.limit, windowMs: rule.windowMs }], deps.clock.now()),
     );
-    if (!allowed) throw new ApiError("RATE_LIMITED", "Too many requests. Try again later.");
+    if (!allowed) throw new ApiError("RATE_LIMITED", RATE_LIMITED_MESSAGE);
     await next();
   };
 
@@ -53,7 +59,7 @@ export async function consumeUserRate(deps: Pick<AppDeps, "uow" | "clock">, user
   const allowed = await deps.uow.run((r) =>
     r.identity.consumeRate([{ bucket: `route:${rule.name}:user:${userId}`, limit: rule.limit, windowMs: rule.windowMs }], deps.clock.now()),
   );
-  if (!allowed) throw new ApiError("RATE_LIMITED", "Too many requests. Try again later.");
+  if (!allowed) throw new ApiError("RATE_LIMITED", RATE_LIMITED_MESSAGE);
 }
 
 /** Per-user limit for a signed-in route (put it after `requireSession`). Rejecting records nothing. */

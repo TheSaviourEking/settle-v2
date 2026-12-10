@@ -283,7 +283,7 @@ describe("recovery routes", () => {
     expect(statuses).toEqual(Array(10).fill(200));
     const eleventh = await api.call("POST", "/v1/recovery/start", { ip });
     expect(eleventh.status).toBe(429);
-    expect((await json(eleventh))["error"]).toMatchObject({ code: "RATE_LIMITED" });
+    expect((await json(eleventh))["error"]).toMatchObject({ code: "RATE_LIMITED", message: "Too many requests. Nothing was changed. Try again later." });
     expect(recoveryCookieLine(eleventh)).toBeUndefined();
     // Another address has its own bucket.
     expect((await api.call("POST", "/v1/recovery/start", { ip: freshIp() })).status).toBe(200);
