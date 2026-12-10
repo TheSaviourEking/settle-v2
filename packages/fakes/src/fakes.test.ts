@@ -805,6 +805,17 @@ describe("FakeBanks seed", () => {
     const r = await createFakeBanks().resolveAccount({ bankCode: "044", accountNumber: "9999999999" });
     expect(r).toMatchObject({ kind: "rejected", code: "BANK_ACCOUNT_UNRESOLVED" });
   });
+  it("resolves every number from 0800000000 to 0899999999 at a listed bank, so an e2e account can be the only one on its bank account", async () => {
+    const banks = createFakeBanks();
+    for (const accountNumber of ["0800000000", "0812345678", "0899999999"]) {
+      expect(await banks.resolveAccount({ bankCode: "058", accountNumber })).toEqual({ kind: "ok", value: { accountName: "ADA OKONKWO" } });
+    }
+    expect(await banks.resolveAccount({ bankCode: "044", accountNumber: "0855555555" })).toEqual({ kind: "ok", value: { accountName: "ADA OKONKWO" } });
+    // Not a listed bank, or outside the range: as before.
+    expect(await banks.resolveAccount({ bankCode: "033", accountNumber: "0812345678" })).toMatchObject({ kind: "rejected", code: "BANK_ACCOUNT_UNRESOLVED" });
+    expect(await banks.resolveAccount({ bankCode: "058", accountNumber: "0912345678" })).toMatchObject({ kind: "rejected", code: "BANK_ACCOUNT_UNRESOLVED" });
+    expect(await banks.resolveAccount({ bankCode: "058", accountNumber: "081234567" })).toMatchObject({ kind: "rejected", code: "BANK_ACCOUNT_UNRESOLVED" });
+  });
 });
 
 describe("deterministic clock and ids", () => {

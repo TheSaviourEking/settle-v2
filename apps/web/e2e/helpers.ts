@@ -53,15 +53,25 @@ export async function lastCode(request: APIRequestContext, contact: string, not?
   return code;
 }
 
-/** Creates an account straight through the API (no browser), for tests that start from "already signed up". */
-export async function createUser(request: APIRequestContext, contact: string, username: string): Promise<string> {
+/**
+ * A bank account number only this caller holds. The fake bank also knows every number from 0800000000 to
+ * 0899999999, held by ADA OKONKWO like BANK.account, so a test that needs the only Settle account on a bank account
+ * (account recovery finds the account by it) signs up with one of these.
+ */
+export const ownAccountNumber = (): string => `08${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
+
+/**
+ * Creates an account straight through the API (no browser), for tests that start from "already signed up".
+ * `accountNumber` defaults to BANK.account, which every such account shares.
+ */
+export async function createUser(request: APIRequestContext, contact: string, username: string, accountNumber: string = BANK.account): Promise<string> {
   expect((await request.post("/api/v1/auth/code", { data: { contact } })).ok()).toBe(true);
   const code = await lastCode(request, contact);
   const verified = await request.post("/api/v1/auth/verify", { data: { contact, code } });
   expect(verified.ok()).toBe(true);
   const { ticket } = (await verified.json()) as { ticket: string };
   const res = await request.post("/api/v1/signup", {
-    data: { ticket, username, bankCode: BANK.code, accountNumber: BANK.account },
+    data: { ticket, username, bankCode: BANK.code, accountNumber },
   });
   expect(res.ok()).toBe(true);
   return code; // the code already used, so a later sign-in can wait for a fresh one

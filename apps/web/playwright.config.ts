@@ -19,6 +19,8 @@ const serverEnv: Record<string, string> = {
   ENABLE_TEST_ROUTES: "true",
   DATABASE_APP_URL: `postgres://settle_app_login:settle_app@localhost:54329/${E2E_DB}`,
   CODE_PEPPER: "e2e-code-pepper-0123456789abcdefghij",
+  // Account recovery is off without it (RECOVERY_OFF); the worker derives the "It wasn't me" link's token from it.
+  NOT_ME_TOKEN_SECRET: "e2e-not-me-token-secret-0123456789abcdef",
   CHAIN_HOOK_SECRET: "e2e-chain-hook-secret-0123456789",
   BASE_START_BLOCK: "1",
   // The Next rewrite passes x-forwarded-for through as the browser sent it, so each test sets its own.
