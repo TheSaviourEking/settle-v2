@@ -5,8 +5,8 @@ import { createWebAuthnVerifier } from "./verifier.js";
 
 /**
  * Recorded once with a software authenticator (P-256, ES256, attestation "none", RP `admin.settle.test`): a
- * registration, an assertion with user verification and counter 5, and one without the UV flag (counter 6). No test
- * calls a live service.
+ * registration, an assertion with user verification and counter 5, and one without the UV flag (counter 6), by
+ * `scripts/record-fixtures.mjs`. No test calls a live service.
  */
 type Ceremony = { challenge: string; origin: string; rpId: string; response: { id: string; response: Record<string, string> } & Record<string, unknown> };
 const F = JSON.parse(readFileSync(new URL("./fixtures/passkey.json", import.meta.url), "utf8")) as {

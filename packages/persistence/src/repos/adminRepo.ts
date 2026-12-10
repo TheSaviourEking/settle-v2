@@ -1,5 +1,5 @@
 import type { Admin, AdminNote, AdminPasskey, AdminRepo, AdminSession } from "@settle/ports";
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { adminInvites, adminNotes, adminPasskeys, admins, adminSessions, webauthnChallenges } from "../schema/index.js";
 
@@ -106,8 +106,14 @@ export function createAdminRepo(tx: Tx): AdminRepo {
     },
 
     async touchPasskey(id, signCount, at) {
-      if (!UUID.test(id)) return;
-      await tx.update(adminPasskeys).set({ signCount, lastUsedAt: at }).where(eq(adminPasskeys.id, id));
+      if (!UUID.test(id)) return false;
+      // One conditional write: of two uses read against the same stored counter, the lower cannot land after the higher.
+      const rows = await tx
+        .update(adminPasskeys)
+        .set({ signCount, lastUsedAt: at })
+        .where(and(eq(adminPasskeys.id, id), signCount === 0 ? eq(adminPasskeys.signCount, 0) : lt(adminPasskeys.signCount, signCount)))
+        .returning({ id: adminPasskeys.id });
+      return rows.length === 1;
     },
 
     async revokePasskey(id, at) {
@@ -180,6 +186,26 @@ export function createAdminRepo(tx: Tx): AdminRepo {
       return rows.length;
     },
 
+    async revokePasskeysOf(adminId, at) {
+      if (!UUID.test(adminId)) return 0;
+      const rows = await tx
+        .update(adminPasskeys)
+        .set({ revokedAt: at })
+        .where(and(eq(adminPasskeys.adminId, adminId), isNull(adminPasskeys.revokedAt)))
+        .returning({ id: adminPasskeys.id });
+      return rows.length;
+    },
+
+    async retireInvites(adminId, at) {
+      if (!UUID.test(adminId)) return 0;
+      const rows = await tx
+        .update(adminInvites)
+        .set({ usedAt: at })
+        .where(and(eq(adminInvites.adminId, adminId), isNull(adminInvites.usedAt)))
+        .returning({ adminId: adminInvites.adminId });
+      return rows.length;
+    },
+
     async insertInvite(i) {
       await tx.insert(adminInvites).values(i);
     },
@@ -225,13 +251,14 @@ export function createAdminRepo(tx: Tx): AdminRepo {
     async purgeExpired(now, limit) {
       const n = Math.max(0, Math.floor(limit));
       if (n === 0) return { challenges: 0, sessions: 0, invites: 0 };
-      // Bounded: each statement deletes at most `n` rows, so a backlog drains over several calls.
+      // Bounded: each statement deletes at most `n` rows, so a backlog drains over several calls. SKIP LOCKED: concurrent
+      // purges (and a sign-in holding a row) never wait on each other.
       const challenges = await tx
         .delete(webauthnChallenges)
         .where(
           inArray(
             webauthnChallenges.id,
-            tx.select({ id: webauthnChallenges.id }).from(webauthnChallenges).where(or(isNotNull(webauthnChallenges.usedAt), lte(webauthnChallenges.expiresAt, now))).limit(n),
+            tx.select({ id: webauthnChallenges.id }).from(webauthnChallenges).where(or(isNotNull(webauthnChallenges.usedAt), lte(webauthnChallenges.expiresAt, now))).limit(n).for("update", { skipLocked: true }),
           ),
         )
         .returning({ id: webauthnChallenges.id });
@@ -240,7 +267,7 @@ export function createAdminRepo(tx: Tx): AdminRepo {
         .where(
           inArray(
             adminSessions.id,
-            tx.select({ id: adminSessions.id }).from(adminSessions).where(or(isNotNull(adminSessions.revokedAt), lte(adminSessions.expiresAt, now))).limit(n),
+            tx.select({ id: adminSessions.id }).from(adminSessions).where(or(isNotNull(adminSessions.revokedAt), lte(adminSessions.expiresAt, now))).limit(n).for("update", { skipLocked: true }),
           ),
         )
         .returning({ id: adminSessions.id });
@@ -249,7 +276,7 @@ export function createAdminRepo(tx: Tx): AdminRepo {
         .where(
           inArray(
             adminInvites.tokenSha256,
-            tx.select({ t: adminInvites.tokenSha256 }).from(adminInvites).where(or(isNotNull(adminInvites.usedAt), lte(adminInvites.expiresAt, now))).limit(n),
+            tx.select({ t: adminInvites.tokenSha256 }).from(adminInvites).where(or(isNotNull(adminInvites.usedAt), lte(adminInvites.expiresAt, now))).limit(n).for("update", { skipLocked: true }),
           ),
         )
         .returning({ adminId: adminInvites.adminId });

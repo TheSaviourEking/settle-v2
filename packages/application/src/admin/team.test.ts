@@ -5,7 +5,7 @@ import type { Logger, Notifier, RandomSource } from "@settle/ports";
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { ADMIN_SESSION, finishSignIn, resolveAdmin, startJoin, startSignIn, type AdminAuthDeps, type AdminCaller } from "./auth.js";
+import { ADMIN_SESSION, finishJoin, finishSignIn, resolveAdmin, startJoin, startSignIn, type AdminAuthDeps, type AdminCaller } from "./auth.js";
 import { changeRole, disable, invite, inviteFromCli, type TeamDeps } from "./team.js";
 
 const t = useTestDb();
@@ -136,7 +136,7 @@ describe("invites", () => {
     });
   });
 
-  it("an invite needs team.manage, sudo and a clean reason, and refuses an active admin's other role", async () => {
+  it("an invite needs team.manage, sudo, a clean reason and a valid invitee", async () => {
     await seedAdmin("ops@settle.test", "Ops", "operations", "cred-ops");
     const { a: ops } = await signIn("cred-ops");
     const i = { email: "x@settle.test", name: "X", role: "support" as const, reason: "support hire" };
@@ -147,10 +147,36 @@ describe("invites", () => {
     expect(await invite(team(), a, { ...i, reason: "call 08012345678" })).toMatchObject({ kind: "rejected", code: "ADMIN_REASON_PII" });
     expect(await invite(team(), a, { ...i, email: "not-an-email" })).toMatchObject({ kind: "rejected", code: "VALIDATION" });
     expect(await invite(team(), a, { ...i, role: "boss" as AdminRole })).toMatchObject({ kind: "rejected", code: "VALIDATION" });
-    expect(await invite(team(), a, { ...i, email: "ops@settle.test", role: "owner" })).toMatchObject({ kind: "rejected", code: "CONFLICT" });
-    // An active admin who lost their passkeys is re-invited with their own role (D14).
-    expect(await invite(team(), a, { ...i, email: "ops@settle.test", role: "operations" })).toMatchObject({ kind: "ok", value: { sent: true } });
     expect(await t.owner`select 1 from admins where email = 'x@settle.test'`).toHaveLength(0);
+  });
+
+  it("re-inviting an active admin is refused and mints no invite", async () => {
+    const second = await seedAdmin("o2@settle.test", "Two", "owner", "cred-o2");
+    await seedAdmin("ops@settle.test", "Ops", "operations", "cred-ops");
+    const { a } = await signIn("cred-owner");
+    for (const [email, role] of [["o2@settle.test", "owner"], ["ops@settle.test", "operations"], ["ops@settle.test", "owner"]] as const) {
+      expect(await invite(team(), a, { email, name: "X", role, reason: "lost passkey" }), email).toMatchObject({ kind: "rejected", code: "ADMIN_FORBIDDEN" });
+    }
+    expect(await inviteFromCli({ uow: t.adminUow, clock, random, adminOrigin: ORIGIN }, { email: "o2@settle.test", name: "Two", role: "owner", actor: "ops-cli:root", note: "lost passkey" })).toMatchObject({
+      kind: "rejected",
+      code: "ADMIN_FORBIDDEN",
+    });
+    expect(await t.owner`select 1 from admin_invites`).toHaveLength(0);
+    expect(await notifier.sent()).toEqual([]);
+    expect(await teamAudits()).toEqual([]);
+    expect(await statusOf(second)).toEqual({ role: "owner", status: "active" });
+  });
+
+  it("a new invite supersedes the admin's earlier links", async () => {
+    const { a } = await signIn("cred-owner");
+    const tokens: string[] = [];
+    for (let n = 0; n < 2; n++) {
+      const r = await invite(team({ send: async () => unknown("timeout") }), a, { email: "new@settle.test", name: "New", role: "support", reason: "support hire" });
+      if (r.kind !== "ok" || r.value.sent) throw new Error("invite");
+      tokens.push(new URL(r.value.link).searchParams.get("t") ?? "");
+    }
+    expect(await startJoin(auth(), tokens[0] ?? "")).toMatchObject({ kind: "rejected", code: "ADMIN_INVITE_INVALID" });
+    expect((await startJoin(auth(), tokens[1] ?? "")).kind).toBe("ok");
   });
 
   it("the CLI invite returns the link without sending email", async () => {
@@ -237,6 +263,17 @@ describe("team rules", () => {
     expect(await resolveAdmin(auth(), other, clock.now())).toBeNull();
     expect(await statusOf(sup)).toEqual({ role: "support", status: "disabled" });
     expect((await teamAudits()).map((x) => [x.action, x.before, x.after])).toEqual([["admin:disable", "active", "disabled"]]);
+
+    // Their passkeys are revoked too: a later re-invite joins with a new passkey and cannot revive the old one.
+    expect(await t.owner`select 1 from admin_passkeys where admin_id = ${sup} and revoked_at is null`).toHaveLength(0);
+    const again = await invite(team({ send: async () => unknown("timeout") }), a, { email: "sup@settle.test", name: "Sup", role: "support", reason: "rejoining" });
+    if (again.kind !== "ok" || again.value.sent) throw new Error("invite");
+    const joinToken = new URL(again.value.link).searchParams.get("t") ?? "";
+    const start = await startJoin(auth(), joinToken);
+    if (start.kind !== "ok") throw new Error("join");
+    expect((await finishJoin(auth(), { token: joinToken, challengeId: start.value.challengeId, response: fakePasskey("cred-sup-new"), userAgent: "x" })).kind).toBe("ok");
+    const { challengeId } = await startSignIn(auth());
+    expect(await finishSignIn(auth(), { challengeId, response: fakePasskey("cred-sup"), userAgent: "x" })).toMatchObject({ kind: "rejected", code: "ADMIN_SIGNIN_FAILED" });
 
     // The status is read on every request: a status changed under a live session ends it too.
     const ops = await seedAdmin("ops@settle.test", "Ops", "operations", "cred-ops");

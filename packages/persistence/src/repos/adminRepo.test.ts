@@ -184,6 +184,47 @@ describe("AdminRepo: purge and lock", () => {
     expect(await t.adminUow.run((r) => r.admin.purgeExpired(min(12 * 60), 100))).toMatchObject({ sessions: 2 });
   });
 
+  it("touchPasskey writes only a counter that increases, or zero over zero", async () => {
+    const id = await passkey();
+    expect(await t.adminUow.run((r) => r.admin.touchPasskey(id, 0, min(1)))).toBe(true);
+    expect(await t.adminUow.run((r) => r.admin.touchPasskey(id, 5, min(2)))).toBe(true);
+    expect(await t.adminUow.run((r) => r.admin.touchPasskey(id, 5, min(3)))).toBe(false);
+    expect(await t.adminUow.run((r) => r.admin.touchPasskey(id, 4, min(3)))).toBe(false);
+    expect(await t.adminUow.run((r) => r.admin.touchPasskey(id, 0, min(3)))).toBe(false);
+    expect(await t.adminUow.run((r) => r.admin.passkeyByCredential("cred-a"))).toMatchObject({ signCount: 5, lastUsedAt: min(2) });
+    expect(await t.adminUow.run((r) => r.admin.touchPasskey(newId(), 9, min(3)))).toBe(false);
+  });
+
+  it("revokes all of an admin's passkeys and retires their unused invites", async () => {
+    await passkey(OWNER, "cred-a");
+    await passkey(OWNER, "cred-b");
+    await t.adminUow.run(async (r) => {
+      await r.admin.insertInvite({ tokenSha256: sha(7), adminId: OWNER, expiresAt: min(60) });
+      await r.admin.insertInvite({ tokenSha256: sha(8), adminId: OWNER, expiresAt: min(60) });
+      expect(await r.admin.revokePasskeysOf(OWNER, min(1))).toBe(2);
+      expect(await r.admin.revokePasskeysOf(OWNER, min(1))).toBe(0);
+      expect(await r.admin.retireInvites(OWNER, min(1))).toBe(2);
+      expect(await r.admin.retireInvites(OWNER, min(1))).toBe(0);
+      expect(await r.admin.inviteByToken(sha(7), min(1))).toBeNull();
+    });
+    expect(await t.adminUow.run((r) => r.admin.livePasskeyCount(OWNER))).toBe(0);
+  });
+
+  it("concurrent purges skip each other's rows instead of waiting", async () => {
+    await t.adminUow.run((r) => r.admin.insertChallenge({ id: "0192f0a0-0000-7000-8000-00000000c00a", purpose: "signin", challenge: "c", adminId: null, expiresAt: min(1) }));
+    const other = await t.adminDb.$client.reserve();
+    try {
+      await other`begin`;
+      await other`select id from webauthn_challenges for update`;
+      // The row is held: a purge skips it at once rather than waiting.
+      expect(await t.adminUow.run((r) => r.admin.purgeExpired(min(2), 10))).toMatchObject({ challenges: 0 });
+      await other`rollback`;
+    } finally {
+      other.release();
+    }
+    expect(await t.adminUow.run((r) => r.admin.purgeExpired(min(2), 10))).toMatchObject({ challenges: 1 });
+  });
+
   it("lockAdmin returns the admin and holds its row", async () => {
     await t.adminUow.run(async (r) => {
       expect(await r.admin.lockAdmin(OWNER)).toMatchObject({ id: OWNER, role: "owner" });

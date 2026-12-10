@@ -58,8 +58,8 @@ function checkInvite(i: { email: string; name: string; role: string }): InviteIn
 /**
  * Writes one invite in the caller's transaction: a new admin (`invited`), or a new link for an admin who has one
  * already, then the token as sha256 only and the `admin:invite` audit row. Someone already `invited` or `disabled`
- * takes the role given (they are not active, so no Owner rule is at stake) and is `invited` again; an active admin
- * (who lost their passkeys, D14) keeps their name and must be given their own role (`CONFLICT` otherwise).
+ * takes the role given (they are not active, so no Owner rule is at stake) and is `invited` again; their earlier
+ * unused links stop working. An active admin is refused (`ADMIN_FORBIDDEN`): disable them first.
  */
 async function writeInvite(
   r: Repos,
@@ -75,15 +75,17 @@ async function writeInvite(
       return rejected("CONFLICT", "Someone was just invited with that email.");
     }
   } else if (existing.status === "active") {
-    if (existing.role !== i.role) return rejected("CONFLICT", "They are already an admin with another role. Change it on the team page.");
-    adminId = existing.id;
-    before = existing.status;
+    // A link for an active admin would let whoever holds it add their own passkey to that account: disable them
+    // first (which revokes their passkeys), then invite again.
+    return rejected("ADMIN_FORBIDDEN", "They are already an active admin. Disable them first to invite them again.");
   } else {
     adminId = existing.id;
     before = existing.status;
     if (existing.role !== i.role) await r.admin.setRole(adminId, i.role);
     if (existing.status !== "invited") await r.admin.setStatus(adminId, "invited");
   }
+  // Only the newest link joins.
+  await r.admin.retireInvites(adminId, now);
   await r.admin.insertInvite({ tokenSha256: i.sha, adminId, expiresAt: new Date(now.getTime() + ADMIN_SESSION.inviteMs) });
   await r.compliance.audit(
     i.audit({ at: now, action: "admin:invite", subjectId: adminId, note: i.note, ...(before === undefined ? {} : { before }), after: ADMIN_ROLE_LABELS[i.role] }),
@@ -212,6 +214,8 @@ export async function disable(deps: Pick<TeamDeps, "uow" | "clock">, a: AdminCal
       if (c.target.status === "disabled") return ok({ sessionsEnded: 0 });
       if (!(await r.admin.setStatus(c.target.id, "disabled"))) throw new Rollback(rejected("NOT_FOUND", "No such admin."));
       const sessionsEnded = await r.admin.revokeSessionsOf(c.target.id, now);
+      // Their passkeys too: a later re-invite joins with a new passkey and cannot revive a lost or stolen one.
+      await r.admin.revokePasskeysOf(c.target.id, now);
       await r.compliance.audit(teamAudit(a, { at: now, action: "admin:disable", subjectId: c.target.id, note: g.note, before: c.target.status, after: "disabled" }));
       return ok({ sessionsEnded });
     }),

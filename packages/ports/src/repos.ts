@@ -1568,8 +1568,12 @@ export interface AdminRepo {
   passkeyByCredential(credentialId: string): Promise<AdminPasskey | null>;
   /** The admin's unrevoked passkeys, oldest first. */
   passkeysOf(adminId: string): Promise<AdminPasskey[]>;
-  /** Records a use: the new signature counter and `last_used_at`. */
-  touchPasskey(id: string, signCount: number, at: Date): Promise<void>;
+  /**
+   * Records a use (the new signature counter and `last_used_at`) in one conditional write: only while the stored
+   * counter is below `signCount`, or both are zero (an authenticator without a counter). False when nothing was
+   * written: a concurrent use stored a counter at or above this one (a cloned key, D14), or the passkey is unknown.
+   */
+  touchPasskey(id: string, signCount: number, at: Date): Promise<boolean>;
   /** False when unknown or already revoked. */
   revokePasskey(id: string, at: Date): Promise<boolean>;
   livePasskeyCount(adminId: string): Promise<number>;
@@ -1587,6 +1591,10 @@ export interface AdminRepo {
   revokeSession(id: string, at: Date): Promise<boolean>;
   /** Revokes every live session of the admin; returns how many. */
   revokeSessionsOf(adminId: string, at: Date): Promise<number>;
+  /** Revokes every live passkey of the admin; returns how many. */
+  revokePasskeysOf(adminId: string, at: Date): Promise<number>;
+  /** Marks every unused invite of the admin used at `at`, so a superseded link stops joining; returns how many. */
+  retireInvites(adminId: string, at: Date): Promise<number>;
   insertInvite(i: { tokenSha256: Uint8Array; adminId: string; expiresAt: Date }): Promise<void>;
   /** Only an unused invite unexpired at `now`; null otherwise. */
   inviteByToken(tokenSha256: Uint8Array, now: Date): Promise<{ adminId: string; expiresAt: Date } | null>;

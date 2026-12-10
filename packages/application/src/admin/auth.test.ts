@@ -81,10 +81,11 @@ afterAll(async () => {
 });
 
 /**
- * Runs `race` while a separate owner transaction holds the locks `lock` takes, and lets go only once two sessions
- * wait on a lock: both racers have done every read that does not block, so their writes truly overlap.
+ * Runs the racers while a separate owner transaction holds the locks `lock` takes. Each racer starts once the one
+ * before it waits on a lock, so they queue in order; the holder lets go once all wait. Every racer has then done
+ * every read that does not block, so their writes truly overlap.
  */
-async function whileHeld<T>(lock: (q: postgres.TransactionSql) => Promise<unknown>, race: () => Array<Promise<T>>): Promise<T[]> {
+async function whileHeld<T>(lock: (q: postgres.TransactionSql) => Promise<unknown>, racers: Array<() => Promise<T>>): Promise<T[]> {
   probe ??= postgres(t.ownerUrl, { max: 2, onnotice: () => {} });
   let release = () => {};
   const released = new Promise<void>((r) => (release = r));
@@ -96,16 +97,19 @@ async function whileHeld<T>(lock: (q: postgres.TransactionSql) => Promise<unknow
     await released;
   });
   await isHeld;
-  const running = Promise.all(race());
-  for (let i = 0; ; i++) {
-    const [w] = await probe<{ n: number }[]>`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
-    if ((w?.n ?? 0) >= 2) break;
-    if (i > 500) throw new Error("the racers never blocked");
-    await new Promise((r) => setTimeout(r, 10));
+  const running: Array<Promise<T>> = [];
+  for (const racer of racers) {
+    running.push(racer());
+    for (let i = 0; ; i++) {
+      const [w] = await probe<{ n: number }[]>`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
+      if ((w?.n ?? 0) >= running.length) break;
+      if (i > 500) throw new Error("the racers never blocked");
+      await new Promise((r) => setTimeout(r, 10));
+    }
   }
   release();
   await holder;
-  return running;
+  return Promise.all(running);
 }
 
 beforeEach(async () => {
@@ -172,6 +176,24 @@ describe("admin sign-in", () => {
     await seedAdmin({ email: "zero@settle.test", name: "Zero", role: "support", cred: "cred-zero" });
     await signIn("cred-zero", 0);
     await signIn("cred-zero", 0);
+  });
+
+  it("two assertions racing against one stored counter: the lower never wins", async () => {
+    await signIn("cred-owner", 5);
+    const [c8, c6] = [await startSignIn(deps()), await startSignIn(deps())];
+    lines = [];
+    // The real key (8) takes the passkey row first; a clone (6), read against the same stored 5, comes second.
+    const [real, clone] = await whileHeld((q) => q`select id from admin_passkeys for update`, [
+      () => finishSignIn(deps(), { challengeId: c8.challengeId, response: fakePasskey("cred-owner", { counter: 8 }), userAgent: "x" }),
+      () => finishSignIn(deps(), { challengeId: c6.challengeId, response: fakePasskey("cred-owner", { counter: 6 }), userAgent: "x" }),
+    ]);
+    expect(real?.kind).toBe("ok");
+    expect(clone).toMatchObject({ kind: "rejected", code: "ADMIN_SIGNIN_FAILED" });
+    expect(Number((await t.owner<{ sign_count: string }[]>`select sign_count from admin_passkeys where credential_id = 'cred-owner'`)[0]?.sign_count)).toBe(8);
+    expect(lines.filter((l) => l.event === "admin.passkey_counter_regressed")).toHaveLength(1);
+    // A clone at 7 is still refused afterwards.
+    const { challengeId } = await startSignIn(deps());
+    expect(await finishSignIn(deps(), { challengeId, response: fakePasskey("cred-owner", { counter: 7 }), userAgent: "x" })).toMatchObject({ code: "ADMIN_SIGNIN_FAILED" });
   });
 
   it("a challenge cannot be replayed", async () => {
@@ -241,6 +263,16 @@ describe("admin sessions", () => {
     const b = await caller(await signIn("cred-sup"));
     expect(b.adminId).toBe(other.id);
     expect(await finishSudo(deps(), b, { challengeId, response: fakePasskey("cred-sup") })).toMatchObject({ kind: "rejected", code: "ADMIN_SIGNIN_FAILED" });
+  });
+
+  it("a sudo challenge is bound to the session that asked for it", async () => {
+    const a = await caller(await signIn("cred-owner"));
+    const other = await caller(await signIn("cred-owner"));
+    expect(other.sessionId).not.toBe(a.sessionId);
+    const { challengeId } = await startSudo(deps(), a);
+    expect(await finishSudo(deps(), other, { challengeId, response: fakePasskey("cred-owner") })).toMatchObject({ kind: "rejected", code: "ADMIN_SIGNIN_FAILED" });
+    const fresh = await startSudo(deps(), a);
+    expect((await finishSudo(deps(), a, { challengeId: fresh.challengeId, response: fakePasskey("cred-owner") })).kind).toBe("ok");
   });
 
   it("signing out ends the session", async () => {
@@ -364,7 +396,7 @@ describe("passkeys", () => {
     const ids = (await t.owner<{ id: string }[]>`select id from admin_passkeys order by credential_id`).map((r) => r.id);
     const results = await whileHeld(
       (q) => q`select id from admin_passkeys for update`,
-      () => ids.map((passkeyId) => revokePasskey(deps(), a, { passkeyId, reason: "rotating keys" })),
+      ids.map((passkeyId) => () => revokePasskey(deps(), a, { passkeyId, reason: "rotating keys" })),
     );
     expect(results.map((r) => r.kind).sort()).toEqual(["ok", "rejected"]);
     expect(await count("admin_passkeys where revoked_at is null")).toBe(1);

@@ -136,7 +136,11 @@ async function assertPasskey(
   }
   if (v.kind !== "ok") return null;
   if (v.value.userHandle !== null && v.value.userHandle !== admin.id) return null;
-  await r.admin.touchPasskey(passkey.id, v.value.signCount, i.now);
+  // Conditional: a concurrent use that stored a counter at or above this one makes it a regression (D14).
+  if (!(await r.admin.touchPasskey(passkey.id, v.value.signCount, i.now))) {
+    deps.log.error("admin.passkey_counter_regressed", { adminId: admin.id, passkeyId: passkey.id });
+    return null;
+  }
   return { admin, passkey };
 }
 
@@ -208,13 +212,23 @@ export async function signOut(deps: Pick<AdminAuthDeps, "uow" | "clock">, a: Adm
 
 // ---- sudo (D15) ----------------------------------------------------------------------------------------
 
+/**
+ * A sudo challenge is stored as `{sessionId}:{challenge}`, so it confirms only the session that asked for it: another
+ * session of the same admin cannot finish it. `boundTo` gives the challenge back, or null for another session.
+ */
+const bindToSession = (sessionId: string, challenge: string): string => `${sessionId}:${challenge}`;
+function boundTo(sessionId: string, stored: string): string | null {
+  const prefix = `${sessionId}:`;
+  return stored.startsWith(prefix) ? stored.slice(prefix.length) : null;
+}
+
 /** A passkey check for the caller's own passkeys. */
 export async function startSudo(deps: AdminAuthDeps, a: AdminCaller): Promise<{ challengeId: string; options: unknown }> {
   const now = deps.clock.now();
   return deps.uow.run(async (r) => {
     const allow = (await r.admin.passkeysOf(a.adminId)).map((p) => p.credentialId);
     const { options, challenge } = await deps.passkeys.authenticationOptions({ rpId: deps.rp.id, allow });
-    return { challengeId: await storeChallenge(r, now, "sudo", challenge, a.adminId), options };
+    return { challengeId: await storeChallenge(r, now, "sudo", bindToSession(a.sessionId, challenge), a.adminId), options };
   });
 }
 
@@ -223,8 +237,9 @@ export async function finishSudo(deps: AdminAuthDeps, a: AdminCaller, i: { chall
   const now = deps.clock.now();
   return deps.uow.run(async (r) => {
     const ch = await r.admin.takeChallenge(i.challengeId, "sudo", now);
-    if (!ch || ch.adminId !== a.adminId) return signinFailed();
-    const who = await assertPasskey(deps, r, { response: i.response, challenge: ch.challenge, now, adminId: a.adminId });
+    const challenge = ch && ch.adminId === a.adminId ? boundTo(a.sessionId, ch.challenge) : null;
+    if (challenge === null) return signinFailed();
+    const who = await assertPasskey(deps, r, { response: i.response, challenge, now, adminId: a.adminId });
     if (!who) return signinFailed();
     if (!(await r.admin.setSudo(a.sessionId, now))) return signinFailed();
     await r.compliance.audit(teamAudit(a, { at: now, action: "admin:sudo", subjectId: a.adminId, note: null }));
