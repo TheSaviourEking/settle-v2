@@ -8,6 +8,8 @@ a token or an image into a ticket, a chat or an ops note: name things by id (cas
 
 Every command below needs the **owner** `DATABASE_URL`, as `config:set` does: only the table owner may clear a
 freeze, lower a tier, delete a verified ID or release a recovery (the app role is refused by grants and triggers).
+`recovery:reset-bank` is the exception: the database does not refuse it on the app URL (the app role may delete
+`rate_events` and insert into `ops_audit`), so use the owner URL for it by convention, like the rest.
 The commands marked **PII** also need `SETTLE_ENV`, `PII_KEYS` and `PII_KEY_CURRENT` from the environment's app env
 file, because they open or index sealed data; set them for that one command only.
 
@@ -18,7 +20,8 @@ Rules shared by every command:
 - A command that cannot be undone by running another prints `database: host/db` and refuses until you add `--yes`.
   Check the database it names first.
 - Each change writes one `ops_audit` row (actor `ops-cli:{your OS user}`, action, subject id, note) in the same
-  transaction. `ops_audit` is append-only for everyone, the owner included (triggers).
+  transaction; so does a read that decrypts personal data (`recovery:held`, the `unfreeze` dry run). `ops_audit` is
+  append-only for everyone, the owner included (triggers).
 - Errors print a database error code or class only, never a message (it could carry the connection URL).
 
 | Command | Changes | `ops_audit` action | PII |
@@ -26,9 +29,9 @@ Rules shared by every command:
 | `pnpm ops:cases [--open]` | nothing | none | no |
 | `pnpm ops:case:close <caseId> --note <text>` | closes one case | `case:close` (subject: the case) | no |
 | `pnpm ops:kyc:decide <checkId> approve\|reject --note <text>` | decides a check (section 3) | `kyc:decide:approve`, `kyc:decide:reject`, or `kyc:decide:approve:{outcome}` when the outcome differs (`id_in_use`, `id_mismatch`, `mismatch`, `rejected_no_target`) (subject: the check, the NIN row for a pair) | yes |
-| `pnpm ops:unfreeze <username> --note <text> [--release-recoveries] --yes` | clears the freeze (section 5) | `unfreeze`, or `unfreeze:release-recoveries` (subject: the user) | no |
+| `pnpm ops:unfreeze <username> --note <text> [--release-recovery <attemptId>]... --yes` | clears the freeze (section 5) | `unfreeze` (subject: the user), plus `unfreeze:release-recovery` per released attempt (subject: the attempt); the dry run (no `--yes`) audits `unfreeze:read-contacts` (subject: the user) | dry run only |
 | `pnpm ops:id:release <username> [--kind bvn\|nin] --note <text> --yes` | frees verified IDs (section 7) | `id:release:nin`, `id:release:bvn` or `id:release:nin+bvn` (subject: the user) | no |
-| `pnpm ops:recovery:held` | nothing | none | yes |
+| `pnpm ops:recovery:held [<username>] [--note <text>]` | nothing | `recovery:held` (subject: the user, or `list`) | yes |
 | `pnpm ops:recovery:release <attemptId> --note <text> --yes` | releases one held recovery (section 6) | `recovery:release` (subject: the attempt) | yes |
 | `pnpm ops:recovery:reset-bank <bankCode> <accountNumber> --note <text> --yes` | clears a bank account's recovery limits (section 6) | `recovery:reset-bank` (subject: the account's key, bank code and blind index; never the number) | yes |
 
@@ -111,46 +114,78 @@ document.
 
 ## 5. "It wasn't me" and unfreezing
 
-A press restores the account's old contacts, signs out every session, freezes the account (`frozen_at`), opens a
-`not_me` case and tells the old contacts. While frozen nothing can leave (cash-out, send, withdraw, and payouts or
+A press restores the account's old contacts (only when the pressed change is the latest live one: an older change's
+link restores nothing), signs out every session, freezes the account (`frozen_at`), opens a `not_me` case (its
+subject is the pressed change) and tells the pressed change's old contacts. While frozen nothing can leave (cash-out, send, withdraw, and payouts or
 sends already reserved wait); receiving, signing in and reading still work. **Only the ops CLI, connecting as the
 owner, can clear `frozen_at` or shorten a money-out lock; the app role cannot** (`users_money_out_guard`).
 
 Before any unfreeze:
 
-1. **Call the old contact first**: the contacts now on the account are the ones the press restored.
-   ```sql
-   select kind, value from contacts where user_id = '<user id>';
-   ```
-   Confirm with the person who answers there what happened. **Never unfreeze on an inbound request alone** (an email
-   or a call from a number that is not on the account): that is exactly what an attacker would send.
-2. **Review what was added after the contact change**, and remove anything that is not the owner's:
-   ```sql
-   select created_at from contact_changes where user_id = '<user id>' order by created_at desc limit 1;  -- the change
-   select id, address, label, state, created_at from withdraw_addresses
-     where user_id = '<user id>' and created_at >= '<change created_at>';
-   select id, bank_code, account_name, verified, created_at from bank_accounts
-     where user_id = '<user id>' and created_at >= '<change created_at>';
-   ```
-   - A withdraw address that is not the owner's: `update withdraw_addresses set state = 'removed', removed_at = now()
-     where id = '<id>';`
-   - A bank account that is not the owner's: `delete from bank_accounts where id = '<id>';`. If the database refuses
-     (a payout or a recovery references it), leave the account frozen and escalate to the founder.
-3. See what recoveries are held (the command lists them before asking for `--yes`):
+1. **Find who to call: run the dry run** (no `--yes`; it needs the PII keys, section 1):
    ```sh
-   pnpm ops:unfreeze <username> --note "called the restored contact, the owner confirmed"
+   pnpm ops:unfreeze <username> --note "before calling the owner, case <case id>"
+   # pressed change <change id> made <time>, pressed <time>
+   # call the contacts the not-me notice went to: email a···@example.com, phone ···2222
+   # newer live change <change id> made <time>          (only if there is one)
+   # held recovery <attempt id> since <time> via identity|document
    ```
+   For each open `not_me` case it prints the pressed change (the case's subject), the contacts that change replaced,
+   masked, and any newer recovery change still live; it audits that read (`unfreeze:read-contacts`). **These are the
+   contacts to call, never the ones `select … from contacts` shows**: a press restores the account's contacts only
+   when the pressed change was the latest, so the contacts on the account now may be the attacker's.
+   - **A `newer live change` line means stop.** A later recovery change installed a contact the account still
+     carries. Do not call the account's contacts and do not unfreeze (`--yes` refuses anyway). Have the owner press
+     the later notice's link (it went to the same old contacts, and works on a frozen account), then run the dry run
+     again; or escalate to the founder.
+   - **Check the press restored everything**: the api log line `recovery.not_me` for each pressed change id
+     (`changeId`) must show `restored` = `all`. `none` (an older change was pressed) or `partial` (an old contact had
+     been taken by another user) means the account's contacts are not, or not wholly, the owner's: escalate to the
+     founder.
+
+   Call the contacts the dry run printed and confirm with the person who answers there what happened. The dry run
+   masks them; only once both checks above pass are the account's contacts exactly that snapshot, so then dial the
+   account's contact of that kind, and only if it matches the masked line. **Never unfreeze on an inbound request
+   alone** (an email or a call from a number that is not on the pressed change's snapshot): that is exactly what an
+   attacker would send.
+2. **Review what was added after the pressed change**, and remove anything that is not the owner's. Key the window on
+   the pressed change (the dry run's `made <time>`, the `not_me` case's subject), not on the latest change:
+   ```sql
+   select created_at from contact_changes where id = '<pressed change id>';
+   select id, address, label, state, created_at from withdraw_addresses
+     where user_id = '<user id>' and created_at >= '<pressed change created_at>';
+   select id, bank_code, account_name, verified, created_at from bank_accounts
+     where user_id = '<user id>' and created_at >= '<pressed change created_at>';
+   ```
+   Each hand edit goes in one `psql` transaction with its `ops_audit` row (actor `ops-psql:{your OS user}`):
+   ```sql
+   begin;
+   -- a withdraw address that is not the owner's:
+   update withdraw_addresses set state = 'removed', removed_at = now() where id = '<address id>' and user_id = '<user id>';
+   insert into ops_audit (id, at, actor, action, subject_id, note)
+     values (gen_random_uuid(), now(), 'ops-psql:<your OS user>', 'withdraw-address:remove', '<address id>', 'not the owner''s, case <case id>');
+   -- a bank account that is not the owner's:
+   delete from bank_accounts where id = '<bank account id>' and user_id = '<user id>';
+   insert into ops_audit (id, at, actor, action, subject_id, note)
+     values (gen_random_uuid(), now(), 'ops-psql:<your OS user>', 'bank-account:delete', '<bank account id>', 'not the owner''s, case <case id>');
+   commit;
+   ```
+   If the database refuses the delete (a payout or a recovery references the bank account), `rollback;`, leave the
+   account frozen and escalate to the founder.
+3. **Decide each held recovery** the dry run listed. Release one only if the owner, on the call to a contact from
+   step 1 (with step 1's checks passed), said they started it and its start time, route and masked new contact
+   (`pnpm ops:recovery:held <username>`) match what they said. Any doubt: release none. The rules of section 6 apply.
 4. Unfreeze:
    ```sh
    pnpm ops:unfreeze <username> --note "<what the owner confirmed, by id>" --yes
+   pnpm ops:unfreeze <username> --note "<...>" --release-recovery <attempt id> --yes   # keep one the owner started
    ```
    It clears `frozen_at`, closes the user's open `not_me` cases and **ends (moves to `dead`) every recovery held at
-   `awaiting_review`**: one held while frozen is most likely the attacker the freeze stopped. Audit `unfreeze`.
-
-   Add `--release-recoveries` only when the owner confirmed on the call that **they** started the held recovery
-   (`pnpm ops:recovery:held` shows its start time and masked new contact). It leaves those attempts for the worker's
-   sweep and sets their `released_at`, which lifts the 30-day hold after the press for those attempts only. Audit
-   `unfreeze:release-recoveries`.
+   `awaiting_review`** except each named by `--release-recovery` (repeat it per attempt): one held while frozen is
+   most likely the attacker the freeze stopped. A named attempt is left for the worker's sweep with its
+   `released_at` set, which lifts the 30-day hold after the press for that attempt only. It refuses, changing nothing,
+   an id that is not a held recovery of this user, and an account with a newer live change (step 1). Audits
+   `unfreeze`, plus `unfreeze:release-recovery` per released attempt.
 
 After an unfreeze the money-out lock from the recovery (24 h after the contact change) still runs to its end.
 
@@ -160,34 +195,54 @@ A recovery that proved identity waits at `awaiting_review`, changing nothing, wh
 
 - `frozen`: the account is frozen. Only `ops unfreeze` decides (section 5).
 - `recent_change`: another recovery changed a contact less than 24 h ago. It completes by itself when that hold ends.
-- `after_not_me`: "It wasn't me" was pressed within the last 30 days (`notMeTokenTtlSeconds`). It never completes on
-  its own; after 7 days the sweep ends it.
+- `after_not_me`: "It wasn't me" was pressed within the last 30 days (`notMeTokenTtlSeconds`). It completes by itself
+  only if the 30 days after the press end within its 7 days; otherwise the sweep ends it at 7 days.
 
 List them:
 
 ```sh
-pnpm ops:recovery:held
+pnpm ops:recovery:held                       # every user's
+pnpm ops:recovery:held <username> --note "the owner called, case <case id>"   # one user's
 # attempt <id> user=<user id> since=<start> via=identity|document identity=proved|pending contact=···9999 hold=after_not_me
 ```
 
 `identity=pending` means a document still waits for a decision (section 3). `hold=none` means the sweep completes it
-once identity is proved. The listing is ops-only (no route answers it), never audited, and never prints a contact in
-full.
+once identity is proved. The listing is ops-only (no route answers it) and never prints a contact in full. It opens
+the sealed new contacts, so each run is audited (`recovery:held`, subject the user or `list`; the note is optional).
 
 ### Release one attempt held after "It wasn't me"
 
 The 30-day hold can catch a real owner who loses their contacts again. When the account is not frozen:
 
-1. **Call the old contact first** (the contacts on the account now) and confirm the owner started this recovery: its
-   start time, its route and the last digits of the new contact.
-2. Release it:
+1. **Find who to call as section 5 step 1 does.** The account is no longer frozen, so its `not_me` case was closed by
+   an unfreeze whose dry run printed the pressed change's snapshot (masked) and whose call confirmed one of those
+   contacts: call that one. Check again first, from the pressed change (the latest `not_me` case's subject):
+   ```sql
+   select subject_id from compliance_cases where user_id = '<user id>' and kind = 'not_me' order by opened_at desc limit 1;
+   select id, created_at from contact_changes
+     where user_id = '<user id>' and undone_at is null and id > '<pressed change id>';   -- must return nothing
+   ```
+   A row from the second query is a newer live change: stop, as in section 5 step 1. The `recovery.not_me` line for
+   the pressed change must show `restored` = `all`. Never pick who to call from `select … from contacts` alone.
+2. **Confirm on that call** that the owner started this recovery: its start time, its route and the last digits of
+   the new contact (`pnpm ops:recovery:held <username>`) must match what they say.
+3. Release it:
    ```sh
    pnpm ops:recovery:release <attemptId> --note "called the account's contact, the owner started it" --yes
    ```
    It sets that attempt's `released_at` (set once) and audits `recovery:release`; the next sweep (within a minute)
    completes it if nothing else holds it. It refuses, changing nothing, an attempt that is not at `awaiting_review`
    (dead, done or under way), one already released, one older than 7 days, one on a frozen account (use
-   `ops unfreeze --release-recoveries`), and one not held after "It wasn't me".
+   `ops unfreeze <username> --release-recovery <attemptId>`, section 5), and one not held after "It wasn't me".
+
+**Stop rules for any release** (here or with `ops unfreeze --release-recovery`):
+
+- Release only after confirming on a contact from the pressed change's snapshot (section 5 step 1), with the
+  newer-live-change check passed and `restored` = `all`.
+- Never release on an inbound request alone: an email, a chat or a call from a contact not on that snapshot.
+- If the owner cannot be reached on that snapshot's contacts, do not release: escalate to the founder, or let the
+  attempt end (the sweep ends it at 7 days).
+- Release only the attempt whose start time, route and masked contact match the call. Any doubt: release none.
 
 ### A real owner locked out for the day: `recovery:reset-bank`
 
@@ -230,8 +285,10 @@ Do nothing: no money is affected, and users retry.
 - What to check: the worker log `kyc.poll` lines (check ids and outcomes only), and the vendor's status page. When
   the vendor answers again the next pass is clean and `/healthz` goes green. Checks pending more than 72 h open a
   `document_review` case (section 3).
-- With no vendor configured (`PROVIDERS=real` before the Dojah keys are set) the same holds permanently: the verify
-  page offers no ID kind, and no tier is ever raised.
+- With no vendor configured (`PROVIDERS=real` before the Dojah keys are set), every check answers unknown for good:
+  the verify page offers no ID kind, ID tries answer "We couldn't check right now", and no tier is ever raised. But
+  no document check can be pending, so the `kyc` poll stays clean and worker `/healthz` stays **green**: a red `kyc`
+  health check there means something else.
 
 ## 9. ID photos at the vendor
 
@@ -302,6 +359,8 @@ After each deploy, against the deployed origin (`https://<host>`):
    curl -s -b jar -X POST "$H/api/v1/recovery/bank" -H 'content-type: application/json' \
      -d '{"bankCode":"<code>","accountNumber":"<a 10-digit account you own>"}'
    # expect: {"step":"identity"}. RECOVERY_EXPIRED means the cookie never came back: the path and the proxy disagree.
+   # RECOVERY_OFF (from start or bank) means recovery is off: the recoveryEnabled flag is off or NOT_ME_TOKEN_SECRET
+   # is unset. Not a path failure: check the flag and the api env file.
    rm jar
    ```
    It answers `{"step":"identity"}` whether or not the account is on Settle. The attempt expires on its own.

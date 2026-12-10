@@ -134,15 +134,22 @@ on a fresh session; the document route completes in the worker once the document
 2. another attempt's live change is still within its 24 h hold (`recovery.held_recent_change`): one recovery change
    per hold period, so the owner's not-me link stays the latest;
 3. "It wasn't me" was pressed within `notMeTokenTtlSeconds` (30 days) (`recovery.held_after_not_me`), unless ops
-   released this attempt (`released_at`).
+   released this attempt (`released_at`). Within the 7-day bound below, such an attempt completes by itself only if
+   the 30 days after the press end within its 7 days.
 
 Supporting rules:
 
 - A not-me press ends (moves to `dead`) every recovery of the user still under way.
-- `ops unfreeze` ends the user's attempts held at `awaiting_review` by default: one held while frozen is most likely
-  the attacker the freeze stopped. `--release-recoveries` instead leaves them for the sweep and sets their
-  `released_at`, which lifts only the post-press hold. `ops recovery:release <attemptId>` releases one attempt the
-  same way without a freeze (a real owner who lost their contacts again within the 30 days).
+- `ops unfreeze` ends the user's attempts held at `awaiting_review`: one held while frozen is most likely the attacker
+  the freeze stopped. Each attempt named by `--release-recovery <attemptId>` (repeatable; an id that is not a held
+  attempt of that user is refused) is instead left for the sweep with its `released_at` set, which lifts only the
+  post-press hold. There is no release-all. `ops recovery:release <attemptId>` releases one attempt the same way
+  without a freeze (a real owner who lost their contacts again within the 30 days).
+- A press restores contacts only when the pressed change is the latest live one, so before an unfreeze ops calls the
+  pressed change's old contacts (the ones the not-me notice reached), which the `ops unfreeze` dry run prints masked,
+  never the account's current contacts; and `ops unfreeze --yes` refuses, with no override, while a newer recovery
+  change is still live (its contact is still on the account): the owner presses that change's link too (it works on
+  a frozen account) or the founder decides.
 - `released_at` has no grant for the app role: only the owner connection (the ops CLI) sets it, so the app can never
   release an attempt itself.
 - `ops kyc:decide` only settles a check. The worker's sweep completes recoveries (every pass, oldest first, a frozen
@@ -175,6 +182,14 @@ Every ops command that changes something writes one `ops_audit` row (actor `ops-
 note) in the same transaction. The ops tool connects as the owner, which grants do not bind, so triggers raise on
 `UPDATE`, `DELETE` and `TRUNCATE` for everyone. A note may name things by id and never carries an ID, account or
 phone number, a date or an email address (the CLI refuses it).
+
+- Reads are not audited (`ops cases`), except a read that decrypts personal data: `ops recovery:held` (action
+  `recovery:held`, subject the user id when one is named, else `list`) and the `ops unfreeze` dry run, which opens the
+  pressed change's old contacts (`unfreeze:read-contacts`, subject the user).
+- `subject_id` holds a case, check, user or recovery attempt id, or, for `recovery:reset-bank`, a bank account's key
+  (bank code and blind index, never the number). That index stays for ever in an append-only table; `bank_accounts`
+  keeps the same index, so it adds no exposure. Migration 0027's column comment ("a case, check or user id") predates
+  this and is not edited (an applied migration).
 
 ### `ops id:release` frees the whole pair by default (R9)
 
