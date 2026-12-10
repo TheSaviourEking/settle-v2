@@ -365,6 +365,73 @@ describe("contact changes under concurrency", () => {
     expect(await t.owner`select revoked_at from sessions`).toEqual([{ revoked_at: NOW }]);
   });
 
+  const stepUpRow = (userId: string) =>
+    t.owner`insert into step_up_codes (id, user_id, purpose, subject_id, code_hmac, expires_at) values (${crypto.randomUUID()}, ${userId}, 'cash_out', 'req-1', 'h', ${new Date(NOW.getTime() + 600_000)})`;
+  const pause = (ms: number) => new Promise((res) => setTimeout(res, ms));
+  /** Resolves "pending" if the promise has not settled within `ms`. */
+  const settledWithin = (p: Promise<unknown>, ms: number): Promise<"done" | "pending"> =>
+    Promise.race([p.then(() => "done" as const), pause(ms).then(() => "pending" as const)]);
+
+  it("a contact change still waits for a sign-in holding the user row FOR SHARE", async () => {
+    const g = gate();
+    const aHeld = gate();
+    const a = t.uow.run(async (r) => {
+      await r.identity.findUserIdByContact({ kind: "email", value: "ada@old.example" });
+      aHeld.open();
+      await g.wait;
+    });
+    let b: Promise<unknown> = Promise.resolve();
+    try {
+      await aHeld.wait;
+      b = t.uow.run((r) => r.accounts.replaceContact(ADA, "email", "new@example.com"));
+      expect(await settledWithin(b, 300)).toBe("pending");
+    } finally {
+      g.open();
+      await Promise.allSettled([a, b]);
+    }
+    await b;
+    expect(await contacts(ADA)).toContainEqual({ kind: "email", value: "new@example.com" });
+  });
+
+  it("a contact change does not block a foreign-key check on the user", async () => {
+    const g = gate();
+    const aHeld = gate();
+    const a = t.uow.run(async (r) => {
+      await r.accounts.replaceContact(ADA, "email", "new@example.com");
+      aHeld.open();
+      await g.wait;
+    });
+    let b: Promise<unknown> = Promise.resolve();
+    try {
+      await aHeld.wait;
+      b = stepUpRow(ADA);
+      expect(await settledWithin(b, 300)).toBe("done");
+    } finally {
+      g.open();
+      await Promise.allSettled([a, b]);
+    }
+  });
+
+  it("the recovery-completion lock order lets a foreign-key check through", async () => {
+    const g = gate();
+    const aHeld = gate();
+    const a = t.uow.run(async (r) => {
+      await r.accounts.lockCashoutProfile(ADA);
+      await r.accounts.replaceContact(ADA, "email", "new@example.com");
+      aHeld.open();
+      await g.wait;
+    });
+    let b: Promise<unknown> = Promise.resolve();
+    try {
+      await aHeld.wait;
+      b = stepUpRow(ADA);
+      expect(await settledWithin(b, 300)).toBe("done");
+    } finally {
+      g.open();
+      await Promise.allSettled([a, b]);
+    }
+  });
+
   it("a sign-in that starts while not-me holds the user finds the contact gone", async () => {
     const g = gate();
     const notMe = t.uow.run(async (r) => {

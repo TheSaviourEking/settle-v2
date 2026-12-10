@@ -153,7 +153,7 @@ export function createIdentityRepo(tx: Tx): IdentityRepo {
       };
       const userId = await owner();
       if (!userId) return null;
-      // Hold the user's row (FOR SHARE) until this transaction ends: a contact change or "It wasn't me" (FOR UPDATE)
+      // Hold the user's row (FOR SHARE) until this transaction ends: a contact change or "It wasn't me" (FOR NO KEY UPDATE)
       // then waits for this sign-in to commit, so its session revoke sees the session. Locking `contacts` itself
       // would need an UPDATE grant there. Then read again: a change that committed while we waited is seen.
       await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("share");

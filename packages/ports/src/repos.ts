@@ -79,7 +79,7 @@ export interface IdentityRepo {
   consumeStepUpCode(codeId: string, now: Date): Promise<boolean>;
   /**
    * The contact's user, or null. When found, holds that user's row `FOR SHARE` until the transaction ends, so a
-   * concurrent contact change or "It wasn't me" (which take it `FOR UPDATE`) waits for this sign-in to commit
+   * concurrent contact change or "It wasn't me" (which take it `FOR NO KEY UPDATE`) waits for this sign-in to commit
    * and its `revokeAllSessions` sees the new session; a sign-in that waited on one sees the contact gone.
    * Sign-in must call `createSession` in the same transaction.
    */
@@ -125,7 +125,7 @@ export interface AccountRepo {
   /** The signed-in user's own profile. Null if the user does not exist. */
   getProfile(userId: string): Promise<{ username: string; displayName: string; tier: number; walletStatus: WalletStatus } | null>;
   /**
-   * The same as `getCashoutProfile`, but takes the user's row lock (`SELECT ... FOR UPDATE`) for the
+   * The same as `getCashoutProfile`, but takes the user's row lock (`SELECT ... FOR NO KEY UPDATE`) for the
    * rest of the transaction: the per-user mutex that serialises confirming cash-outs. Take it first.
    */
   lockCashoutProfile(userId: string): Promise<CashoutProfile | null>;
@@ -172,7 +172,7 @@ export interface AccountRepo {
   /**
    * Makes `value` the user's only contact of `kind`; the other kind is untouched. False, changing nothing,
    * if another user holds the contact. Idempotent when it is already the user's.
-   * Takes the user's row lock (`FOR UPDATE`) first. completeRecovery and "It wasn't me" must take that lock
+   * Takes the user's row lock (`FOR NO KEY UPDATE`) first. completeRecovery and "It wasn't me" must take that lock
    * (`lockCashoutProfile`, or this call) **before** reading the old-contacts snapshot (`contactsOf`), and must
    * call this (or `restoreContacts`) **before** `revokeAllSessions`, so a sign-in in flight is waited for.
    */
@@ -186,7 +186,7 @@ export interface AccountRepo {
    * Makes `contacts` the user's contacts: every other contact of the user is removed. A contact another user
    * holds by now is skipped. Answers the kinds of the contacts it skipped (empty: every one was restored), so a
    * caller never writes to a contact that is someone else's now.
-   * Takes the user's row lock (`FOR UPDATE`) first; call it before `revokeAllSessions` (see `replaceContact`).
+   * Takes the user's row lock (`FOR NO KEY UPDATE`) first; call it before `revokeAllSessions` (see `replaceContact`).
    */
   restoreContacts(userId: string, contacts: ContactRef[]): Promise<Array<ContactRef["kind"]>>;
   /** Revokes every session of the user that is not revoked yet, at `at`. Returns how many. Call it after the contact change, under the user's row lock. */
