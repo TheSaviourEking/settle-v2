@@ -11,9 +11,11 @@ import {
   idLengthError,
   leftText,
   maskTyped,
+  NOT_ME_DONE,
   notMeViewOf,
   photoOffered,
   refusalOf,
+  restoredOf,
   triesLeft,
   triesLine,
   viewOf,
@@ -227,5 +229,27 @@ describe("It wasn't me", () => {
     expect(notMeViewOf("expired")).toBe("expired");
     expect(notMeViewOf("something else")).toBe("expired");
     expect(notMeViewOf(undefined)).toBe("expired");
+  });
+});
+
+describe("the not-me done screen (M3)", () => {
+  it("says what was put back, and an answer it can't read promises nothing", () => {
+    expect(restoredOf({ frozen: true, restored: "all" })).toBe("all");
+    expect(restoredOf({ frozen: true, restored: "partial" })).toBe("partial");
+    expect(restoredOf({ frozen: true, restored: "none" })).toBe("none");
+    expect(restoredOf({ frozen: true })).toBe("none");
+    expect(restoredOf(null)).toBe("none");
+  });
+
+  it("claims the old details are back only when all of them are", () => {
+    expect(NOT_ME_DONE.all).toEqual({ title: "We've stopped it. Your money is safe.", lead: "Your old sign-in details are back.", rest: "Your codes go where they went before." });
+    expect(`${NOT_ME_DONE.partial.lead} ${NOT_ME_DONE.partial.rest}`).toBe("Some of your old sign-in details are back. We couldn't put the others back yet. We'll contact you.");
+    expect(`${NOT_ME_DONE.none.lead} ${NOT_ME_DONE.none.rest}`).toBe("Your sign-in details weren't changed back yet. We'll contact you.");
+    for (const k of ["partial", "none"] as const) {
+      expect(NOT_ME_DONE[k].title).toBe("We froze your money. It's safe.");
+      expect(NOT_ME_DONE[k].rest).not.toContain("codes go where they went before");
+    }
+    // No contact value and no provider name in any of it.
+    expect(JSON.stringify(NOT_ME_DONE)).not.toMatch(/@|\+234|Dojah|OnSwitch|Resend|Twilio|Termii/);
   });
 });

@@ -214,3 +214,25 @@ export function fromText(iso: string): string {
 /** "It wasn't me": the view a status (or a NOT_ME_USED refusal's `detail.state`) names. Anything else reads as expired. */
 export type NotMeView = "live" | "used" | "expired";
 export const notMeViewOf = (s: unknown): NotMeView => (s === "live" || s === "used" ? s : "expired");
+
+/**
+ * What a press put back, as `POST /v1/not-me` answers it (`restored`): all the old sign-in details, some of them, or
+ * none (the link was for an older change). Anything else reads as `none`, so the page never says details are back
+ * when it can't know.
+ */
+export type NotMeRestored = "all" | "partial" | "none";
+export const restoredOf = (answer: unknown): NotMeRestored => {
+  const r = typeof answer === "object" && answer !== null ? (answer as { restored?: unknown }).restored : undefined;
+  return r === "all" || r === "partial" ? r : "none";
+};
+
+/** The done screen's title and its first line (a bold lead, then the rest), by what was put back. No contact is named. */
+export const NOT_ME_DONE: Record<NotMeRestored, { title: string; lead: string; rest: string }> = {
+  all: { title: "We've stopped it. Your money is safe.", lead: "Your old sign-in details are back.", rest: "Your codes go where they went before." },
+  partial: {
+    title: "We froze your money. It's safe.",
+    lead: "Some of your old sign-in details are back.",
+    rest: "We couldn't put the others back yet. We'll contact you.",
+  },
+  none: { title: "We froze your money. It's safe.", lead: "Your sign-in details weren't changed back yet.", rest: "We'll contact you." },
+};

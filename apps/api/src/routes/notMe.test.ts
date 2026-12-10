@@ -40,14 +40,14 @@ describe("not-me routes", () => {
     expect((await api.call("GET", "/v1/not-me/status")).status).toBe(400);
   });
 
-  it("not-me answers only { frozen: true }", async () => {
+  it("not-me answers only { frozen: true, restored }", async () => {
     const { userId, token } = await changed();
     const res = await api.call("POST", "/v1/not-me", { json: { token } });
     expect(res.status).toBe(200);
     const text = await res.text();
-    expect(NotMeResponse.parse(JSON.parse(text))).toEqual({ frozen: true });
-    expect(JSON.parse(text)).toEqual({ frozen: true });
-    for (const secret of ["ada@example.com", NEW_EMAIL, "ada", userId, "restored", "contact"]) expect(text, secret).not.toContain(secret);
+    expect(NotMeResponse.parse(JSON.parse(text))).toEqual({ frozen: true, restored: "all" });
+    expect(JSON.parse(text)).toEqual({ frozen: true, restored: "all" });
+    for (const secret of ["ada@example.com", NEW_EMAIL, "ada", userId, "contact"]) expect(text, secret).not.toContain(secret);
     expect(await state(userId)).toEqual({ contacts: ["ada@example.com"], frozen: true, undone: [true] });
     expect(await status(token)).toEqual({ status: 200, body: { status: "used" } });
   });

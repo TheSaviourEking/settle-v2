@@ -21,11 +21,11 @@ export function notMeRoutes(deps: AppDeps): Hono<AppEnv> {
     return c.json({ status: await notMeStatus(deps, t) });
   });
 
-  // Undoes the change and freezes money out. A used, expired or unknown token is NOT_ME_USED (410) with `detail.state`.
+  // Undoes the change and freezes money out; `restored` says what was put back. A used, expired or unknown token is NOT_ME_USED (410) with `detail.state`.
   app.post("/not-me", originIfPresent(deps.env.webOrigin), limitByIp(deps, RATE.notMe), async (c) => {
     const body = await parseJson(c, NotMeBody);
-    unwrap(await notMe({ ...deps, log: logOf(deps) }, { token: body.token }));
-    return c.json({ frozen: true as const });
+    const { restored } = unwrap(await notMe({ ...deps, log: logOf(deps) }, { token: body.token }));
+    return c.json({ frozen: true as const, restored });
   });
 
   return app;

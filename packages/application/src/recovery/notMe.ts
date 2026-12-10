@@ -10,6 +10,12 @@ export type NotMeDeps = { uow: UnitOfWork; clock: Clock; log: Logger };
 /** What the not-me page shows first: the link works, it was already pressed, or it has expired (or is unknown). */
 export type NotMeStatus = "live" | "used" | "expired";
 
+/**
+ * What a press put back: every snapshot contact (`all`), some, with one another user holds now skipped (`partial`),
+ * or nothing, because the pressed change is not the latest live one (`none`). Never a contact (pre-flight C18).
+ */
+export type NotMeRestored = "all" | "partial" | "none";
+
 /** `recover.notme.used`. */
 const alreadyUsed = () => refuse("NOT_ME_USED", "This was already handled. Your money is safe.", { state: "used" });
 /** `recover.notme.expired`, for an expired or unknown token: it can't say whose money, so it promises nothing. */
@@ -61,11 +67,12 @@ export async function notMeStatus(deps: Pick<NotMeDeps, "uow" | "clock">, token:
  *     contact another user holds now: one the restore skipped or, on an older change's path, one a plain
  *     (non-locking) read finds held by someone else.
  * For `notMeTokenTtlSeconds` after a press, no recovery of the user completes self-service (`finishRecovery`).
- * The answer is `{ frozen: true }` only, never a contact (pre-flight C18). An unknown or expired token is
+ * The answer is `{ frozen: true, restored }` (`NotMeRestored`), never a contact (pre-flight C18), so the page never
+ * says the old details are back when they are not. An unknown or expired token is
  * NOT_ME_USED `expired`, a pressed one NOT_ME_USED `used`, with nothing changed (pre-flight C17). It never calls
  * `findUserIdByContact`, whose FOR SHARE lock would deadlock with the user-row lock taken here. Logs ids only.
  */
-export async function notMe(deps: NotMeDeps, i: { token: string }): Promise<Outcome<{ frozen: true }>> {
+export async function notMe(deps: NotMeDeps, i: { token: string }): Promise<Outcome<{ frozen: true; restored: NotMeRestored }>> {
   const sha = tokenHash(i.token);
   if (sha === null) return linkExpired();
   try {
@@ -84,7 +91,7 @@ export async function notMe(deps: NotMeDeps, i: { token: string }): Promise<Outc
       const latest = await r.recovery.latestContactChange(userId, { live: true });
       const isLatest = latest?.id === change.id;
       const skipped = isLatest ? await r.accounts.restoreContacts(userId, change.oldContacts) : [];
-      const restored = !isLatest ? "none" : skipped.length === 0 ? "all" : "partial";
+      const restored: NotMeRestored = !isLatest ? "none" : skipped.length === 0 ? "all" : "partial";
       // Nothing is restored on an older change's path: still, an old contact someone else holds now is never written to.
       const notTheirs = isLatest ? skipped : await r.accounts.kindsHeldByOthers(userId, change.oldContacts);
       const revoked = await r.accounts.revokeAllSessions(userId, now);
@@ -102,7 +109,7 @@ export async function notMe(deps: NotMeDeps, i: { token: string }): Promise<Outc
         await r.outbox.enqueue({ topic: NOTIFY_SECURITY, key: `account_frozen:${change.id}:${channel}`, payload, availableAt: now });
       }
       deps.log.info("recovery.not_me", { changeId: change.id, ...(opened ? { caseId } : {}), outcome: "frozen", restored, revoked, endedAttempts });
-      return ok({ frozen: true as const });
+      return ok({ frozen: true as const, restored });
     });
   } catch (e) {
     if (e instanceof Stop) return e.outcome;

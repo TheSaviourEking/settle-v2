@@ -281,7 +281,8 @@ export const VerifyIdResponse = z.union([z.object({ tier: z.union([z.literal(1),
 /** `GET /v1/not-me/status`: read-only, for the page's first paint. */
 export const NotMeStatusResponse = z.object({ status: z.enum(["live", "used", "expired"]) }).strict();
 /** `POST /v1/not-me`: never a contact (pre-flight C18). */
-export const NotMeResponse = z.object({ frozen: z.literal(true) }).strict();
+/** `POST /v1/not-me`: frozen, and what was put back (`all`, `partial` or `none`); never a contact. */
+export const NotMeResponse = z.object({ frozen: z.literal(true), restored: z.enum(["all", "partial", "none"]) }).strict();
 export const PersonResponse = z.object({ username: z.string(), displayName: z.string(), verifiedBank: z.literal(true) }).strict();
 export const RecentPeopleResponse = z
   .object({ people: z.array(z.object({ username: z.string(), displayName: z.string(), lastSentAt: Iso }).strict()) })

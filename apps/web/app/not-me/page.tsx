@@ -8,15 +8,15 @@ import { SupportLink } from "../../components/Support";
 import { TopBar } from "../../components/TopBar";
 import { api, ApiError, postJson } from "../../lib/api";
 import { SUPPORT_EMAIL } from "../../lib/copy";
-import { notMeViewOf, RECOVERY_COPY, type NotMeView } from "../../lib/recovery";
+import { NOT_ME_DONE, notMeViewOf, RECOVERY_COPY, restoredOf, type NotMeRestored, type NotMeView } from "../../lib/recovery";
 
 type View = NotMeView | "done";
 
 /**
  * "It wasn't me", from the message the old email or phone got when a recovery changed the sign-in details. The
  * token in `?t=` is the only authority. `GET /v1/not-me/status` comes first and changes nothing: a live link shows
- * one button, "Stop it" (`POST /v1/not-me`), which puts the old details back, signs every device out and freezes
- * money leaving. A used link, or one that is expired or unknown, shows its own view; so does a press the API
+ * one button, "Stop it" (`POST /v1/not-me`), which puts the old details back where it can, signs every device out
+ * and freezes money leaving. The done screen says what was put back (`restored`), and never more. A used link, or one that is expired or unknown, shows its own view; so does a press the API
  * refuses with NOT_ME_USED, by its `detail.state`.
  */
 function NotMe() {
@@ -24,6 +24,7 @@ function NotMe() {
   const [view, setView] = useState<View>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [restored, setRestored] = useState<NotMeRestored>("none");
 
   useEffect(() => {
     if (!token || token.length > 512) {
@@ -47,7 +48,8 @@ function NotMe() {
     setBusy(true);
     setError(undefined);
     try {
-      await postJson<{ frozen: true }>("/not-me", { token });
+      const r = await postJson<{ frozen: true; restored?: string }>("/not-me", { token });
+      setRestored(restoredOf(r));
       setView("done");
     } catch (e) {
       if (e instanceof ApiError && e.code === "NOT_ME_USED") return setView(notMeViewOf(e.detail?.["state"]));
@@ -72,7 +74,7 @@ function NotMe() {
         <p className="lede">The sign-in details on your Settle account were changed through account recovery. If that wasn&apos;t you, stop it now.</p>
         <ol className="del-list">
           <li>
-            <b>We put your old sign-in details back.</b> Your codes go where they went before.
+            <b>We put your old sign-in details back where we can.</b> If we can&apos;t, we&apos;ll contact you.
           </li>
           <li>
             <b>We sign out every device,</b> including the one that made the change.
@@ -97,14 +99,15 @@ function NotMe() {
   }
 
   if (view === "done") {
+    const done = NOT_ME_DONE[restored];
     return (
       <div className="su app-viewin" key="done">
         <div className="nm-top" />
         <p className="lede rc-thanks">Thank you for telling us.</p>
-        <h1 className="title">We&apos;ve stopped it. Your money is safe.</h1>
+        <h1 className="title">{done.title}</h1>
         <ol className="del-list rc-kv">
           <li>
-            <b>Your old sign-in details are back.</b> Your codes go where they went before.
+            <b>{done.lead}</b> {done.rest}
           </li>
           <li>
             <b>Every device is signed out.</b>

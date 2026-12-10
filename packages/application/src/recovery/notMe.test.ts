@@ -113,7 +113,7 @@ describe("notMe", () => {
     expect(await contacts()).toEqual([NEW_EMAIL, ADA_PHONE]);
     expect(await notMeStatus(deps(), token)).toBe("live");
     clock.advance(3_600_000);
-    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true, restored: "all" }));
     expect(await contacts()).toEqual([ADA_EMAIL, ADA_PHONE]);
     for (const s of [before, session, thiefLater]) expect(await resolveSession(recoveryDeps(), s)).toBeNull();
     expect(await frozenAt()).toEqual(clock.now());
@@ -127,7 +127,7 @@ describe("notMe", () => {
 
   it("pressing it twice is NOT_ME_USED", async () => {
     const { token } = await recover(NEW_EMAIL);
-    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token })).toMatchObject(ok({ frozen: true }));
     const first = await frozenAt();
     const notices = await frozenNotices();
     clock.advance(60_000);
@@ -178,7 +178,8 @@ describe("notMe", () => {
     clock.advance(PAST_HOLD_MS);
     const second = await recover(NEW_PHONE);
     expect(await contacts()).toEqual([NEW_EMAIL, NEW_PHONE]);
-    expect(await notMe(deps(), { token: first.token })).toEqual(ok({ frozen: true }));
+    // Restores nothing, and says so (M3): the page never claims the old details are back.
+    expect(await notMe(deps(), { token: first.token })).toEqual(ok({ frozen: true, restored: "none" }));
     // Frozen, its case opened, and only the older change undone: the newer contacts stay.
     expect(await contacts()).toEqual([NEW_EMAIL, NEW_PHONE]);
     expect(await frozenAt()).toEqual(clock.now());
@@ -189,7 +190,7 @@ describe("notMe", () => {
     expect(await resolveSession(recoveryDeps(), second.session)).toBeNull();
     // The newer change's own token still works and restores its snapshot; a second case opens for it.
     clock.advance(1_000);
-    expect(await notMe(deps(), { token: second.token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token: second.token })).toMatchObject(ok({ frozen: true }));
     expect(await contacts()).toEqual([NEW_EMAIL, ADA_PHONE]);
     expect(await frozenAt()).toEqual(new Date(clock.now().getTime() - 1_000));
     expect((await cases()).map((c) => c.subject_id)).toEqual([first.changeId, second.changeId]);
@@ -199,7 +200,7 @@ describe("notMe", () => {
     const first = await recover(NEW_EMAIL);
     clock.advance(PAST_HOLD_MS);
     await recover(NEW_PHONE);
-    expect(await notMe(deps(), { token: first.token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token: first.token })).toMatchObject(ok({ frozen: true }));
     expect(await frozenNotices()).toEqual([
       { key: `account_frozen:${first.changeId}:email`, payload: { template: "account_frozen", changeId: first.changeId, channel: "email" } },
       { key: `account_frozen:${first.changeId}:sms`, payload: { template: "account_frozen", changeId: first.changeId, channel: "sms" } },
@@ -229,7 +230,7 @@ describe("notMe", () => {
 
   it("a pressed token is used even past its expiry", async () => {
     const { token } = await recover(NEW_EMAIL);
-    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token })).toMatchObject(ok({ frozen: true }));
     clock.advance(TTL_MS);
     expect(await notMeStatus(deps(), token)).toBe("used");
     expect(used(await notMe(deps(), { token }))).toEqual({ code: "NOT_ME_USED", state: "used" });
@@ -238,7 +239,7 @@ describe("notMe", () => {
   it("a press freezes with recovery switched off too", async () => {
     const { token } = await recover(NEW_EMAIL);
     await config("feature_flags", 2, { ...FLAGS, recoveryEnabled: false });
-    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token })).toMatchObject(ok({ frozen: true }));
     expect(await frozenAt()).toEqual(clock.now());
     expect(await contacts()).toEqual([ADA_EMAIL, ADA_PHONE]);
   });
@@ -255,7 +256,7 @@ describe("notMe", () => {
 
   it("account_frozen goes to the restored contacts", async () => {
     const { changeId, token } = await recover(NEW_EMAIL);
-    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token })).toMatchObject(ok({ frozen: true }));
     expect(await frozenNotices()).toEqual([
       { key: `account_frozen:${changeId}:email`, payload: { template: "account_frozen", changeId, channel: "email" } },
       { key: `account_frozen:${changeId}:sms`, payload: { template: "account_frozen", changeId, channel: "sms" } },
@@ -269,7 +270,7 @@ describe("notMe", () => {
     const { changeId, token } = await recover(NEW_EMAIL);
     logs.length = 0;
     const answers = [await notMe(deps(), { token }), await notMe(deps(), { token }), await notMe(deps(), { token: "unknown" })];
-    expect(answers[0]).toEqual(ok({ frozen: true }));
+    expect(answers[0]).toMatchObject(ok({ frozen: true }));
     const [hash] = (await t.owner<{ h: string }[]>`select not_me_token_sha256 as h from contact_changes where id = ${changeId}`).map((r) => r.h);
     const text = JSON.stringify([answers, logs]);
     for (const secret of [ADA_EMAIL.value, ADA_PHONE.value, NEW_EMAIL.value, "2348011111111", "ada@", token, sha(token), hash ?? "?", SECRET]) {
@@ -286,7 +287,7 @@ describe("notMe", () => {
     await t.owner`insert into ledger_accounts (key, kind, normal_side) values
       (${`user:${ADA}:available`}, 'user_available', 'credit'), ('holder:fake:acct-ada:USDC', 'holder', 'debit'), ('holder:fake:acct-ada:USDT', 'holder', 'debit')`;
     const { token } = await recover(NEW_EMAIL);
-    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token })).toMatchObject(ok({ frozen: true }));
     expect(await frozenAt()).not.toBeNull();
     const chain = createFakeChain();
     const e = await chain.emit({ to: ADDR, amount: parseUsd("25") });
@@ -303,7 +304,7 @@ describe("a press ends recoveries in progress", () => {
     clock.advance(PAST_HOLD_MS);
     const pending = await toVerify(NEW_PHONE);
     logs.length = 0;
-    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token })).toMatchObject(ok({ frozen: true }));
     expect(await attemptStep(pending.attempt)).toBe("dead");
     expect(logs).toContainEqual(expect.objectContaining({ event: "recovery.not_me", endedAttempts: 1 }));
     const next = await recoveryVerify(recoveryDeps(), pending.attempt, { code: pending.code, userAgent: "thief" });
@@ -316,7 +317,7 @@ describe("a press ends recoveries in progress", () => {
     clock.advance(61_000);
     const second = await toVerify(NEW_PHONE);
     expect(await recoveryVerify(recoveryDeps(), second.attempt, { code: second.code, userAgent: "thief" })).toEqual(ok({ step: "awaiting_review" }));
-    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token })).toMatchObject(ok({ frozen: true }));
     expect(await attemptStep(second.attempt)).toBe("dead");
     clock.advance(PAST_HOLD_MS);
     expect(await sweep()).toBe(true);
@@ -363,10 +364,10 @@ describe("one recovery change per hold period", () => {
     clock.advance(PAST_HOLD_MS);
     const attackers = await recover(NEW_PHONE); // T2 goes to the attacker's thief@new.example (and the owner's phone)
     expect(await contacts()).toEqual([NEW_EMAIL, NEW_PHONE]);
-    expect(await notMe(deps(), { token: attackers.token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token: attackers.token })).toMatchObject(ok({ frozen: true }));
     expect(await contacts()).toEqual([NEW_EMAIL, ADA_PHONE]);
     // The undone change is not "latest" any more: the owner's press is, and it restores the owner's contacts.
-    expect(await notMe(deps(), { token: owners.token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token: owners.token })).toMatchObject(ok({ frozen: true }));
     expect(await contacts()).toEqual([ADA_EMAIL, ADA_PHONE]);
     expect((await cases()).map((c) => c.subject_id)).toEqual([attackers.changeId, owners.changeId]);
   });
@@ -375,11 +376,11 @@ describe("one recovery change per hold period", () => {
     const first = await recover(NEW_EMAIL);
     clock.advance(PAST_HOLD_MS);
     const second = await recover(NEW_PHONE);
-    expect(await notMe(deps(), { token: second.token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token: second.token })).toMatchObject(ok({ frozen: true }));
     expect(await contacts()).toEqual([NEW_EMAIL, ADA_PHONE]);
     // The newer change is undone, so the older one is the latest LIVE change: its press restores its own snapshot,
     // the contacts from before the first attacker change (ops unfreeze's chain check relies on this order).
-    expect(await notMe(deps(), { token: first.token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token: first.token })).toMatchObject(ok({ frozen: true }));
     const firstSnapshot = (await t.uow.run((r) => r.recovery.contactChangeById(first.changeId)))?.oldContacts;
     expect(firstSnapshot).toEqual(expect.arrayContaining([ADA_EMAIL, ADA_PHONE]));
     expect(await contacts()).toEqual([...(firstSnapshot ?? [])].sort((a, b) => a.kind.localeCompare(b.kind) || a.value.localeCompare(b.value)));
@@ -397,7 +398,7 @@ describe("after a press, no self-service recovery for 30 days", () => {
 
   it("press, then unfreeze: a new recovery proves identity and is held, with contacts unchanged", async () => {
     const { token } = await recover(NEW_EMAIL);
-    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token })).toMatchObject(ok({ frozen: true }));
     await unfreeze();
     clock.advance(PAST_HOLD_MS);
     const again = await toVerify(NEW_PHONE);
@@ -420,7 +421,7 @@ describe("after a press, no self-service recovery for 30 days", () => {
 
   it("30 days and one minute after the press, a fresh recovery completes normally", async () => {
     const { token } = await recover(NEW_EMAIL);
-    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token })).toMatchObject(ok({ frozen: true }));
     await unfreeze();
     clock.advance(TTL_MS + 60_000);
     const fresh = await recover(NEW_PHONE);
@@ -435,7 +436,7 @@ describe("account_frozen goes only to contacts that were put back", () => {
     // Bob takes Ada's old phone meanwhile.
     await t.owner`insert into contacts (kind, value, user_id) values ('phone', ${ADA_PHONE.value}, ${BOB})`;
     logs.length = 0;
-    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token })).toEqual(ok({ frozen: true, restored: "partial" }));
     expect(await contacts()).toEqual([ADA_EMAIL]);
     expect(await contacts(BOB)).toEqual([{ kind: "email", value: "bob@example.com" }, ADA_PHONE]);
     expect((await frozenNotices()).map((n) => n.key)).toEqual([`account_frozen:${changeId}:email`]);
@@ -447,7 +448,7 @@ describe("account_frozen goes only to contacts that were put back", () => {
     clock.advance(PAST_HOLD_MS);
     await recover(NEW_PHONE); // Ada's phone leaves the account
     await t.owner`insert into contacts (kind, value, user_id) values ('phone', ${ADA_PHONE.value}, ${BOB})`;
-    expect(await notMe(deps(), { token: first.token })).toEqual(ok({ frozen: true }));
+    expect(await notMe(deps(), { token: first.token })).toMatchObject(ok({ frozen: true }));
     expect(await contacts()).toEqual([NEW_EMAIL, NEW_PHONE]);
     expect(await contacts(BOB)).toEqual([{ kind: "email", value: "bob@example.com" }, ADA_PHONE]);
     expect((await frozenNotices()).map((n) => n.key)).toEqual([`account_frozen:${first.changeId}:email`]);
