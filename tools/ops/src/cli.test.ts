@@ -520,14 +520,26 @@ describe("ops unfreeze", () => {
         expect(text).toContain(`snapshot of change ${t1} made ${new Date(NOW.getTime() - 5 * DAY).toISOString()}: email a···@example.com, phone ···2222`);
         expect(text).toContain(`snapshot of change ${t2} made ${new Date(NOW.getTime() - 3 * DAY).toISOString()}: email t···@new.example, phone ···2222`);
         expect(text).toContain("confirm-contacts is the founder's: run it only after calling the owner on the snapshot you keep");
+        expect(text).not.toContain("is not in the chain");
         expect(err.join("\n")).toMatch(/--yes/);
         expect([...out, ...err].join("\n")).not.toMatch(/ada@example\.com|2348011112222|thief@|2348099999999/);
         expect(await audits()).toEqual([
           { actor: "ops-cli:tester", action: "unfreeze:read-contacts", subject_id: ADA, note: "before calling the owner" },
-          { actor: "ops-cli:tester", action: "contacts:confirm:read", subject_id: ADA, note: "before calling the owner" },
+          { actor: "ops-cli:tester", action: "contacts:read", subject_id: ADA, note: "before calling the owner" },
         ]);
         expect((await userRow(ADA))?.frozen_at).not.toBeNull();
         expect(await contacts()).toEqual([T_EMAIL, OWNER[1]]);
+      });
+
+      it("ops:confirm-contacts without --yes says when the snapshot named is not in the chain", async () => {
+        const t1 = await recovered(5, T_EMAIL);
+        await t.owner`update users set frozen_at = ${NOW.toISOString()} where id = ${ADA}`;
+        await openCase(ADA, "not_me", t1);
+        const other = newId();
+        expect(await runConfirmContacts(["ada", "--snapshot", other, "--note", "before calling the owner"], io())).toBe(1);
+        expect(out).toContain(`change ${other} is not in the chain; --yes would refuse`);
+        expect(out.join("\n")).toContain(`snapshot of change ${t1} made `);
+        expect((await userRow(ADA))?.frozen_at).not.toBeNull();
       });
 
       it("ops:confirm-contacts --yes restores the snapshot kept and unfreezes", async () => {

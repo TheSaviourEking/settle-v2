@@ -183,20 +183,26 @@ export async function releaseRecovery(deps: UnfreezeDeps, i: { attemptId: string
 
 /**
  * What the founder reads before confirming contacts, masked: the account's current contacts and each chain change's
- * snapshot. It opens sealed contacts, so the read is audited (`contacts:confirm:read`, subject the user) in its
- * transaction.
+ * snapshot, and, when the change to keep (`snapshotOf`) is not in the chain, a line saying `confirmContacts` would
+ * refuse it (ids only). It opens sealed contacts, so the read is audited (`contacts:read`, subject the user) in its
+ * transaction. Not `contacts:confirm:read`: `audited("contacts:confirm", …)` would take that for a confirm.
  */
-export async function confirmContactsRead(deps: UnfreezeDeps, i: { userId: string; actor: AuditActor; note: string }): Promise<string[]> {
+export async function confirmContactsRead(deps: UnfreezeDeps, i: { userId: string; actor: AuditActor; note: string; snapshotOf?: string }): Promise<string[]> {
   const now = deps.clock.now();
   return deps.uow.run(async (r) => {
-    await r.compliance.audit({ ...i.actor, at: now, action: "contacts:confirm:read", subjectId: i.userId, note: i.note });
+    await r.compliance.audit({ ...i.actor, at: now, action: "contacts:read", subjectId: i.userId, note: i.note });
     const { chain } = await userChain(r, i.userId, now);
-    return [
+    const lines = [
       `current contacts: ${contactsLine(await r.accounts.contactsOf(i.userId))}`,
       ...chain.chain.map((c) => `snapshot of change ${c.id} made ${iso(c.createdAt)}: ${contactsLine(c.oldContacts)}`),
     ];
+    if (i.snapshotOf !== undefined && !chain.chain.some((c) => c.id === i.snapshotOf)) lines.push(`change ${i.snapshotOf} is not in the chain; --yes would refuse`);
+    return lines;
   });
 }
+
+/** The most characters an audit note holds. */
+const NOTE_MAX = 500;
 
 /** Raised inside the confirming transaction so everything it wrote rolls back. */
 class ContactTaken extends Error {
@@ -247,7 +253,9 @@ export async function confirmContacts(
       for (const a of await r.recovery.attemptSummariesOf(userId, HELD)) if (await r.recovery.advanceAttempt(a.id, HELD, { step: "dead" })) ended++;
       await r.accounts.setFrozen(userId, null);
       for (const c of await r.compliance.openCasesOf(userId)) if (c.kind === "not_me") await r.compliance.closeCase(c.id, actor.actor, note, at);
-      await r.compliance.audit({ ...actor, at, action: "contacts:confirm", subjectId: userId, note: `kept ${kept}: ${note}` });
+      // The change kept, then the reason, cut so the whole note stays within NOTE_MAX.
+      const prefix = `kept ${kept}: `;
+      await r.compliance.audit({ ...actor, at, action: "contacts:confirm", subjectId: userId, note: `${prefix}${note.slice(0, NOTE_MAX - prefix.length)}` });
       await r.compliance.audit({ ...actor, at, action: "unfreeze", subjectId: userId, note });
       return { kind: "done", revoked, undone, ended };
     });

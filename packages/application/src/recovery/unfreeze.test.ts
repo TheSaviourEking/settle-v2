@@ -8,7 +8,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { checkNote, notMeToken } from "../compliance/notices.js";
 import { issueSession } from "../identity/issue.js";
 import { notMe } from "./notMe.js";
-import { confirmContacts, dryRunUnfreeze, unfreezeUser, userChain } from "./unfreeze.js";
+import { confirmContacts, confirmContactsRead, dryRunUnfreeze, unfreezeUser, userChain } from "./unfreeze.js";
 
 const t = useTestDb();
 const NOW = new Date("2026-12-08T10:00:00Z");
@@ -257,6 +257,31 @@ describe("confirmContacts", () => {
       { actor: "ops-cli:tester", action: "contacts:confirm", subject_id: ADA, note: "kept current: the owner confirmed the email" },
       { actor: "ops-cli:tester", action: "unfreeze", subject_id: ADA, note: "the owner confirmed the email" },
     ]);
+  });
+
+  it("the contacts:confirm note keeps the change id and stays within 500 characters, however long the reason", async () => {
+    const t1 = await recovered(5, T_EMAIL);
+    const t2 = await recovered(3, T_PHONE);
+    await press(t2, 2);
+    const reason = "r".repeat(500);
+    expect(await confirmContacts(deps(), { userId: ADA, keep: { snapshotOf: t1 }, actor: ACTOR, note: reason })).toMatchObject({ kind: "done" });
+    const [confirm, unfreeze] = await audits();
+    expect(confirm?.action).toBe("contacts:confirm");
+    expect(confirm?.note?.startsWith(`kept ${t1}: r`)).toBe(true);
+    expect(confirm?.note?.length).toBeLessThanOrEqual(500);
+    expect(unfreeze).toMatchObject({ action: "unfreeze", note: reason });
+  });
+
+  it("the read before a confirm is audited as contacts:read, which audited never takes for a confirm", async () => {
+    const t1 = await recovered(5, T_EMAIL);
+    await freeze();
+    await t.uow.run((r) => r.compliance.openCase({ id: newId(), userId: ADA, kind: "not_me", subjectId: t1, openedAt: NOW }));
+    const other = newId();
+    const lines = await confirmContactsRead(deps(), { userId: ADA, actor: ACTOR, note: "before calling the owner", snapshotOf: other });
+    expect(lines).toContain(`change ${other} is not in the chain; --yes would refuse`);
+    expect(await confirmContactsRead(deps(), { userId: ADA, actor: ACTOR, note: "before calling the owner", snapshotOf: t1 })).not.toContain(`change ${t1} is not in the chain; --yes would refuse`);
+    expect((await audits()).map((a) => a.action)).toEqual(["contacts:read", "contacts:read"]);
+    expect(await owner.run((r) => r.compliance.audited("contacts:confirm", ADA))).toBe(false);
   });
 
   it("confirmContacts on a user who is not frozen is refused", async () => {

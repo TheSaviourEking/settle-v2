@@ -489,7 +489,7 @@ export async function runConfirmContacts(argv: string[], io: CliIo): Promise<num
         for (const l of run.lines) io.out(l);
         for (const a of run.held) io.out(`held recovery ${a.id} since ${a.createdAt.toISOString()} via ${a.route}`);
         if (run.held.length > 0) io.out(`${run.held.length} held recovery(ies): --yes ends them`);
-        for (const l of await confirmContactsRead(deps, { userId, actor, note: n.note })) io.out(l);
+        for (const l of await confirmContactsRead(deps, { userId, actor, note: n.note, ...(snapshot === undefined ? {} : { snapshotOf: snapshot }) })) io.out(l);
         io.out("confirm-contacts is the founder's: run it only after calling the owner on the snapshot you keep");
         return 0;
       });
