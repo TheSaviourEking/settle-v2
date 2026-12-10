@@ -300,6 +300,8 @@ test("the old email's not-me link freezes the account and signs out the new sess
   const owner = await ownerPage(browser);
   await owner.goto(link);
   await expect(owner.getByRole("heading", { name: "Stop this change?" })).toBeVisible();
+  // The token leaves the address bar and history once read; the page still holds it for the press.
+  await expect(owner).toHaveURL(/\/not-me$/);
   await owner.getByRole("button", { name: "Stop it" }).click();
   await expect(owner.getByRole("heading", { name: "We've stopped it. Your money is safe." })).toBeVisible();
   await expect(owner.getByText("Thank you for telling us.")).toBeVisible();

@@ -20,11 +20,19 @@ type View = NotMeView | "done";
  * refuses with NOT_ME_USED, by its `detail.state`.
  */
 function NotMe() {
-  const token = useSearchParams().get("t") ?? "";
+  // Read once and kept: the address bar loses `?t=` below, and Next.js syncs useSearchParams with it.
+  const linkToken = useSearchParams().get("t") ?? "";
+  const [token] = useState(linkToken);
   const [view, setView] = useState<View>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [restored, setRestored] = useState<NotMeRestored>("none");
+
+  // The token leaves the address bar and this page's history entry once read (deferred item 296, M2): a link left
+  // open on a shared browser must not let a later visitor freeze the account.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("t")) window.history.replaceState(window.history.state, "", window.location.pathname);
+  }, []);
 
   useEffect(() => {
     if (!token || token.length > 512) {
