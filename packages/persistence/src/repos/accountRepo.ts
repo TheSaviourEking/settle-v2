@@ -122,11 +122,15 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
     },
 
     async lockCashoutProfile(userId) {
+      // FOR NO KEY UPDATE, not FOR UPDATE: it still serialises two confirms for one user, but it does not block the
+      // FOR KEY SHARE that Postgres takes on this row for a foreign-key check. A step-up verify updates its code row
+      // twice in one transaction, and the second update re-checks the code's user_id key: under FOR UPDATE that
+      // waited on this lock while the confirm holding it waited on the code row, a deadlock.
       const [row] = await tx
         .select({ tier: users.tier, walletStatus: users.walletStatus, moneyOutLockedUntil: users.moneyOutLockedUntil })
         .from(users)
         .where(eq(users.id, userId))
-        .for("update");
+        .for("no key update");
       return row ?? null;
     },
 
