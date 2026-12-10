@@ -205,7 +205,7 @@ describe("notMe", () => {
       { key: `account_frozen:${first.changeId}:email`, payload: { template: "account_frozen", changeId: first.changeId, channel: "email" } },
       { key: `account_frozen:${first.changeId}:sms`, payload: { template: "account_frozen", changeId: first.changeId, channel: "sms" } },
     ]);
-    const notice = await contactChangeNotice({ uow: t.uow, notMeTokenSecret: SECRET, log, reporter: { capture: () => {} } }, "account_frozen", first.changeId);
+    const notice = await contactChangeNotice({ uow: t.uow, notMeTokenSecret: SECRET, log, reporter: { capture: () => {}, message: () => {} } }, "account_frozen", first.changeId);
     expect(notice).toEqual({ ok: true, recipients: [ADA_EMAIL, ADA_PHONE], data: {} });
   });
 
@@ -261,7 +261,7 @@ describe("notMe", () => {
       { key: `account_frozen:${changeId}:email`, payload: { template: "account_frozen", changeId, channel: "email" } },
       { key: `account_frozen:${changeId}:sms`, payload: { template: "account_frozen", changeId, channel: "sms" } },
     ]);
-    const notice = await contactChangeNotice({ uow: t.uow, notMeTokenSecret: SECRET, log, reporter: { capture: () => {} } }, "account_frozen", changeId);
+    const notice = await contactChangeNotice({ uow: t.uow, notMeTokenSecret: SECRET, log, reporter: { capture: () => {}, message: () => {} } }, "account_frozen", changeId);
     if (!notice.ok) throw new Error("no notice");
     expect(notice.recipients).toEqual(await contacts());
   });
@@ -292,7 +292,7 @@ describe("notMe", () => {
     const chain = createFakeChain();
     const e = await chain.emit({ to: ADDR, amount: parseUsd("25") });
     await chain.confirm(e.txHash, 12);
-    const depositDeps = { uow: t.uow, clock, observer: chain, random, payable: [{ chain: "base" as const, asset: "USDC" as const }], log, reporter: { capture: () => {} } };
+    const depositDeps = { uow: t.uow, clock, observer: chain, random, payable: [{ chain: "base" as const, asset: "USDC" as const }], log, reporter: { capture: () => {}, message: () => {} } };
     expect(await handleDepositHint(depositDeps, { chain: "base", txHash: e.txHash, firstSeenAt: clock.now() })).toBe("credited");
     expect(await t.uow.run((r) => r.ledger.balance(userAvailable(ADA)))).toBe(parseUsd("25"));
   });

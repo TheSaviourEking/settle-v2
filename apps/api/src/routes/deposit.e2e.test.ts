@@ -36,7 +36,7 @@ describe("a payment, end to end through HTTP", () => {
     const hint = parseDepositHint(msg?.payload);
     expect(hint).not.toBeNull();
     if (!hint || !s.fakes) return;
-    const result = await handleDepositHint({ uow: s.uow, clock: s.clock, observer: s.fakes.chain, random: s.random, payable: s.payable, log: quietLog, reporter: { capture: () => {} } }, hint);
+    const result = await handleDepositHint({ uow: s.uow, clock: s.clock, observer: s.fakes.chain, random: s.random, payable: s.payable, log: quietLog, reporter: { capture: () => {}, message: () => {} } }, hint);
     expect(result).toBe("credited");
 
     const me = await json(await api.call("GET", "/v1/me", { cookie: ada.token }));

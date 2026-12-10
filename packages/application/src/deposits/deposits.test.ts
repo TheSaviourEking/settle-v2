@@ -59,7 +59,7 @@ const deps = (over: Partial<DepositDeps> = {}): DepositDeps => ({
   random: cryptoRandom,
   payable: [{ chain: "base", asset: "USDC" }],
   log: quietLog,
-  reporter: { capture: () => {} },
+  reporter: { capture: () => {}, message: () => {} },
   ...over,
 });
 const pollDeps = (over: Partial<PollDeps> = {}): PollDeps => ({ uow: t.uow, clock, observer: chain, ...over });
@@ -622,7 +622,7 @@ describe("the receive threshold (D8, D20): flagged, never held", () => {
     };
     const reported: unknown[] = [];
     const e = await confirmed(ADA_ADDR, parseUsd("1500"));
-    expect(await handleDepositHint(deps({ uow: broken, reporter: { capture: (err) => void reported.push(err) } }), hint(e.txHash))).toBe("credited");
+    expect(await handleDepositHint(deps({ uow: broken, reporter: { capture: (err) => void reported.push(err), message: () => {} } }), hint(e.txHash))).toBe("credited");
     expect(await balance(ADA)).toBe(parseUsd("1500"));
     expect(await cases()).toEqual([]);
     expect(reported).toHaveLength(1);

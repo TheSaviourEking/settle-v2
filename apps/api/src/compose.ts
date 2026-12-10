@@ -21,8 +21,8 @@ import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
 import { renderNotification } from "@settle/contracts";
 import { createFakeBanks, createFakeChain, createFakeFlagOverlay, createFakeKyc, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeUsers, createFakeVault, createFakeWallet } from "@settle/fakes";
 import { assertSharedSecret, createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
-import { loggerFromEnv } from "@settle/observability";
-import type { BankDirectory, Clock, EmailSender, KycProvider, Logger, Notifier, OfframpProvider, ScreeningProvider, SmsSender, WalletProvider } from "@settle/ports";
+import { observabilityFromEnv } from "@settle/observability";
+import type { BankDirectory, Clock, EmailSender, ErrorReporter, KycProvider, Logger, Notifier, OfframpProvider, ScreeningProvider, SmsSender, WalletProvider } from "@settle/ports";
 import type { Hono } from "hono";
 import { createApp } from "./app.js";
 import { systemClock, systemRandom } from "./system.js";
@@ -40,6 +40,8 @@ export type ComposeOptions = {
   clock?: Clock;
   log?: (message: string, err: unknown) => void;
   logger?: Logger;
+  /** Tests: the error reporter behind the default logger. Default: Sentry when SENTRY_DSN is set. */
+  reporter?: ErrorReporter;
   /** Tests: the HTTP client of every HTTP provider adapter. Default: the global fetch. */
   fetch?: typeof fetch;
 };
@@ -164,7 +166,7 @@ function buildChannels(env: Env, fake: () => Notifier, log: Logger, http: HttpOp
  */
 export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Composed> {
   assertComposable(env);
-  const logger = opts.logger ?? loggerFromEnv("api", env);
+  const logger = opts.logger ?? observabilityFromEnv("api", env, opts.reporter ? { reporter: opts.reporter } : {}).log;
   const http: HttpOpt = opts.fetch ? { fetch: opts.fetch } : {};
   const db = opts.db ?? createDb(env.databaseAppUrl);
   // The api builds the "It wasn't me" link token's hash and the worker the link: both must hold the same secret.

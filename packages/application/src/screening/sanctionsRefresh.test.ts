@@ -23,7 +23,7 @@ const log: Logger = {
   error: (event, fields) => void logs.push({ level: "error", event, fields }),
   child: () => log,
 };
-const reporter: ErrorReporter = { capture: (err, context) => void captured.push({ err, context }) };
+const reporter: ErrorReporter = { capture: (err, context) => void captured.push({ err, context }), message: () => {} };
 
 async function risk(over: Partial<typeof RISK> = {}) {
   riskVersion += 1;

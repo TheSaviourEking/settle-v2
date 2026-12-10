@@ -34,7 +34,7 @@ import {
   createFakeWatcher,
 } from "@settle/fakes";
 import { assertSharedSecret, createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
-import { createSentryReporter, loggerFromEnv, noopReporter } from "@settle/observability";
+import { observabilityFromEnv } from "@settle/observability";
 import type {
   AddressWatcher,
   ChainObserver,
@@ -48,6 +48,7 @@ import type {
   RandomSource,
   SanctionsListSource,
   SmsSender,
+  ErrorReporter,
   ScreeningProvider,
   WalletProvider,
 } from "@settle/ports";
@@ -180,6 +181,8 @@ export type ComposeWorkerOptions = {
   db?: Db;
   clock?: Clock;
   log?: Logger;
+  /** Tests: the error reporter. Default: Sentry when SENTRY_DSN is set. */
+  reporter?: ErrorReporter;
   workerId?: string;
   leaseMs?: number;
   handlerTimeoutMs?: number;
@@ -198,7 +201,9 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
   const handlerTimeoutMs = opts.handlerTimeoutMs ?? DEFAULTS.handlerTimeoutMs;
   if (leaseMs <= handlerTimeoutMs) throw new Error(`leaseMs (${leaseMs}) must be greater than handlerTimeoutMs (${handlerTimeoutMs})`);
   assertComposable(env);
-  const log = opts.log ?? loggerFromEnv("worker", env);
+  // One reporter for the logger (alert events) and the deps (captures): an alert is sent once.
+  const obs = observabilityFromEnv("worker", env, opts.reporter ? { reporter: opts.reporter } : {});
+  const log = opts.log ?? obs.log;
   const http: HttpOpt = opts.fetch ? { fetch: opts.fetch } : {};
   const clock = opts.clock ?? systemClock;
   const db = opts.db ?? createDb(env.databaseAppUrl);
@@ -288,7 +293,7 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     chains: POLLED_CHAINS,
     baseStartBlock: env.baseStartBlock,
     log,
-    reporter: env.sentryDsn ? createSentryReporter(env.sentryDsn, { service: "worker", env: env.settleEnv }) : noopReporter,
+    reporter: obs.reporter,
     ...(opts.leaseMs !== undefined ? { leaseMs: opts.leaseMs } : {}),
     ...(opts.handlerTimeoutMs !== undefined ? { handlerTimeoutMs: opts.handlerTimeoutMs } : {}),
     workerId: opts.workerId ?? `worker-${process.pid}-${randomBytes(4).toString("hex")}`,

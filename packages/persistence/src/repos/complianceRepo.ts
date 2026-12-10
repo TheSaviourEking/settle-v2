@@ -167,6 +167,17 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
         .limit(limit);
     },
 
+    async bvnOutcomesSince(since) {
+      const [row] = await tx
+        .select({
+          answered: sql<number>`count(*)::int`,
+          notFound: sql<number>`(count(*) filter (where ${identityChecks.status} = 'not_found'))::int`,
+        })
+        .from(identityChecks)
+        .where(and(eq(identityChecks.kind, "bvn"), gte(identityChecks.createdAt, since), sql`${identityChecks.status} <> 'pending'`));
+      return { answered: row?.answered ?? 0, notFound: row?.notFound ?? 0 };
+    },
+
     async checkById(id) {
       if (!UUID.test(id)) return null;
       const [row] = await tx.select().from(identityChecks).where(eq(identityChecks.id, id));

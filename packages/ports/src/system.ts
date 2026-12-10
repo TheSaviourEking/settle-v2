@@ -21,4 +21,6 @@ export interface Logger {
 /** Where unexpected errors go for alerting. Implementations redact context before sending. */
 export interface ErrorReporter {
   capture(err: unknown, context?: Record<string, unknown>): void;
+  /** An alert with no error object: sent at error level, grouped by `event`. Context is scrubbed like a capture's. */
+  message(event: string, context?: Record<string, unknown>): void;
 }

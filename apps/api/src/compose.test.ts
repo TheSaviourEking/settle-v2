@@ -461,3 +461,20 @@ describe("feature-flag overlay wiring", () => {
     }
   });
 });
+
+describe("compose alerting", () => {
+  it("the api composes its logger through alertingLogger", async () => {
+    const messages: string[] = [];
+    const reporter = { capture: () => {}, message: (event: string) => void messages.push(event) };
+    const out = vi.spyOn(console, "log").mockImplementation(() => {});
+    const c = await compose(testEnv(t.ownerUrl), { db: t.db, reporter });
+    try {
+      c.services.logger?.error("recon.run_degraded", { reason: "x" });
+      c.services.logger?.error("not.an.alert", {});
+      expect(messages).toEqual(["recon.run_degraded"]);
+    } finally {
+      out.mockRestore();
+      await c.close();
+    }
+  });
+});

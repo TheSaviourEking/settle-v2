@@ -172,7 +172,7 @@ const deps = (observer: ChainObserver): TransferResolveDeps => ({
   uow: uowOf(world),
   clock: { now: () => NOW },
   log,
-  reporter: { capture: (e: unknown, ctx?: Record<string, unknown>) => void captured.push({ message: e instanceof Error ? e.message : String(e), ctx: ctx ?? {} }) },
+  reporter: { capture: (e: unknown, ctx?: Record<string, unknown>) => void captured.push({ message: e instanceof Error ? e.message : String(e), ctx: ctx ?? {} }), message: () => {} },
   random,
   observer,
 });

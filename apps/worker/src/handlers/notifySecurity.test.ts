@@ -192,7 +192,7 @@ describe("notify.security for recovery", () => {
 
 describe("notify.security retries and alerts", () => {
   const alerts: Array<{ message: string; context: Record<string, unknown> | undefined }> = [];
-  const reporter = { capture: (e: unknown, context?: Record<string, unknown>) => void alerts.push({ message: (e as Error).message, context }) };
+  const reporter = { capture: (e: unknown, context?: Record<string, unknown>) => void alerts.push({ message: (e as Error).message, context }), message: () => {} };
   const unsure = { send: async () => ({ kind: "unknown" as const, evidence: "timeout" }) };
   beforeEach(async () => {
     seen = (await h.notifier.sent()).length;

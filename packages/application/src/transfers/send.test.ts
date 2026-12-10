@@ -54,7 +54,7 @@ const log: Logger = {
   error: (event, fields) => void logs.push({ event, ...fields }),
   child: () => log,
 };
-const reporter = { capture: (_e: unknown, ctx?: Record<string, unknown>) => void alerts.push(ctx ?? {}) };
+const reporter = { capture: (_e: unknown, ctx?: Record<string, unknown>) => void alerts.push(ctx ?? {}), message: () => {} };
 
 /** Waiting for the next wallet call: tests await the call itself, never poll on a timer for its effects. */
 let callWaiters: Array<() => void> = [];

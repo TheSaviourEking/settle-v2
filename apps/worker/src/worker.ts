@@ -3,6 +3,7 @@ import { runRetentionOnce } from "./loops/retention.js";
 import { runChainPollOnce } from "./loops/chainPoll.js";
 import { runOutboxOnce } from "./loops/outbox.js";
 import { createKycPoll } from "./loops/kycPoll.js";
+import { createMonitors } from "./loops/monitors.js";
 import { createSanctionsRefresh, SANCTIONS_PASS_TIMEOUT_MS } from "./loops/sanctions.js";
 import { createPayoutPoll } from "./loops/payoutPoll.js";
 import { createTransferPoll } from "./loops/transferPoll.js";
@@ -75,6 +76,7 @@ export function createWorker(deps: WorkerDeps): Worker {
   const payoutMs = deps.payoutPollIntervalMs ?? DEFAULTS.payoutPollIntervalMs;
   const kycMs = deps.kycPollIntervalMs ?? DEFAULTS.kycPollIntervalMs;
   const sanctionsMs = deps.sanctionsIntervalMs ?? DEFAULTS.sanctionsIntervalMs;
+  const monitorsMs = deps.monitorsIntervalMs ?? DEFAULTS.monitorsIntervalMs;
   const health = createHealthTracker(deps.clock, {
     // One slow handler (or RPC scan, bounded by the handler timeout) must not flip /healthz to 503.
     outbox: 3 * outboxMs + handlerMs,
@@ -84,6 +86,7 @@ export function createWorker(deps: WorkerDeps): Worker {
     kyc: 3 * kycMs + handlerMs,
     // About 3 h: red long before the stored list's 48 h limit makes withdrawals fail closed.
     sanctions: 3 * sanctionsMs + SANCTIONS_PASS_TIMEOUT_MS,
+    monitors: 3 * monitorsMs + handlerMs,
   });
   const writeHeartbeat = createHeartbeat(deps, deps.heartbeatWriteMs ?? DEFAULTS.heartbeatWriteMs);
   /** The in-memory tracker ticks on every call; the heartbeat row is written at most every 15 s. */
@@ -125,7 +128,7 @@ export function createWorker(deps: WorkerDeps): Worker {
    * pass that finished cleanly, in time, beats.
    */
   const pollEvery = (
-    name: "payouts" | "transfers" | "kyc" | "sanctions",
+    name: "payouts" | "transfers" | "kyc" | "sanctions" | "monitors",
     event: string,
     poll: () => Promise<boolean>,
     everyMs: number = payoutMs,
@@ -158,6 +161,8 @@ export function createWorker(deps: WorkerDeps): Worker {
   const kycLoop = pollEvery("kyc", "kyc.poll", createKycPoll(deps), kycMs);
   // The sanctions list: at start-up, then hourly. A pass that is cut short by stop() or fails withholds the beat.
   const sanctionsLoop = pollEvery("sanctions", "sanctions.refresh", createSanctionsRefresh(deps, stopper.signal), sanctionsMs, SANCTIONS_PASS_TIMEOUT_MS);
+  // Ops monitors: at start-up, then every 15 minutes.
+  const monitorsLoop = pollEvery("monitors", "monitors.run", createMonitors(deps), monitorsMs);
 
   const retentionLoop = async (): Promise<void> => {
     while (!stopping) {
@@ -167,7 +172,7 @@ export function createWorker(deps: WorkerDeps): Worker {
     }
   };
 
-  const running = Promise.all([outboxLoop(), pollLoop(), payoutLoop(), transferLoop(), kycLoop(), sanctionsLoop(), retentionLoop()]);
+  const running = Promise.all([outboxLoop(), pollLoop(), payoutLoop(), transferLoop(), kycLoop(), sanctionsLoop(), monitorsLoop(), retentionLoop()]);
   return {
     health,
     async stop() {

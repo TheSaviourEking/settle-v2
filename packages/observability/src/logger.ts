@@ -3,7 +3,7 @@ import { redact } from "./redact.js";
 import { noopReporter } from "./sentry.js";
 
 export type LoggerOptions = {
-  service: "api" | "worker";
+  service: "api" | "worker" | "admin";
   env: string;
   /** One JSON line per call. Defaults to stdout. */
   sink?: (line: string) => void;

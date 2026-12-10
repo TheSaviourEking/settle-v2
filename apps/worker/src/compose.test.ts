@@ -422,3 +422,28 @@ describe("composeWorker feature-flag overlay", () => {
     }
   });
 });
+
+describe("composeWorker alerting", () => {
+  beforeAll(async () => {
+    await migrateFakes(t.ownerUrl);
+  });
+  it("the worker composes its logger through alertingLogger", async () => {
+    const messages: string[] = [];
+    const reporter = { capture: () => {}, message: (event: string) => void messages.push(event) };
+    const out = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const worker = await composeWorker(env({ ...BASE }), { db: t.db, reporter });
+      try {
+        worker.deps.log.error("kyc.bvn_not_found_spike", { notFound: 5, answered: 8 });
+        worker.deps.log.error("not.an.alert", {});
+        expect(messages).toEqual(["kyc.bvn_not_found_spike"]);
+        // The deps hold the same reporter: one Sentry client, an alert is sent once.
+        expect(worker.deps.reporter).toBe(reporter);
+      } finally {
+        await worker.close();
+      }
+    } finally {
+      out.mockRestore();
+    }
+  });
+});

@@ -7,7 +7,7 @@ const parse = (line: string | undefined): Record<string, unknown> => JSON.parse(
 function setup() {
   const lines: string[] = [];
   const captured: Array<{ err: unknown; context: Record<string, unknown> | undefined }> = [];
-  const reporter: ErrorReporter = { capture: (err, context) => void captured.push({ err, context }) };
+  const reporter: ErrorReporter = { capture: (err, context) => void captured.push({ err, context }), message: () => {} };
   const log = createLogger({ service: "api", env: "ci", sink: (l) => void lines.push(l), reporter });
   return { lines, captured, log };
 }
@@ -54,7 +54,7 @@ describe("createLogger", () => {
 
   it("a throwing reporter never breaks logging", () => {
     const lines: string[] = [];
-    const log = createLogger({ service: "worker", env: "ci", sink: (l) => void lines.push(l), reporter: { capture: () => { throw new Error("x"); } } });
+    const log = createLogger({ service: "worker", env: "ci", sink: (l) => void lines.push(l), reporter: { capture: () => { throw new Error("x"); }, message: () => {} } });
     expect(() => log.error("e", {}, new Error("y"))).not.toThrow();
     expect(lines).toHaveLength(1);
   });

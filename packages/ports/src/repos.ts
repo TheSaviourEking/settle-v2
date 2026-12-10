@@ -985,6 +985,11 @@ export interface ComplianceRepo {
    * it, so a page of checks that never resolve cannot hide the ones behind it.
    */
   pendingDocuments(limit: number, after?: DocumentCursor): Promise<PendingDocument[]>;
+  /**
+   * BVN checks created at or after `since` that have a final status (any but `pending`): `answered` counts them all,
+   * `notFound` those with status `not_found`. Counts only; nothing is opened.
+   */
+  bvnOutcomesSince(since: Date): Promise<{ answered: number; notFound: number }>;
   /** The check with its number opened. Null if unknown. */
   checkById(id: string): Promise<IdentityCheck | null>;
   /** The paired BVN row whose `pairCheckId` is `checkId` (a NIN row of a Tier 2 try), its number opened; else null. */
