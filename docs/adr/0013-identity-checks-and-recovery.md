@@ -145,16 +145,25 @@ Supporting rules:
   attempt of that user is refused) is instead left for the sweep with its `released_at` set, which lifts only the
   post-press hold. There is no release-all. `ops recovery:release <attemptId>` releases one attempt the same way
   without a freeze (a real owner who lost their contacts again within the 30 days).
-- A press restores contacts only when the pressed change is the latest live one, so before an unfreeze ops calls the
-  pressed change's old contacts (the ones the not-me notice reached), which the `ops unfreeze` dry run prints masked,
-  never the account's current contacts; and `ops unfreeze --yes` refuses, with no override, while a newer recovery
-  change is still live (its contact is still on the account): the owner presses that change's link too (it works on
-  a frozen account) or the founder decides.
+- `ops unfreeze` is gated by the clean-account chain check below.
 - `released_at` has no grant for the app role: only the owner connection (the ops CLI) sets it, so the app can never
   release an attempt itself.
 - `ops kyc:decide` only settles a check. The worker's sweep completes recoveries (every pass, oldest first, a frozen
   user's last), with the one validated not-me secret, so ops never holds that secret. An attempt waiting more than 7
   days is moved to `dead`.
+
+### Unfreezing: the clean-account chain check
+
+A change's snapshot holds every contact the account had at that moment, so an attacker contact installed by change A
+rides along in the snapshot of every later change B, and a press restores a snapshot only when its change is the
+latest live one (an older change's press restores nothing). Presses therefore clean the account only when they undo
+the changes newest first. `ops unfreeze` builds the chain from the pressed change of every open `not_me` case, adding
+every change of the user made within `notMeTokenTtlSeconds` of one already in it, both ways, until nothing joins
+(`notMeChain`), and `--yes` refuses, with no override, while (a) a change in the chain is still live (the owner
+presses those links newest first if they all still work; else the founder decides) or (b) a change was pressed out
+of order, a newer change being live (or undone at or after it) at its press (only the founder decides). Ops calls the
+earliest change's snapshot, which the dry run prints masked and which the account's contacts equal once the check
+passes, never the account's current contacts.
 
 ### "It wasn't me" (D13)
 
@@ -185,7 +194,7 @@ phone number, a date or an email address (the CLI refuses it).
 
 - Reads are not audited (`ops cases`), except a read that decrypts personal data: `ops recovery:held` (action
   `recovery:held`, subject the user id when one is named, else `list`) and the `ops unfreeze` dry run, which opens the
-  pressed change's old contacts (`unfreeze:read-contacts`, subject the user).
+  chain's changes (`unfreeze:read-contacts`, subject the user).
 - `subject_id` holds a case, check, user or recovery attempt id, or, for `recovery:reset-bank`, a bank account's key
   (bank code and blind index, never the number). That index stays for ever in an append-only table; `bank_accounts`
   keeps the same index, so it adds no exposure. Migration 0027's column comment ("a case, check or user id") predates
