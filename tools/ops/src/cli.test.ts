@@ -6,7 +6,7 @@ import { useTestDb } from "@settle/persistence/testing";
 import type { Logger, UnitOfWork } from "@settle/ports";
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { main, runCaseClose, runCases, runIdRelease, runKycDecide, runRecoveryHeld, runRecoveryRelease, runRecoveryResetBank, runUnfreeze, type CliIo } from "./cli.js";
+import { main, runCaseClose, runCases, runIdRelease, runKycDecide, runRecoveryHeld, runRecoveryRelease, runRecoveryResetBank, runUnfreeze, runConfirmContacts, type CliIo } from "./cli.js";
 
 const t = useTestDb();
 const NOW = new Date("2026-12-08T10:00:00Z");
@@ -125,6 +125,24 @@ describe("ops case:close", () => {
     expect(await audits()).toEqual([]);
     expect(await runCaseClose([id, "--note", `check ${checkId} was a namesake`], io())).toBe(0);
     expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "case:close", subject_id: id, note: `check ${checkId} was a namesake` }]);
+  });
+
+  it("checkNote returns required, too_long and pii codes, and the CLI still prints its old texts", async () => {
+    const id = await openCase(ADA, "receive_over_threshold", "2026-12-08");
+    const cases: Array<[string[], string]> = [
+      [[], "error: --note is required: why"],
+      [["--note", "  "], "error: --note is required: why"],
+      [["--note", "x".repeat(501)], "error: --note is at most 500 characters"],
+      [["--note", "called +2348031234567"], "error: --note must not carry an ID, account or phone number: name things by id"],
+      [["--note", "born 12 March 1990"], "error: --note must not carry a date (it could be a date of birth): name things by id"],
+      [["--note", "wrote to ada@example.com"], "error: --note must not carry an email address: name things by id"],
+    ];
+    for (const [extra, line] of cases) {
+      err = [];
+      expect(await runCaseClose([id, ...extra], io()), line).toBe(1);
+      expect(err).toEqual([line, "usage: pnpm ops:case:close <caseId> --note <text>"]);
+    }
+    expect(await audits()).toEqual([]);
   });
 });
 
@@ -486,6 +504,85 @@ describe("ops unfreeze", () => {
       expect(err.join("\n")).toContain(`change ${t1} `);
       expect(err.join("\n")).not.toContain(`change ${t2} `);
       expect((await userRow(ADA))?.frozen_at).not.toBeNull();
+    });
+
+    describe("ops confirm-contacts", () => {
+      it("ops:confirm-contacts without --yes prints masked snapshots and audits the read", async () => {
+        const t1 = await recovered(5, T_EMAIL);
+        const t2 = await recovered(3, T_PHONE);
+        await press(t2, 2);
+        expect(await runConfirmContacts(["ada", "--snapshot", t1, "--note", "before calling the owner"], io())).toBe(1);
+        const text = out.join("\n");
+        // The dry run's account of the chain, as ops:unfreeze prints it.
+        expect(text).toContain(`change ${t1} made ${new Date(NOW.getTime() - 5 * DAY).toISOString()} live new email t···@new.example link works`);
+        expect(text).toContain("verdict: refused (a): 1 change(s) still live (listed above)");
+        expect(text).toContain("current contacts: email t···@new.example, phone ···2222");
+        expect(text).toContain(`snapshot of change ${t1} made ${new Date(NOW.getTime() - 5 * DAY).toISOString()}: email a···@example.com, phone ···2222`);
+        expect(text).toContain(`snapshot of change ${t2} made ${new Date(NOW.getTime() - 3 * DAY).toISOString()}: email t···@new.example, phone ···2222`);
+        expect(text).toContain("confirm-contacts is the founder's: run it only after calling the owner on the snapshot you keep");
+        expect(err.join("\n")).toMatch(/--yes/);
+        expect([...out, ...err].join("\n")).not.toMatch(/ada@example\.com|2348011112222|thief@|2348099999999/);
+        expect(await audits()).toEqual([
+          { actor: "ops-cli:tester", action: "unfreeze:read-contacts", subject_id: ADA, note: "before calling the owner" },
+          { actor: "ops-cli:tester", action: "contacts:confirm:read", subject_id: ADA, note: "before calling the owner" },
+        ]);
+        expect((await userRow(ADA))?.frozen_at).not.toBeNull();
+        expect(await contacts()).toEqual([T_EMAIL, OWNER[1]]);
+      });
+
+      it("ops:confirm-contacts --yes restores the snapshot kept and unfreezes", async () => {
+        const t1 = await recovered(5, T_EMAIL);
+        const t2 = await recovered(3, T_PHONE);
+        await press(t2, 2);
+        expect(await runConfirmContacts(["ada", "--snapshot", t1, "--note", "called the owner", "--yes"], io())).toBe(0);
+        expect(out).toEqual([`database: ${target()}`, `user ${ADA}: contacts confirmed (snapshot ${t1}); 0 session(s) revoked, 1 change(s) undone, 0 held recovery(ies) ended; unfrozen`]);
+        expect(await contacts()).toEqual(OWNER);
+        expect((await userRow(ADA))?.frozen_at).toBeNull();
+        expect((await audits()).map((a) => a.action)).toEqual(["contacts:confirm", "unfreeze"]);
+        out = [];
+        await t.owner`update users set frozen_at = ${NOW.toISOString()} where id = ${ADA}`;
+        expect(await runConfirmContacts(["ada", "--current", "--note", "called the owner", "--yes"], io())).toBe(0);
+        expect(out).toContain(`user ${ADA}: contacts confirmed (current); 0 session(s) revoked, 0 change(s) undone, 0 held recovery(ies) ended; unfrozen`);
+      });
+
+      it("ops:confirm-contacts refuses a not frozen user, a change outside the chain and a taken contact, changing nothing", async () => {
+        const t1 = await recovered(5, T_EMAIL);
+        expect(await runConfirmContacts(["ada", "--current", "--note", "called the owner", "--yes"], io())).toBe(1);
+        expect(err).toContain(`error: user ${ADA} is not frozen; nothing was changed`);
+        await t.owner`update users set frozen_at = ${NOW.toISOString()} where id = ${ADA}`;
+        await openCase(ADA, "not_me", t1);
+        const other = newId();
+        err = [];
+        expect(await runConfirmContacts(["ada", "--snapshot", other, "--note", "called the owner", "--yes"], io())).toBe(1);
+        expect(err).toContain(`error: change ${other} is not in the chain of user ${ADA}; nothing was changed`);
+        await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@example.com', ${BOB})`;
+        err = [];
+        expect(await runConfirmContacts(["ada", "--snapshot", t1, "--note", "called the owner", "--yes"], io())).toBe(1);
+        expect(err).toContain(`error: a contact in the snapshot of change ${t1} belongs to another user now; nothing was changed`);
+        expect([...out, ...err].join("\n")).not.toMatch(/ada@example\.com|2348011112222|thief@/);
+        expect((await userRow(ADA))?.frozen_at).not.toBeNull();
+        expect(await contacts()).toEqual([T_EMAIL, OWNER[1]]);
+      });
+
+      it("ops:confirm-contacts refuses a note with a phone number", async () => {
+        const t1 = await recovered(5, T_EMAIL);
+        await t.owner`update users set frozen_at = ${NOW.toISOString()} where id = ${ADA}`;
+        expect(await runConfirmContacts(["ada", "--snapshot", t1, "--note", "called +2348031234567", "--yes"], io())).toBe(1);
+        expect(err[0]).toBe("error: --note must not carry an ID, account or phone number: name things by id");
+        expect(err.join("\n")).not.toContain("2348031234567");
+        expect(await audits()).toEqual([]);
+        expect((await userRow(ADA))?.frozen_at).not.toBeNull();
+      });
+
+      it("ops:confirm-contacts takes exactly one of --snapshot and --current", async () => {
+        const t1 = await recovered(5, T_EMAIL);
+        for (const argv of [["ada", "--note", "x", "--yes"], ["ada", "--snapshot", t1, "--current", "--note", "x", "--yes"], ["ada", "--snapshot", "not-an-id", "--note", "x", "--yes"]]) {
+          err = [];
+          expect(await runConfirmContacts(argv, io()), argv.join(" ")).toBe(1);
+          expect(err.join("\n")).toContain("usage: pnpm ops:confirm-contacts <username> (--snapshot <changeId> | --current) --note <text> [--yes]");
+        }
+        expect(await audits()).toEqual([]);
+      });
     });
   });
 
