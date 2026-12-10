@@ -1,6 +1,6 @@
 import { newId, usd } from "@settle/contracts";
 import { depositEntry, holder, payoutReserveEntry, userReserved } from "@settle/domain";
-import type { Repos } from "@settle/ports";
+import { ReconRunNotRunningError, type Repos } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createDb } from "../db.js";
 import { createUnitOfWork } from "../uow.js";
@@ -152,6 +152,32 @@ describe("recon runs", () => {
     await finish(r4, "completed", min(46));
     expect(await prev(S, min(60))).toEqual({ direction: "none" });
   });
+  it("previousReading skips an unchecked row written under the other wallet kind", async () => {
+    const [r1, r2] = [newId(), newId()];
+    await start(r1, T0);
+    await t.uow.run((r) => r.recon.observe({ runId: r1, kind: "wallet_shortfall", subjectKey: S, direction: "shortfall", amount: 5n, ledger: 10n, chain: 5n, inFlight: 0n, at: T0 }));
+    await finish(r1, "completed", min(1));
+    await start(r2, min(15));
+    await t.uow.run((r) => r.recon.observe({ runId: r2, kind: "wallet_surplus", subjectKey: S, direction: "unchecked", amount: 0n, ledger: null, chain: null, inFlight: null, at: min(15) }));
+    await finish(r2, "partial", min(16));
+    expect(await t.uow.run((r) => r.recon.previousReading("wallet_shortfall", S, min(30)))).toEqual({ direction: "shortfall" });
+  });
+
+  it("previousReading reads no run older than the observation retention", async () => {
+    const r1 = newId();
+    await start(r1, T0);
+    await finish(r1, "completed", min(1));
+    // Within 30 days the run read and explained it; past 30 days its observations may be purged: no reading.
+    expect(await t.uow.run((r) => r.recon.previousReading("wallet_shortfall", S, new Date(T0.getTime() + 29 * 86_400_000)))).toEqual({ direction: "none" });
+    expect(await t.uow.run((r) => r.recon.previousReading("wallet_shortfall", S, new Date(T0.getTime() + 31 * 86_400_000)))).toBeNull();
+  });
+
+  it("a run inserts only as requested or running, with nothing finished", async () => {
+    expect(await dbError(t.owner`insert into recon_runs (id, label, trigger, started_at, finished_at, status) values (${newId()}, 'REC-x', 'scheduled', ${T0}, ${min(1)}, 'completed')`)).toMatch(/recon run/);
+    expect(await dbError(t.owner`insert into recon_runs (id, label, trigger, started_at, status, error_code) values (${newId()}, 'REC-x', 'scheduled', ${T0}, 'running', 'x')`)).toMatch(/recon run/);
+    expect(await dbError(t.owner`insert into recon_runs (id, label, trigger, started_at, status, ledger_total) values (${newId()}, 'REC-x', 'scheduled', ${T0}, 'running', 5)`)).toMatch(/recon run/);
+    expect((await t.owner`select count(*)::int as n from recon_runs`)[0]?.["n"]).toBe(0);
+  });
 });
 
 describe("recon cases", () => {
@@ -160,9 +186,12 @@ describe("recon cases", () => {
   beforeEach(async () => {
     [r1, r2] = [newId(), newId()];
     await start(r1, T0);
+  });
+  /** r1 finishes and r2 starts: only a running run writes cases. */
+  const next = async () => {
     await finish(r1, "completed", min(1));
     await start(r2, min(15));
-  });
+  };
 
   it("one unresolved case per kind and subject, and a resolved case stays resolved", async () => {
     const first = await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r1)));
@@ -181,6 +210,7 @@ describe("recon cases", () => {
     expect(await dbError(t.owner`update recon_cases set status = 'open' where serial = 'D-1001'`)).toMatch(/resolved/);
     expect(await dbError(t.owner`update recon_cases set resolution_note = 'changed' where serial = 'D-1001'`)).toMatch(/resolved/);
     // The variance again: a new case (the refused insert above spent a serial).
+    await next();
     const again = await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r2)));
     expect(again.opened).toBe(true);
     expect(again.serial).not.toBe("D-1001");
@@ -189,6 +219,7 @@ describe("recon cases", () => {
 
   it("openOrUpdateCase on an existing unresolved case updates it through ON CONFLICT and appends seen", async () => {
     const a = await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r1)));
+    await next();
     const b = await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r2, { amount: 20n, chain: 80n, at: min(15) })));
     expect(b).toEqual({ caseId: a.caseId, serial: a.serial, opened: false });
     const rows = await t.owner`select amount, chain, opened_run_id, last_run_id from recon_cases`;
@@ -198,6 +229,7 @@ describe("recon cases", () => {
 
   it("markCleared sets cleared_at once", async () => {
     const a = await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r1)));
+    await next();
     expect(await t.uow.run((r) => r.recon.markCleared("wallet_shortfall", S, r2, min(15)))).toBe(true);
     expect(await t.uow.run((r) => r.recon.markCleared("wallet_shortfall", S, r2, min(16)))).toBe(false);
     expect(await t.uow.run((r) => r.recon.caseBySerial(a.serial))).toMatchObject({ status: "open", clearedAt: min(15) });
@@ -206,6 +238,7 @@ describe("recon cases", () => {
 
   it("a cleared case seen again has cleared_at reset", async () => {
     const a = await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r1)));
+    await next();
     await t.uow.run((r) => r.recon.markCleared("wallet_shortfall", S, r2, min(15)));
     expect(await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r2, { at: min(16) })))).toMatchObject({ opened: false });
     expect((await t.uow.run((r) => r.recon.caseBySerial(a.serial)))?.clearedAt).toBeNull();
@@ -233,6 +266,44 @@ describe("recon cases", () => {
     expect((await t.uow.run((r) => r.recon.caseEvents(a.caseId))).map((e) => e.event)).toEqual(["opened", "escalated"]);
   });
 
+  it("seeing an open case again spends no serial", async () => {
+    await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r1)));
+    await next();
+    await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r2)));
+    await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r2, { amount: 11n })));
+    expect(await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r2, { kind: "fee_wallet", subjectKey: "settle:fee_wallet" })))).toMatchObject({ opened: true, serial: "D-1002" });
+  });
+
+  it("a run marked abandoned can no longer write observations or cases", async () => {
+    await next();
+    await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r2, { kind: "stuck_payout", subjectKey: "p1" })));
+    // r2 is stale: a later start abandons it.
+    await t.owner`update recon_runs set started_at = ${new Date(min(60).getTime() - 16 * 60_000)} where id = ${r2}`;
+    expect(await start(newId(), min(60))).toBe(true);
+    const before = await t.owner`select (select count(*)::int from recon_cases) as cases, (select count(*)::int from recon_case_events) as events, (select count(*)::int from recon_observations) as obs`;
+    await expect(t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r2)))).rejects.toThrow(ReconRunNotRunningError);
+    await expect(t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r2, { kind: "stuck_payout", subjectKey: "p1", amount: 99n })))).rejects.toThrow(ReconRunNotRunningError);
+    await expect(t.uow.run((r) => r.recon.markCleared("stuck_payout", "p1", r2, min(61)))).rejects.toThrow(ReconRunNotRunningError);
+    await expect(t.uow.run((r) => r.recon.observe({ runId: r2, kind: "wallet_shortfall", subjectKey: S, direction: "shortfall", amount: 1n, ledger: null, chain: null, inFlight: null, at: min(61) }))).rejects.toThrow(ReconRunNotRunningError);
+    const c = await t.uow.run((r) => r.recon.caseBySerial("D-1001"));
+    await expect(t.uow.run((r) => r.recon.appendCaseEvent(c?.id ?? "", { at: min(61), actor: "recon", event: "seen", runId: r2 }))).rejects.toThrow(ReconRunNotRunningError);
+    const after = await t.owner`select (select count(*)::int from recon_cases) as cases, (select count(*)::int from recon_case_events) as events, (select count(*)::int from recon_observations) as obs`;
+    expect(after).toEqual(before);
+    expect(c).toMatchObject({ amount: 10n, clearedAt: null });
+  });
+
+  it("a case inserts only as open, with no escalation, resolution or adjustment", async () => {
+    const ins = (extra: string) =>
+      t.owner.unsafe(`insert into recon_cases (id, kind, subject_key, severity, amount, opened_run_id, last_run_id, opened_at${extra ? ", " + extra.split("=")[0] : ""})
+        values ('${newId()}', 'stuck_payout', 'p9', 'info', 1, '${r1}', '${r1}', now()${extra ? ", " + extra.split("=")[1] : ""})`);
+    expect(await dbError(ins("status='escalated'"))).toMatch(/recon case/);
+    expect(await dbError(ins(`escalated_by='${ADMIN}'`))).toMatch(/recon case/);
+    expect(await dbError(ins(`resolved_by='${ADMIN}'`))).toMatch(/recon case/);
+    expect(await dbError(ins("resolution_note='x'"))).toMatch(/recon case/);
+    expect(await dbError(ins("cleared_at=now()"))).toMatch(/recon case/);
+    expect((await t.owner`select count(*)::int as n from recon_cases`)[0]?.["n"]).toBe(0);
+  });
+
   it("the app role can take a case serial", async () => {
     const [row] = await t.db.$client<{ serial: string }[]>`insert into recon_cases (id, kind, subject_key, severity, amount, opened_run_id, last_run_id, opened_at)
       values (${newId()}, 'negative_balance', 'user:x:available', 'critical', 1, ${r1}, ${r1}, ${T0.toISOString()}) returning serial`;
@@ -241,6 +312,7 @@ describe("recon cases", () => {
 
   it("the app role can update a case's run fields but not resolve it", async () => {
     const a = await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r1)));
+    await next();
     await t.db.$client`update recon_cases set last_run_id = ${r2}, amount = 3, ledger = 1, chain = 2, severity = 'info', cleared_at = ${min(15).toISOString()} where id = ${a.caseId}`;
     expect(await dbError(t.db.$client`update recon_cases set status = 'resolved', resolved_by = ${ADMIN}, resolved_at = now(), resolution_note = 'x' where id = ${a.caseId}`)).toMatch(/permission denied/);
     expect(await dbError(t.db.$client`update recon_cases set resolved_by = ${ADMIN} where id = ${a.caseId}`)).toMatch(/permission denied/);

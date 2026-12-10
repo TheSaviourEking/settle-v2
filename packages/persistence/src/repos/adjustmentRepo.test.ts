@@ -121,6 +121,26 @@ describe("adjustments", () => {
       values (${newId()}, 'fee_wallet_sweep', '{"template":"fee_wallet_sweep","amount":"6"}', 5, 'r', ${MAKER}, now())`)).toMatch(/check constraint/);
   });
 
+  it("setEntry refuses another adjustment's entry", async () => {
+    const credit2: AdjustmentSpec = { ...credit, amount: usd(1_000_000n) };
+    const a = await propose();
+    const b = await propose(credit2);
+    for (const x of [a, b]) await asOwner((r) => r.adjustments.decide(x.id, { status: "approved", by: CHECKER, at: NOW, note: "ok" }));
+    const { entryId: bEntry } = await t.uow.run((r) => r.ledger.post(adjustmentEntry(credit2, b.id)));
+    expect(await dbError(asOwner((r) => r.adjustments.setEntry(a.id, bEntry)))).toMatch(/own entry/);
+    expect((await t.uow.run((r) => r.adjustments.get(a.id)))?.entryId).toBeNull();
+  });
+
+  it("an adjustment inserts only as proposed, undecided and unposted", async () => {
+    const ins = (cols: string, vals: string) =>
+      t.owner.unsafe(`insert into adjustments (id, template, spec, amount, reason, proposed_by, proposed_at, ${cols})
+        values ('${newId()}', 'fee_wallet_sweep', '{"template":"fee_wallet_sweep","amount":"5"}', 5, 'r', '${MAKER}', now(), ${vals})`);
+    expect(await dbError(ins("status, decided_by, decided_at", `'approved', '${CHECKER}', now()`))).toMatch(/proposed/);
+    expect(await dbError(ins("decision_note", "'x'"))).toMatch(/proposed/);
+    expect(await dbError(ins("status, decided_at", "'cancelled', now()"))).toMatch(/proposed/);
+    expect((await t.owner`select count(*)::int as n from adjustments`)[0]?.["n"]).toBe(0);
+  });
+
   it("one live reversal at a time", async () => {
     const a = await propose();
     await asOwner((r) => r.adjustments.decide(a.id, { status: "approved", by: CHECKER, at: NOW, note: "ok" }));

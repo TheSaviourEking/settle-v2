@@ -57,6 +57,23 @@ CREATE TRIGGER recon_runs_status_guard
   BEFORE UPDATE ON recon_runs
   FOR EACH ROW EXECUTE FUNCTION recon_runs_status_guard();
 
+-- A run is born requested or running, with nothing of a finish on it. Binds the owner too.
+CREATE FUNCTION recon_runs_insert_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF NEW.status NOT IN ('requested', 'running') OR NEW.finished_at IS NOT NULL OR NEW.error_code IS NOT NULL
+     OR NEW.block_number IS NOT NULL OR NEW.ledger_total IS NOT NULL OR NEW.chain_total IS NOT NULL
+     OR NEW.wallets_checked <> 0 OR NEW.wallets_unchecked <> 0 OR NEW.found <> 0 OR NEW.opened <> 0 THEN
+    RAISE EXCEPTION 'a recon run is inserted requested or running, unfinished' USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER recon_runs_insert_guard
+  BEFORE INSERT ON recon_runs
+  FOR EACH ROW EXECUTE FUNCTION recon_runs_insert_guard();
+
 -- ---- recon_observations ----------------------------------------------------------------------------
 -- Unexplained readings, readings of subjects with an unresolved case, and an `unchecked` row for every wallet
 -- or fee wallet a run could not read (D4: "not read" is told apart from "read and fine"). Purged after 30 days.
@@ -144,6 +161,22 @@ CREATE TRIGGER adjustments_guard
   BEFORE UPDATE ON adjustments
   FOR EACH ROW EXECUTE FUNCTION adjustments_guard();
 
+-- An adjustment is born proposed: undecided and unposted. Binds the owner too.
+CREATE FUNCTION adjustments_insert_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF NEW.status <> 'proposed' OR NEW.decided_by IS NOT NULL OR NEW.decided_at IS NOT NULL
+     OR NEW.decision_note IS NOT NULL OR NEW.entry_id IS NOT NULL THEN
+    RAISE EXCEPTION 'an adjustment is inserted proposed, undecided and unposted' USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER adjustments_insert_guard
+  BEFORE INSERT ON adjustments
+  FOR EACH ROW EXECUTE FUNCTION adjustments_insert_guard();
+
 -- ---- recon_cases -----------------------------------------------------------------------------------
 -- What a person must look at (D7): open -> escalated (optional) -> resolved. One unresolved case per kind and subject.
 CREATE SEQUENCE recon_case_serial START 1001;
@@ -204,6 +237,23 @@ $$;
 CREATE TRIGGER recon_cases_guard
   BEFORE UPDATE OR DELETE ON recon_cases
   FOR EACH ROW EXECUTE FUNCTION recon_cases_guard();
+
+-- A case is born open: not cleared, escalated, resolved or tied to an adjustment. Binds the owner too.
+CREATE FUNCTION recon_cases_insert_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF NEW.status <> 'open' OR NEW.cleared_at IS NOT NULL OR NEW.escalated_by IS NOT NULL OR NEW.escalated_at IS NOT NULL
+     OR NEW.resolved_by IS NOT NULL OR NEW.resolved_at IS NOT NULL OR NEW.resolution_note IS NOT NULL
+     OR NEW.adjustment_id IS NOT NULL THEN
+    RAISE EXCEPTION 'a recon case is inserted open, with no escalation, resolution or adjustment' USING ERRCODE = 'integrity_constraint_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER recon_cases_insert_guard
+  BEFORE INSERT ON recon_cases
+  FOR EACH ROW EXECUTE FUNCTION recon_cases_insert_guard();
 
 -- ---- recon_case_events -----------------------------------------------------------------------------
 -- The evidence trail (D7): every step appends one row. Append-only for everyone (the ops_audit pattern).

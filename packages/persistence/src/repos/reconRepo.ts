@@ -1,5 +1,5 @@
 import { newId, usd, type PayoutState } from "@settle/contracts";
-import type { ReconCase, ReconCaseEvent, ReconObservation, ReconRepo, ReconRun } from "@settle/ports";
+import { RECON_OBSERVATION_RETENTION_MS, ReconRunNotRunningError, type ReconCase, type ReconCaseEvent, type ReconObservation, type ReconRepo, type ReconRun } from "@settle/ports";
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { payouts, reconCaseEvents, reconCases, reconObservations, reconRuns } from "../schema/index.js";
@@ -68,6 +68,15 @@ const s = (v: bigint | null) => (v === null ? null : v.toString());
 export function createReconRepo(tx: Tx): ReconRepo {
   const appendEvent = async (caseId: string, e: { at: Date; actor: string; event: ReconCaseEvent["event"]; detail?: Record<string, unknown> }) => {
     await tx.insert(reconCaseEvents).values({ id: newId(), caseId, at: e.at, actor: e.actor, event: e.event, detail: e.detail ?? {} });
+  };
+
+  /**
+   * Holds the run row (FOR SHARE) for the rest of the transaction and throws unless it is still running: a run marked
+   * abandoned by a later start writes nothing more, and the abandoning update waits for a write already under way.
+   */
+  const fence = async (runId: string) => {
+    const rows = await tx.execute(sql`select 1 from recon_runs where id = ${runId} and status = 'running' for share`);
+    if (rows.length !== 1) throw new ReconRunNotRunningError(runId);
   };
 
   return {
@@ -192,6 +201,7 @@ export function createReconRepo(tx: Tx): ReconRepo {
         from recon_runs r
         where r.status in ('completed', 'partial')
           and r.started_at < ${iso(beforeStartedAt)}::timestamptz
+          and r.started_at >= ${iso(new Date(beforeStartedAt.getTime() - RECON_OBSERVATION_RETENTION_MS))}::timestamptz
           and not exists (select 1 from recon_observations u
                           where u.run_id = r.id and u.subject_key = ${subjectKey} and u.direction = 'unchecked')
         order by r.started_at desc, r.id desc
@@ -326,6 +336,7 @@ export function createReconRepo(tx: Tx): ReconRepo {
     },
 
     async observe(o) {
+      await fence(o.runId);
       await tx.insert(reconObservations).values({
         runId: o.runId,
         kind: o.kind,
@@ -350,20 +361,35 @@ export function createReconRepo(tx: Tx): ReconRepo {
     },
 
     async openOrUpdateCase(c) {
-      // The CTE reads the unresolved case as it was before this statement: whether it had cleared.
-      const rows = await tx.execute<{ id: string; serial: string; inserted: boolean; was_cleared: boolean }>(sql`
-        with prev as (
-          select cleared_at from recon_cases where kind = ${c.kind} and subject_key = ${c.subjectKey} and status <> 'resolved'
-        )
-        insert into recon_cases as rc (id, kind, subject_key, user_id, severity, amount, ledger, chain, opened_run_id, last_run_id, opened_at)
-        values (${newId()}, ${c.kind}, ${c.subjectKey}, ${c.userId}, ${c.severity}, ${c.amount.toString()}::numeric,
-                ${s(c.ledger)}::numeric, ${s(c.chain)}::numeric, ${c.runId}, ${c.runId}, ${iso(c.at)}::timestamptz)
-        on conflict (kind, subject_key) where status <> 'resolved' do update
-          set last_run_id = excluded.last_run_id, amount = excluded.amount, ledger = excluded.ledger, chain = excluded.chain,
-              severity = excluded.severity, cleared_at = null
-        returning rc.id, rc.serial, (rc.xmax = 0) as inserted,
-                  coalesce((select cleared_at is not null from prev), false) as was_cleared`);
-      const [row] = rows;
+      await fence(c.runId);
+      // The common case (a case seen again) is a plain UPDATE: an INSERT ... ON CONFLICT would evaluate the serial
+      // default, and spend a serial, every time. `prev` reads cleared_at as it was before this statement.
+      const updated = await tx.execute<{ id: string; serial: string; was_cleared: boolean }>(sql`
+        update recon_cases rc
+        set last_run_id = ${c.runId}, amount = ${c.amount.toString()}::numeric, ledger = ${s(c.ledger)}::numeric,
+            chain = ${s(c.chain)}::numeric, severity = ${c.severity}, cleared_at = null
+        from (select id, cleared_at from recon_cases
+              where kind = ${c.kind} and subject_key = ${c.subjectKey} and status <> 'resolved' for update) prev
+        where rc.id = prev.id
+        returning rc.id, rc.serial, prev.cleared_at is not null as was_cleared`);
+      let row: { id: string; serial: string; inserted: boolean; was_cleared: boolean } | undefined =
+        updated[0] && { ...updated[0], inserted: false };
+      if (!row) {
+        // None unresolved: insert. ON CONFLICT covers a case opened concurrently since the update above.
+        const inserted = await tx.execute<{ id: string; serial: string; inserted: boolean; was_cleared: boolean }>(sql`
+          with prev as (
+            select cleared_at from recon_cases where kind = ${c.kind} and subject_key = ${c.subjectKey} and status <> 'resolved'
+          )
+          insert into recon_cases as rc (id, kind, subject_key, user_id, severity, amount, ledger, chain, opened_run_id, last_run_id, opened_at)
+          values (${newId()}, ${c.kind}, ${c.subjectKey}, ${c.userId}, ${c.severity}, ${c.amount.toString()}::numeric,
+                  ${s(c.ledger)}::numeric, ${s(c.chain)}::numeric, ${c.runId}, ${c.runId}, ${iso(c.at)}::timestamptz)
+          on conflict (kind, subject_key) where status <> 'resolved' do update
+            set last_run_id = excluded.last_run_id, amount = excluded.amount, ledger = excluded.ledger, chain = excluded.chain,
+                severity = excluded.severity, cleared_at = null
+          returning rc.id, rc.serial, (rc.xmax = 0) as inserted,
+                    coalesce((select cleared_at is not null from prev), false) as was_cleared`);
+        row = inserted[0];
+      }
       if (!row) throw new Error("recon case upsert returned nothing");
       const detail: Record<string, unknown> = {
         runId: c.runId,
@@ -382,6 +408,7 @@ export function createReconRepo(tx: Tx): ReconRepo {
     },
 
     async markCleared(kind, subjectKey, runId, at) {
+      await fence(runId);
       const rows = await tx
         .update(reconCases)
         .set({ clearedAt: at })
@@ -450,7 +477,9 @@ export function createReconRepo(tx: Tx): ReconRepo {
     },
 
     async appendCaseEvent(caseId, e) {
-      await appendEvent(caseId, e);
+      if (e.runId === undefined) return appendEvent(caseId, e);
+      await fence(e.runId);
+      await appendEvent(caseId, { ...e, detail: { ...(e.detail ?? {}), runId: e.runId } });
     },
   };
 }

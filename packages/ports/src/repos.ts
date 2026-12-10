@@ -1178,6 +1178,17 @@ export interface RecoveryRepo {
 // ---- reconciliation (Phase 6) -------------------------------------------------------------------------
 // The kinds mirror `ReconKind` and `ReconSeverity` in @settle/domain (ports may import only contracts).
 
+/** How long recon observations are kept (the retention loop purges older ones; `previousReading` reads no older run). */
+export const RECON_OBSERVATION_RETENTION_MS = 30 * 86_400_000;
+
+/** A run's writes after it stopped running (marked abandoned, or finished): refused, nothing written. */
+export class ReconRunNotRunningError extends Error {
+  constructor(readonly runId: string) {
+    super(`recon run ${runId} is not running`);
+    this.name = "ReconRunNotRunningError";
+  }
+}
+
 export type ReconCaseKind =
   | "wallet_shortfall"
   | "wallet_surplus"
@@ -1334,6 +1345,8 @@ export interface ReconRepo {
    * The subject's reading in the most recent `completed` or `partial` run started before `beforeStartedAt` that read
    * it: a run with an `unchecked` observation of `subjectKey` (of any kind) is skipped. Its observation of `kind`
    * gives the direction, or `none` when it stored none (read and explained). Null when no earlier run read it (D4).
+   * Runs started more than `RECON_OBSERVATION_RETENTION_MS` before `beforeStartedAt` are not read: their observations
+   * may have been purged, so their silence proves nothing.
    */
   previousReading(kind: ReconCaseKind, subjectKey: string, beforeStartedAt: Date): Promise<{ direction: "shortfall" | "surplus" | "none" } | null>;
   /** Every wallet address on `chain` with the wallet account that owns it. */
@@ -1363,12 +1376,17 @@ export interface ReconRepo {
   /** Payouts and transfers in a non-terminal state last changed before `before`; `since` is that change. */
   stuck(before: Date): Promise<Array<{ kind: "stuck_payout" | "stuck_transfer"; id: string; userId: string; amount: Usd; since: Date }>>;
   unsupportedDeposits(): Promise<Array<{ id: string; userId: string; rawAmount: bigint; tokenContract: string }>>;
+  /**
+   * The run's writes (`observe`, `openOrUpdateCase`, `markCleared`, and `appendCaseEvent` given a `runId`) first take
+   * the run row `FOR SHARE` and throw `ReconRunNotRunningError` unless it is still `running`: a run marked abandoned
+   * writes nothing more.
+   */
   /** Stores one observation; once per run, kind and subject. */
   observe(o: ReconObservation): Promise<void>;
   observation(runId: string, kind: ReconCaseKind, subjectKey: string): Promise<ReconObservation | null>;
   /**
    * Opens a case (event `opened`) or updates the subject's unresolved case: last run, amounts, severity (event `seen`).
-   * A case that had cleared is un-cleared, and its `seen` carries `recurred: true`.
+   * A case that had cleared is un-cleared, and its `seen` carries `recurred: true`. Updating spends no case serial.
    */
   openOrUpdateCase(c: ReconCaseInput): Promise<{ caseId: string; serial: string; opened: boolean }>;
   /** Sets the unresolved case's `cleared_at` once and appends `cleared`. False when none, or already cleared. Never for `payout_mismatch` (D7). */
@@ -1383,7 +1401,8 @@ export interface ReconRepo {
   listCases(f: { status?: ReconCaseStatus; severity?: ReconCaseSeverity }): Promise<ReconCase[]>;
   /** Oldest first. */
   caseEvents(caseId: string): Promise<ReconCaseEvent[]>;
-  appendCaseEvent(caseId: string, e: { at: Date; actor: string; event: ReconCaseEventKind; detail?: Record<string, unknown> }): Promise<void>;
+  /** With `runId`, fenced on that run like the run's other writes (and the run id is added to the detail). */
+  appendCaseEvent(caseId: string, e: { at: Date; actor: string; event: ReconCaseEventKind; detail?: Record<string, unknown>; runId?: string }): Promise<void>;
 }
 
 // ---- adjustments (Phase 6, D9: maker and checker) -------------------------------------------------------
