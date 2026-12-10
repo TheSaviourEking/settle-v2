@@ -90,6 +90,9 @@ describe("configRepo", () => {
     // And 0029 version 5 of risk_settings (the sanctions list guards): its config part only, as for 0014.
     const sanctions = readFileSync(fileURLToPath(new URL("../../migrations/0029_sanctions_list.sql", import.meta.url)), "utf8");
     await t.owner.unsafe(sanctions.slice(sanctions.indexOf("INSERT INTO config_versions")));
+    // And 0035 version 6 of risk_settings (the reconciliation and adjustment settings): its config part only.
+    const recon = readFileSync(fileURLToPath(new URL("../../migrations/0035_config_recon.sql", import.meta.url)), "utf8");
+    await t.owner.unsafe(recon.slice(recon.indexOf("INSERT INTO config_versions")));
     // The migrations take effect at their run time, in database time: read a second later by the same clock, never the
     // host's (the database's clock can run ahead of it).
     const [clock] = await t.owner<{ at: Date }[]>`select now() + interval '1 second' as at`;
@@ -99,9 +102,9 @@ describe("configRepo", () => {
     expect((await effective("limit_tiers")).value).toEqual({
       tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } },
     });
-    expect((await effective("risk_settings")).version).toBe(5);
+    expect((await effective("risk_settings")).version).toBe(6);
     expect((await effective("feature_flags")).version).toBe(4);
-    expect((await effective("risk_settings")).value).toEqual({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90, sanctionsMinAddresses: 1000, sanctionsMaxDropPct: 20 });
+    expect((await effective("risk_settings")).value).toEqual({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90, sanctionsMinAddresses: 1000, sanctionsMaxDropPct: 20, reconInfoBelowUsd: "1.00", reconStuckSeconds: 1800, reconPayoutFeeAllowanceUsd: "0.50", adjustmentOwnerAboveUsd: "100.00", adjustmentMaxUsd: "10000.00" });
     expect((await effective("feature_flags")).value).toEqual({ payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true });
   });
 });

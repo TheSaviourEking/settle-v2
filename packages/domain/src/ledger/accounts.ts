@@ -3,7 +3,7 @@ import type { AccountKind, Asset, NormalSide } from "@settle/contracts";
 export type { AccountKind, NormalSide } from "@settle/contracts";
 
 export const normalSide = (kind: AccountKind): NormalSide =>
-  kind === "holder" || kind === "settle_network_costs" || kind === "settle_fee_wallet" ? "debit" : "credit";
+  kind === "holder" || kind === "settle_network_costs" || kind === "settle_fee_wallet" || kind === "settle_losses" ? "debit" : "credit";
 
 /** Throws if a key segment is empty or contains the ":" separator (keeps keys unambiguous). */
 export function assertSegment(name: string, value: string): string {
@@ -20,3 +20,6 @@ export const holder = (provider: string, providerAccountId: string, asset: Asset
 export const settleFees = (): string => "settle:fees";
 export const settleFeeWallet = (): string => "settle:fee_wallet";
 export const settleNetworkCosts = (): string => "settle:network_costs";
+export const settleSuspense = (): string => "settle:suspense";
+export const settleLosses = (): string => "settle:losses";
+export const externalFeeSweeps = (): string => "external:fee_sweeps";

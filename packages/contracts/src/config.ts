@@ -87,13 +87,26 @@ export const riskSettingsShape = z
     sanctionsMinAddresses: z.number().int().min(1),
     /** The largest drop, in percent of the stored list (in total and per address family), a new list may make. */
     sanctionsMaxDropPct: z.number().int().min(1).max(100),
+    /** Reconciliation: a difference below this is recorded as information and opens no case. */
+    reconInfoBelowUsd: usdString.default("1.00"),
+    /** Reconciliation: a payout or transfer still in flight after this long is reported as stuck (5 minutes to 1 day). */
+    reconStuckSeconds: z.number().int().min(300).max(86_400).default(1_800),
+    /** Reconciliation: the most a payout's actual network cost may differ from its quoted cost before it is a difference. */
+    reconPayoutFeeAllowanceUsd: usdString.default("0.50"),
+    /** An adjustment above this needs an Owner to approve it. */
+    adjustmentOwnerAboveUsd: usdString.default("100.00"),
+    /** The largest adjustment that can be proposed; a proposal above it is refused. */
+    adjustmentMaxUsd: usdString.default("10000.00"),
   })
   .strict()
   .superRefine((v, ctx) => {
-    for (const k of ["minCashoutUsd", "sendFeeMinUsd", "minSendUsd"] as const) {
+    for (const k of ["minCashoutUsd", "sendFeeMinUsd", "minSendUsd", "reconInfoBelowUsd", "reconPayoutFeeAllowanceUsd", "adjustmentOwnerAboveUsd", "adjustmentMaxUsd"] as const) {
       if (isUsd(v[k]) && !positiveUsd(v[k])) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: [k], message: "must be greater than 0" });
       }
+    }
+    if (isUsd(v.adjustmentMaxUsd) && isUsd(v.adjustmentOwnerAboveUsd) && parseUsd(v.adjustmentMaxUsd) < parseUsd(v.adjustmentOwnerAboveUsd)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["adjustmentMaxUsd"], message: "must be at least adjustmentOwnerAboveUsd" });
     }
   });
 export const featureFlagsShape = z
@@ -124,7 +137,7 @@ export type FeatureFlags = z.infer<typeof featureFlagsShape>;
  * The rule that spans two config kinds: the smallest cash-out, and the smallest send, must fit the
  * lowest tier's per-transaction limit, or no one on that tier could ever do it. Returns the problem, or null.
  */
-export function limitsConflictWithRisk(limits: LimitTiers, risk: RiskSettings): string | null {
+export function limitsConflictWithRisk(limits: LimitTiers, risk: Pick<RiskSettings, "minCashoutUsd" | "minSendUsd">): string | null {
   const perTx = parseUsd(limits.tiers["1"].perTxUsd);
   if (parseUsd(risk.minCashoutUsd) > perTx) return "minCashoutUsd exceeds tier 1 perTxUsd";
   if (parseUsd(risk.minSendUsd) > perTx) return "minSendUsd exceeds tier 1 perTxUsd";
@@ -166,6 +179,12 @@ const ADDED_RISK_KEYS = {
   bvnMinConfidence: 90,
   sanctionsMinAddresses: 1_000,
   sanctionsMaxDropPct: 20,
+  /** 0035 (Phase 6). */
+  reconInfoBelowUsd: "1.00",
+  reconStuckSeconds: 1_800,
+  reconPayoutFeeAllowanceUsd: "0.50",
+  adjustmentOwnerAboveUsd: "100.00",
+  adjustmentMaxUsd: "10000.00",
 } as const;
 const ADDED_FLAGS = { sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true } as const;
 /** `inDailyUsd` per tier (0026). */

@@ -97,3 +97,12 @@ describe("key builders", () => {
     expect(() => holder("", "b", "USDC")).toThrow(RangeError);
   });
 });
+
+describe("Phase 6 accounts", () => {
+  it("settle_losses is debit-normal, settle_suspense credit-normal, and the keys are fixed", async () => {
+    const a = await import("./accounts.js");
+    expect(a.normalSide("settle_losses")).toBe("debit");
+    expect(a.normalSide("settle_suspense")).toBe("credit");
+    expect([a.settleSuspense(), a.settleLosses(), a.externalFeeSweeps()]).toEqual(["settle:suspense", "settle:losses", "external:fee_sweeps"]);
+  });
+});

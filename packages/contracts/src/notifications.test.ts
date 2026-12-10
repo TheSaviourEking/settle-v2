@@ -297,3 +297,14 @@ describe("Phase 5 copy (Task 11)", () => {
     }
   });
 });
+
+describe("admin_invite", () => {
+  it("admin_invite renders the link and the role, with no exclamation mark", () => {
+    const r = renderNotification("admin_invite", { inviter: "Ada", role: "Operations", link: "https://admin.settleme.cash/invite/abc" });
+    expect(r.subject).toBe("You're invited to Settle Admin");
+    expect(r.text).toBe("Ada invited you to Settle Admin as Operations. Create your passkey within 48 hours: https://admin.settleme.cash/invite/abc. If you weren't expecting this, you can ignore this email.");
+    expect(r.html).toContain("https://admin.settleme.cash/invite/abc");
+    expect(r.sms).toBe("");
+    expect(`${r.subject}${r.text}`).not.toContain("!");
+  });
+});
