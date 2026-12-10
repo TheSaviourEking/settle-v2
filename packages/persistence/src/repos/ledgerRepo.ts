@@ -1,9 +1,10 @@
 import { newId, type AccountKind, type Posting } from "@settle/contracts";
 import { displayBalance, draftEntry, IdempotencyConflictError, normalSide } from "@settle/domain";
 import type { LedgerEntryLine, LedgerRepo } from "@settle/ports";
-import { desc, eq, sql } from "drizzle-orm";
+import { asc, desc, eq, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { accountBalances, journalEntries, ledgerAccounts, postings } from "../schema/index.js";
+import { UUID } from "./uuid.js";
 
 export function createLedgerRepo(tx: Tx): LedgerRepo {
   async function accountKind(key: string): Promise<AccountKind> {
@@ -58,6 +59,21 @@ export function createLedgerRepo(tx: Tx): LedgerRepo {
     async exists(key) {
       const [row] = await tx.select({ key: ledgerAccounts.key }).from(ledgerAccounts).where(eq(ledgerAccounts.key, key));
       return row !== undefined;
+    },
+
+    async entry(entryId) {
+      if (!UUID.test(entryId)) return null;
+      const [e] = await tx
+        .select({ kind: journalEntries.kind, idempotencyKey: journalEntries.idempotencyKey, cause: journalEntries.cause })
+        .from(journalEntries)
+        .where(eq(journalEntries.id, entryId));
+      if (!e) return null;
+      const lines = await tx
+        .select({ accountKey: postings.accountKey, amount: postings.amount })
+        .from(postings)
+        .where(eq(postings.entryId, entryId))
+        .orderBy(asc(postings.accountKey), asc(postings.amount));
+      return { kind: e.kind, idempotencyKey: e.idempotencyKey, cause: e.cause, postings: lines };
     },
 
     async balance(key) {

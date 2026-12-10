@@ -196,9 +196,9 @@ describe("recon cases", () => {
   it("one unresolved case per kind and subject, and a resolved case stays resolved", async () => {
     const first = await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r1)));
     expect(first).toMatchObject({ opened: true, serial: "D-1001" });
-    expect(await t.uow.run((r) => r.recon.caseById(first.caseId))).toMatchObject({ id: first.caseId, serial: "D-1001" });
-    expect(await t.uow.run((r) => r.recon.caseById(newId()))).toBeNull();
-    expect(await t.uow.run((r) => r.recon.caseById("D-1001"))).toBeNull();
+    expect(await asOwner((r) => r.recon.caseForUpdate(first.caseId))).toMatchObject({ id: first.caseId, serial: "D-1001" });
+    expect(await asOwner((r) => r.recon.caseForUpdate(newId()))).toBeNull();
+    expect(await asOwner((r) => r.recon.caseForUpdate("D-1001"))).toBeNull();
     // Another kind on the same subject is another case.
     expect(await t.uow.run((r) => r.recon.openOrUpdateCase(caseInput(r1, { kind: "wallet_surplus", severity: "warn" })))).toMatchObject({ opened: true, serial: "D-1002" });
     expect(await dbError(t.owner`insert into recon_cases (id, kind, subject_key, severity, amount, opened_run_id, last_run_id, opened_at)

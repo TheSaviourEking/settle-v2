@@ -36,6 +36,12 @@ const COUNTERPARTS: ReadonlyMap<string, AccountKind> = new Map<string, AccountKi
 
 type AdjustmentAction = "adjustment:propose" | "adjustment:approve" | "adjustment:reject" | "adjustment:cancel";
 
+/**
+ * Who an expiry is recorded as, in its audit row and case event. An expiry is no admin's decision: the admin whose
+ * decide call found it expired is named only in the audit note (and the request id), never in `admin_id`.
+ */
+export const ADJUSTMENT_SYSTEM_ACTOR = "system";
+
 /** The audit row of an adjustment step (D17): the admin, the request, and what it moves (`"{template} {amount}"`). */
 const auditRow = (a: AdminActor, at: Date, action: AdjustmentAction, adj: { serial: string; template: AdjustmentTemplate; amount: Usd }, note: string): AuditRow => ({
   at,
@@ -65,7 +71,7 @@ async function caseEvent(r: Repos, adj: Adjustment, at: Date, actor: string, eve
   await r.recon.appendCaseEvent(adj.reconCaseId, { at, actor, event, detail: { adjustmentId: adj.id, serial: adj.serial, ...detail } });
 }
 
-/** The journal draft of a template spec (never a reversal's: see `draftOf`). Throws `RangeError` for a malformed spec. */
+/** The journal draft of a template spec (a reversal's comes from the stored entry). Throws `RangeError` for a malformed spec. */
 function templateEntry(spec: StoredAdjustmentSpec, id: string): JournalDraft {
   if (spec.template === "reverse") throw new RangeError("a reversal has no template entry");
   return adjustmentEntry(spec, id);
@@ -84,6 +90,18 @@ async function reversalRefusal(r: Repos, orig: Adjustment, selfId: string | null
   return null;
 }
 
+/**
+ * The reversal of `orig`: the negation of the postings actually stored under its entry, not a rebuild from its spec.
+ * Throws when the entry is missing or is not the original's own adjustment entry.
+ */
+async function reversalOf(r: Repos, orig: Adjustment, reversalId: string): Promise<JournalDraft> {
+  const stored = orig.entryId === null ? null : await r.ledger.entry(orig.entryId);
+  if (!stored || stored.kind !== "adjustment" || stored.idempotencyKey !== `adjustment:${orig.id}`) {
+    throw new Error(`adjustment ${orig.id}'s entry ${orig.entryId ?? "none"} is not its own adjustment entry`);
+  }
+  return reverseEntry(stored, reversalId);
+}
+
 /** The original of a reversal, held `FOR UPDATE`. */
 async function lockedOriginal(r: Repos, idOrSerial: string): Promise<Adjustment | null> {
   const seen = await r.adjustments.get(idOrSerial);
@@ -94,8 +112,8 @@ async function lockedOriginal(r: Repos, idOrSerial: string): Promise<Adjustment 
  * The maker's step (D9): records a `proposed` adjustment. Needs `adjustments.propose` (the session's role), a reason
  * that passes `checkNote`, an amount within `adjustmentMaxUsd`, and every account the spec names (a user's available
  * balance, a holder) existing. A `reverse` names an approved, posted adjustment that is not a reversal and has no live
- * reversal (refused `ADJUSTMENT_NOT_PENDING`). A linked case (`reconCaseSerial`) must be unresolved, and gets
- * `adjustment_proposed`. Audits `adjustment:propose` (REC) in the same transaction. Nothing posts until another admin
+ * reversal (refused `ADJUSTMENT_NOT_PENDING`). A linked case (`reconCaseSerial`), held `FOR UPDATE`, must be
+ * unresolved (`RECON_CASE_RESOLVED`) with no other proposed adjustment (`CONFLICT`), and gets `adjustment_proposed`. Audits `adjustment:propose` (REC) in the same transaction. Nothing posts until another admin
  * approves.
  */
 export async function proposeAdjustment(
@@ -136,9 +154,13 @@ export async function proposeAdjustment(
     if (spec.amount > parseUsd(risk.adjustmentMaxUsd)) return rejected("ADJUSTMENT_TOO_LARGE", `An adjustment can be at most $${risk.adjustmentMaxUsd}.`);
     let reconCaseId: string | null = null;
     if (i.reconCaseSerial !== undefined) {
-      const c = await r.recon.caseBySerial(i.reconCaseSerial);
+      const seen = await r.recon.caseBySerial(i.reconCaseSerial);
+      // Held FOR UPDATE, so two proposals on one case cannot both pass the check below.
+      const c = seen ? await r.recon.caseForUpdate(seen.id) : null;
       if (!c) return rejected("NOT_FOUND", `There is no case ${i.reconCaseSerial}.`);
       if (c.status === "resolved") return rejected("RECON_CASE_RESOLVED", `Case ${c.serial} is already resolved.`);
+      const pending = await r.adjustments.proposedForCase(c.id);
+      if (pending) return rejected("CONFLICT", `Case ${c.serial} already has a pending adjustment, ${pending.serial}. Decide or cancel it first.`);
       reconCaseId = c.id;
     }
     const { serial } = await r.adjustments.propose({ id, spec, ...userId, reconCaseId, reason: reason.note, proposedBy: a.adminId, proposedAt: at });
@@ -149,14 +171,17 @@ export async function proposeAdjustment(
 }
 
 /**
- * The checker's step (D9), in one transaction under the adjustment's row lock:
+ * The checker's step (D9). A session whose role may not `adjustments.approve` is refused (`ADMIN_FORBIDDEN`) before
+ * anything is read. Then, in one transaction under the adjustment's row lock:
  * 1. Only a `proposed` adjustment (`ADJUSTMENT_NOT_PENDING`).
- * 2. One proposed `ADJUSTMENT_EXPIRY_MS` ago or more is marked `cancelled` (no decider, note `expired`, and
- *    `adjustment_cancelled` on its case), committed, and refused `ADJUSTMENT_EXPIRED`.
+ * 2. One proposed `ADJUSTMENT_EXPIRY_MS` ago or more is marked `cancelled` (no decider, note `expired`), with
+ *    `adjustment_cancelled` on its case and an `adjustment:expire` audit row, both as `system` (the triggering admin
+ *    only in the note); committed, and refused `ADJUSTMENT_EXPIRED`.
  * 3. Never the maker, from any session (`ADJUSTMENT_SAME_ADMIN`).
  * 4. The checker's role and status are read from the database here, not from the session: an active admin who may
  *    `adjustments.approve` (`ADMIN_FORBIDDEN`), an owner when `needsOwner` applies (`ADJUSTMENT_NEEDS_OWNER`).
- * 5. Approve: builds the entry (a reversal re-checks its original, held `FOR UPDATE`); refuses
+ * 5. Approve: builds the entry (a reversal re-checks its original, held `FOR UPDATE`, and negates the postings stored
+ *    under its entry); refuses `RECON_CASE_RESOLVED` when the linked case, held `FOR UPDATE`, was resolved since; refuses
  *    `ADJUSTMENT_INSUFFICIENT` when it would take any user's available balance below zero, read under the user-row
  *    lock (D10: no debt model); creates the settle-side counterparts; then approves, posts and records the entry
  *    (`setEntry`), and resolves a linked case with `adjustment_posted`. Reject: marks it `rejected` and appends
@@ -169,6 +194,9 @@ export async function decideAdjustment(
   a: AdminActor,
   i: { serial: string; decision: "approve" | "reject"; note: string },
 ): Promise<Outcome<{ status: "approved" | "rejected"; entryId?: string }>> {
+  // The session's role first: a caller who may not decide must not even commit an expiry. The role is read again
+  // from the database below.
+  if (!can(a.role, "adjustments.approve")) return rejected("ADMIN_FORBIDDEN", "Your role cannot decide adjustments.");
   const decision = noteOf(i.note);
   if ("refused" in decision) return decision.refused;
   const { note } = decision;
@@ -179,7 +207,18 @@ export async function decideAdjustment(
     if (adj.status !== "proposed") return rejected("ADJUSTMENT_NOT_PENDING", `${adj.serial} is ${adj.status}, not waiting for a decision.`);
     if (at.getTime() - adj.proposedAt.getTime() >= ADJUSTMENT_EXPIRY_MS) {
       if (!(await r.adjustments.decide(adj.id, { status: "cancelled", by: null, at, note: "expired" }))) throw new Error(`adjustment ${adj.id} did not expire under its row lock`);
-      await caseEvent(r, adj, at, a.adminId, "adjustment_cancelled", { reason: "expired" });
+      await caseEvent(r, adj, at, ADJUSTMENT_SYSTEM_ACTOR, "adjustment_cancelled", { reason: "expired" });
+      await r.compliance.audit({
+        at,
+        actor: ADJUSTMENT_SYSTEM_ACTOR,
+        action: "adjustment:expire",
+        subjectId: adj.serial,
+        note: `expired on decide by ${a.adminId}`,
+        category: "REC",
+        target: adj.serial,
+        after: `${adj.template} ${formatUsd(adj.amount)}`,
+        requestId: a.requestId,
+      });
       return rejected("ADJUSTMENT_EXPIRED", `${adj.serial} was proposed 7 or more days ago and has expired. Propose it again.`);
     }
     if (adj.proposedBy === a.adminId) return rejected("ADJUSTMENT_SAME_ADMIN", "Another admin must decide an adjustment you proposed.");
@@ -204,9 +243,15 @@ export async function decideAdjustment(
       if (!orig) throw new Error(`adjustment ${adj.id} reverses a missing adjustment`);
       const refusal = await reversalRefusal(r, orig, adj.id);
       if (refusal) return refusal;
-      draft = reverseEntry(templateEntry(orig.spec, orig.id), adj.id);
+      draft = await reversalOf(r, orig, adj.id);
     } else {
       draft = templateEntry(adj.spec, adj.id);
+    }
+    // The linked case, held FOR UPDATE: one resolved since the proposal is never corrected twice.
+    const linked = adj.reconCaseId === null ? null : await r.recon.caseForUpdate(adj.reconCaseId);
+    if (adj.reconCaseId !== null && !linked) throw new Error(`adjustment ${adj.id} links a missing case`);
+    if (linked?.status === "resolved") {
+      return rejected("RECON_CASE_RESOLVED", `Case ${linked.serial} was resolved after ${adj.serial} was proposed. Reject or cancel it instead.`);
     }
     for (const d of debitedUsers(draft)) {
       await r.accounts.lockCashoutProfile(d.userId);
@@ -222,11 +267,9 @@ export async function decideAdjustment(
     if (!(await r.adjustments.decide(adj.id, { status: "approved", by: a.adminId, at, note }))) throw new Error(`adjustment ${adj.id} was not approved under its row lock`);
     const { entryId } = await r.ledger.post(draft);
     if (!(await r.adjustments.setEntry(adj.id, entryId))) throw new Error(`adjustment ${adj.id} did not record entry ${entryId}`);
-    if (adj.reconCaseId !== null) {
+    if (linked) {
       await caseEvent(r, adj, at, a.adminId, "adjustment_posted", { entryId });
-      const c = await r.recon.caseById(adj.reconCaseId);
-      // A case resolved since the proposal keeps its resolution: the posted event still records the adjustment.
-      if (c && c.status !== "resolved") await r.recon.resolve(c.serial, { by: a.adminId, note, at, adjustmentId: adj.id });
+      if (!(await r.recon.resolve(linked.serial, { by: a.adminId, note, at, adjustmentId: adj.id }))) throw new Error(`case ${linked.serial} was not resolved under its row lock`);
     }
     await r.compliance.audit(auditRow(a, at, "adjustment:approve", audited, note));
     return ok({ status: "approved", entryId });

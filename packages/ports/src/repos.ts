@@ -17,6 +17,8 @@ export interface LedgerRepo {
   post(d: JournalDraft): Promise<{ entryId: string; created: boolean }>;
   /** Whether the account exists. */
   exists(key: string): Promise<boolean>;
+  /** A stored entry as posted (kind, key, cause, postings in account-key order), or null. */
+  entry(entryId: string): Promise<JournalDraft | null>;
   /** Display balance (positive in the account's normal side). Throws for an unknown account. */
   balance(key: string): Promise<bigint>;
   /** Most recent first. */
@@ -1432,7 +1434,8 @@ export interface ReconRepo {
   /** Only an unresolved case; appends `resolved`. A resolved case is final (a trigger binds the owner too). */
   resolve(serial: string, r: { by: string; note: string; at: Date; adjustmentId?: string }): Promise<boolean>;
   caseBySerial(serial: string): Promise<ReconCase | null>;
-  caseById(id: string): Promise<ReconCase | null>;
+  /** Holds the case row (`FOR UPDATE`) for the rest of the transaction. Null for an unknown id. */
+  caseForUpdate(id: string): Promise<ReconCase | null>;
   /** Newest first. */
   listCases(f: { status?: ReconCaseStatus; severity?: ReconCaseSeverity }): Promise<ReconCase[]>;
   /** Oldest first. */
@@ -1490,6 +1493,8 @@ export interface AdjustmentRepo {
   forUpdate(serial: string): Promise<Adjustment | null>;
   /** The `proposed` or `approved` reversal of the adjustment `id`, if any (an index allows one at a time). */
   liveReversalOf(id: string): Promise<Adjustment | null>;
+  /** The `proposed` adjustment linked to the case, if any. */
+  proposedForCase(caseId: string): Promise<Adjustment | null>;
   /** Only from `proposed` (false otherwise). `by` is null for an expiry. */
   decide(id: string, d: { status: "approved" | "rejected" | "cancelled"; by: string | null; at: Date; note: string }): Promise<boolean>;
   /** Records the posted entry, once, on an approved row (false otherwise). Called after `ledger.post`. */

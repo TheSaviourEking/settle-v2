@@ -53,6 +53,21 @@ describe("LedgerRepo", () => {
     expect(await uow.run((r) => r.ledger.exists(userAvailable("u2")))).toBe(false);
   });
 
+  it("entry reads a posted entry back as stored", async () => {
+    const { uow } = ctx;
+    await ensureDepositAccounts(uow);
+    const { entryId } = await uow.run((r) => r.ledger.post(deposit()));
+    const d = deposit();
+    expect(await uow.run((r) => r.ledger.entry(entryId))).toEqual({
+      kind: d.kind,
+      idempotencyKey: d.idempotencyKey,
+      cause: d.cause,
+      postings: [...d.postings].sort((a, b) => (a.accountKey < b.accountKey ? -1 : 1)),
+    });
+    expect(await uow.run((r) => r.ledger.entry("0192f0a0-0000-7000-8000-0000000000ff"))).toBeNull();
+    expect(await uow.run((r) => r.ledger.entry("nope"))).toBeNull();
+  });
+
   it("round-trips amounts beyond Number precision exactly", async () => {
     const { uow } = ctx;
     await ensureDepositAccounts(uow);

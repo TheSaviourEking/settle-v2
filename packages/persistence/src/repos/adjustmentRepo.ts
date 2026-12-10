@@ -3,8 +3,7 @@ import type { Adjustment, AdjustmentRepo, StoredAdjustmentSpec } from "@settle/p
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { adjustments } from "../schema/index.js";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { UUID } from "./uuid.js";
 
 /** jsonb holds no bigint: the amount is stored as a decimal string (a CHECK ties it to the amount column). */
 const specToJson = (spec: StoredAdjustmentSpec): Record<string, string> =>
@@ -84,6 +83,16 @@ export function createAdjustmentRepo(tx: Tx): AdjustmentRepo {
         .select()
         .from(adjustments)
         .where(and(eq(adjustments.reversesId, id), inArray(adjustments.status, ["proposed", "approved"])));
+      return r ? toAdjustment(r) : null;
+    },
+
+    async proposedForCase(caseId) {
+      const [r] = await tx
+        .select()
+        .from(adjustments)
+        .where(and(eq(adjustments.reconCaseId, caseId), eq(adjustments.status, "proposed")))
+        .orderBy(desc(adjustments.proposedAt), desc(adjustments.id))
+        .limit(1);
       return r ? toAdjustment(r) : null;
     },
 

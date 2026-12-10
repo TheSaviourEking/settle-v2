@@ -3,8 +3,7 @@ import { RECON_OBSERVATION_RETENTION_MS, ReconRunNotRunningError, type ReconCase
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { payouts, reconCaseEvents, reconCases, reconObservations, reconRuns } from "../schema/index.js";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { UUID } from "./uuid.js";
 
 /** The actor of the worker's own case events. */
 const RECON_ACTOR = "recon";
@@ -481,9 +480,9 @@ export function createReconRepo(tx: Tx): ReconRepo {
       return r ? toCase(r) : null;
     },
 
-    async caseById(id) {
+    async caseForUpdate(id) {
       if (!UUID.test(id)) return null;
-      const [r] = await tx.select().from(reconCases).where(eq(reconCases.id, id));
+      const [r] = await tx.select().from(reconCases).where(eq(reconCases.id, id)).for("update");
       return r ? toCase(r) : null;
     },
 

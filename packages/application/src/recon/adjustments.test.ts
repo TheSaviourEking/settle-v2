@@ -55,8 +55,8 @@ async function posted(spec: AdjustmentSpec | { template: "reverse"; of: string }
 }
 
 const row = async (serial: string) =>
-  (await t.owner<{ id: string; status: string; decided_by: string | null; decision_note: string | null; entry_id: string | null; reverses_id: string | null }[]>`
-    select id, status, decided_by, decision_note, entry_id, reverses_id from adjustments where serial = ${serial}`)[0];
+  (await t.owner<{ id: string; status: string; decided_by: string | null; decision_note: string | null; decided_at: Date | null; entry_id: string | null; reverses_id: string | null }[]>`
+    select id, status, decided_by, decision_note, decided_at, entry_id, reverses_id from adjustments where serial = ${serial}`)[0];
 const entries = () => t.owner<{ id: string; idempotency_key: string }[]>`select id, idempotency_key from journal_entries where kind = 'adjustment' order by created_at, id`;
 const postingsOf = (entryId: string) => t.owner<{ account_key: string; amount: string }[]>`select account_key, amount::text from postings where entry_id = ${entryId} order by account_key`;
 const available = () => t.uow.run((r) => r.ledger.balance(userAvailable(ADA)));
@@ -251,11 +251,94 @@ describe("adjustments: maker and checker", () => {
     expect(code(await approve(serial))).toBe("ADJUSTMENT_EXPIRED");
     expect(await row(serial)).toMatchObject({ status: "cancelled", decided_by: null, decision_note: "expired", entry_id: null });
     expect(await caseEvents(caseSerial)).toEqual(["opened", "adjustment_proposed", "adjustment_cancelled"]);
+    // The expiry is the system's, not the triggering admin's decision: no admin_id, the trigger named in the note.
+    expect(await t.owner`select e.actor, e.detail from recon_case_events e join recon_cases c on c.id = e.case_id
+      where c.serial = ${caseSerial} and e.event = 'adjustment_cancelled'`).toEqual([{ actor: "system", detail: expect.objectContaining({ reason: "expired", serial }) }]);
+    const expiry = await t.owner`select actor, action, subject_id, note, admin_id, category, target, after, request_id from ops_audit where action = 'adjustment:expire'`;
+    expect(expiry).toEqual([
+      { actor: "system", action: "adjustment:expire", subject_id: serial, note: `expired on decide by ${CHECKER}`, admin_id: null, category: "REC", target: serial, after: "credit_user $75.00", request_id: "req-a2" },
+    ]);
     expect(await caseRow(caseSerial)).toMatchObject({ status: "open" });
     expect(code(await decideAdjustment(deps(), CHECKER_A, { serial, decision: "reject", note: "late" }))).toBe("ADJUSTMENT_NOT_PENDING");
     expect(await entries()).toEqual([]);
     // One a millisecond short of 7 days still decides.
     expect(value(await approve(young)).status).toBe("approved");
+  });
+
+  it("a read-only session cannot trigger an expiry", async () => {
+    const serial = await propose();
+    clock.advance(8 * DAY);
+    expect(code(await approve(serial, actor(DEMOTED, "read_only")))).toBe("ADMIN_FORBIDDEN");
+    expect(code(await approve(serial, actor(DEMOTED, "support")))).toBe("ADMIN_FORBIDDEN");
+    expect(await row(serial)).toMatchObject({ status: "proposed", decided_at: null });
+    expect((await audits()).map((a) => a.action)).toEqual(["adjustment:propose"]);
+  });
+
+  it("two proposals on one case: the second is refused", async () => {
+    const caseSerial = await openCase();
+    const first = await propose(credit(), { reconCaseSerial: caseSerial });
+    expect(code(await proposeAdjustment(deps(), CHECKER_A, { spec: credit($(5)), reconCaseSerial: caseSerial, reason: "the rest" }))).toBe("CONFLICT");
+    expect(await t.owner`select serial from adjustments`).toEqual([{ serial: first }]);
+    // Once the first is rejected the case is free for another.
+    value(await decideAdjustment(deps(), CHECKER_A, { serial: first, decision: "reject", note: "wrong amount" }));
+    expect(await propose(credit($(5)), { reconCaseSerial: caseSerial })).toBe("ADJ-1002");
+  });
+
+  it("approving after the linked case was resolved posts nothing", async () => {
+    const caseSerial = await openCase();
+    const serial = await propose(credit(), { reconCaseSerial: caseSerial });
+    await t.adminUow.run((r) => r.recon.resolve(caseSerial, { by: CHECKER, note: "explained by a late deposit", at: clock.now() }));
+    expect(code(await approve(serial))).toBe("RECON_CASE_RESOLVED");
+    expect(await row(serial)).toMatchObject({ status: "proposed", entry_id: null });
+    expect(await entries()).toEqual([]);
+    expect(await available()).toBe(0n);
+    expect(await caseRow(caseSerial)).toEqual({ status: "resolved", adjustment_id: null });
+  });
+
+  it("an audit write that fails during approve rolls back the post, the status, entry_id and the case", async () => {
+    const caseSerial = await openCase();
+    const serial = await propose(credit(), { reconCaseSerial: caseSerial });
+    const noAudit = failing((r) => ({ compliance: { ...r.compliance, audit: async () => Promise.reject(new Error("audit failed")) } }));
+    await expect(approve(serial, CHECKER_A, noAudit)).rejects.toThrow("audit failed");
+    expect(await row(serial)).toMatchObject({ status: "proposed", decided_by: null, entry_id: null });
+    expect(await entries()).toEqual([]);
+    expect(await available()).toBe(0n);
+    expect(await caseRow(caseSerial)).toEqual({ status: "open", adjustment_id: null });
+    expect(await caseEvents(caseSerial)).toEqual(["opened", "adjustment_proposed"]);
+  });
+
+  it("two concurrent approvals post once; the other is refused", async () => {
+    const serial = await propose();
+    const outs = await Promise.all([approve(serial, CHECKER_A), approve(serial, BOSS_A)]);
+    expect(outs.map(code).sort()).toEqual(["ADJUSTMENT_NOT_PENDING", "ok"]);
+    expect(await entries()).toHaveLength(1);
+    expect(await available()).toBe($(75));
+  });
+
+  it("a reversal negates the postings stored under the original's entry, not a rebuild of its spec", async () => {
+    const other = holder("fake", "acct-other", "USDC");
+    await t.uow.run((r) => r.ledger.ensureAccount(other, "holder"));
+    const original = await posted(credit($(75)));
+    const reversal = await propose({ template: "reverse", of: original });
+    // A spec read back differently today (another holder) must not change what the reversal posts.
+    const drifted = failing((r) => ({
+      adjustments: {
+        ...r.adjustments,
+        forUpdate: async (s: string) => {
+          const a = await r.adjustments.forUpdate(s);
+          return a && a.serial === original && a.spec.template === "credit_user" ? { ...a, spec: { ...a.spec, holderKey: other } } : a;
+        },
+        get: async (s: string) => {
+          const a = await r.adjustments.get(s);
+          return a && a.serial === original && a.spec.template === "credit_user" ? { ...a, spec: { ...a.spec, holderKey: other } } : a;
+        },
+      },
+    }));
+    const out = value(await approve(reversal, CHECKER_A, drifted));
+    expect(await postingsOf(out.entryId ?? "")).toEqual([
+      { account_key: HOLDER, amount: "-75000000" },
+      { account_key: userAvailable(ADA), amount: "75000000" },
+    ]);
   });
 
   it("a rejection appends adjustment_rejected to the linked case", async () => {
@@ -319,7 +402,7 @@ describe("adjustments: maker and checker", () => {
 
     // The proposal's own audit row rolls back with it too.
     const noAudit = failing((r) => ({ compliance: { ...r.compliance, audit: async () => Promise.reject(new Error("audit failed")) } }));
-    await expect(proposeAdjustment(deps(noAudit), MAKER_A, { spec: credit(), reconCaseSerial: caseSerial, reason: "second try" })).rejects.toThrow("audit failed");
+    await expect(proposeAdjustment(deps(noAudit), MAKER_A, { spec: credit(), reason: "second try" })).rejects.toThrow("audit failed");
     expect(await t.owner`select serial from adjustments`).toEqual([{ serial }]);
     expect(await caseEvents(caseSerial)).toEqual(["opened", "adjustment_proposed"]);
   });
