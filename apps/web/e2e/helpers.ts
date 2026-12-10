@@ -45,11 +45,13 @@ export const BANK = { code: "058", name: "GTBank", account: "0123456789", holder
 export async function lastCode(request: APIRequestContext, contact: string, not?: string): Promise<string> {
   let code = "";
   await expect(async () => {
-    const res = await request.get(`/api/v1/_test/last-code?contact=${encodeURIComponent(contact)}`);
+    // A per-request timeout, so one request stalled behind a busy server is retried instead of spending the
+    // whole budget (seen once under a loaded host).
+    const res = await request.get(`/api/v1/_test/last-code?contact=${encodeURIComponent(contact)}`, { timeout: 1_500 });
     expect(res.ok()).toBe(true);
     code = ((await res.json()) as { code: string }).code;
     expect(code).not.toBe(not);
-  }).toPass({ timeout: 5_000 });
+  }).toPass({ timeout: 10_000 });
   return code;
 }
 
