@@ -263,6 +263,9 @@ export async function runCaseClose(argv: string[], io: CliIo): Promise<number> {
   const n = noteOf(args.values);
   if ("error" in n) return fail(io, n.error, CLOSE_USAGE);
   return withDb(io, { what: "close the case", mutates: true }, async (db) => {
+    // A not_me case is the unfreeze gate's: closing it by hand would take the pressed change out of the chain check.
+    const [kind] = await db.$client<{ kind: string }[]>`select kind from compliance_cases where id = ${caseId}`;
+    if (kind?.kind === "not_me") return fail(io, `case ${caseId} is a not_me case: ops unfreeze closes it; nothing was changed`);
     const at = io.now();
     const closed = await uowOf(db).run(async (r) => {
       if (!(await r.compliance.closeCase(caseId, actorOf(io), n.note, at))) return false;
@@ -334,11 +337,23 @@ function printHeld(io: CliIo, held: RecoveryAttemptSummary[]): void {
   if (held.length > 0) io.out(`${held.length} held recovery(ies): --yes ends them, except each named by --release-recovery <attemptId>, which the sweep then completes`);
 }
 
-/** The chain check (`notMeChain`) for the user: from the subjects of their open `not_me` cases, with the app's TTL. */
-async function chainOf(r: Repos, userId: string, now: Date): Promise<NotMeChain> {
-  const pressed = (await r.compliance.openCasesOf(userId)).filter((c) => c.kind === "not_me").map((c) => c.subjectId);
+/** When the user was last unfrozen (their latest `unfreeze` audit row), or null if never. Read outside the transaction. */
+async function lastUnfreezeOf(db: Db, userId: string): Promise<Date | null> {
+  const [row] = await db.$client<{ at: Date | string | null }[]>`select max(at) as at from ops_audit where action = 'unfreeze' and subject_id = ${userId}`;
+  return row?.at ? new Date(row.at) : null;
+}
+
+/**
+ * The chain check (`notMeChain`) for the user, with the app's TTL. Seeds: the subjects of their open `not_me` cases
+ * and every change undone ("It wasn't me") since their last unfreeze (`since`; ever, if null), so closing a case by
+ * hand never takes a press out of the check.
+ */
+async function chainOf(r: Repos, userId: string, since: Date | null, now: Date): Promise<NotMeChain> {
+  const changes = await r.recovery.contactChangesOf(userId);
+  const seeds = new Set((await r.compliance.openCasesOf(userId)).filter((c) => c.kind === "not_me").map((c) => c.subjectId));
+  for (const c of changes) if (c.undoneAt !== null && (since === null || c.undoneAt.getTime() > since.getTime())) seeds.add(c.id);
   const ttlMs = (await r.config.effective("risk_settings", now)).value.notMeTokenTtlSeconds * 1000;
-  return notMeChain(await r.recovery.contactChangesOf(userId), pressed, ttlMs, now);
+  return notMeChain(changes, [...seeds], ttlMs, now);
 }
 
 const contactsLine = (cs: readonly ContactRef[]): string => cs.map((c) => `${c.kind} ${maskContact(c)}`).join(", ") || "none";
@@ -387,9 +402,10 @@ function printChain(io: CliIo, c: NotMeChain, now: Date): boolean {
  * wasn't me" for it only. An id that is not a held attempt of this user is refused, changing nothing; one already
  * released is skipped with a line.
  *
- * The gate is the clean-account chain check (`notMeChain`, ADR 0013): from the pressed changes of the open `not_me`
- * cases, every change of the user within `notMeTokenTtlSeconds` of one in the chain, both ways. `--yes` refuses,
- * with no override and nothing written, while (a) a change in the chain is still live (the owner presses those
+ * The gate is the clean-account chain check (`notMeChain`, ADR 0013): seeded from the pressed changes of the open
+ * `not_me` cases and every change undone since the user's last unfreeze, it takes in every change within a change's
+ * own window, both ways, and every older live change whose contact is in the earliest change's snapshot. `--yes`
+ * refuses, with no override and nothing changed but an audit of its read (`unfreeze:read-contacts`), while (a) a change in the chain is still live (the owner presses those
  * links newest first if they all still work, else the founder decides) or (b) a change was pressed out of order
  * (it restored nothing: the founder decides). Without `--yes` (a dry run) it prints the chain, the verdict and the
  * earliest change's snapshot masked (the contacts to call), audits that read (`unfreeze:read-contacts`, subject the
@@ -416,8 +432,9 @@ export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
         const userId = await userIdOf(db, username);
         if (!userId) return 0;
         const now = io.now();
+        const since = await lastUnfreezeOf(db, userId);
         await uowOf(db, cipher).run(async (r) => {
-          if (printChain(io, await chainOf(r, userId, now), now)) {
+          if (printChain(io, await chainOf(r, userId, since, now), now)) {
             await r.compliance.audit({ at: now, actor: actorOf(io), action: "unfreeze:read-contacts", subjectId: userId, note: n.note });
           }
           printHeld(io, await r.recovery.attemptSummariesOf(userId, HELD));
@@ -433,16 +450,20 @@ export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
     if (!userId) return fail(io, "no such user");
     const at = io.now();
     const actor = actorOf(io);
-    const done = await uowOf(db, cipher).run(async (r): Promise<string[] | { closed: number; released: number; skipped: string[]; ended: number }> => {
+    const since = await lastUnfreezeOf(db, userId);
+    type Refused = { refused: string[]; opened: boolean };
+    const done = await uowOf(db, cipher).run(async (r): Promise<Refused | { closed: number; released: number; skipped: string[]; ended: number }> => {
       const profile = await r.accounts.lockCashoutProfile(userId);
-      if (!profile?.frozenAt) return [`user ${userId} is not frozen`];
+      if (!profile?.frozenAt) return { refused: [`user ${userId} is not frozen`], opened: false };
       // Every check before any write: a refusal changes nothing.
-      const refusal = refusalOf(await chainOf(r, userId, at), at);
-      if (refusal.length > 0) return refusal;
+      const chain = await chainOf(r, userId, since, at);
+      const opened = chain.chain.length > 0;
+      const refusal = refusalOf(chain, at);
+      if (refusal.length > 0) return { refused: refusal, opened };
       const held = await r.recovery.attemptSummariesOf(userId, HELD);
       const heldIds = new Set(held.map((a) => a.id));
       const foreign = release.find((id) => !heldIds.has(id));
-      if (foreign !== undefined) return [`${foreign} is not a held recovery of user ${userId}`];
+      if (foreign !== undefined) return { refused: [`${foreign} is not a held recovery of user ${userId}`], opened };
       printHeld(io, held);
       await r.accounts.setFrozen(userId, null);
       let closed = 0;
@@ -469,9 +490,11 @@ export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
       }
       return { closed, released, skipped, ended };
     });
-    if (Array.isArray(done)) {
-      const last = done.length - 1;
-      done.forEach((line, i) => (i === last ? fail(io, `${line}; nothing was changed`) : io.err(line)));
+    if ("refused" in done) {
+      // The refused check still opened sealed contacts: that read is audited, in its own transaction (m4).
+      if (done.opened) await uowOf(db).run((r) => r.compliance.audit({ at, actor, action: "unfreeze:read-contacts", subjectId: userId, note: n.note }));
+      const last = done.refused.length - 1;
+      done.refused.forEach((line, i) => (i === last ? fail(io, `${line}; nothing was changed`) : io.err(line)));
       return 1;
     }
     for (const id of done.skipped) io.out(`held recovery ${id} was already released: left for the sweep as it was`);

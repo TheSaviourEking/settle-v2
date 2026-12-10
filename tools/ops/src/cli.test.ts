@@ -89,6 +89,14 @@ describe("ops cases", () => {
 });
 
 describe("ops case:close", () => {
+  it("refuses a not_me case: ops unfreeze closes it", async () => {
+    const id = await openCase(ADA, "not_me");
+    expect(await runCaseClose([id, "--note", "tidying up"], io())).toBe(1);
+    expect(err.join("\n")).toContain(`case ${id} is a not_me case: ops unfreeze closes it; nothing was changed`);
+    expect(await t.owner`select status from compliance_cases where id = ${id}`).toEqual([{ status: "open" }]);
+    expect(await audits()).toEqual([]);
+  });
+
   it("closes a case and audits it", async () => {
     const id = await openCase(ADA, "receive_over_threshold", "2026-12-08");
     expect(await runCaseClose([id, "--note", "a salary, checked"], io())).toBe(0);
@@ -319,6 +327,11 @@ describe("ops unfreeze", () => {
       const clock = new FixedClock(new Date(NOW.getTime() - daysAgo * DAY));
       expect(await notMe({ uow, clock, log: quiet }, { token: notMeToken(SECRET, changeId) })).toEqual({ kind: "ok", value: { frozen: true } });
     }
+    /** Closes Ada's open cases as a hand edit would (status, closed_by, closed_at), outside ops case:close. */
+    const closeAllCases = async (by: string) => {
+      const open = await t.owner<{ id: string }[]>`select id from compliance_cases where user_id = ${ADA} and status = 'open'`;
+      for (const { id } of open) await uow.run((r) => r.compliance.closeCase(id, by, "by hand", NOW));
+    };
     const T_EMAIL = { kind: "email" as const, value: "thief@new.example" };
     const T_PHONE = { kind: "phone" as const, value: "+2348099999999" };
 
@@ -356,7 +369,11 @@ describe("ops unfreeze", () => {
       expect(err.join("\n")).toContain(`change ${t1} made ${new Date(NOW.getTime() - 5 * DAY).toISOString()} new email t···@new.example link works`);
       expect(err.join("\n")).toContain("the owner presses these links, newest first, then run this again; nothing was changed");
       expect((await userRow(ADA))?.frozen_at).not.toBeNull();
-      expect((await audits()).map((a) => a.action)).toEqual(["unfreeze:read-contacts"]);
+      // The dry run's read and the refused --yes's read (m4): each opened sealed contacts, so each is audited.
+      expect(await audits()).toEqual([
+        { actor: "ops-cli:tester", action: "unfreeze:read-contacts", subject_id: ADA, note: "before calling the owner" },
+        { actor: "ops-cli:tester", action: "unfreeze:read-contacts", subject_id: ADA, note: "called the owner" },
+      ]);
       // The remedy: the owner presses T1's link (now the latest live change), which restores T1's own snapshot.
       await press(t1, 1);
       expect(await contacts()).toEqual(OWNER);
@@ -388,18 +405,74 @@ describe("ops unfreeze", () => {
       expect(err.join("\n")).toContain("a link was pressed out of order");
       expect(err.join("\n")).not.toMatch(/presses these links/);
       expect((await userRow(ADA))?.frozen_at).not.toBeNull();
-      // Only the dry run's read: the refusals wrote nothing.
-      expect((await audits()).map((a) => a.action)).toEqual(["unfreeze:read-contacts"]);
+      // Only the reads (the dry run and each refused --yes): the refusals changed nothing else.
+      expect((await audits()).map((a) => a.action)).toEqual(["unfreeze:read-contacts", "unfreeze:read-contacts", "unfreeze:read-contacts"]);
     });
 
-    it("a lone live change outside the TTL of the pressed one does not block", async () => {
-      await recovered(60, { kind: "phone", value: "+2348077777777" }); // the owner's own recovery, two months ago
+    it("N3 variant 1: the owner reclaims 45 days late and the attacker presses the reclaim's link: refused (a) by provenance, founder", async () => {
+      const t1 = await recovered(50, T_EMAIL); // the attacker; its link expired 20 days ago
+      const t2 = await recovered(5, { kind: "email", value: "ada@example.com" }); // the owner, back late
+      expect(await contacts()).toEqual(OWNER);
+      await press(t2, 4); // the attacker: T2's notice reached their email too
+      expect(await contacts()).toEqual([T_EMAIL, OWNER[1]]);
+      expect(await runUnfreeze(["ada", "--note", "before calling the owner"], io())).toBe(1);
+      const text = out.join("\n");
+      expect(text).toContain(`change ${t1} made ${new Date(NOW.getTime() - 50 * DAY).toISOString()} live new email t···@new.example link expired`);
+      expect(text).toContain("verdict: refused (a): 1 change(s) still live (listed above); escalate to the founder");
+      // The contacts to call are T1's snapshot, from before the attacker: never the attacker email.
+      expect(text).toContain("call the contacts of the earliest change's snapshot: email a···@example.com, phone ···2222");
+      err = [];
+      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(1);
+      expect(err.join("\n")).toContain(`change ${t1} `);
+      expect(err.join("\n")).toContain("escalate to the founder; nothing was changed");
+      expect((await userRow(ADA))?.frozen_at).not.toBeNull();
+    });
+
+    it("N3 variant 3: notMeTokenTtlSeconds lowered to 1 h after the changes: each change keeps its own window, so N1 is still refused", async () => {
+      const t1 = await recovered(5, T_EMAIL);
+      const t2 = await recovered(3, T_PHONE);
+      await press(t2, 2);
+      await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
+        values ('risk_settings', 2, ${t.owner.json({ ...RISK, notMeTokenTtlSeconds: 3600 } as never)}, ${new Date(NOW.getTime() - 3_600_000).toISOString()}, 'seed', 'test')`;
+      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(1);
+      expect(err.join("\n")).toContain(`change ${t1} made ${new Date(NOW.getTime() - 5 * DAY).toISOString()} new email t···@new.example link works`);
+      expect((await userRow(ADA))?.frozen_at).not.toBeNull();
+    });
+
+    it("the owner's own old recovery whose contact is still on the account blocks too (provenance); its link expired, so the founder decides", async () => {
+      const own = await recovered(60, { kind: "phone", value: "+2348077777777" }); // two months ago, never pressed
       const t2 = await recovered(3, T_EMAIL);
       await press(t2, 2);
-      expect(await runUnfreeze(["ada", "--note", "before calling the owner"], io())).toBe(1);
-      expect(out.join("\n")).toContain("verdict: clean");
-      expect(out.join("\n")).not.toContain("···7777 link");
-      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(0);
+      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(1);
+      expect(err.join("\n")).toContain(`change ${own} made ${new Date(NOW.getTime() - 60 * DAY).toISOString()} new phone ···7777 link expired`);
+      expect(err.join("\n")).toContain("escalate to the founder; nothing was changed");
+    });
+
+    it("N4: a not_me case closed by hand does not switch the gate off: a press since the last unfreeze still seeds the chain", async () => {
+      await recovered(5, T_EMAIL);
+      const t2 = await recovered(3, T_PHONE);
+      await press(t2, 2);
+      await closeAllCases("ops-psql:someone");
+      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(1);
+      expect(err.join("\n")).toMatch(/the account still carries a contact a recovery installed/);
+      expect((await userRow(ADA))?.frozen_at).not.toBeNull();
+    });
+
+    it("presses settled before the last unfreeze do not seed: an incident the founder resolved does not block a later freeze", async () => {
+      const t1 = await recovered(20, T_EMAIL);
+      const t2 = await recovered(18, T_PHONE);
+      await press(t1, 17); // out of order: T2 was live
+      await press(t2, 16);
+      // The founder repaired the account by hand, closed the cases and recorded the unfreeze.
+      await t.owner`update contacts set value = 'ada@example.com' where user_id = ${ADA} and kind = 'email'`;
+      await t.owner`update contacts set value = '+2348011112222' where user_id = ${ADA} and kind = 'phone'`;
+      await closeAllCases("ops-psql:founder");
+      await t.owner`insert into ops_audit (id, at, actor, action, subject_id, note)
+        values (${newId()}, ${new Date(NOW.getTime() - 15 * DAY).toISOString()}, 'ops-psql:founder', 'unfreeze', ${ADA}, 'repaired by hand')`;
+      // Frozen again later for another reason (an ID dispute): nothing pressed since.
+      await t.owner`update users set frozen_at = ${NOW.toISOString()} where id = ${ADA}`;
+      expect(await runUnfreeze(["ada", "--note", "the ID dispute is settled", "--yes"], io())).toBe(0);
+      expect(t1).not.toBe(t2);
     });
 
     it("the attacker presses the newer change's link themselves (it reached their email): refused (a), and the contacts to call are the owner's", async () => {

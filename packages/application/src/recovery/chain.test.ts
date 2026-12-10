@@ -92,12 +92,44 @@ describe("notMeChain", () => {
     expect(chain.live.map((x) => x.id)).toEqual([a.id]);
   });
 
-  it("a lone live change outside the TTL of the pressed one does not block", () => {
+  it("provenance: an old live change whose contact is in the earliest snapshot joins, whatever its age (N3)", () => {
     const old = change(60, [OWNER_EMAIL, OWNER_PHONE], THIEF_EMAIL);
     const pressed = change(5, [THIEF_EMAIL, OWNER_PHONE], OWNER_EMAIL, 1);
     const c = notMeChain([old, pressed], [pressed.id], TTL, NOW);
+    expect(c.chain.map((x) => x.id)).toEqual([old.id, pressed.id]);
+    expect(c.live.map((x) => x.id)).toEqual([old.id]);
+    expect(c.linksWork).toBe(false); // its link expired 30 days after it was made
+    expect(c.earliest?.id).toBe(old.id);
+    expect(c.clean).toBe(false);
+  });
+
+  it("provenance repeats from each new earliest change: E's contact came from q2, whose snapshot's came from q1", () => {
+    const X1: ContactRef = { kind: "email", value: "x1@thief.example" };
+    const X2: ContactRef = { kind: "email", value: "x2@thief.example" };
+    const q1 = change(150, [OWNER_EMAIL, OWNER_PHONE], X1);
+    const q2 = change(100, [X1, OWNER_PHONE], X2);
+    const e = change(5, [X2, OWNER_PHONE], THIEF_PHONE, 1);
+    const c = notMeChain([q1, q2, e], [e.id], TTL, NOW);
+    expect(c.chain.map((x) => x.id)).toEqual([q1.id, q2.id, e.id]);
+    expect(c.live.map((x) => x.id)).toEqual([q2.id, q1.id]);
+  });
+
+  it("the owner's own old live recovery whose contact is NOT in the earliest snapshot does not block", () => {
+    const old = change(60, [OWNER_EMAIL, OWNER_PHONE], { kind: "phone", value: "+2348077777777" });
+    const pressed = change(5, [OWNER_EMAIL, OWNER_PHONE], THIEF_EMAIL, 1);
+    const c = notMeChain([old, pressed], [pressed.id], TTL, NOW);
     expect(c.chain.map((x) => x.id)).toEqual([pressed.id]);
     expect(c.clean).toBe(true);
+  });
+
+  it("each change keeps its own window: a TTL lowered below the changes' spacing still reaches a change made under the old one", () => {
+    // Not linked by provenance (its contact is not in the snapshot): only its own 30-day window reaches it.
+    const t1 = change(5, [OWNER_EMAIL, OWNER_PHONE], { kind: "phone", value: "+2348077777777" });
+    const t2 = change(3, [OWNER_EMAIL, OWNER_PHONE], THIEF_EMAIL, 1);
+    const c = notMeChain([t1, t2], [t2.id], 3_600_000, NOW);
+    expect(c.chain.map((x) => x.id)).toEqual([t1.id, t2.id]);
+    expect(c.live.map((x) => x.id)).toEqual([t1.id]);
+    expect(c.clean).toBe(false);
   });
 
   it("a live change whose link expired makes linksWork false", () => {
