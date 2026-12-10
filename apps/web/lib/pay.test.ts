@@ -81,4 +81,12 @@ describe("trustRows", () => {
     ]);
     expect(trustRows({ verifiedBank: false, memberSince: null, paymentsReceived: null })).toEqual([]);
   });
+  it("says Identity verified for Tier 2 and above, after the name", () => {
+    expect(trustRows({ verifiedBank: true, identityVerified: true, memberSince: "2026-03", paymentsReceived: null })).toEqual([
+      { label: "Name", value: "Verified with their bank" },
+      { label: "Identity", value: "Identity verified" },
+      { label: "On Settle since", value: "March 2026" },
+    ]);
+    expect(trustRows({ verifiedBank: true, identityVerified: false, memberSince: null, paymentsReceived: null })).toEqual([{ label: "Name", value: "Verified with their bank" }]);
+  });
 });

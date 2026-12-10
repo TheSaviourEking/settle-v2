@@ -70,12 +70,39 @@ describe("redact", () => {
     expect(redact({ note: "lookup 058/0123456789 timed out" })).toEqual({ note: "lookup 058/******6789 timed out" });
     expect(redact(new Error("bad acct 0123456789")) as { message: string }).toMatchObject({ message: "bad acct ******6789" });
     // Longer or shorter runs, and digits inside hex or other identifiers, are left alone.
-    expect(redact("ref 01234567890 and 012345678")).toBe("ref 01234567890 and 012345678");
+    expect(redact("ref 012345678901 and 012345678")).toBe("ref 012345678901 and 012345678");
     expect(redact("addr 0xab0123456789cd")).toBe("addr 0xab0123456789cd");
     const hex = "0123456789".repeat(6) + "abcd";
     expect(redact(`key ${hex} leaked`)).toBe("key [redacted-hex] leaked");
     expect(redact({ txHash: `0x${hex}` })).toEqual({ txHash: `0x${hex}` });
     expect(redact("call +2348031234417")).toBe("call +234******4417");
+  });
+
+  it("masks bare 11-digit runs (BVN and NIN) in free text to the last four", () => {
+    expect(redact("bvn 22345678901 not found")).toBe("bvn *******8901 not found");
+    expect(redact({ note: "nin=12345678902" })).toEqual({ note: "nin=*******8902" });
+    expect(redact(new Error("lookup failed for 22345678901")) as { message: string }).toMatchObject({ message: "lookup failed for *******8901" });
+    // A Nigerian phone number keeps its own mask; longer runs and digits inside identifiers are left alone.
+    expect(redact("call 08031234417")).toBe("call +234******4417");
+    expect(redact("ref 223456789012 id a22345678901")).toBe("ref 223456789012 id a22345678901");
+  });
+
+  it("masks a value under a bvn, nin or id-number key to the last four, as account numbers are, even as a JSON number", () => {
+    expect(redact({ bvn: "22345678901", nin: 12345678902, NIN: "12345678903", idNumber: "22345678904", id_number: "22345678905" })).toEqual({
+      bvn: "*******8901",
+      nin: "*******8902",
+      NIN: "*******8903",
+      idNumber: "*******8904",
+      id_number: "*******8905",
+    });
+    // A non-scalar under those keys is redacted whole; a key that only names the kind keeps its value.
+    expect(redact({ bvn: { raw: "x" }, kind: "nin", step: "identity" })).toEqual({ bvn: "[redacted]", kind: "nin", step: "identity" });
+  });
+
+  it("masks an 11-digit value under a number key (an ID beside its kind), and leaves other numbers alone", () => {
+    expect(redact({ kind: "nin", number: "12345678901" })).toEqual({ kind: "nin", number: "*******8901" });
+    expect(redact({ kind: "bvn", number: 22345678901 })).toEqual({ kind: "bvn", number: "*******8901" });
+    expect(redact({ number: 3, Number: "42" })).toEqual({ number: 3, Number: "42" });
   });
 
   it("never throws: an unredactable value becomes [unredactable]", () => {

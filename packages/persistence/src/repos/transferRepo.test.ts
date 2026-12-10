@@ -36,13 +36,20 @@ const quote = (over: Partial<TransferQuoteRecord> = {}): TransferQuoteRecord => 
   ...over,
 });
 
+/**
+ * Serials are UNIQUE: a counter, not random bits (the last 4 hex digits of an id are only 16 random bits, so two
+ * makes in one test could draw the same serial).
+ */
+let serialSeq = 0;
+const nextSerial = (): string => `STL-${(++serialSeq).toString(36).toUpperCase().padStart(4, "0")}-0001`;
+
 /** Quote + transfer through the app role's repo. */
 async function make(over: Partial<NewTransfer> = {}, qOver: Partial<TransferQuoteRecord> = {}): Promise<NewTransfer> {
   const q = quote({ ...qOver, ...(over.userId ? { userId: over.userId } : {}), ...(over.amountUsd ? { amountUsd: over.amountUsd } : {}) });
   const n: NewTransfer = {
     id: newId(),
     userId: q.userId,
-    serial: `STL-${newId().slice(-4).toUpperCase()}-0001`,
+    serial: nextSerial(),
     quoteId: q.id,
     kind: q.kind,
     recipientUserId: q.recipientUserId,
@@ -326,10 +333,13 @@ describe("deposit and receipt links", () => {
     const n1 = await make();
     const n2 = await make();
     const id = deposit().id;
+    expect(await t.uow.run((r) => r.deposits.receivedCredit("base", TX, 0))).toMatchObject({ id });
     expect(await t.uow.run((r) => r.deposits.linkTransfer(id, n1.id))).toBe(true);
     expect(await t.uow.run((r) => r.deposits.linkTransfer(id, n2.id))).toBe(false);
     expect(await t.uow.run((r) => r.deposits.linkTransfer(id, n1.id))).toBe(false);
     expect((await t.uow.run((r) => r.deposits.depositByTx("base", TX, BOB_ADDR)))?.transferId).toBe(n1.id);
+    // A deposit that is a Settle send is no money received: receivedCredit skips it (D8).
+    expect(await t.uow.run((r) => r.deposits.receivedCredit("base", TX, 0))).toBeNull();
     // The trigger binds the owner too.
     await expect(t.owner`update deposits set transfer_id = ${n2.id}`).rejects.toThrow(/set once/);
     await expect(t.owner`update deposits set transfer_id = null`).rejects.toThrow(/set once/);

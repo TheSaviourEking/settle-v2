@@ -121,9 +121,10 @@ chmod 600 .env env/*.env
 |---|---|
 | Providers | `PROVIDERS`, `EMAIL_PROVIDER`, `EMAIL_FALLBACK`, `SMS_PROVIDER` |
 | Database | `DATABASE_APP_URL` (the app login, never the owner; template below) |
-| Secrets | `CODE_PEPPER`, `CHAIN_HOOK_SECRET`, `PII_KEYS`, `PII_KEY_CURRENT` |
+| Secrets | `CODE_PEPPER`, `CHAIN_HOOK_SECRET`, `NOT_ME_TOKEN_SECRET` (required on production; unset, recovery is off), `PII_KEYS`, `PII_KEY_CURRENT` |
 | Chain | `BASE_START_BLOCK` (required with `PROVIDERS=real`, see below), `EVM_RPC_BASE`, `ALCHEMY_NOTIFY_TOKEN`, `ALCHEMY_WEBHOOK_ID`, `ALCHEMY_SIGNING_KEY` |
 | Wallet | `ONSWITCH_API_KEY`, `ONSWITCH_STAGING_ACCOUNT` |
+| Identity checks | `KYC_API_KEY`, `KYC_APP_ID`: the identity provider's live secret key and app id, filled in on the server by the founder. Both or neither: with either empty, identity checks and person screening fail closed (no tier is raised) and the api and worker each log `kyc.unconfigured` at boot. |
 | Escrow | `ESCROW_PUBLIC_KEY_PEM`, `ESCROW_KEY_ID` (from the key ceremony: [escrow-exit.md](escrow-exit.md)) |
 | Email and SMS | `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`, `SES_FROM_EMAIL`, `ZEPTOMAIL_TOKEN`, `ZEPTOMAIL_FROM_EMAIL`, `BREVO_API_KEY`, `BREVO_FROM_EMAIL` |
 | Optional overrides | `ZEPTOMAIL_HOST` (EU-region ZeptoMail accounts use `api.zeptomail.eu`), `SES_REGION`, `SES_CONFIGURATION_SET`, `SES_FROM_NAME`, `ZEPTOMAIL_FROM_NAME`, `BREVO_FROM_NAME`, `BREVO_SMS_SENDER`, `BASE_SCAN_MAX_BLOCKS`. Left empty, each takes its default. |
@@ -185,11 +186,17 @@ whenever a file changes: `deploy/.env`, and for each environment `env/{environme
 `env/{environment}.owner.env`. Several values exist nowhere else and cannot be recovered if the box is lost:
 
 - `PII_KEYS` (bank account numbers are encrypted under them: lose them and those numbers are gone);
-- `CODE_PEPPER`, `CHAIN_HOOK_SECRET`, `TEST_ROUTES_KEY`;
+- `CODE_PEPPER`, `CHAIN_HOOK_SECRET`, `NOT_ME_TOKEN_SECRET` (losing it voids every "It wasn't me" link already sent), `TEST_ROUTES_KEY`;
 - `POSTGRES_PASSWORD` and `DATABASE_APP_PASSWORD` (the restored cluster keeps the owner password it was created with);
 - `WALG_LIBSODIUM_KEY` and the R2 keys (without them no backup can be read: disaster recovery starts here).
 
 Disaster recovery ([restore.md](restore.md)) restores these files from the password manager first.
+
+The api and the worker must hold the same `NOT_ME_TOKEN_SECRET`. The first to start stores an HMAC fingerprint of it
+in `secret_fingerprints` (never the secret); a process started with a different value refuses to start with
+"NOT_ME_TOKEN_SECRET differs from the one another Settle process (api or worker) started with". Fix the env file, not
+the table. To rotate the secret on purpose (every link already sent stops working): stop the api and the worker,
+`delete from secret_fingerprints where name = 'not_me_token'` as the owner, set the new value in both, start both.
 
 ## 8. Start Caddy
 

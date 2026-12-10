@@ -1,5 +1,5 @@
 import { ApiError } from "./api";
-import { SEND, WITHDRAW } from "./copy";
+import { MONEY_OUT, SEND, WITHDRAW } from "./copy";
 import { usdText } from "./cashout";
 
 /** The API's display status for a send. */
@@ -104,9 +104,12 @@ export function sentLine(label: string | null, status: SendStatus | string | nul
   }
 }
 
-/** Send's own words for a refusal (the shared copy table speaks of cash-outs). `fallback` is the API's message. */
+/**
+ * Send's own words for a refusal (the shared copy table speaks of cash-outs). `fallback` is the API's message.
+ * LIMIT_EXCEEDED keeps the API's words (getting paid is never paused by a limit); the page shows the D20 verify line,
+ * `verifyPromptOf`, beside it.
+ */
 export function sendErrorMessage(code: string, detail: Record<string, string> | undefined, fallback: string): string {
-  const left = detail?.["remainingUsd"];
   const min = detail?.["minUsd"];
   switch (code) {
     case "RECIPIENT_NOT_FOUND":
@@ -117,8 +120,8 @@ export function sendErrorMessage(code: string, detail: Record<string, string> | 
       return "That code isn't right. Try again.";
     case "INSUFFICIENT_BALANCE":
       return "That's more than your balance, with the network cost. Nothing was sent.";
-    case "LIMIT_EXCEEDED":
-      return left !== undefined && /^\d{1,30}$/.test(left) ? `That's more than you can send today. You have ${usdText(left)} left.` : fallback;
+    case "ACCOUNT_FROZEN":
+      return MONEY_OUT.frozenRefusal;
     case "AMOUNT_TOO_SMALL":
       return min !== undefined && /^\d{1,30}$/.test(min) ? `The smallest send is ${usdText(min)}.` : fallback;
     case "MONEY_OUT_LOCKED":

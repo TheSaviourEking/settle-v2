@@ -47,7 +47,7 @@ export async function requestCode(
       now,
     });
   });
-  if (issued === null) return rejected("RATE_LIMITED", "Too many code requests. Try again later.");
+  if (issued === null) return rejected("RATE_LIMITED", "Too many code requests. Nothing was changed. Try again later.");
 
   const sent = await deps.notifier.send({
     channel: contact.kind === "email" ? "email" : "sms",

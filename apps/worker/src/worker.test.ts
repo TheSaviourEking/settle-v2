@@ -5,7 +5,8 @@ import { runChainPollOnce } from "./loops/chainPoll.js";
 import { runOutboxOnce } from "./loops/outbox.js";
 import { enqueue, EMAIL, outboxRows, seedUser, testEnv, useWorker, walletAddress } from "./testing/harness.js";
 import { composeWorker } from "./compose.js";
-import { FixedClock } from "@settle/fakes";
+import { createFakeSanctionsSource, FixedClock } from "@settle/fakes";
+import { seedConfig } from "./testing/payouts.js";
 import { createHeartbeat, createWorker } from "./worker.js";
 
 const h = useWorker();
@@ -457,21 +458,27 @@ describe("heartbeats", () => {
   });
 
   it("each loop upserts its heartbeat after a pass; health tolerates one slow handler but not a stall", async () => {
+    // The sanctions pass reads risk_settings, and the fake list outlives each test.
+    await seedConfig(h);
+    await createFakeSanctionsSource({ db: h.t.db }).reset();
     const clock = new FixedClock(new Date("2026-06-01T00:00:00Z"));
-    const worker = createWorker(h.deps({ clock, outboxIntervalMs: 10, pollIntervalMs: 10, payoutPollIntervalMs: 10, retentionIntervalMs: 10 }));
+    const worker = createWorker(h.deps({ clock, outboxIntervalMs: 10, pollIntervalMs: 10, payoutPollIntervalMs: 10, kycPollIntervalMs: 10, sanctionsIntervalMs: 10, retentionIntervalMs: 10 }));
     try {
       await until(async () => {
         const rows = await h.t.owner<{ name: string }[]>`select name from worker_heartbeats`;
-        return ["outbox", "poll", "payouts", "transfers", "retention"].every((n) => rows.some((r) => r.name === n));
+        return ["outbox", "poll", "payouts", "transfers", "kyc", "sanctions", "retention"].every((n) => rows.some((r) => r.name === n));
       });
     } finally {
       await worker.stop();
     }
-    // Ticks are frozen at the fixed clock now. Limits: 3 x 10 ms + the 30 s handler timeout.
+    // Ticks are frozen at the fixed clock now. Limits: 3 x 10 ms + the 30 s handler timeout, and 3 x 10 ms + the
+    // 180 s pass timeout for the sanctions loop.
     expect(worker.health.status()).toEqual({ ok: true, stale: [] });
     clock.advance(20_000);
     expect(worker.health.status().ok).toBe(true);
     clock.advance(20_000);
-    expect(worker.health.status()).toEqual({ ok: false, stale: ["outbox", "poll", "payouts", "transfers"] });
+    expect(worker.health.status()).toEqual({ ok: false, stale: ["outbox", "poll", "payouts", "transfers", "kyc"] });
+    clock.advance(150_000);
+    expect(worker.health.status()).toEqual({ ok: false, stale: ["outbox", "poll", "payouts", "transfers", "kyc", "sanctions"] });
   });
 });

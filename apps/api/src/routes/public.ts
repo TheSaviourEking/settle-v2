@@ -19,6 +19,8 @@ export function publicRoutes(deps: AppDeps): Hono<AppEnv> {
       username: p.username,
       displayName: p.displayName,
       verifiedBank: p.verifiedBank,
+      // Tier 2 or above, as a boolean: the tier number itself is never shown (D18, pre-flight C22).
+      identityVerified: p.identityVerified,
       memberSince: p.memberSince,
       paymentsReceived: p.paymentsReceived,
       markSeed: p.username,

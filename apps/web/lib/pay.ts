@@ -15,10 +15,12 @@ export interface TrustRow {
  * The "You're paying" block under a name: only what is true and shown. Hidden fields come back null from the
  * API and are left out, as is a name that is not verified.
  */
-export function trustRows(p: { verifiedBank: boolean; memberSince: string | null; paymentsReceived: number | null }): TrustRow[] {
+export function trustRows(p: { verifiedBank: boolean; identityVerified?: boolean; memberSince: string | null; paymentsReceived: number | null }): TrustRow[] {
   const since = p.memberSince === null ? "" : memberSince(p.memberSince);
   return [
     ...(p.verifiedBank ? [{ label: "Name", value: "Verified with their bank" }] : []),
+    // Tier 2 and above. The API sends only this yes or no, never the tier.
+    ...(p.identityVerified ? [{ label: "Identity", value: "Identity verified" }] : []),
     ...(since ? [{ label: "On Settle since", value: since }] : []),
     ...(p.paymentsReceived !== null ? [{ label: "Payments received", value: String(p.paymentsReceived) }] : []),
   ];

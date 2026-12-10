@@ -1,0 +1,34 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://docs.dojah.io/api-reference/aml-background/business-screening.md",
+  "_origin": "live docs",
+  "_note": "the only literal Potential Match (business page, same endpoint); reduced to 1 of 3 items",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "entity_type": "organization",
+      "entity_id": "123450987qwergoanon",
+      "total_results": 29,
+      "total_articles": 29,
+      "search_query": "Northwind Payments",
+      "risk_level": "Medium",
+      "match_status": "Potential Match",
+      "results": [
+        {
+          "source_type": "ADVERSE_MEDIA",
+          "media_category": "financial_crime",
+          "articles": [
+            {
+              "timestamp": "2023-09-24T20:40:14Z",
+              "headline": "Example headline",
+              "source": "https://example.news/b"
+            }
+          ]
+        }
+      ],
+      "weak_results": 0,
+      "match_level": "confirmed"
+    }
+  }
+}

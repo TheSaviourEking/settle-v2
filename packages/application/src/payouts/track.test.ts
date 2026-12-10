@@ -56,7 +56,7 @@ beforeEach(async () => {
   const quoteId = newId();
   const v = { feeVersion: 1, riskVersion: 1, limitsVersion: 1 };
   await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
-    values ('risk_settings', 1, ${t.owner.json({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 })}, '1970-01-01', 'seed', 'test')`;
+    values ('risk_settings', 1, ${t.owner.json({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90, sanctionsMinAddresses: 1000, sanctionsMaxDropPct: 20 })}, '1970-01-01', 'seed', 'test')`;
   await t.uow.run(async (r) => {
     await r.payouts.insertQuote({
       id: quoteId, userId: ADA, bankAccountId: bank?.id ?? "", amountUsd: AMOUNT, feeBps: 80, feeUsd: usd(400_000n), providerRate: "1416.74", effectiveRate: "1416.74",
@@ -173,6 +173,23 @@ describe("refund link (D7)", () => {
     expect(await t.owner`select payout_id from deposits where tx_hash = ${tx}`).toEqual([{ payout_id: payoutId }]);
     expect(await t.owner`select 1 from receipts`).toHaveLength(0);
     expect((await topics()).filter((x) => !x.startsWith("notify.cashout"))).toEqual([]);
+  });
+
+  it("a cash-out refund linked to its payout does not count toward the receive threshold", async () => {
+    // Tier 1's money-in threshold is $40 here: the $50 refund alone is over it, and with a $20 payment more so.
+    const limits = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "40.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } };
+    await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
+      values ('limit_tiers', 1, ${t.owner.json(limits)}, '1970-01-01', 'seed', 'test')`;
+    await returning();
+    await deposit(AMOUNT);
+    expect((await read()).state).toBe("returned");
+    expect(await t.owner`select 1 from compliance_cases`).toHaveLength(0);
+    await deposit(parseUsd("20"));
+    expect(await available()).toBe(parseUsd("120"));
+    expect(await t.owner`select 1 from compliance_cases`).toHaveLength(0);
+    // A third payment that crosses it on its own account opens the case.
+    await deposit(parseUsd("21"));
+    expect(await t.owner`select kind from compliance_cases`).toEqual([{ kind: "receive_over_threshold" }]);
   });
 
   it("recordDeposit: a payment smaller than the payout, while it is returning, stays an ordinary payment", async () => {

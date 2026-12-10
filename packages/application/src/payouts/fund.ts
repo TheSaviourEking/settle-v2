@@ -1,8 +1,9 @@
 import type { Outcome, Usd } from "@settle/contracts";
-import { REQUIRED_CONFIRMATIONS } from "@settle/domain";
+import { REQUIRED_CONFIRMATIONS, type MoneyOutBlock } from "@settle/domain";
 import type { ChainObserver, WalletProvider } from "@settle/ports";
 import { applyTransition, payoutTx, payoutWallet, postNetworkCost, type PayoutJobDeps } from "./applyTransition.js";
-import { CONFLICT_DEFER_MS, type JobStep } from "./initiate.js";
+import { logHeld } from "./held.js";
+import { blockOf, CONFLICT_DEFER_MS, heldDeferMs, type JobStep } from "./initiate.js";
 import { TRANSFER_REJECTED } from "./resolveFunding.js";
 
 export type FundDeps = PayoutJobDeps & { wallet: WalletProvider; observer: ChainObserver };
@@ -19,13 +20,20 @@ const tooLate = (p: { depositExpiresAt: Date | null }, now: Date): boolean =>
 const RACE_TRIES = 5;
 
 type Transfer = Outcome<{ providerRef: string | null; txHash: string | null; feeUsd: Usd | null }>;
-type Started = { go: true; providerAccountId: string; to: string; amount: Usd } | { go: false; conflict: boolean };
+type Started =
+  | { go: true; providerAccountId: string; to: string; amount: Usd }
+  | { go: false; conflict: boolean }
+  | { go: false; held: NonNullable<MoneyOutBlock>; ms: number };
 
 /**
  * Step 1: `initiated` → `funding`, with the block the chain scan for this transfer starts from, committed
  * before any money moves. Only a caller whose optimistic advance wins may transfer: a duplicate job, a
  * racer that lost, a payout in any other state, or a deposit at or within `FUND_EXPIRY_MARGIN_MS` of its
  * expiry (checked against the time read here, after the chain head) does nothing.
+ *
+ * D9: here the money leaves, so a frozen or locked account is held here too, read in the same transaction as
+ * the advance. Held, it waits `heldDeferMs`, but never past the last moment the deposit can still be funded:
+ * a block that outlasts the window leaves the payout `initiated`, and the poll releases it once the window closes.
  */
 async function startFunding(deps: FundDeps, payoutId: string, fromBlock: bigint): Promise<Started> {
   const now = deps.clock.now();
@@ -36,6 +44,11 @@ async function startFunding(deps: FundDeps, payoutId: string, fromBlock: bigint)
     if (tooLate(p, now)) {
       deps.log.warn("payout.fund", { payoutId, outcome: "deposit_expiring" });
       return { go: false, conflict: false };
+    }
+    const block = await blockOf(r, p.userId, now);
+    if (block) {
+      const lastChance = (p.depositExpiresAt?.getTime() ?? 0) - FUND_EXPIRY_MARGIN_MS - now.getTime();
+      return { go: false, held: block, ms: Math.max(1, Math.min(heldDeferMs(block, now), lastChance)) };
     }
     const wallet = await payoutWallet(r, p.userId);
     if (!wallet) throw new Error(`payout ${payoutId} has no wallet to fund from`);
@@ -76,7 +89,8 @@ async function recordTransfer(deps: FundDeps, payoutId: string, out: Transfer): 
 
 /**
  * `payout.fund` (maxAttempts 1, D5): moves the payout to `funding` and commits, then sends the deposit,
- * then records the answer. A deposit too close to its expiry is left `initiated`, never funded. A crash
+ * then records the answer. A deposit too close to its expiry, or of a frozen or locked account (D9), is left
+ * `initiated`, never funded; a held one defers (a defer spends no attempt). A crash
  * after the commit leaves it in `funding` for `resolveFunding`; nothing here ever sends twice.
  */
 export async function fundPayout(deps: FundDeps, payoutId: string): Promise<JobStep> {
@@ -102,10 +116,16 @@ export async function fundPayout(deps: FundDeps, payoutId: string): Promise<JobS
   const fromBlock = head.value > margin ? head.value - margin : 0n;
 
   let started: Started = { go: false, conflict: true };
-  for (let tries = 0; tries < RACE_TRIES && !started.go && started.conflict; tries++) {
+  for (let tries = 0; tries < RACE_TRIES && !started.go && "conflict" in started && started.conflict; tries++) {
     started = await startFunding(deps, payoutId, fromBlock);
   }
-  if (!started.go) return started.conflict ? { do: "defer", ms: CONFLICT_DEFER_MS } : { do: "done" };
+  if (!started.go) {
+    if ("held" in started) {
+      logHeld(deps.log, "payout.fund_held", payoutId, { payoutId, block: started.held.code });
+      return { do: "defer", ms: started.ms };
+    }
+    return started.conflict ? { do: "defer", ms: CONFLICT_DEFER_MS } : { do: "done" };
+  }
 
   // Committed: from here a crash leaves `funding`, and only the sweep moves it on.
   const out = await deps.wallet.transfer({ providerAccountId: started.providerAccountId, to: started.to, asset: "base:usdc", amount: started.amount });

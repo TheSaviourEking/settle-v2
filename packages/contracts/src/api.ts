@@ -12,7 +12,74 @@ const Id = z.string().uuid();
 // ---- errors ---------------------------------------------------------------------------------
 export const ErrorResponse = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 
+// ---- shared shapes --------------------------------------------------------------------------
+/** A person's name as the identity checks compare it. Ports and domain import this type from here. */
+export type PersonName = { first: string; middle: string | null; last: string };
+/** One field of an ID confirmation: whether it matched, and how sure the provider is (0 to 100), if it says. */
+export type FieldMatch = { match: boolean; confidence: number | null };
+/**
+ * Whether a name and date of birth belong to an ID number (`KycProvider.confirmId`), field by field. The record
+ * itself is never returned. `dob` is null when none was sent or none came back. The verdict is ours (`confirmVerdict`).
+ */
+export type IdConfirmation = { firstName: FieldMatch; lastName: FieldMatch; dob: FieldMatch | null };
+
+/** Where a recovery attempt stands. Every recovery step's response is `{ step }`. */
+export const RECOVERY_STEPS = ["identity", "contact", "verify", "awaiting_review", "done", "dead"] as const;
+export type RecoveryStep = (typeof RECOVERY_STEPS)[number];
+export const RecoveryResponse = z.object({ step: z.enum(RECOVERY_STEPS) }).strict();
+/**
+ * `POST /v1/recovery/start` and `GET /v1/recovery`: no step at the bank form, else `{ step }`, and `photo`, whether
+ * the photo-of-ID route is offered (the provider's, the same for every account: nothing about the account).
+ */
+export const RecoveryStatusResponse = z.object({ step: z.enum(RECOVERY_STEPS).optional(), photo: z.boolean() }).strict();
+
+/**
+ * Settings > Limits. Amounts are micro-USD strings, as in the cash-out options; `usedTodayUsd`/`remainingUsd`
+ * follow the money-out rules and `resetsAt` is the next Lagos midnight. `label` is what a tier asks for, from the
+ * country config. `next` is the lowest tier above that is switched on.
+ */
+export type LimitsView = {
+  tier: number;
+  out: { dailyUsd: string; perTxUsd: string; usedTodayUsd: string; remainingUsd: string; resetsAt: string };
+  tiers: Array<{ tier: number; dailyUsd: string; label: string }>;
+  next: { tier: number; dailyUsd: string } | null;
+  /** As the money-out gates decide it: a freeze wins; `locked` with a null `lockedUntil` is a lock with no valid end. */
+  moneyOut: { frozen: boolean; locked: boolean; lockedUntil: string | null };
+};
+
+/**
+ * Settings > Verify (`GET /v1/verify`). `idKinds` are the fields the Tier 2 form asks for, in order (`["nin", "bvn"]`,
+ * or `["nin"]` with `tier2RequiresBvn` off), and `[]` when the provider cannot answer one of them; the web names
+ * them from the country config. `pending` is a tier check still with the provider (never a recovery check);
+ * `inReview` is an identity case a person is looking at. `missing` is the Tier 2 IDs a user at Tier 2 or above
+ * still lacks under today's rules (`[]` at Tier 1).
+ */
+export type VerificationView = {
+  tier: number;
+  pending: { checkId: string; since: string } | null;
+  inReview: boolean;
+  idKinds: string[];
+  missing: string[];
+  tier3Enabled: boolean;
+  /** Whether recovery by a photo of an ID is offered (the provider's; the same as the recovery page's `photo`). */
+  recoveryPhoto: boolean;
+};
+
 // ---- requests -------------------------------------------------------------------------------
+/** Tier 2: the NIN, and the BVN (null when `tier2RequiresBvn` is off). The 11-digit rules are the use case's, in its words. */
+export const VerifyIdBody = z.object({ nin: z.string().max(32), bvn: z.string().max(32).nullable() }).strict();
+/** Recovery step 1: the bank account the person cashed out to. */
+export const RecoveryBankBody = z.object({ bankCode: z.string().min(1).max(16), accountNumber: z.string().min(1).max(32) }).strict();
+/** Recovery step 2: one ID. `kind` is checked by the use case ("nin" or "bvn"), in its words. */
+export const RecoveryIdentityBody = z.object({ kind: z.string().max(16), number: z.string().max(32) }).strict();
+/** Recovery step 3: the new email or phone, as at sign-in. */
+export const RecoveryContactBody = z.object({ contact: z.string().min(1).max(254) }).strict();
+/** Recovery step 4: the code sent to the new contact. */
+export const RecoveryVerifyBody = z.object({ code: z.string().min(1).max(16) }).strict();
+/** "It wasn't me": the token from the contact-changed message. An unknown or over-long token answers as expired. */
+export const NotMeBody = z.object({ token: z.string().min(1).max(512) }).strict();
+/** `GET /v1/not-me/status?t=`: the same token, read-only. */
+export const NotMeStatusQuery = z.object({ t: z.string().min(1).max(512) });
 export const RequestCodeBody = z.object({ contact: z.string().min(1).max(254) });
 export const VerifyCodeBody = z.object({ contact: z.string().min(1).max(254), code: z.string().min(1).max(16) });
 export const SignupBody = z.object({
@@ -85,11 +152,28 @@ export const TestFlagsBody = z
     offrampFromAccount: z.boolean().optional(),
     sendsPaused: z.boolean().optional(),
     withdrawalsEnabled: z.boolean().optional(),
+    tier2Enabled: z.boolean().optional(),
+    tier3Enabled: z.boolean().optional(),
+    recoveryEnabled: z.boolean().optional(),
   })
   .strict()
   .refine((b) => Object.values(b).some((v) => v !== undefined), "set at least one flag");
+const TestPersonName = z.object({ first: z.string().min(1).max(64), middle: z.string().min(1).max(64).nullable(), last: z.string().min(1).max(64) }).strict();
+/** Fake surface only: the identity a fake BVN or NIN lookup returns, and a BVN confirmation checks against. */
+export const TestKycIdentityBody = z
+  .object({ kind: z.enum(["bvn", "nin"]), number: z.string().min(1).max(32), name: TestPersonName, dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional() })
+  .strict();
+/** Fake surface only: what the next document-result read returns. */
+export const TestKycDocumentResultBody = z
+  .object({ providerRef: z.string().min(1).max(128), status: z.enum(["pending", "approved", "rejected", "review"]), name: TestPersonName.optional() })
+  .strict();
+/** Fake surface only: a person's decision on a check, through the same code as `ops kyc:decide` (actor `test`). */
+export const TestKycDecideBody = z.object({ checkId: z.string().uuid(), decision: z.enum(["approve", "reject"]) }).strict();
+/** Fake surface only: how a person with this last name screens. */
+export const TestScreeningPersonBody = z.object({ lastName: z.string().min(1).max(64), result: z.enum(["clear", "review", "blocked"]) }).strict();
 export const TestScreeningBlockBody = z.object({ address: z.string().min(1).max(128) }).strict();
 export const TestTierBody = z.object({ username: z.string().min(1).max(64), tier: z.number().int().min(1).max(3) }).strict();
+export const TestFrozenBody = z.object({ username: z.string().min(1).max(64) }).strict();
 export const TestRipenBody = z.object({ username: z.string().min(1).max(64), address: z.string().min(1).max(128) }).strict();
 export const TestConfirmBody = z.object({ txHash: z.string().min(1).max(128), n: z.number().int().min(1).max(1_000_000) });
 
@@ -113,6 +197,13 @@ export const MeResponse = z
     display: z.string(),
     /** Tier 2 or above with withdrawals switched on. */
     canWithdraw: z.boolean(),
+    /** As the money-out gates decide it (`moneyOutStatus`): a freeze wins over a lock. */
+    frozen: z.boolean(),
+    /** `true` with a null `moneyOutLockedUntil` is a lock with no valid end: say "can't leave right now", no time. */
+    locked: z.boolean(),
+    moneyOutLockedUntil: Iso.nullable(),
+    /** The kill switches, for the paused banner. */
+    paused: z.object({ sends: z.boolean(), payouts: z.boolean() }).strict(),
   })
   .strict();
 export const ActivityItemJson = z
@@ -151,6 +242,8 @@ export const PublicProfileResponse = z
     username: z.string(),
     displayName: z.string(),
     verifiedBank: z.boolean(),
+    /** The person's ID number was checked against their name (Tier 2 or above). */
+    identityVerified: z.boolean(),
     /** `YYYY-MM`, Lagos time; null when the person hides it. */
     memberSince: z.string().regex(/^\d{4}-\d{2}$/).nullable(),
     /** Receipts on credited deposits (not dust); null when the person hides it. */
@@ -159,6 +252,37 @@ export const PublicProfileResponse = z
     markSeed: z.string(),
   })
   .strict();
+/** `GET /v1/verify` (`VerificationView`). */
+export const VerificationResponse = z
+  .object({
+    tier: z.number().int(),
+    pending: z.object({ checkId: Id, since: Iso }).strict().nullable(),
+    inReview: z.boolean(),
+    idKinds: z.array(z.enum(["nin", "bvn"])),
+    missing: z.array(z.enum(["nin", "bvn"])),
+    tier3Enabled: z.boolean(),
+    recoveryPhoto: z.boolean(),
+  })
+  .strict();
+/** `GET /v1/limits` (`LimitsView`): micro-USD strings. */
+export const LimitsResponse = z
+  .object({
+    tier: z.number().int(),
+    out: z.object({ dailyUsd: Money, perTxUsd: Money, usedTodayUsd: Money, remainingUsd: Money, resetsAt: Iso }).strict(),
+    tiers: z.array(z.object({ tier: z.number().int(), dailyUsd: Money, label: z.string() }).strict()),
+    next: z.object({ tier: z.number().int(), dailyUsd: Money }).strict().nullable(),
+    moneyOut: z.object({ frozen: z.boolean(), locked: z.boolean(), lockedUntil: Iso.nullable() }).strict(),
+  })
+  .strict();
+/** `POST /v1/me/recovery-checkup`. */
+export const RecoveryCheckupResponse = z.object({ checkedAt: Iso }).strict();
+/** `POST /v1/verify/id`: the tier after the try (1 when the ID was stored but the rules in force ask for more), or held for a person. */
+export const VerifyIdResponse = z.union([z.object({ tier: z.union([z.literal(1), z.literal(2), z.literal(3)]) }).strict(), z.object({ review: z.literal(true) }).strict()]);
+/** `GET /v1/not-me/status`: read-only, for the page's first paint. */
+export const NotMeStatusResponse = z.object({ status: z.enum(["live", "used", "expired"]) }).strict();
+/** `POST /v1/not-me`: never a contact (pre-flight C18). */
+/** `POST /v1/not-me`: frozen, and what was put back (`all`, `partial` or `none`); never a contact. */
+export const NotMeResponse = z.object({ frozen: z.literal(true), restored: z.enum(["all", "partial", "none"]) }).strict();
 export const PersonResponse = z.object({ username: z.string(), displayName: z.string(), verifiedBank: z.literal(true) }).strict();
 export const RecentPeopleResponse = z
   .object({ people: z.array(z.object({ username: z.string(), displayName: z.string(), lastSentAt: Iso }).strict()) })

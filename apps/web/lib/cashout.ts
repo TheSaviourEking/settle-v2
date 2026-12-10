@@ -1,4 +1,5 @@
 import { amountText } from "@settle/ui";
+import { MONEY_OUT } from "./copy";
 import { toUsd } from "./money";
 
 /** What the person is told about a cash-out; the API's display status. */
@@ -13,7 +14,11 @@ export interface CashoutOptions {
   minUsd: string;
   feeBps: number;
   paused: boolean;
+  /** Null while locked means a lock with no valid end: still locked. */
   moneyOutLockedUntil: string | null;
+  /** Nothing can leave until the account is unfrozen; getting paid still works. A freeze wins over a lock. */
+  frozen: boolean;
+  locked: boolean;
 }
 
 export interface CashoutQuote {
@@ -133,4 +138,42 @@ export function cashoutLine(label: string | null, status: PayoutStatus | null): 
     default:
       return { who, sign: "−", chip: "On its way" };
   }
+}
+
+export interface MoneyOutBanner {
+  kind: "frozen" | "held" | "paused";
+  title: string;
+  body: string;
+  /** The line under Home's buttons. */
+  note: string;
+  /** Whether Cash out and Send can be opened. */
+  cashOut: boolean;
+  send: boolean;
+}
+
+/**
+ * The one banner Home, Cash out and Send show about money leaving, or null. A freeze wins over a lock, and a lock
+ * over a pause (an admin switch). `frozen` and `locked` decide, never `moneyOutLockedUntil` alone: it is null for a
+ * lock with no valid end, which still holds the money, and only names the time when it has one.
+ */
+export function moneyOutBanner(
+  state: Pick<CashoutOptions, "frozen" | "locked" | "moneyOutLockedUntil">,
+  paused: { sends: boolean; payouts: boolean } | undefined,
+  now: Date = new Date(),
+): MoneyOutBanner | null {
+  if (state.frozen) {
+    return { kind: "frozen", title: MONEY_OUT.frozenTitle, body: MONEY_OUT.frozenBody, note: MONEY_OUT.frozenNote, cashOut: false, send: false };
+  }
+  if (state.locked) {
+    if (state.moneyOutLockedUntil === null) {
+      return { kind: "held", title: MONEY_OUT.heldNoTimeTitle, body: MONEY_OUT.heldNoTimeBody, note: MONEY_OUT.heldNoTimeNote, cashOut: false, send: false };
+    }
+    const at = unlockTime(state.moneyOutLockedUntil, now);
+    return { kind: "held", title: MONEY_OUT.heldTitle, body: MONEY_OUT.heldBody(at), note: MONEY_OUT.heldNote(at), cashOut: false, send: false };
+  }
+  if (paused && (paused.sends || paused.payouts)) {
+    const title = paused.sends && paused.payouts ? MONEY_OUT.pausedBoth : paused.sends ? MONEY_OUT.pausedSends : MONEY_OUT.pausedPayouts;
+    return { kind: "paused", title, body: MONEY_OUT.pausedBody, note: title, cashOut: !paused.payouts, send: !paused.sends };
+  }
+  return null;
 }

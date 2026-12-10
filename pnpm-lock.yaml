@@ -47,6 +47,9 @@ importers:
       '@settle/adapter-brevo':
         specifier: workspace:*
         version: link:../../packages/adapter-brevo
+      '@settle/adapter-dojah':
+        specifier: workspace:*
+        version: link:../../packages/adapter-dojah
       '@settle/adapter-evm':
         specifier: workspace:*
         version: link:../../packages/adapter-evm
@@ -151,12 +154,18 @@ importers:
       '@settle/adapter-brevo':
         specifier: workspace:*
         version: link:../../packages/adapter-brevo
+      '@settle/adapter-dojah':
+        specifier: workspace:*
+        version: link:../../packages/adapter-dojah
       '@settle/adapter-escrow':
         specifier: workspace:*
         version: link:../../packages/adapter-escrow
       '@settle/adapter-evm':
         specifier: workspace:*
         version: link:../../packages/adapter-evm
+      '@settle/adapter-ofac':
+        specifier: workspace:*
+        version: link:../../packages/adapter-ofac
       '@settle/adapter-onswitch':
         specifier: workspace:*
         version: link:../../packages/adapter-onswitch
@@ -219,6 +228,19 @@ importers:
         specifier: workspace:*
         version: link:../ports
 
+  packages/adapter-dojah:
+    dependencies:
+      '@settle/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../ports
+    devDependencies:
+      '@settle/fakes':
+        specifier: workspace:*
+        version: link:../fakes
+
   packages/adapter-escrow:
     dependencies:
       '@settle/adapter-evm':
@@ -259,6 +281,19 @@ importers:
       '@settle/domain':
         specifier: workspace:*
         version: link:../domain
+      '@settle/fakes':
+        specifier: workspace:*
+        version: link:../fakes
+
+  packages/adapter-ofac:
+    dependencies:
+      '@settle/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../ports
+    devDependencies:
       '@settle/fakes':
         specifier: workspace:*
         version: link:../fakes
@@ -467,6 +502,31 @@ importers:
       viem:
         specifier: 2.57.16
         version: 2.57.16(typescript@5.9.3)(zod@3.25.76)
+
+  tools/ops:
+    dependencies:
+      '@settle/application':
+        specifier: workspace:*
+        version: link:../../packages/application
+      '@settle/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@settle/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@settle/persistence':
+        specifier: workspace:*
+        version: link:../../packages/persistence
+      postgres:
+        specifier: 3.4.7
+        version: 3.4.7
+    devDependencies:
+      '@settle/fakes':
+        specifier: workspace:*
+        version: link:../../packages/fakes
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../../packages/ports
 
 packages:
 

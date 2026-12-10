@@ -1,5 +1,7 @@
+import { newId } from "@settle/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { json, useApi } from "../testing/harness.js";
+import { seedMoneyConfig } from "../testing/money.js";
 
 const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["POST", "/v1/_test/chain/emit"],
@@ -7,7 +9,12 @@ const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["GET", "/v1/_test/last-code?contact=ada@example.com"],
   ["POST", "/v1/_test/config/flags"],
   ["POST", "/v1/_test/screening/block"],
+  ["POST", "/v1/_test/screening/person"],
+  ["POST", "/v1/_test/kyc/identity"],
+  ["POST", "/v1/_test/kyc/document-result"],
+  ["POST", "/v1/_test/kyc/decide"],
   ["POST", "/v1/_test/users/tier"],
+  ["POST", "/v1/_test/users/frozen"],
   ["POST", "/v1/_test/withdraw-addresses/ripen"],
   ["GET", "/v1/_debug/ip"],
 ];
@@ -73,6 +80,17 @@ describe("POST /v1/_test/config/flags", () => {
     expect(await json(res)).toMatchObject({ overlay: { sendsPaused: true, withdrawalsEnabled: true } });
     await post({ sendsPaused: false, withdrawalsEnabled: false });
   });
+
+  it("sets the phase 5 flags in the overlay, and the effective flags follow", async () => {
+    await seedMoneyConfig(api);
+    const effective = async () => (await api.composed.services.uow.run((r) => r.config.effective("feature_flags", new Date()))).value;
+    const res = await post({ tier3Enabled: true, tier2Enabled: false, recoveryEnabled: false });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ overlay: { tier3Enabled: true, tier2Enabled: false, recoveryEnabled: false } });
+    expect(await effective()).toMatchObject({ tier3Enabled: true, tier2Enabled: false, recoveryEnabled: false });
+    await post({ tier3Enabled: false, tier2Enabled: true, recoveryEnabled: true });
+    expect(await effective()).toMatchObject({ tier3Enabled: false, tier2Enabled: true, recoveryEnabled: true });
+  });
 });
 
 describe("POST /v1/_test/screening/block and /v1/_test/users/tier", () => {
@@ -96,6 +114,133 @@ describe("POST /v1/_test/screening/block and /v1/_test/users/tier", () => {
     expect((await api.t.owner<{ tier: number }[]>`select tier from users where username = 'tiered'`)[0]?.tier).toBe(2);
     expect((await api.call("POST", "/v1/_test/users/tier", { json: { username: "nobody", tier: 2 } })).status).toBe(404);
     expect((await api.call("POST", "/v1/_test/users/tier", { json: { username: "tiered", tier: 9 } })).status).toBe(400);
+  });
+});
+
+describe("fake kyc and person screening routes", () => {
+  const api = useApi();
+  const ada = { first: "Ada", middle: null, last: "Okonkwo" };
+  const kyc = () => {
+    const k = api.composed.services.fakes?.kyc;
+    if (!k) throw new Error("fakes.kyc is not wired");
+    return k;
+  };
+  const screening = () => {
+    const s = api.composed.services.fakes?.screening;
+    if (!s) throw new Error("fakes.screening is not wired");
+    return s;
+  };
+  // The fake store outlives a test: undo everything a test sets.
+  afterEach(async () => {
+    await kyc().clearIdentity("bvn", "22222222203");
+    await screening().unflagPerson("Routetest");
+    await kyc().clearDocument("doc_route-chk");
+  });
+
+  it("sets the identity a fake lookup returns; a bad body is 400", async () => {
+    const lookup = () => api.composed.services.kyc.lookupId({ kind: "bvn", number: "22222222203" });
+    expect(await lookup()).toMatchObject({ kind: "rejected", code: "NOT_FOUND" });
+    expect((await api.call("POST", "/v1/_test/kyc/identity", { json: { kind: "bvn", number: "22222222203", name: ada } })).status).toBe(200);
+    // Without a dob, the fake's default one.
+    expect(await lookup()).toEqual({ kind: "ok", value: { name: ada, dob: "1990-01-01" } });
+    expect((await api.call("POST", "/v1/_test/kyc/identity", { json: { kind: "bvn", number: "22222222203", name: ada, dob: "1985-05-05" } })).status).toBe(200);
+    expect(await lookup()).toEqual({ kind: "ok", value: { name: ada, dob: "1985-05-05" } });
+    expect((await api.call("POST", "/v1/_test/kyc/identity", { json: { kind: "bvn", number: "22222222203", name: ada, dob: "5 May 1985" } })).status).toBe(400);
+    expect((await api.call("POST", "/v1/_test/kyc/identity", { json: { kind: "passport", number: "1", name: ada } })).status).toBe(400);
+    expect((await api.call("POST", "/v1/_test/kyc/identity", { json: { kind: "bvn", number: "1", name: ada, extra: 1 } })).status).toBe(400);
+  });
+
+  it("sets a document result by providerRef", async () => {
+    const img = new Uint8Array([1]);
+    await api.composed.services.kyc.submitDocument({ ref: "route-chk", front: img, selfie: img });
+    const res = await api.call("POST", "/v1/_test/kyc/document-result", { json: { providerRef: "doc_route-chk", status: "approved", name: ada } });
+    expect(res.status).toBe(200);
+    expect(await api.composed.services.kyc.documentResult("doc_route-chk")).toEqual({ kind: "ok", value: { status: "approved", name: ada } });
+    const review = await api.call("POST", "/v1/_test/kyc/document-result", { json: { providerRef: "doc_route-chk", status: "review" } });
+    expect(review.status).toBe(200);
+    expect(await api.composed.services.kyc.documentResult("doc_route-chk")).toEqual({ kind: "ok", value: { status: "review", name: null } });
+    expect((await api.call("POST", "/v1/_test/kyc/document-result", { json: { providerRef: "doc_route-chk", status: "done" } })).status).toBe(400);
+  });
+
+  it("flags a surname for person screening, and clear undoes it", async () => {
+    const who = { name: { first: "Ada", middle: null, last: "Routetest" }, dob: null, country: "NG" as const };
+    const post = (result: string) => api.call("POST", "/v1/_test/screening/person", { json: { lastName: "Routetest", result } });
+    expect((await post("blocked")).status).toBe(200);
+    expect(await api.composed.services.screening.screenPerson(who)).toEqual({ kind: "ok", value: { result: "blocked" } });
+    expect((await post("clear")).status).toBe(200);
+    expect(await api.composed.services.screening.screenPerson(who)).toEqual({ kind: "ok", value: { result: "clear" } });
+    expect((await post("maybe")).status).toBe(400);
+  });
+});
+
+describe("POST /v1/_test/kyc/decide", () => {
+  const api = useApi();
+  const USER = "0192f0a0-0000-7000-8000-0000000000d1";
+  async function pendingDocument(): Promise<string> {
+    const id = newId();
+    await api.t.owner`insert into users (id, username, display_name, tier) values (${USER}, 'decided', 'Dee', 2)`;
+    await api.t.owner`insert into identity_checks (id, user_id, purpose, kind, provider_ref, status, created_at)
+      values (${id}, ${USER}, 'tier3', 'document', ${`doc_${id}`}, 'pending', now())`;
+    return id;
+  }
+
+  it("settles a check through the same path as ops kyc:decide, audited with actor test", async () => {
+    const id = await pendingDocument();
+    const res = await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId: id, decision: "reject" } });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ status: "rejected" });
+    expect(await api.t.owner`select status from identity_checks where id = ${id}`).toEqual([{ status: "rejected" }]);
+    expect(await api.t.owner`select actor, action, subject_id from ops_audit`).toEqual([{ actor: "test", action: "kyc:decide:reject", subject_id: id }]);
+    // The other decision now conflicts; an unknown check is 404; a bad body is 400.
+    expect((await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId: id, decision: "approve" } })).status).toBe(409);
+    expect((await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId: newId(), decision: "approve" } })).status).toBe(404);
+    expect((await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId: id, decision: "maybe" } })).status).toBe(400);
+    expect((await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId: id, decision: "approve", actor: "me" } })).status).toBe(400);
+  });
+});
+
+describe("POST /v1/_test/kyc/decide on a recovery document", () => {
+  const api = useApi({ NOT_ME_TOKEN_SECRET: "not-me-token-secret-0123456789abcdef" });
+  const USER = "0192f0a0-0000-7000-8000-0000000000d2";
+
+  it("approving it completes the recovery, as ops kyc:decide does", async () => {
+    const checkId = newId();
+    const attemptId = newId();
+    await seedMoneyConfig(api);
+    await api.t.owner`insert into users (id, username, display_name, tier) values (${USER}, 'recovering', 'Rec', 1)`;
+    await api.t.owner`insert into contacts (kind, value, user_id) values ('email', 'rec@example.com', ${USER})`;
+    const { uow } = api.composed.services;
+    await uow.run(async (r) => {
+      await r.accounts.insertBankAccount({ userId: USER, bankCode: "058", accountNumber: "0123456789", accountName: "REC", verified: true, now: new Date() });
+      const [account] = await r.accounts.listBankAccountsPublic(USER);
+      await r.compliance.insertCheck({ id: checkId, userId: USER, purpose: "recovery", kind: "document", number: null, providerRef: `doc_${checkId}`, status: "pending", createdAt: new Date(), decidedAt: null, pairCheckId: null, confirmVerdict: null });
+      await r.recovery.insertAttempt({ id: attemptId, tokenSha256: attemptId.replace(/-/g, "").padEnd(64, "0"), expiresAt: new Date(Date.now() + 1_800_000), createdAt: new Date() });
+      await r.recovery.advanceAttempt(attemptId, "bank", { userId: USER, bankAccountId: account?.id ?? null, step: "awaiting_review", documentCheckId: checkId, newContact: { kind: "email", value: "rec@new.example" } });
+    });
+    const res = await api.call("POST", "/v1/_test/kyc/decide", { json: { checkId, decision: "approve" } });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ status: "approved" });
+    expect(await api.t.owner`select step from recovery_attempts where id = ${attemptId}`).toEqual([{ step: "done" }]);
+    expect(await api.t.owner`select value from contacts where user_id = ${USER}`).toEqual([{ value: "rec@new.example" }]);
+  });
+});
+
+describe("POST /v1/_test/users/frozen", () => {
+  const api = useApi();
+  const USER = "0192f0a0-0000-7000-8000-0000000000f1";
+  // A fresh user made for this test, left frozen: there is no unfreeze route (only ops clears a freeze).
+  it("freezes a user by username through the app role and answers 204; unknown is 404, a bad body 400", async () => {
+    await api.t.owner`insert into users (id, username, display_name) values (${USER}, 'frosty', 'Fro')`;
+    const res = await api.call("POST", "/v1/_test/users/frozen", { json: { username: "frosty" } });
+    expect(res.status).toBe(204);
+    const [row] = await api.t.owner<{ frozen: boolean }[]>`select frozen_at is not null as frozen from users where id = ${USER}`;
+    expect(row?.frozen).toBe(true);
+    // Freezing again is fine; the other users are untouched.
+    expect((await api.call("POST", "/v1/_test/users/frozen", { json: { username: "frosty" } })).status).toBe(204);
+    expect(await api.t.owner`select 1 from users where frozen_at is not null and id <> ${USER}`).toEqual([]);
+    expect((await api.call("POST", "/v1/_test/users/frozen", { json: { username: "nobody" } })).status).toBe(404);
+    expect((await api.call("POST", "/v1/_test/users/frozen", { json: {} })).status).toBe(400);
+    expect((await api.call("POST", "/v1/_test/users/frozen", { json: { username: "frosty", frozen: false } })).status).toBe(400);
   });
 });
 
@@ -124,6 +269,7 @@ describe("staging screening and tier routes need the test key", () => {
   it("404 without the key", async () => {
     expect((await api.call("POST", "/v1/_test/screening/block", { json: { address: `0x${"ab".repeat(20)}` } })).status).toBe(404);
     expect((await api.call("POST", "/v1/_test/users/tier", { json: { username: "x", tier: 2 } })).status).toBe(404);
+    expect((await api.call("POST", "/v1/_test/users/frozen", { json: { username: "x" } })).status).toBe(404);
     expect((await api.call("POST", "/v1/_test/withdraw-addresses/ripen", { json: { username: "x", address: `0x${"ab".repeat(20)}` } })).status).toBe(404);
   });
 });

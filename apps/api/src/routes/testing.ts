@@ -1,11 +1,14 @@
-import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, TestRipenBody, TestScreeningBlockBody, TestTierBody, usd } from "@settle/contracts";
+import { completeRecovery, settleCheck } from "@settle/application";
+import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, TestFrozenBody, TestKycDecideBody, TestKycDocumentResultBody, TestKycIdentityBody, TestRipenBody, TestScreeningBlockBody, TestScreeningPersonBody, TestTierBody, usd } from "@settle/contracts";
 import { Hono } from "hono";
-import { ApiError, parseJson } from "../middleware/errors.js";
+import { ApiError, parseJson, unwrap } from "../middleware/errors.js";
 import { ipOf } from "../middleware/rateLimit.js";
+import { quiet } from "../log.js";
 import type { AppDeps, AppEnv, Fakes } from "../types.js";
 
+
 /** Test-only. app.ts registers this only when PROVIDERS=fake and SETTLE_ENV !== "production". */
-export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env">): Hono<AppEnv> {
+export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env" | "uow" | "clock" | "logger" | "notMeTokenSecret">): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   app.post("/_test/chain/emit", async (c) => {
@@ -32,6 +35,9 @@ export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env">): Hono<AppEn
       ...(body.offrampFromAccount !== undefined ? { offrampFromAccount: body.offrampFromAccount } : {}),
       ...(body.sendsPaused !== undefined ? { sendsPaused: body.sendsPaused } : {}),
       ...(body.withdrawalsEnabled !== undefined ? { withdrawalsEnabled: body.withdrawalsEnabled } : {}),
+      ...(body.tier2Enabled !== undefined ? { tier2Enabled: body.tier2Enabled } : {}),
+      ...(body.tier3Enabled !== undefined ? { tier3Enabled: body.tier3Enabled } : {}),
+      ...(body.recoveryEnabled !== undefined ? { recoveryEnabled: body.recoveryEnabled } : {}),
     };
     return c.json({ overlay: await fakes.flags.set(patch) });
   });
@@ -43,11 +49,59 @@ export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env">): Hono<AppEn
     return c.json({ blocked: true as const });
   });
 
+  /** How a person with this last name screens from now on; `clear` undoes a flag. */
+  app.post("/_test/screening/person", async (c) => {
+    const body = await parseJson(c, TestScreeningPersonBody);
+    if (body.result === "clear") await fakes.screening.unflagPerson(body.lastName);
+    else await fakes.screening.flagPerson(body.lastName, body.result);
+    return c.json({ result: body.result });
+  });
+
+  /** The identity a fake BVN or NIN lookup returns from now on. */
+  app.post("/_test/kyc/identity", async (c) => {
+    const body = await parseJson(c, TestKycIdentityBody);
+    // Without `dob`, the fake's default date of birth: a NIN and a BVN set with one name are one person.
+    await fakes.kyc.setIdentity(body.kind, body.number, body.name, body.dob);
+    return c.json({ set: true as const });
+  });
+
+  /** What the next read of this document check returns. */
+  app.post("/_test/kyc/document-result", async (c) => {
+    const body = await parseJson(c, TestKycDocumentResultBody);
+    await fakes.kyc.setDocumentResult(body.providerRef, body.status, body.name ?? null);
+    return c.json({ status: body.status });
+  });
+
+  /**
+   * A person's decision on a check: the same `settleCheck` as `ops kyc:decide`, audited with actor `test` (pre-flight
+   * C14). Approving a recovery document completes the recovery, as the worker and ops do.
+   */
+  app.post("/_test/kyc/decide", async (c) => {
+    const body = await parseJson(c, TestKycDecideBody);
+    const log = deps.logger ?? quiet;
+    const completeOne = (attemptId: string) => completeRecovery({ uow: deps.uow, clock: deps.clock, log, notMeTokenSecret: deps.notMeTokenSecret }, attemptId);
+    const settled = await settleCheck({ uow: deps.uow, clock: deps.clock, log, completeRecovery: completeOne }, body.checkId, body.decision, { actor: "test", note: null });
+    return c.json(unwrap(settled));
+  });
+
   /** Sets `users.tier` for a username (tier 2 unlocks sends and withdrawals in tests). */
   app.post("/_test/users/tier", async (c) => {
     const body = await parseJson(c, TestTierBody);
     if (!(await fakes.users.setTier(body.username, body.tier))) throw new ApiError("NOT_FOUND", "Unknown user");
     return c.json({ tier: body.tier });
+  });
+
+  /**
+   * Freezes a user by username, through the same `setFrozen` as "It wasn't me" (pre-flight C14). There is no
+   * unfreeze route: the app role cannot clear `frozen_at` (only ops can), so a test freezes a fresh user and
+   * leaves it frozen.
+   */
+  app.post("/_test/users/frozen", async (c) => {
+    const body = await parseJson(c, TestFrozenBody);
+    const userId = await fakes.users.idOf(body.username);
+    if (userId === null) throw new ApiError("NOT_FOUND", "Unknown user");
+    await deps.uow.run((r) => r.accounts.setFrozen(userId, deps.clock.now()));
+    return c.body(null, 204);
   });
 
   /** Ends a saved withdrawal address's cooling-off now, so e2e tests need not wait 24 hours. */

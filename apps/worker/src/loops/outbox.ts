@@ -2,9 +2,10 @@ import { claimBatch, complete, defer, fail, type OutboxMessage } from "@settle/p
 import { addressWatch, ADDRESS_WATCH_MAX_ATTEMPTS } from "../handlers/addressWatch.js";
 import { depositHint, DEPOSIT_HINT_MAX_ATTEMPTS } from "../handlers/depositHint.js";
 import { notifyCashout } from "../handlers/notifyCashout.js";
+import { notifyCompliance } from "../handlers/notifyCompliance.js";
 import { notifyPaymentReceived, NOTIFY_MAX_ATTEMPTS } from "../handlers/notifyPaymentReceived.js";
 import { notifyRequestReceived } from "../handlers/notifyRequestReceived.js";
-import { notifySecurity } from "../handlers/notifySecurity.js";
+import { notifySecurity, notifySecurityDead, securityMaxAttempts } from "../handlers/notifySecurity.js";
 import { payoutFund, payoutFundDead, PAYOUT_FUND_MAX_ATTEMPTS } from "../handlers/payoutFund.js";
 import { payoutInitiate, payoutInitiateDead, PAYOUT_INITIATE_MAX_ATTEMPTS } from "../handlers/payoutInitiate.js";
 import { payoutTrack, PAYOUT_TRACK_MAX_ATTEMPTS } from "../handlers/payoutTrack.js";
@@ -17,6 +18,8 @@ import { DEFAULTS, type Action, type WorkerDeps } from "../types.js";
 type Route = {
   handle: (deps: WorkerDeps, msg: OutboxMessage) => Promise<Action>;
   maxAttempts: number;
+  /** A per-message budget, where one topic carries messages of different urgency (used when the handler throws or times out). */
+  maxAttemptsOf?: (msg: OutboxMessage) => number;
   /** Runs once the message is dead-lettered (whether its handler failed, threw or timed out on the last attempt). */
   onDead?: (deps: WorkerDeps, msg: OutboxMessage) => Promise<void>;
 };
@@ -32,9 +35,13 @@ const ROUTES: Record<string, Route> = {
   "payout.fund": { handle: payoutFund, maxAttempts: PAYOUT_FUND_MAX_ATTEMPTS, onDead: payoutFundDead },
   "payout.track": { handle: payoutTrack, maxAttempts: PAYOUT_TRACK_MAX_ATTEMPTS },
   "notify.cashout": { handle: notifyCashout, maxAttempts: NOTIFY_MAX_ATTEMPTS },
-  // Security notices (a withdrawal address was added): one message per channel, email and SMS.
   "notify.request_received": { handle: notifyRequestReceived, maxAttempts: NOTIFY_MAX_ATTEMPTS },
-  "notify.security": { handle: notifySecurity, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+  // Security notices (a withdrawal address was added; a recovery changed, completed or was stopped): one message
+  // per channel, email and SMS.
+  // The recovery notices retry for hours and alert a person when they die; see SECURITY_RECOVERY_MAX_ATTEMPTS.
+  "notify.security": { handle: notifySecurity, maxAttempts: NOTIFY_MAX_ATTEMPTS, maxAttemptsOf: securityMaxAttempts, onDead: notifySecurityDead },
+  // Limits and verification mail (identity verified, limit reached, a check waiting on a person): email only.
+  "notify.compliance": { handle: notifyCompliance, maxAttempts: NOTIFY_MAX_ATTEMPTS },
   // Never retried (P4 D4): a dead send still `reserved` alerts a person once; `sending` is left to the stale sweep.
   "transfer.send": { handle: transferSend, maxAttempts: TRANSFER_SEND_MAX_ATTEMPTS, onDead: transferSendDead },
 };
@@ -65,7 +72,7 @@ async function handle(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
     work.then(forget, forget);
     return await withTimeout(work, deps.handlerTimeoutMs ?? DEFAULTS.handlerTimeoutMs);
   } catch (e) {
-    return { do: "fail", error: describe(e), maxAttempts: route.maxAttempts };
+    return { do: "fail", error: describe(e), maxAttempts: route.maxAttemptsOf?.(msg) ?? route.maxAttempts };
   }
 }
 

@@ -235,6 +235,7 @@ describe("identity", () => {
     expect(await requestCode(deps, { contact: EMAIL, ip: "1.1.1.1" })).toMatchObject({
       kind: "rejected",
       code: "RATE_LIMITED",
+      message: "Too many code requests. Nothing was changed. Try again later.",
     });
     clock.advance(15 * MIN + 1);
     expect((await requestCode(deps, { contact: EMAIL, ip: "1.1.1.1" })).kind).toBe("ok");

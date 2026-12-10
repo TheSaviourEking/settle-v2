@@ -8,5 +8,7 @@ export default defineConfig({
     ...DB_TEST_LIMITS,
     include: ["src/**/*.test.ts"],
     globalSetup: ["./src/test/globalSetup.ts"],
+    // Says "host stall: Ns" beside a failure that happened while the process was frozen.
+    setupFiles: ["./src/test/stallWatchSetup.ts"],
   },
 });

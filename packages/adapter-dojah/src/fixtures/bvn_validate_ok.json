@@ -1,0 +1,27 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://docs.dojah.io/api-reference/individual-verification/nigeria/validate-bvn.md",
+  "_origin": "live docs (dob object constructed)",
+  "_note": "bvn and first_name as documented; last_name is elided in the docs ({...}) and built here; the date-of-birth object is not documented at all (its key is guessed as the request's `dob`): founder Step 4 confirms it",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "bvn": {
+        "value": "2*****89012",
+        "status": true
+      },
+      "first_name": {
+        "confidence_value": 100,
+        "status": true
+      },
+      "last_name": {
+        "confidence_value": 64,
+        "status": false
+      },
+      "dob": {
+        "status": true
+      }
+    }
+  }
+}

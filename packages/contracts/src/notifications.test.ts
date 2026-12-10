@@ -107,4 +107,193 @@ describe("renderNotification", () => {
     expect(odd.html).not.toContain("<b>x</b>");
     expect(odd.html).not.toContain("<i>y</i>");
   });
+
+  it("contact_changed renders the not-me link in email and SMS", () => {
+    const r = renderNotification("contact_changed", { what: "email", changedAt: "2026-12-08T13:32:00.000Z", until: "2026-12-09T13:32:00.000Z", masked: "a···@gmail.com", token: "TKN_abc-123" });
+    expect(r.subject).toBe("Your Settle sign-in details changed");
+    expect(r.text).toContain("https://settleme.cash/not-me?t=TKN_abc-123");
+    expect(r.html).toContain('href="https://settleme.cash/not-me?t=TKN_abc-123"');
+    expect(r.sms).toContain("not-me?t=TKN_abc-123");
+    expect(r.sms).toMatch(/^Settle: your sign-in details changed at 14:32 on 8 Dec 2026\. Money can't leave your account until 14:32 on 9 Dec 2026\. Not you\? Open settleme\.cash\/not-me\?t=TKN_abc-123$/);
+    expect(r.text).toContain("Getting paid works as normal.");
+  });
+  it("limit_reached renders the next tier as the strong row", () => {
+    const r = renderNotification("limit_reached", { moved: "200", balance: "1,648.50", tier: "1", t1: "200", t2: "2,000", t3: "10,000", nextTier: "2", idNames: "NIN or BVN", verifyUrl: "https://app.example/settings/verify" });
+    expect(r.subject).toBe("You've reached today's limit");
+    expect(r.text).toContain("Getting paid isn't affected.");
+    expect(r.html).toContain("<strong>$2,000 a day</strong>");
+    expect(r.html).not.toContain("<strong>$200 a day</strong>");
+    expect(r.html).not.toContain("<strong>$10,000 a day</strong>");
+    expect(r.html).toContain('href="https://app.example/settings/verify"');
+    expect(r.sms).toBe("");
+  });
+  it("limit_reached on the top tier has no next row to raise", () => {
+    const r = renderNotification("limit_reached", { moved: "10,000", balance: "5.00", tier: "3", t1: "200", t2: "2,000", t3: "10,000", nextTier: "", idNames: "NIN or BVN", verifyUrl: "https://app.example/settings/verify" });
+    expect(r.html).not.toContain("<strong>");
+    expect(r.html).not.toContain("Raise my limit");
+  });
+  it("identity_verified names the new daily limit", () => {
+    const r = renderNotification("identity_verified", { tier: "2", dailyUsd: "2,000", idName: "NIN", verifiedAt: "2026-11-16T14:14:00.000Z", url: "https://app.example" });
+    expect(r.subject).toBe("You're verified. Your limit is now $2,000 a day");
+    expect(r.sms).toBe("");
+  });
+  it("the Security templates fill the SMS and the rest do not", () => {
+    for (const t of ["recovery_complete", "account_frozen"] as const) {
+      const r = renderNotification(t, {});
+      expect(r.sms.length).toBeGreaterThan(0);
+      expect(r.subject.length).toBeGreaterThan(0);
+    }
+    expect(renderNotification("verification_review", {}).sms).toBe("");
+  });
+  it("verification_review has a refusal variant that says the check did not pass and the balance is safe", () => {
+    const waiting = renderNotification("verification_review", {});
+    const refused = renderNotification("verification_review", { refused: "true" });
+    expect(refused.subject).not.toBe(waiting.subject);
+    expect(refused.subject).toMatch(/couldn't verify/i);
+    expect(refused.text).toMatch(/balance/i);
+    expect(refused.sms).toBe("");
+  });
+  it("limit_reached asks for a document when the next tier is 3, and for nothing while an ID is missing", () => {
+    const base = { moved: "2,000", balance: "5.00", tier: "2", t1: "200", t2: "2,000", t3: "10,000", idNames: "NIN and BVN", verifyUrl: "https://app.example/settings/verify" };
+    const toThree = renderNotification("limit_reached", { ...base, nextTier: "3", nextAsk: "Add an ID document" });
+    expect(toThree.text).toContain("Add an ID document to raise it to $10,000 a day");
+    expect(toThree.text).not.toContain("Verify your");
+    expect(toThree.html).toContain("<strong>$10,000 a day</strong>");
+    const toTwo = renderNotification("limit_reached", { ...base, tier: "1", nextTier: "2", nextAsk: "Verify your NIN and BVN" });
+    expect(toTwo.text).toContain("Verify your NIN and BVN to raise it to $2,000 a day");
+    expect(toTwo.text).toContain("Tier 2, NIN and BVN");
+    const missing = renderNotification("limit_reached", { ...base, nextTier: "", nextAsk: "" });
+    expect(missing.html).not.toContain("Raise my limit");
+    expect(missing.text).toContain("The limit resets at midnight, Lagos time.");
+  });
+  it("a refused verification_review has one variant per kind, and only the document variant talks about photos", () => {
+    const doc = renderNotification("verification_review", { refused: "true", refusedKind: "document" });
+    const id = renderNotification("verification_review", { refused: "true", refusedKind: "id" });
+    const pair = renderNotification("verification_review", { refused: "true", refusedKind: "id_pair" });
+    for (const r of [doc, id, pair]) {
+      expect(r.subject).toMatch(/couldn't verify/i);
+      expect(r.text).toMatch(/balance/i);
+    }
+    expect(doc.text).toMatch(/photo/i);
+    expect(id.text).not.toMatch(/photo/i);
+    expect(pair.text).not.toMatch(/photo/i);
+    expect(new Set([doc.text, id.text, pair.text]).size).toBe(3);
+    // A refusal queued before the kind existed is the document variant.
+    expect(renderNotification("verification_review", { refused: "true" }).text).toBe(doc.text);
+  });
+  it("no new template names a provider", () => {
+    for (const t of ["identity_verified", "limit_reached", "verification_review", "contact_changed", "recovery_complete", "account_frozen"] as const) {
+      const r = renderNotification(t, { token: "x", refused: "true" });
+      expect(JSON.stringify(r)).not.toMatch(/onswitch|dojah|chainalysis|resend|twilio|termii/i);
+    }
+  });
+});
+
+describe("Phase 5 copy (Task 11)", () => {
+  const LIMIT = { moved: "200.00", balance: "1,648.50", tier: "1", t1: "200", t2: "2,000", t3: "10,000", idNames: "NIN and BVN", verifyUrl: "https://app.example/settings/verify" };
+
+  it("verification_review, waiting: we need a little longer, and the email comes within a day", () => {
+    const r = renderNotification("verification_review", {});
+    expect(r.subject).toBe("We're checking your details");
+    expect(r.text).toContain("Your money is safe. We need a little longer to check. We'll email you within a day.");
+    expect(r.text).toContain("Your limits stay as they are until the check is done. Getting paid works as normal, and you don't need to do anything.");
+    expect(r.sms).toBe("");
+  });
+
+  it("verification_review refused, refusedKind document: the photos, and how to try again", () => {
+    const r = renderNotification("verification_review", { refused: "true", refusedKind: "document" });
+    expect(r.subject).toBe("We couldn't verify your details");
+    expect(r.text).toContain("Your money is safe and your limits are unchanged.");
+    expect(r.text).toContain("The photos of your ID document didn't pass the check, so your limits stay as they were. Your balance is safe, and getting paid works as normal.");
+    expect(r.text).toContain("You can try again from Settings, Limits. Take each photo in good light, with the whole ID document in view.");
+  });
+
+  it("verification_review refused, refusedKind id: no talk of photos or of why, and a person to write to", () => {
+    const r = renderNotification("verification_review", { refused: "true", refusedKind: "id" });
+    expect(r.subject).toBe("We couldn't verify your details");
+    expect(r.text).toContain("We couldn't verify your details, so your limits stay as they were. Your balance is safe, and getting paid works as normal.");
+    expect(r.text).toContain("If you think this is wrong, email support@settleme.cash and a person will look at it again.");
+    expect(r.text).not.toMatch(/photo|screen|sanction/i);
+  });
+
+  it("verification_review refused, refusedKind id_pair: the BVN does not belong to the person on the NIN, names from the data", () => {
+    const r = renderNotification("verification_review", { refused: "true", refusedKind: "id_pair", ninLabel: "NIN", bvnLabel: "BVN" });
+    expect(r.subject).toBe("We couldn't verify your details");
+    expect(r.text).toContain("We couldn't confirm that your BVN belongs to the person on your NIN, so your limits stay as they were. Your balance is safe, and getting paid works as normal.");
+    expect(r.text).toContain("If your BVN and NIN records differ, email support@settleme.cash.");
+    expect(r.text).not.toMatch(/photo/i);
+  });
+
+  it("verification_review refused, refusedKind id_pair without the names never spells an ID name itself", () => {
+    const r = renderNotification("verification_review", { refused: "true", refusedKind: "id_pair" });
+    expect(r.text).toContain("We couldn't confirm that your two IDs belong to the same person");
+    expect(r.text).not.toMatch(/\b(BVN|NIN)\b/);
+  });
+
+  it("verification_review refused with no refusedKind (queued before it existed) is the document variant", () => {
+    expect(renderNotification("verification_review", { refused: "true" }).text).toBe(renderNotification("verification_review", { refused: "true", refusedKind: "document" }).text);
+  });
+
+  it("limit_reached, nextAsk for Tier 2: Verify your NIN and BVN", () => {
+    const r = renderNotification("limit_reached", { ...LIMIT, nextTier: "2", nextAsk: "Verify your NIN and BVN" });
+    expect(r.text).toContain("Your money is safe. Verify your NIN and BVN to raise it to $2,000 a day.");
+    expect(r.text).toContain("It takes about two minutes. We check your numbers against your name and keep only the numbers, encrypted.");
+    expect(r.html).toContain('href="https://app.example/settings/verify"');
+  });
+
+  it("limit_reached, nextAsk for Tier 3: Add an ID document, with its own small print", () => {
+    const r = renderNotification("limit_reached", { ...LIMIT, tier: "2", moved: "2,000.00", nextTier: "3", nextAsk: "Add an ID document" });
+    expect(r.text).toContain("Your money is safe. Add an ID document to raise it to $10,000 a day.");
+    expect(r.text).toContain("It takes a few minutes: your address, a photo of your ID document and a selfie. A person checks it, most within an hour.");
+    expect(r.text).not.toContain("Verify your");
+  });
+
+  it("limit_reached with no ask (a Tier 2 user missing an ID) says only when the limit resets", () => {
+    const r = renderNotification("limit_reached", { ...LIMIT, tier: "2", moved: "2,000.00", nextTier: "", nextAsk: "" });
+    expect(r.text).toContain("Your money is safe. The limit resets at midnight, Lagos time.");
+    expect(r.text).not.toMatch(/Verify your|Add an ID document to raise|Raise my limit/);
+    expect(r.html).not.toContain("<strong>");
+  });
+
+  it("identity_verified for a pair names the NIN and BVN", () => {
+    const r = renderNotification("identity_verified", { tier: "2", dailyUsd: "2,000", nextDailyUsd: "10,000", idName: "NIN and BVN", verifiedAt: "2026-11-16T14:14:00.000Z", url: "https://app.example" });
+    expect(r.text).toContain("Your NIN and BVN matched your name. Tier 2 starts now.");
+    expect(r.text).toContain("Your NIN and BVN matched the name on your bank account, so payers now see Identity verified on your link.");
+  });
+
+  it("recovery_complete says where the codes go, when money can leave, and who was told, without claiming both kinds were old", () => {
+    const r = renderNotification("recovery_complete", { until: "2026-12-09T13:32:00.000Z" });
+    expect(r.subject).toBe("You're back in your Settle account");
+    expect(r.text).toContain("Your money is safe. Cash-outs and sends unlock at 14:32 on 9 Dec 2026, Lagos time.");
+    expect(r.text).toContain("Account recovery is finished, and your sign-in codes come here now.");
+    expect(r.text).toContain("We told the email and phone that were on your account before the change.");
+    expect(r.text).not.toContain("your old email and phone");
+    expect(r.sms).toBe("Settle: you're back in. Your money is safe. Cash-outs and sends unlock at 14:32 on 9 Dec 2026.");
+  });
+
+  it("recovery_complete without a time says a day", () => {
+    const r = renderNotification("recovery_complete", {});
+    expect(r.text).toContain("Your money is safe. Cash-outs and sends unlock a day after the change.");
+    expect(r.sms).toBe("Settle: you're back in. Your money is safe. Cash-outs and sends unlock a day after the change.");
+  });
+
+  it("account_frozen says what was undone, that money can't leave but signing in works, and promises no time", () => {
+    const r = renderNotification("account_frozen", {});
+    expect(r.subject).toBe("We stopped the change to your Settle account");
+    expect(r.text).toContain("Your money is safe. It can't leave your account while we check, and you can still sign in.");
+    expect(r.text).toContain("You told us the recent change to your sign-in details wasn't you. We put your old sign-in details back and signed out every device.");
+    expect(r.text).toContain("Money can't leave your account while we check. You can still sign in, your balance is safe, and getting paid works as normal.");
+    expect(r.text).toContain("We'll email you when money can leave again. If you need us sooner, email support@settleme.cash.");
+    expect(r.sms).toBe("Settle: we stopped the change to your sign-in details. Your money is safe, but it can't leave your account while we check. We'll email you.");
+    for (const t of [r.text, r.sms]) {
+      expect(t).not.toMatch(/within a day|help you back in/);
+    }
+  });
+
+  it("the Security SMS fit one GSM-7 segment, except contact_changed, which carries the whole not-me link", () => {
+    for (const r of [renderNotification("recovery_complete", { until: "2026-12-09T13:32:00.000Z" }), renderNotification("recovery_complete", {}), renderNotification("account_frozen", {})]) {
+      expect(r.sms.length).toBeLessThanOrEqual(160);
+      expect(r.sms).toMatch(/^[A-Za-z0-9 .,:'?-]*$/);
+    }
+  });
 });

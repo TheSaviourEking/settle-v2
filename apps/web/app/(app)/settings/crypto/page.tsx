@@ -6,12 +6,14 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { StepUpCode } from "../../../../components/StepUpCode";
 import { TopBar } from "../../../../components/TopBar";
+import { VerifyPrompt } from "../../../../components/VerifyPrompt";
 import { api, ApiError, postJson, requestStepUpCode } from "../../../../lib/api";
 import { usdText } from "../../../../lib/cashout";
 import { CRYPTO } from "../../../../lib/copy";
 import { addedLine, cryptoErrorMessage, cryptoRefusal, maskAddress, readyLabel, type Refusal, type SavedAddress, type WithdrawQuote } from "../../../../lib/crypto";
 import { moneyOutFailure } from "../../../../lib/send";
 import { centsToMicros, toUsd } from "../../../../lib/money";
+import { verifyPromptOf } from "../../../../lib/verify";
 
 /**
  * Settings › Wallet addresses: the one place with crypto words, and only for someone who can withdraw.
@@ -86,6 +88,7 @@ export default function CryptoSettings() {
   const [amount, setAmount] = useState("");
   const [quote, setQuote] = useState<WithdrawQuote>();
   const [sendRefusal, setSendRefusal] = useState<{ code: string; refusal: Refusal }>();
+  const [prompt, setPrompt] = useState<{ text: string; href: string } | null>(null);
   const confirming = useRef(false);
 
   const fail = useCallback(
@@ -99,16 +102,21 @@ export default function CryptoSettings() {
   const failBeforeSend = useCallback(
     (e: unknown) => {
       if (e instanceof ApiError && e.code === "UNAUTHENTICATED") router.replace("/signin");
-      else setError(moneyOutFailure(e, "before", cryptoErrorMessage));
+      else {
+        // A limit refusal keeps the API's words; the verify line (D20) sits beside it when the API offers one.
+        setError(moneyOutFailure(e, "before", cryptoErrorMessage));
+        setPrompt(verifyPromptOf(e, "/settings/crypto"));
+      }
     },
     [router],
   );
 
   const load = useCallback(async () => {
     try {
-      const [me, r] = await Promise.all([api<{ canWithdraw: boolean; balance: string }>("/me"), api<{ addresses: SavedAddress[] }>("/withdraw-addresses")]);
-      // Someone who can't withdraw never sees this screen.
+      const me = await api<{ canWithdraw: boolean; balance: string }>("/me");
+      // Someone who can't withdraw never sees this screen (the list would refuse them anyway).
       if (!me.canWithdraw) return router.replace("/settings");
+      const r = await api<{ addresses: SavedAddress[] }>("/withdraw-addresses");
       setAllowed(true);
       setBalance(me.balance);
       setAddresses(r.addresses);
@@ -180,6 +188,7 @@ export default function CryptoSettings() {
 
   const startSend = (a: SavedAddress) => {
     setChosen(a);
+    setPrompt(null);
     setAmount("");
     setQuote(undefined);
     setSendRefusal(undefined);
@@ -191,6 +200,7 @@ export default function CryptoSettings() {
     e.preventDefault();
     if (busy || !chosen) return;
     setError(undefined);
+    setPrompt(null);
     const micros = centsToMicros(amount);
     if (micros === undefined || BigInt(micros) === 0n) return setError("Enter the amount like 50 or 50.25.");
     setBusy(true);
@@ -327,6 +337,7 @@ export default function CryptoSettings() {
           <p className="small">{CRYPTO.confirmNote}</p>
           {sendRefusal ? <RefusalBox refusal={sendRefusal.refusal} actions={actions} /> : null}
           {errorLine}
+          <VerifyPrompt prompt={prompt} />
           <div className="su-foot">
             <Button block disabled={busy || sendRefusal !== undefined} onClick={() => void toCode()}>
               {`Send ${usdText(quote.amount)}`}
@@ -366,10 +377,12 @@ export default function CryptoSettings() {
             onChange={(e) => {
               setAmount(e.target.value);
               setError(undefined);
+              setPrompt(null);
             }}
             hint={balance !== undefined ? `In dollars. Available ${usdText(balance)}.` : "In dollars."}
             {...(error ? { error } : {})}
           />
+          <VerifyPrompt prompt={prompt} />
           <div className="su-foot">
             <Button type="submit" block disabled={busy}>
               Review

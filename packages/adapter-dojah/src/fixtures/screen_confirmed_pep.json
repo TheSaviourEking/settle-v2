@@ -1,0 +1,62 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://docs.dojah.io/api-reference/aml-background/aml-screening.md",
+  "_origin": "live docs",
+  "_note": "reduced: 3 of 9 result items, article bodies dropped",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "entity_type": "individual",
+      "entity_id": "123450987qwergoanon",
+      "date": "2026-10-16T10:37:17.077Z",
+      "total_results": 48,
+      "total_articles": 43,
+      "search_query": "Anon Doe",
+      "risk_level": "Medium",
+      "match_status": "Confirmed Match",
+      "results": [
+        {
+          "name": [
+            "Anon Doe"
+          ],
+          "entity_type": "individual",
+          "source_type": "PEP",
+          "country": [
+            "ng"
+          ],
+          "positions": [
+            "Governor of Example State"
+          ],
+          "match": true,
+          "match_strength": "confirmed"
+        },
+        {
+          "name": [
+            "Anon Doe"
+          ],
+          "entity_type": "individual",
+          "source_type": "OTHER",
+          "country": [
+            "ng"
+          ],
+          "match": true,
+          "match_strength": "confirmed"
+        },
+        {
+          "source_type": "ADVERSE_MEDIA",
+          "media_category": "financial_crime",
+          "articles": [
+            {
+              "timestamp": "2024-09-25T21:35:02Z",
+              "headline": "Example headline",
+              "source": "https://example.news/a"
+            }
+          ]
+        }
+      ],
+      "weak_results": 0,
+      "match_level": "confirmed"
+    }
+  }
+}

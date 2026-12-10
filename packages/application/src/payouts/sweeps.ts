@@ -7,6 +7,8 @@ import { NOTIFY_CASHOUT, payoutTx, type PayoutJobDeps } from "./applyTransition.
  */
 export const STUCK_REVIEW_MS = 48 * 3_600_000;
 const STUCK_STATES: readonly PayoutState[] = ["initiated", "funded", "processing", "funding_unknown", "returning"];
+/** D9: a payout held this long in `reserved` or `initiated` because its owner is frozen needs a person. */
+export const FROZEN_HELD_REVIEW_MS = 3_600_000;
 
 /**
  * The slow notice (comms: one "taking longer" email, only after `slowNoticeSeconds`): every payout still
@@ -36,6 +38,7 @@ export async function sendSlowNotices(deps: PayoutJobDeps, limit: number): Promi
  * (the provider gave no outcome), `funding_unknown` (its funding cannot be resolved) or `returning`
  * (nothing has come back) for longer than 48 hours. No state change and no money effect: the
  * `review_flagged` marker records that it was raised, and the alert goes out after the commit.
+ * D9: a payout held in `reserved` or `initiated` by a frozen owner is flagged the same way after 1 hour.
  */
 export async function flagStuckPayouts(deps: PayoutJobDeps, limit: number): Promise<number> {
   const now = deps.clock.now();
@@ -51,6 +54,16 @@ export async function flagStuckPayouts(deps: PayoutJobDeps, limit: number): Prom
       });
       if (marked) flagged++;
     }
+  }
+  const heldBefore = new Date(now.getTime() - FROZEN_HELD_REVIEW_MS);
+  const held = await deps.uow.run((r) => r.payouts.listFrozenHeld(heldBefore, limit));
+  for (const p of held) {
+    const marked = await payoutTx(deps, async (r, alerts) => {
+      if (!(await r.payouts.markReviewFlagged(p.id, p.state, now))) return false;
+      alerts.push(p.id);
+      return true;
+    });
+    if (marked) flagged++;
   }
   return flagged;
 }

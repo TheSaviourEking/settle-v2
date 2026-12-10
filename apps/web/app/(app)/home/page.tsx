@@ -5,11 +5,12 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAppActivity } from "../../../components/ActivityProvider";
 import { CopyButton } from "../../../components/CopyButton";
+import { MoneyOutNotice } from "../../../components/MoneyOutNotice";
 import { TopBar } from "../../../components/TopBar";
 import { linkUrl } from "../../../lib/config";
 import { payerInSentence, walletNotice } from "../../../lib/copy";
 import { api } from "../../../lib/api";
-import { cashoutLine, unlockTime, type CashoutOptions } from "../../../lib/cashout";
+import { cashoutLine, moneyOutBanner, type CashoutOptions } from "../../../lib/cashout";
 import { sentLine } from "../../../lib/send";
 import { toUsd } from "../../../lib/money";
 import { firstPaymentGate, type ActivityItem } from "../../../lib/useActivity";
@@ -82,15 +83,17 @@ function Row({ item }: { item: ActivityItem }) {
 
 const OPTIONS_MS = 30_000;
 
-/** Whether cash-outs are paused or the account's money-out lock is in force. A failed read shows nothing. */
-function useCashoutState(): Pick<CashoutOptions, "paused" | "moneyOutLockedUntil"> | undefined {
-  const [state, setState] = useState<Pick<CashoutOptions, "paused" | "moneyOutLockedUntil">>();
+type MoneyOutState = Pick<CashoutOptions, "frozen" | "locked" | "moneyOutLockedUntil">;
+
+/** Whether the account is frozen or its money-out lock is in force. A failed read shows nothing. */
+function useCashoutState(): MoneyOutState | undefined {
+  const [state, setState] = useState<MoneyOutState>();
   useEffect(() => {
     let stopped = false;
     const load = () =>
       api<CashoutOptions>("/cashout/options")
         .then((o) => {
-          if (!stopped) setState({ paused: o.paused, moneyOutLockedUntil: o.moneyOutLockedUntil });
+          if (!stopped) setState({ frozen: o.frozen, locked: o.locked, moneyOutLockedUntil: o.moneyOutLockedUntil });
         })
         .catch(() => {});
     void load();
@@ -103,11 +106,14 @@ function useCashoutState(): Pick<CashoutOptions, "paused" | "moneyOutLockedUntil
   return state;
 }
 
+const FREE: MoneyOutState = { frozen: false, locked: false, moneyOutLockedUntil: null };
+
 export default function Home() {
   const { me, items, error, retry } = useAppActivity();
   const cashout = useCashoutState();
   // Only a loaded account with no payment yet is gated: nothing is claimed while it loads.
   const opened = !firstPaymentGate(me, items);
+  const banner = moneyOutBanner(cashout ?? FREE, me?.paused);
   const [canShare, setCanShare] = useState(false);
   useEffect(() => setCanShare(typeof navigator.share === "function"), []);
 
@@ -141,20 +147,7 @@ export default function Home() {
         </p>
       ) : (
         <div className="app-viewin">
-          {cashout?.paused ? (
-            <div className="banner" role="status" data-testid="paused-banner">
-              <span className="bd wait" />
-              <b>Cash outs are delayed. Your dollars are safe.</b>
-              <p>Getting paid works as normal.</p>
-            </div>
-          ) : null}
-          {cashout?.moneyOutLockedUntil ? (
-            <div className="banner" role="status" data-testid="locked-banner">
-              <span className="bd" />
-              <b>Your money is safe.</b>
-              <p>Cash-outs and sends unlock at {unlockTime(cashout.moneyOutLockedUntil)}, a day after your sign-in details changed.</p>
-            </div>
-          ) : null}
+          <MoneyOutNotice banner={banner} />
           <div className="home-greet">
             <h1>{me.displayName}</h1>
             <span>@{me.username}</span>
@@ -164,27 +157,26 @@ export default function Home() {
           </div>
           <p className="home-sub">Your dollars</p>
           <div className="btns co-acts">
-            {opened ? (
-              <>
-                <Link href="/cash-out" className="stl-btn stl-btn-line">
-                  Cash out
-                </Link>
-                <Link href="/send" className="stl-btn stl-btn-line">
-                  Send
-                </Link>
-              </>
+            {opened && banner?.cashOut !== false ? (
+              <Link href="/cash-out" className="stl-btn stl-btn-line">
+                Cash out
+              </Link>
             ) : (
-              <>
-                <button type="button" className="stl-btn stl-btn-line" disabled>
-                  Cash out
-                </button>
-                <button type="button" className="stl-btn stl-btn-line" disabled>
-                  Send
-                </button>
-              </>
+              <button type="button" className="stl-btn stl-btn-line" disabled>
+                Cash out
+              </button>
+            )}
+            {opened && banner?.send !== false ? (
+              <Link href="/send" className="stl-btn stl-btn-line">
+                Send
+              </Link>
+            ) : (
+              <button type="button" className="stl-btn stl-btn-line" disabled>
+                Send
+              </button>
             )}
           </div>
-          {opened ? null : <p className="small">Cash out and Send open after your first payment.</p>}
+          {!opened ? <p className="small">Cash out and Send open after your first payment.</p> : banner ? <p className="small">{banner.note}</p> : null}
           {walletNotice(me.walletStatus) ? (
             <p className="small" data-testid="wallet-notice" aria-live="polite">
               {walletNotice(me.walletStatus)}

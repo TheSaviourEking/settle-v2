@@ -1,5 +1,5 @@
 import { usd, type Usd } from "@settle/contracts";
-import { userAvailable, validateUsername } from "@settle/domain";
+import { moneyOutStatus, userAvailable, validateUsername } from "@settle/domain";
 import type { Clock, Privacy, UnitOfWork, WalletStatus } from "@settle/ports";
 import { isId } from "../links/links.js";
 
@@ -13,15 +13,36 @@ export type Me = {
   balance: Usd;
   /** Tier 2 or above with withdrawals switched on (P4 D10): whether Settings may offer a wallet. */
   canWithdraw: boolean;
+  /** Whether money can leave, as the money-out gates decide it (`moneyOutStatus`): a freeze wins over a lock. */
+  frozen: boolean;
+  locked: boolean;
+  /** The lock's end; null when not locked, or when `locked` and the end is not a valid time. */
+  moneyOutLockedUntil: Date | null;
+  /** The kill switches in force (`sendsPaused`, `payoutsPaused`), for the paused banner. */
+  paused: { sends: boolean; payouts: boolean };
 };
 
-/** The signed-in user's own view. The balance is the ledger's, read in the same transaction as the profile. */
+/**
+ * The signed-in user's own view. The balance is the ledger's, read in the same transaction as the profile; the
+ * money-out state and the switches are read there too, so the screen never disagrees with the gates.
+ */
 export async function getMe(deps: ProfileDeps & { clock: Clock }, userId: string): Promise<Me | null> {
+  const now = deps.clock.now();
   return deps.uow.run(async (r) => {
     const p = await r.accounts.getProfile(userId);
-    if (!p) return null;
-    const flags = (await r.config.effective("feature_flags", deps.clock.now())).value;
-    return { ...p, balance: usd(await r.ledger.balance(userAvailable(userId))), canWithdraw: p.tier >= 2 && flags.withdrawalsEnabled };
+    const gate = await r.accounts.getCashoutProfile(userId);
+    if (!p || !gate) return null;
+    const flags = (await r.config.effective("feature_flags", now)).value;
+    const out = moneyOutStatus(gate, now);
+    return {
+      ...p,
+      balance: usd(await r.ledger.balance(userAvailable(userId))),
+      canWithdraw: p.tier >= 2 && flags.withdrawalsEnabled,
+      frozen: out.frozen,
+      locked: out.locked,
+      moneyOutLockedUntil: out.lockedUntil,
+      paused: { sends: flags.sendsPaused, payouts: flags.payoutsPaused },
+    };
   });
 }
 
@@ -33,6 +54,8 @@ export type PublicProfile = {
   displayName: string;
   /** A verified bank account exists. The bank itself is never read or shown. */
   verifiedBank: boolean;
+  /** Tier 2 or above: an ID was checked against the person's name (D18). A boolean only, never the tier number. */
+  identityVerified: boolean;
   /** `YYYY-MM`, or null when the person hides it. */
   memberSince: string | null;
   /** Receipts on credited deposits (not dust), or null when the person hides it. */
@@ -40,8 +63,8 @@ export type PublicProfile = {
 };
 
 /**
- * What anyone may see about a username: the name, the verified-bank flag, and the two signals the person
- * chooses to show. Contact, bank and wallet detail are not even read. Null if the username is malformed or unknown.
+ * What anyone may see about a username: the name, the verified-bank and identity-verified flags, and the two
+ * signals the person chooses to show. Contact, bank and wallet detail are not even read. Null if the username is malformed or unknown.
  */
 export async function getPublicProfile(deps: ProfileDeps, rawUsername: string): Promise<PublicProfile | null> {
   const u = validateUsername(rawUsername);
@@ -52,6 +75,7 @@ export async function getPublicProfile(deps: ProfileDeps, rawUsername: string): 
     username: p.username,
     displayName: p.displayName,
     verifiedBank: p.verifiedBank,
+    identityVerified: p.tier >= 2,
     memberSince: p.showMemberSince ? month(p.createdAt) : null,
     paymentsReceived: p.showPaymentsReceived ? p.paymentsReceived : null,
   };

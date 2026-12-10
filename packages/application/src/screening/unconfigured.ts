@@ -8,5 +8,8 @@ export function createUnconfiguredScreening(): ScreeningProvider {
     async screenAddress() {
       return unknown("no screening provider configured");
     },
+    async screenPerson() {
+      return unknown("no screening provider configured");
+    },
   };
 }

@@ -81,6 +81,7 @@ Set in the process environment (copy `.env.example` as a starting point; `.env` 
 | `ONSWITCH_BASE_URL` | Base URL of the wallet provider's API. | No (has a default) |
 | `ONSWITCH_API_KEY` | Provider API key. Also verifies its webhooks. Sandbox keys are refused in every environment. | Yes when `PROVIDERS=real` |
 | `CHAIN_HOOK_SECRET` | Shared secret (at least 16 characters) the chain indexer sends in `x-settle-hook` to `/v1/hooks/chain`. Generate with `openssl rand -hex 32`. | Yes |
+| `NOT_ME_TOKEN_SECRET` | Secret (at least 32 bytes) the api and worker derive the "It wasn't me" link token from (HMAC of the contact change id). Never logged. Rotating it voids the links already sent. Generate with `openssl rand -hex 32`. Unset outside production means account recovery is off. | Yes on production |
 | `BASE_START_BLOCK` | First block the worker scans on a fresh database. At least 1. Required with `PROVIDERS=real` (no default: set it to the current Base block at the first deploy, see `docs/runbooks/server.md`); 1 on fakes. | Yes |
 | `TRUST_PROXY` | `true` only behind one proxy that appends to `x-forwarded-for`; the right-most entry is then the client IP for rate limits. Otherwise the socket address is used. See ADR 0008. | Depends on hosting; `true` behind the edge |
 

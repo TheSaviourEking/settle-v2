@@ -98,7 +98,7 @@ describe("step-up codes", () => {
   it("the fourth request in 15 minutes is rate-limited", async () => {
     const { deps } = await setup();
     for (let i = 0; i < 3; i++) expect((await requestStepUp(deps, K)).kind).toBe("ok");
-    expect(await requestStepUp(deps, K)).toMatchObject({ kind: "rejected", code: "RATE_LIMITED" });
+    expect(await requestStepUp(deps, K)).toMatchObject({ kind: "rejected", code: "RATE_LIMITED", message: "Too many code requests. Nothing was changed. Try again later." });
     const rows = await t.owner<{ n: number }[]>`select count(*)::int as n from step_up_codes`;
     expect(rows[0]?.n).toBe(3);
   });

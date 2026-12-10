@@ -83,20 +83,23 @@ At most one of `release`, `sent` and `complete` exists per payout (`late_sent` c
 The kill switch refuses new quotes and confirms (`PAYOUTS_PAUSED`) and defers queued `payout.initiate` jobs.
 Payouts already funded keep being tracked to the end.
 
+Read the current flags first and change only `payoutsPaused`: every key is required, and writing stale values would
+silently undo another switch that is currently set.
+
 ```sh
-cat > flags.json <<'JSON'
-{ "payoutsPaused": true, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false }
-JSON
+pnpm config:show        # copy the current feature_flags value into flags.json; set "payoutsPaused": true
 pnpm config:set feature_flags flags.json --actor "<your name>" --reason "<why>"
 ```
 
-Flags (all four are required in the file; unknown keys are refused):
+Flags (all eight are required in the file; unknown keys are refused):
 
 - `payoutsPaused`: the kill switch.
 - `offrampFromAccount`: fund from the provider account (`from_account`) instead of a deposit-address transfer. Off by
   default; leave it off.
 - `sendsPaused`: the kill switch for new sends and withdrawals (`SENDS_PAUSED`). Transfers already moving keep being resolved.
-- `withdrawalsEnabled`: withdrawals to an external wallet. Off by default; leave it off until a screening provider is configured.
+- `withdrawalsEnabled`: withdrawals to an external wallet (`transfers.md` section 6).
+- `tier2Enabled`, `tier3Enabled`, `recoveryEnabled`, `tier2RequiresBvn`: Phase 5 (`compliance.md`). `tier3Enabled`
+  stays off until a document vendor is wired.
 
 Resume by setting `payoutsPaused` to `false` the same way. Check the result with `pnpm config:show`. The CLI needs the
 owner `DATABASE_URL`. Optional: `--effective-from <ISO time>` schedules a change.
@@ -112,6 +115,22 @@ Other kinds use the same command (`fee_schedule`, `limit_tiers`, `risk_settings`
 | `sendStaleSeconds` | 120 | 0 to 86 400 | A `sending` transfer older than this becomes `send_unknown` |
 | `sendResolveSeconds` | 86400 | 3 600 to 604 800 | How long an unknown transfer is searched for on chain before review |
 | `withdrawCoolingOffSeconds` | 86400 | 0 to 86 400 | Wait before a newly saved withdrawal address can be used |
+
+and the Phase 5 settings, seeded by migrations 0026, 0028 and 0029 (`compliance.md`):
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `recoveryHoldSeconds` | 86400 | 0 to 86 400 | Money-out lock after a recovery changes a contact; also one recovery change per period |
+| `recoveryAttemptSeconds` | 1800 | 0 to 86 400 | How long a recovery attempt (its cookie) lasts |
+| `notMeTokenTtlSeconds` | 2592000 | 3 600 to 7 776 000 | How long an "It wasn't me" link works; also the hold on recovery after a press |
+| `bvnMinConfidence` | 90 | 50 to 100 | Name confidence a BVN confirmation needs to match without review |
+| `sanctionsMinAddresses` | 1000 | >= 1 | Fewest unique addresses a new sanctions list may have |
+| `sanctionsMaxDropPct` | 20 | 1 to 100 | Largest drop a new sanctions list may make, in total and in the EVM family |
+
+`limit_tiers` holds, for each of tiers `"1"`, `"2"` and `"3"`, `dailyUsd` and `perTxUsd` (money out, per Lagos day
+and per transaction) and `inDailyUsd` (money in: a review threshold that opens a `receive_over_threshold` case and
+never holds anything). Every amount is a string above 0, `perTxUsd` is at most `dailyUsd`, and each is at least the
+lower tier's.
  Each write is a new version with
 your name and reason. A quote keeps the versions it was made under. `config:set` refuses a value that would break the
 cross-kind rules `minCashoutUsd <= tier 1 perTxUsd` and `minSendUsd <= tier 1 perTxUsd` (it prints which rule and writes nothing).

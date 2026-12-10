@@ -1,0 +1,10 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://web.archive.org/web/20230925224511/https://api-docs.dojah.io/docs/lookup-bvn",
+  "_origin": "archived vendor docs, 2023",
+  "status": 400,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "error": "Result Not Found"
+  }
+}

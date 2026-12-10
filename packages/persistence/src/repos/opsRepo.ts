@@ -27,23 +27,19 @@ export function createOpsRepo(tx: Tx): OpsRepo {
 
     async purgeBatch(kind, cutoff, limit) {
       const c = cutoff.toISOString();
-      // Literal table and column names only: `kind` selects among four fixed statements.
-      const where =
-        kind === "rate_events"
-          ? sql`rate_events where at < ${c}::timestamptz`
-          : kind === "sign_in_codes"
-            ? sql`sign_in_codes where expires_at < ${c}::timestamptz`
-            : kind === "step_up_codes"
-              ? sql`step_up_codes where expires_at < ${c}::timestamptz`
-              : sql`sessions where expires_at < ${c}::timestamptz or revoked_at < ${c}::timestamptz`;
-      const table =
-        kind === "rate_events"
-          ? sql`rate_events`
-          : kind === "sign_in_codes"
-            ? sql`sign_in_codes`
-            : kind === "step_up_codes"
-              ? sql`step_up_codes`
-              : sql`sessions`;
+      // Literal table and column names only: `kind` selects among fixed statements.
+      const { table, where } = {
+        rate_events: { table: sql`rate_events`, where: sql`rate_events where at < ${c}::timestamptz` },
+        sign_in_codes: { table: sql`sign_in_codes`, where: sql`sign_in_codes where expires_at < ${c}::timestamptz` },
+        step_up_codes: { table: sql`step_up_codes`, where: sql`step_up_codes where expires_at < ${c}::timestamptz` },
+        sessions: { table: sql`sessions`, where: sql`sessions where expires_at < ${c}::timestamptz or revoked_at < ${c}::timestamptz` },
+        // An attempt waiting on a document a person has not decided yet is kept: its approval must still find it.
+        recovery_attempts: {
+          table: sql`recovery_attempts`,
+          where: sql`recovery_attempts a where a.expires_at < ${c}::timestamptz and not (a.step = 'awaiting_review' and exists (
+            select 1 from identity_checks ic where ic.id = a.document_check_id and ic.status in ('pending', 'screen_review', 'review')))`,
+        },
+      }[kind];
       const rows = await tx.execute(sql`
         delete from ${table} where ctid in (select ctid from ${where} limit ${limit}) returning 1`);
       return rows.length;

@@ -1,4 +1,4 @@
-import type { Asset, Chain, ChainAddress, Ngn, NotifyTemplate, Outcome, ProviderPayoutStatus, Usd } from "@settle/contracts";
+import type { Asset, Chain, ChainAddress, IdConfirmation, Ngn, NotifyTemplate, Outcome, PersonName, ProviderPayoutStatus, Usd } from "@settle/contracts";
 
 /** Key material that must never leak into logs, JSON or string interpolation. */
 export interface SecretHandoff {
@@ -63,10 +63,89 @@ export interface ScreeningManifest {
   chains: Chain[];
 }
 
-/** Checks a crypto address before money goes to it. `unknown` fails closed: the caller treats it as not clear. */
+/**
+ * Checks a crypto address before money goes to it, and a person before a tier is raised. `unknown` fails
+ * closed: the caller treats it as not clear.
+ */
 export interface ScreeningProvider {
   manifest: ScreeningManifest;
   screenAddress(i: { chain: Chain; address: string }): Promise<Outcome<{ result: "clear" | "blocked" }>>;
+  screenPerson(i: { name: PersonName; dob: string | null; country: "NG" }): Promise<Outcome<{ result: "clear" | "review" | "blocked" }>>;
+}
+
+/**
+ * What identifies one published copy of a sanctions list: the source's `Last-Modified` and `Digest` validators (null
+ * when it sent none) and the list's own publish date. Two versions are the same list only when both `lastModified`
+ * are non-null and equal and, where both carry a `digest`, the digests are equal too: null on either side never is.
+ */
+export type SanctionsListVersion = { lastModified: string | null; digest: string | null; publishDate: string | null };
+/**
+ * Whether `a` and `b` name the same published list: both `lastModified` non-null and equal and, when both carry a
+ * `digest`, equal digests. A null `lastModified` on either side is never the same, so a source that sends no
+ * validators is always downloaded and stored again.
+ */
+export function sameSanctionsListVersion(a: SanctionsListVersion | null, b: SanctionsListVersion | null): boolean {
+  if (!a || !b || a.lastModified === null || b.lastModified === null || a.lastModified !== b.lastModified) return false;
+  return a.digest === null || b.digest === null || a.digest === b.digest;
+}
+/** One listed address as published, under one symbol (an address listed under two symbols is two entries). */
+export type SanctionsEntry = { address: string; symbol: string; sdnUid: number };
+
+/** The published sanctions list, downloaded whole. The worker refreshes our own copy from it every hour. */
+export interface SanctionsListSource {
+  manifest: { provider: string };
+  /**
+   * `changed: false` when the source's validators equal `since`. 120 s deadline (the Global Constraints exception).
+   * An aborted `signal` ends the call at once with `unknown` (R11).
+   */
+  fetchList(i: {
+    since: SanctionsListVersion | null;
+    signal?: AbortSignal;
+  }): Promise<Outcome<{ changed: false; version: SanctionsListVersion } | ({ changed: true; version: SanctionsListVersion; entries: SanctionsEntry[] } & SanctionsListSkipped)>>;
+}
+/**
+ * What a source saw but could not turn into entries. `unrecognisedIds`: ids whose type names a digital currency
+ * but not in the exact "Digital Currency Address - " form. Absent means none.
+ */
+export type SanctionsListSkipped = { unrecognisedIds?: number };
+
+export interface KycManifest {
+  provider: string;
+  /** The kinds `lookupId` can answer. */
+  idKinds: Array<"bvn" | "nin">;
+  /** The kinds `confirmId` can answer. */
+  confirmKinds: Array<"bvn">;
+  /** Whether `submitDocument` and `documentResult` work at all (Tier 3, and the recovery photo route). */
+  documents: boolean;
+  /**
+   * Whether `documentResult` reports the name the document shows (`name` non-null on a decided check). Recovery by
+   * photo is offered only when it does: the name is the step-1 account match D11 needs, and without it a person
+   * approving the check would have nothing to compare (the images are not kept).
+   */
+  documentNames: boolean;
+}
+
+/**
+ * Identity facts from a provider. It only returns facts: the name match and the confirmation verdict are ours.
+ * `rejected("NOT_FOUND")` means the number does not exist. A document check is asynchronous: the worker polls
+ * `documentResult`.
+ */
+export interface KycProvider {
+  manifest: KycManifest;
+  /** `dob` is `yyyy-mm-dd` or null: the adapter normalises the vendor's format, because `confirmId` sends it on. */
+  lookupId(i: { kind: "bvn" | "nin"; number: string }): Promise<Outcome<{ name: PersonName; dob: string | null }>>;
+  /**
+   * Whether this name and date of birth belong to the number, field by field; the record is never returned (D1).
+   * Only a clear "no such number" is `rejected("NOT_FOUND")`, and that answer is final (it counts as a try). The
+   * adapter maps the vendor's answer so:
+   *  - a JSON-bodied 4xx other than 401, 402, 403, 408, 424 and 429 is `rejected` NOT_FOUND;
+   *  - 401, 402, 403, 408, 424 and 429, a 4xx without a JSON body, any 5xx and a timeout are `unknown`.
+   * Any other `rejected` code is treated by the caller like `unknown`: our side failed, not the number.
+   */
+  confirmId(i: { kind: "bvn"; number: string; name: PersonName; dob: string | null }): Promise<Outcome<IdConfirmation>>;
+  /** `ref` is our pre-generated `identity_checks.id`. The images are never stored or logged. */
+  submitDocument(i: { ref: string; front: Uint8Array; back?: Uint8Array; selfie: Uint8Array }): Promise<Outcome<{ providerRef: string }>>;
+  documentResult(providerRef: string): Promise<Outcome<{ status: "pending" | "approved" | "rejected" | "review"; name: PersonName | null }>>;
 }
 
 export interface OfframpManifest {

@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { createDb } from "../db.js";
+import { createUnitOfWork } from "../uow.js";
 import { testCipher, useTestDb } from "../test/index.js";
 
 const t = useTestDb();
@@ -144,12 +146,13 @@ describe("bank accounts for cash-out", () => {
 
 describe("cash-out profile", () => {
   it("reads tier, wallet status and the money-out lock; null for an unknown user", async () => {
-    expect(await t.uow.run((r) => r.accounts.getCashoutProfile(ADA))).toEqual({ tier: 1, walletStatus: "pending", moneyOutLockedUntil: null });
+    expect(await t.uow.run((r) => r.accounts.getCashoutProfile(ADA))).toEqual({ tier: 1, walletStatus: "pending", moneyOutLockedUntil: null, frozenAt: null });
     await t.owner`update users set tier = 2, wallet_status = 'ready', money_out_locked_until = ${new Date("2026-11-20T00:00:00Z")} where id = ${ADA}`;
     expect(await t.uow.run((r) => r.accounts.getCashoutProfile(ADA))).toEqual({
       tier: 2,
       walletStatus: "ready",
       moneyOutLockedUntil: new Date("2026-11-20T00:00:00Z"),
+      frozenAt: null,
     });
     expect(await t.uow.run((r) => r.accounts.getCashoutProfile("0192f0a0-0000-7000-8000-0000000000ff"))).toBeNull();
   });
@@ -163,6 +166,7 @@ describe("getPublicProfile", () => {
       username: "ada",
       displayName: "Ada",
       createdAt: expect.any(Date),
+      tier: 1,
       verifiedBank: true,
       showMemberSince: true,
       showPaymentsReceived: true,
@@ -171,6 +175,8 @@ describe("getPublicProfile", () => {
     expect(JSON.stringify(p)).not.toMatch(/058|bank_name|bankName/);
     expect((await t.uow.run((r) => r.accounts.getPublicProfile("bob")))?.verifiedBank).toBe(false);
     expect(await t.uow.run((r) => r.accounts.getPublicProfile("nobody"))).toBeNull();
+    await t.owner`update users set tier = 2 where id = ${ADA}`;
+    expect((await t.uow.run((r) => r.accounts.getPublicProfile("ada")))?.tier).toBe(2);
   });
 
   it("counts receipts only when the user shows them", async () => {
@@ -185,5 +191,194 @@ describe("getPublicProfile", () => {
     await t.uow.run((r) => r.accounts.setPrivacy(ADA, { showMemberSince: false }));
     expect(await t.uow.run((r) => r.accounts.getPrivacy(ADA))).toEqual({ showMemberSince: false, showPaymentsReceived: true });
     expect(await t.uow.run((r) => r.accounts.getPrivacy("0192f0a0-0000-7000-8000-0000000000ff"))).toBeNull();
+  });
+});
+
+describe("recovery and freezing", () => {
+  const sessions = () => t.owner<{ id: string; revoked_at: Date | null }[]>`select id, revoked_at from sessions order by id`;
+  async function session(userId: string, revokedAt: Date | null = null): Promise<string> {
+    const id = crypto.randomUUID();
+    await t.owner`insert into sessions (id, user_id, token_sha256, user_agent, expires_at, revoked_at) values (${id}, ${userId}, ${id}, 'ua', ${new Date(NOW.getTime() + 86_400_000)}, ${revokedAt})`;
+    return id;
+  }
+  const contacts = (userId: string) => t.owner<{ kind: string; value: string }[]>`select kind, value from contacts where user_id = ${userId} order by kind, value`;
+
+  it("revokeAllSessions revokes every session", async () => {
+    const earlier = new Date(NOW.getTime() - 1000);
+    await session(ADA);
+    await session(ADA);
+    const old = await session(ADA, earlier);
+    const bobs = await session(BOB);
+    expect(await t.uow.run((r) => r.accounts.revokeAllSessions(ADA, NOW))).toBe(2);
+    const rows = await sessions();
+    for (const s of rows) {
+      if (s.id === bobs) expect(s.revoked_at).toBeNull();
+      else if (s.id === old) expect(s.revoked_at).toEqual(earlier);
+      else expect(s.revoked_at).toEqual(NOW);
+    }
+  });
+
+  it("extendMoneyOutLock never shortens a lock", async () => {
+    const later = new Date("2026-11-20T00:00:00Z");
+    const sooner = new Date("2026-11-19T00:00:00Z");
+    await t.uow.run((r) => r.accounts.extendMoneyOutLock(ADA, sooner));
+    expect((await t.uow.run((r) => r.accounts.getCashoutProfile(ADA)))?.moneyOutLockedUntil).toEqual(sooner);
+    await t.uow.run((r) => r.accounts.extendMoneyOutLock(ADA, later));
+    await t.uow.run((r) => r.accounts.extendMoneyOutLock(ADA, sooner));
+    expect((await t.uow.run((r) => r.accounts.lockCashoutProfile(ADA)))?.moneyOutLockedUntil).toEqual(later);
+    // The app role can never move the lock earlier or clear it; the owner can.
+    await expect(t.db.$client`update users set money_out_locked_until = ${sooner.toISOString()} where id = ${ADA}`).rejects.toThrow(/only ops/);
+    await expect(t.db.$client`update users set money_out_locked_until = null where id = ${ADA}`).rejects.toThrow(/only ops/);
+    await t.owner`update users set money_out_locked_until = null where id = ${ADA}`;
+  });
+
+  it("freezes and unfreezes, sets the tier and the recovery checkup time", async () => {
+    await t.uow.run(async (r) => {
+      await r.accounts.setFrozen(ADA, NOW);
+      await r.accounts.setTier(ADA, 2);
+      await r.accounts.setRecoveryChecked(ADA, NOW);
+    });
+    expect(await t.uow.run((r) => r.accounts.getCashoutProfile(ADA))).toMatchObject({ tier: 2, frozenAt: NOW });
+    expect(await t.owner`select recovery_checked_at from users where id = ${ADA}`).toEqual([{ recovery_checked_at: NOW }]);
+    // Only the owner (the ops CLI) unfreezes.
+    expect(await dbError(t.uow.run((r) => r.accounts.setFrozen(ADA, null)))).toMatch(/only ops/);
+    const ownerDb = createDb(t.ownerUrl, { max: 1 });
+    try {
+      const silent = { info: () => {}, warn: () => {}, error: () => {}, child: () => silent };
+      await createUnitOfWork(ownerDb, { cipher: testCipher(), log: silent }).run((r) => r.accounts.setFrozen(ADA, null));
+    } finally {
+      await ownerDb.$client.end();
+    }
+    expect((await t.uow.run((r) => r.accounts.getCashoutProfile(ADA)))?.frozenAt).toBeNull();
+    expect((await t.uow.run((r) => r.accounts.getCashoutProfile(BOB)))?.tier).toBe(1);
+  });
+
+  it("replaceContact swaps only the contact of that kind, and refuses another user's contact", async () => {
+    await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@old.example', ${ADA}), ('phone', '+2348011111111', ${ADA}), ('email', 'bob@example.com', ${BOB})`;
+    expect(await t.uow.run((r) => r.accounts.replaceContact(ADA, "email", "ada@new.example"))).toBe(true);
+    expect(await contacts(ADA)).toEqual([{ kind: "email", value: "ada@new.example" }, { kind: "phone", value: "+2348011111111" }]);
+    // The same contact again is a no-op.
+    expect(await t.uow.run((r) => r.accounts.replaceContact(ADA, "email", "ada@new.example"))).toBe(true);
+    expect(await t.uow.run((r) => r.accounts.replaceContact(ADA, "email", "bob@example.com"))).toBe(false);
+    expect(await contacts(ADA)).toEqual([{ kind: "email", value: "ada@new.example" }, { kind: "phone", value: "+2348011111111" }]);
+    expect(await contacts(BOB)).toEqual([{ kind: "email", value: "bob@example.com" }]);
+  });
+
+  it("kindsHeldByOthers names the kinds of the given contacts another user holds now", async () => {
+    await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@new.example', ${ADA}), ('phone', '+2348011111111', ${BOB})`;
+    const list = [{ kind: "email" as const, value: "ada@new.example" }, { kind: "phone" as const, value: "+2348011111111" }, { kind: "email" as const, value: "nobody@example.com" }];
+    expect(await t.uow.run((r) => r.accounts.kindsHeldByOthers(ADA, list))).toEqual(["phone"]);
+    expect(await t.uow.run((r) => r.accounts.kindsHeldByOthers(BOB, list))).toEqual(["email"]);
+  });
+
+  it("restoreContacts puts back the snapshot and removes the rest, skipping (and naming the kind of) a contact another user now holds", async () => {
+    await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@new.example', ${ADA}), ('phone', '+2348011111111', ${ADA})`;
+    const phone = { kind: "phone" as const, value: "+2348011111111" };
+    const snapshot = [{ kind: "email" as const, value: "ada@old.example" }, phone];
+    expect(await t.uow.run((r) => r.accounts.restoreContacts(ADA, snapshot))).toEqual([]);
+    expect(await contacts(ADA)).toEqual([{ kind: "email", value: "ada@old.example" }, { kind: "phone", value: "+2348011111111" }]);
+    await t.owner`insert into contacts (kind, value, user_id) values ('email', 'taken@example.com', ${BOB})`;
+    expect(await t.uow.run((r) => r.accounts.restoreContacts(ADA, [{ kind: "email", value: "taken@example.com" }, phone]))).toEqual(["email"]);
+    expect(await contacts(ADA)).toEqual([{ kind: "phone", value: "+2348011111111" }]);
+    expect(await contacts(BOB)).toEqual([{ kind: "email", value: "taken@example.com" }]);
+  });
+});
+
+/** A promise and the function that settles it: holds a transaction open at a chosen point. */
+function gate(): { wait: Promise<void>; open: () => void } {
+  let open = () => {};
+  const wait = new Promise<void>((res) => (open = res));
+  return { wait, open };
+}
+/** Resolves once the given app-role backend is waiting on a lock, so the interleaving is real, not timed. */
+async function waitForLockWait(): Promise<void> {
+  for (let i = 0; i < 80; i++) {
+    const [row] = await t.owner<{ n: number }[]>`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`;
+    if ((row?.n ?? 0) > 0) return;
+    await new Promise((res) => setTimeout(res, 25));
+  }
+  throw new Error("no transaction ever waited on a lock");
+}
+
+describe("contact changes under concurrency", () => {
+  const contacts = (userId: string) => t.owner<{ kind: string; value: string }[]>`select kind, value from contacts where user_id = ${userId} order by kind, value`;
+  beforeEach(async () => {
+    await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@old.example', ${ADA}), ('phone', '+2348011111111', ${ADA})`;
+  });
+
+  it("two replaceContact calls at once leave exactly one contact of that kind", async () => {
+    const g = gate();
+    const first = t.uow.run(async (r) => {
+      expect(await r.accounts.replaceContact(ADA, "email", "one@example.com")).toBe(true);
+      await g.wait;
+    });
+    await new Promise((res) => setTimeout(res, 50));
+    const second = t.uow.run((r) => r.accounts.replaceContact(ADA, "email", "two@example.com"));
+    try {
+      await waitForLockWait();
+    } finally {
+      g.open();
+    }
+    await Promise.all([first, second]);
+    expect(await contacts(ADA)).toEqual([{ kind: "email", value: "two@example.com" }, { kind: "phone", value: "+2348011111111" }]);
+  });
+
+  it("a restore racing a replace leaves only the snapshot", async () => {
+    const g = gate();
+    const replace = t.uow.run(async (r) => {
+      await r.accounts.replaceContact(ADA, "email", "attacker@example.com");
+      await g.wait;
+    });
+    await new Promise((res) => setTimeout(res, 50));
+    const restore = t.uow.run((r) => r.accounts.restoreContacts(ADA, [{ kind: "email", value: "ada@old.example" }, { kind: "phone", value: "+2348011111111" }]));
+    try {
+      await waitForLockWait();
+    } finally {
+      g.open();
+    }
+    await Promise.all([replace, restore]);
+    expect(await contacts(ADA)).toEqual([{ kind: "email", value: "ada@old.example" }, { kind: "phone", value: "+2348011111111" }]);
+  });
+
+  it("a sign-in in flight when not-me runs has its session revoked", async () => {
+    await t.owner`update contacts set value = 'attacker@example.com' where kind = 'email'`;
+    const g = gate();
+    const sessionId = crypto.randomUUID();
+    const signIn = t.uow.run(async (r) => {
+      const userId = await r.identity.findUserIdByContact({ kind: "email", value: "attacker@example.com" });
+      expect(userId).toBe(ADA);
+      await r.identity.createSession({ userId: ADA, tokenSha256: sessionId, userAgent: "ua", now: NOW, expiresAt: new Date(NOW.getTime() + 86_400_000) });
+      await g.wait;
+    });
+    await new Promise((res) => setTimeout(res, 50));
+    const notMe = t.uow.run(async (r) => {
+      await r.accounts.restoreContacts(ADA, [{ kind: "email", value: "ada@old.example" }]);
+      return r.accounts.revokeAllSessions(ADA, NOW);
+    });
+    try {
+      await waitForLockWait();
+    } finally {
+      g.open();
+    }
+    const [, revoked] = await Promise.all([signIn, notMe]);
+    expect(revoked).toBe(1);
+    expect(await t.owner`select revoked_at from sessions`).toEqual([{ revoked_at: NOW }]);
+  });
+
+  it("a sign-in that starts while not-me holds the user finds the contact gone", async () => {
+    const g = gate();
+    const notMe = t.uow.run(async (r) => {
+      await r.accounts.restoreContacts(ADA, [{ kind: "email", value: "ada@old.example" }]);
+      await g.wait;
+    });
+    await new Promise((res) => setTimeout(res, 50));
+    const signIn = t.uow.run((r) => r.identity.findUserIdByContact({ kind: "phone", value: "+2348011111111" }));
+    try {
+      await waitForLockWait();
+    } finally {
+      g.open();
+    }
+    const [, found] = await Promise.all([notMe, signIn]);
+    expect(found).toBeNull();
   });
 });

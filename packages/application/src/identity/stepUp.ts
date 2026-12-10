@@ -36,7 +36,7 @@ export async function requestStepUp(
     return { id, contact };
   });
   if (issued === "no_contact") return rejected("NOT_FOUND", "There is no email or phone on this account to send a code to.");
-  if (issued === "limited") return rejected("RATE_LIMITED", "Too many code requests. Try again later.");
+  if (issued === "limited") return rejected("RATE_LIMITED", "Too many code requests. Nothing was changed. Try again later.");
 
   const { contact } = issued;
   const sent = await deps.notifier.send({

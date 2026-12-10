@@ -1,11 +1,12 @@
 import { parseUsd, usd, type RiskSettings, type Usd } from "@settle/contracts";
-import { lagosDayStart } from "@settle/domain";
-import type { BankDirectory, Clock, OfframpProvider, Repos, UnitOfWork } from "@settle/ports";
+import { lagosDayStart, moneyOutStatus } from "@settle/domain";
+import type { BankDirectory, Clock, Logger, OfframpProvider, Repos, UnitOfWork } from "@settle/ports";
 import { resolveConfig } from "../config/resolve.js";
 import { refuse } from "./refusal.js";
 import type { Outcome } from "@settle/contracts";
 
-export type CashoutDeps = { uow: UnitOfWork; clock: Clock; banks: BankDirectory; offramp: OfframpProvider };
+/** `logger` hears only of a limit notice that could not be recorded; no answer ever depends on it. */
+export type CashoutDeps = { uow: UnitOfWork; clock: Clock; banks: BankDirectory; offramp: OfframpProvider; logger?: Logger | undefined };
 
 export type CashoutOptions = {
   bankAccounts: Array<{ id: string; bankName: string; last4: string; accountName: string }>;
@@ -16,7 +17,12 @@ export type CashoutOptions = {
   minUsd: Usd;
   feeBps: number;
   paused: boolean;
-  /** Set only while the lock is still in force. */
+  /**
+   * D9, as the gates decide it (`moneyOutStatus`): `frozen` (nothing leaves until ops unfreezes; receiving still
+   * works), else `locked` until `moneyOutLockedUntil`, which is null when the lock's end is not a valid time.
+   */
+  frozen: boolean;
+  locked: boolean;
   moneyOutLockedUntil: Date | null;
 };
 
@@ -73,7 +79,7 @@ export async function cashoutOptions(deps: CashoutDeps, userId: string): Promise
   if (!tier) throw new RangeError(`No limits are configured for tier ${data.profile.tier}`);
   const daily = parseUsd(tier.dailyUsd);
   const nameOf = await bankNames(deps.banks);
-  const lockedUntil = data.profile.moneyOutLockedUntil;
+  const status = moneyOutStatus(data.profile, now);
   return {
     kind: "ok",
     value: {
@@ -85,7 +91,9 @@ export async function cashoutOptions(deps: CashoutDeps, userId: string): Promise
       minUsd: minCashout(config.risk.value, corridor),
       feeBps: config.fee.value.cashoutFeeBps,
       paused: config.flags.value.payoutsPaused,
-      moneyOutLockedUntil: lockedUntil && lockedUntil.getTime() > now.getTime() ? lockedUntil : null,
+      frozen: status.frozen,
+      locked: status.locked,
+      moneyOutLockedUntil: status.lockedUntil,
     },
   };
 }

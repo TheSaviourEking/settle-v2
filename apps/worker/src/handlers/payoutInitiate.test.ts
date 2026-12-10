@@ -1,8 +1,8 @@
 import { unknown } from "@settle/contracts";
 import { FixedClock } from "@settle/fakes";
-import type { OfframpProvider } from "@settle/ports";
+import type { OfframpProvider, UnitOfWork } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
-import { outboxRows, useWorker } from "../testing/harness.js";
+import { dbNow, outboxRows, useWorker } from "../testing/harness.js";
 import {
   ACCOUNT_NAME,
   ACCOUNT_NUMBER,
@@ -14,16 +14,19 @@ import {
   payoutFakes,
   seedConfig,
   seedPayout,
+  seedPhase4Config,
   setFlags,
 } from "../testing/payouts.js";
+import { getPayout } from "@settle/application";
 import { payoutFund } from "./payoutFund.js";
 import { payoutInitiate, payoutInitiateDead, PAYOUT_INITIATE_MAX_ATTEMPTS } from "./payoutInitiate.js";
 
 const h = useWorker();
 let clock: FixedClock;
 
-beforeEach(() => {
-  clock = new FixedClock(new Date());
+beforeEach(async () => {
+  // Database time: messages the clock dates are due to the outbox claim, which uses database time.
+  clock = new FixedClock(await dbNow(h));
 });
 
 type InitiateInput = Parameters<OfframpProvider["initiate"]>[0];
@@ -71,6 +74,21 @@ describe("payout.initiate", () => {
     // A repeat delivery does nothing more.
     expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "complete" });
     expect(seen).toHaveLength(1);
+  });
+
+  it("a payout made under a risk version from before migration 0026 still reads and initiates (I1)", async () => {
+    await seedPhase4Config(h);
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const p = await seedPayout(h, clock, { amount: "50.00" });
+    const stored = await h.t.owner<{ value: Record<string, unknown> }[]>`select value from config_versions where kind = 'risk_settings' and version = 1`;
+    expect(stored[0]?.value).not.toHaveProperty("recoveryHoldSeconds");
+    expect((await payout(h, p.payoutId)).riskVersion).toBe(1);
+
+    const read = await getPayout(deps, p.userId, p.payoutId);
+    expect(read).toMatchObject({ kind: "ok", value: { id: p.payoutId, serial: p.serial } });
+    expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "complete" });
+    expect(await payout(h, p.payoutId)).toMatchObject({ state: "initiated" });
   });
 
   it("drift past tolerance cancels before funding", async () => {
@@ -209,7 +227,7 @@ describe("payout.initiate", () => {
     await payoutInitiate(deps, msgFor("payout.initiate", started.payoutId));
     expect((await payout(h, started.payoutId)).state).toBe("initiated");
     const queued = await seedPayout(h, clock, { amount: "30.00" });
-    await setFlags(h, 2, { payoutsPaused: true, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false }, new Date(clock.now().getTime() - 1_000));
+    await setFlags(h, 2, { payoutsPaused: true, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true }, new Date(clock.now().getTime() - 1_000));
 
     expect(await payoutInitiate(deps, msgFor("payout.initiate", queued.payoutId))).toEqual({ do: "defer", delayMs: 60_000 });
     expect((await payout(h, queued.payoutId)).state).toBe("reserved");
@@ -218,9 +236,63 @@ describe("payout.initiate", () => {
     expect(await payoutFund(deps, msgFor("payout.fund", started.payoutId))).toEqual({ do: "complete" });
     expect((await payout(h, started.payoutId)).state).toBe("funded");
 
-    await setFlags(h, 3, { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false }, new Date(clock.now().getTime() - 500));
+    await setFlags(h, 3, { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true }, new Date(clock.now().getTime() - 500));
     expect(await payoutInitiate(deps, msgFor("payout.initiate", queued.payoutId))).toEqual({ do: "complete" });
     expect((await payout(h, queued.payoutId)).state).toBe("initiated");
+  });
+
+  it("a frozen or locked account holds a reserved payout: no provider call, the reserve stays (D9)", async () => {
+    await seedConfig(h);
+    const fakes = payoutFakes(clock);
+    const deps = payoutDeps(h, clock, fakes);
+    const p = await seedPayout(h, clock, { amount: "20.00" });
+    const before = await balances(h, p.userId);
+    // Frozen after the confirm: held on the normal backoff, for as long as the freeze lasts.
+    await h.t.owner`update users set frozen_at = ${clock.now()} where id = ${p.userId}`;
+    expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "defer", delayMs: 60_000 });
+    // Locked with a time: held until it.
+    await h.t.owner`update users set frozen_at = null, money_out_locked_until = ${new Date(clock.now().getTime() + 3_600_000)} where id = ${p.userId}`;
+    expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "defer", delayMs: 3_600_000 });
+    expect(await fakes.offramp.count()).toBe(0);
+    expect((await payout(h, p.payoutId)).state).toBe("reserved");
+    expect(await balances(h, p.userId)).toEqual(before);
+    // The first hold warns (ops sees it); later looks are info.
+    expect(h.logs.filter((l) => l.event.startsWith("payout.initiate_held") && l["payoutId"] === p.payoutId)).toEqual([
+      { event: "payout.initiate_held_first", payoutId: p.payoutId, block: "ACCOUNT_FROZEN" },
+      { event: "payout.initiate_held", payoutId: p.payoutId, block: "MONEY_OUT_LOCKED" },
+    ]);
+    // Unlocked by ops (as the owner): the job goes on.
+    await h.t.owner`update users set money_out_locked_until = null where id = ${p.userId}`;
+    expect(await payoutInitiate(deps, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "complete" });
+    expect((await payout(h, p.payoutId)).state).toBe("initiated");
+  });
+
+  it("a freeze that lands after the pre-check, before the provider call, still holds a from_account payout (D9)", async () => {
+    await seedConfig(h, { offrampFromAccount: true });
+    const fakes = payoutFakes(clock);
+    const base = payoutDeps(h, clock, fakes);
+    const p = await seedPayout(h, clock, { amount: "50.00", fundingMode: "from_account" });
+    const before = await balances(h, p.userId);
+    // Frozen by ops (as the owner) while the job is reading the bank account, after its first look at the block.
+    const uow: UnitOfWork = {
+      run: (fn) =>
+        base.uow.run((r) =>
+          fn({
+            ...r,
+            accounts: {
+              ...r.accounts,
+              bankAccountForPayout: async (...a: Parameters<typeof r.accounts.bankAccountForPayout>) => {
+                await h.t.owner`update users set frozen_at = ${clock.now()} where id = ${p.userId}`;
+                return r.accounts.bankAccountForPayout(...a);
+              },
+            },
+          }),
+        ),
+    };
+    expect(await payoutInitiate({ ...base, uow }, msgFor("payout.initiate", p.payoutId))).toEqual({ do: "defer", delayMs: 60_000 });
+    expect(await fakes.offramp.count()).toBe(0);
+    expect((await payout(h, p.payoutId)).state).toBe("reserved");
+    expect(await balances(h, p.userId)).toEqual(before);
   });
 
   it("from_account mode skips the transfer", async () => {

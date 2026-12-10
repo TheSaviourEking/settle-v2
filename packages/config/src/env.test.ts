@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { loadEnv } from "./env.js";
+import { loadEnv, loadPiiEnv } from "./env.js";
 
 function escrowFixture(bits: number) {
   const { publicKey } = generateKeyPairSync("rsa", { modulusLength: bits });
@@ -55,6 +55,7 @@ const prod: Src = {
   SES_FROM_EMAIL: "no-reply@settleme.cash",
   BREVO_API_KEY: "bk",
   WEB_ORIGIN: "https://settleme.cash",
+  NOT_ME_TOKEN_SECRET: "n".repeat(32),
 };
 const staging: Src = { ...prod, SETTLE_ENV: "staging", ONSWITCH_STAGING_ACCOUNT: "true" };
 const without = (src: Src, ...keys: string[]): Src => ({ ...src, ...Object.fromEntries(keys.map((k) => [k, undefined])) });
@@ -98,6 +99,13 @@ describe("loadEnv basics", () => {
     expect(() => loadEnv({ ...prod, BASE_START_BLOCK: "" })).toThrow(/BASE_START_BLOCK/);
     expect(() => loadEnv({ ...prod, BASE_START_BLOCK: "0" })).toThrow(/BASE_START_BLOCK/);
     expect(loadEnv(prod).baseStartBlock).toBe(23000000n);
+  });
+  it("PUBLIC_API_PREFIX is the browser-facing path of /v1: /api/v1 by default, starting with / and with no trailing slash", () => {
+    expect(loadEnv(base).publicApiPrefix).toBe("/api/v1");
+    expect(loadEnv({ ...base, PUBLIC_API_PREFIX: "/settle/api/v1" }).publicApiPrefix).toBe("/settle/api/v1");
+    for (const bad of ["api/v1", "/api/v1/", "/", "/api//v1", "/api/v1;x", "/api v1", "https://x/api/v1"]) {
+      expect(() => loadEnv({ ...base, PUBLIC_API_PREFIX: bad }), bad).toThrow(/PUBLIC_API_PREFIX/);
+    }
   });
   it("PUBLIC_API_URL keeps its path (Caddy serves the api under /api) and drops only trailing slashes", () => {
     expect(loadEnv({ ...prod, PUBLIC_API_URL: "https://v2.settleme.cash/api" }).publicApiUrl).toBe("https://v2.settleme.cash/api");
@@ -256,6 +264,54 @@ describe("escrow and PII keys", () => {
   });
 });
 
+describe("loadPiiEnv (the ops CLI)", () => {
+  it("reads SETTLE_ENV and the PII keys alone, as loadEnv parses them", () => {
+    const e = loadPiiEnv({ SETTLE_ENV: "production", PII_KEYS: `k1:${key32(1)},k2:${key32(2)}`, PII_KEY_CURRENT: "k2" });
+    expect(e.settleEnv).toBe("production");
+    expect(e.piiKeys).toEqual({ current: "k2", keys: { k1: Buffer.alloc(32, 1), k2: Buffer.alloc(32, 2) }, order: ["k1", "k2"] });
+    expect(loadPiiEnv({ SETTLE_ENV: "local" }).piiKeys).toEqual({ current: "", keys: {}, order: [] });
+  });
+  it("refuses a missing SETTLE_ENV, missing keys on staging or production, and bad keys, never echoing a key", () => {
+    expect(() => loadPiiEnv({})).toThrow(/SETTLE_ENV/);
+    expect(() => loadPiiEnv({ SETTLE_ENV: "production" })).toThrow(/PII_KEYS/);
+    expect(() => loadPiiEnv({ SETTLE_ENV: "staging", PII_KEYS: `k1:${key32(1)}` })).toThrow(/PII_KEY_CURRENT/);
+    const bad = Buffer.alloc(16, 9).toString("base64");
+    let msg = "";
+    try {
+      loadPiiEnv({ SETTLE_ENV: "local", PII_KEYS: `k1:${bad}`, PII_KEY_CURRENT: "k1" });
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toMatch(/PII_KEYS/);
+    expect(msg).not.toContain(bad);
+  });
+});
+
+describe("NOT_ME_TOKEN_SECRET", () => {
+  it("production config without NOT_ME_TOKEN_SECRET fails to load", () => {
+    expect(() => loadEnv(without(prod, "NOT_ME_TOKEN_SECRET"))).toThrow(/NOT_ME_TOKEN_SECRET: required when SETTLE_ENV=production/);
+    expect(() => loadEnv({ ...prod, NOT_ME_TOKEN_SECRET: "" })).toThrow(/NOT_ME_TOKEN_SECRET/);
+  });
+  it("is at least 32 bytes, and the error never echoes it", () => {
+    const short = "s3cr3t-".repeat(4); // 28 bytes
+    let msg = "";
+    try {
+      loadEnv({ ...prod, NOT_ME_TOKEN_SECRET: short });
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toMatch(/NOT_ME_TOKEN_SECRET: must be at least 32 bytes/);
+    expect(msg).not.toContain(short);
+    expect(() => loadEnv({ ...base, NOT_ME_TOKEN_SECRET: short })).toThrow(/NOT_ME_TOKEN_SECRET/);
+    // Bytes, not characters: 16 two-byte characters are 32 bytes.
+    expect(loadEnv({ ...prod, NOT_ME_TOKEN_SECRET: "é".repeat(16) }).notMeTokenSecret).toBe("é".repeat(16));
+  });
+  it("is optional outside production, where its absence turns recovery off", () => {
+    for (const src of [base, { ...base, SETTLE_ENV: "ci" }, staging]) expect(loadEnv(without(src, "NOT_ME_TOKEN_SECRET")).notMeTokenSecret).toBeUndefined();
+    expect(loadEnv(prod).notMeTokenSecret).toBe("n".repeat(32));
+  });
+});
+
 describe("PII keys by environment", () => {
   it("are required (and named) on staging and production, even on fakes", () => {
     for (const src of [prod, staging, { ...staging, PROVIDERS: "fake" }]) {
@@ -290,5 +346,17 @@ describe("happy paths", () => {
   it("test routes are allowed in local and ci", () => {
     expect(loadEnv({ ...base, ENABLE_TEST_ROUTES: "true" }).enableTestRoutes).toBe(true);
     expect(loadEnv({ ...base, SETTLE_ENV: "ci", ENABLE_TEST_ROUTES: "true" }).enableTestRoutes).toBe(true);
+  });
+});
+
+describe("identity provider keys", () => {
+  it("both KYC_API_KEY and KYC_APP_ID configure identity checks", () => {
+    expect(loadEnv({ ...prod, KYC_API_KEY: "kk", KYC_APP_ID: "app" }).kyc).toEqual({ apiKey: "kk", appId: "app" });
+  });
+  it("either one missing or empty leaves identity checks unconfigured, without refusing to boot", () => {
+    for (const keys of [{}, { KYC_API_KEY: "kk" }, { KYC_APP_ID: "app" }, { KYC_API_KEY: "kk", KYC_APP_ID: "" }, { KYC_API_KEY: "", KYC_APP_ID: "" }]) {
+      expect(loadEnv({ ...prod, ...keys }).kyc, JSON.stringify(keys)).toBeUndefined();
+      expect(loadEnv({ ...base, ...keys }).kyc, JSON.stringify(keys)).toBeUndefined();
+    }
   });
 });

@@ -40,3 +40,15 @@ export function checkLimits(i: {
   if (i.amount > i.available) return { ok: false, code: "INSUFFICIENT_BALANCE" };
   return { ok: true };
 }
+
+/**
+ * Whether this deposit takes the day's receipts from at or below the tier's money-in review threshold to
+ * above it, so it opens a review exactly once. A threshold is never a refusal: getting paid is never
+ * paused. Throws RangeError for a tier the config does not define.
+ */
+export function receiveCrossesThreshold(i: { tier: number; limits: LimitTiers; receivedBefore: Usd; amount: Usd }): boolean {
+  const t = i.limits.tiers[String(i.tier) as "1" | "2" | "3"];
+  if (t === undefined) throw new RangeError(`No limits are configured for tier ${i.tier}`);
+  const threshold = parseUsd(t.inDailyUsd);
+  return i.receivedBefore <= threshold && i.receivedBefore + i.amount > threshold;
+}

@@ -1,7 +1,7 @@
 import type { Env } from "@settle/config";
 import type { Asset, Chain } from "@settle/contracts";
-import type { FakeChain, FakeFlagOverlay, FakeNotifier, FakeOfframp, FakeScreening, FakeUsers, FakeVault } from "@settle/fakes";
-import type { BankDirectory, Clock, Logger, Notifier, OfframpProvider, ProviderHint, RandomSource, ScreeningProvider, UnitOfWork, WalletProvider } from "@settle/ports";
+import type { FakeChain, FakeFlagOverlay, FakeKyc, FakeNotifier, FakeOfframp, FakeScreening, FakeUsers, FakeVault } from "@settle/fakes";
+import type { BankDirectory, Clock, KycProvider, Logger, Notifier, OfframpProvider, ProviderHint, RandomSource, ScreeningProvider, UnitOfWork, WalletProvider } from "@settle/ports";
 
 export type AppEnv = {
   Variables: {
@@ -13,11 +13,11 @@ export type AppEnv = {
   };
 };
 
-export type Fakes = { chain: FakeChain; notifier: FakeNotifier; wallet: WalletProvider; vault: FakeVault; offramp: FakeOfframp; flags: FakeFlagOverlay; screening: FakeScreening; users: FakeUsers };
+export type Fakes = { chain: FakeChain; notifier: FakeNotifier; wallet: WalletProvider; vault: FakeVault; offramp: FakeOfframp; flags: FakeFlagOverlay; screening: FakeScreening; users: FakeUsers; kyc: FakeKyc };
 
 /** Everything the HTTP layer needs. Built by compose.ts; the routes know no provider by name. */
 export type AppDeps = {
-  env: Pick<Env, "webOrigin" | "trustProxy" | "enableTestRoutes" | "chainHookSecret" | "providers" | "settleEnv" | "testRoutesKey">;
+  env: Pick<Env, "webOrigin" | "publicApiPrefix" | "trustProxy" | "enableTestRoutes" | "chainHookSecret" | "providers" | "settleEnv" | "testRoutesKey">;
   uow: UnitOfWork;
   clock: Clock;
   random: RandomSource;
@@ -26,6 +26,12 @@ export type AppDeps = {
   banks: BankDirectory;
   offramp: OfframpProvider;
   screening: ScreeningProvider;
+  kyc: KycProvider;
+  /**
+   * Env NOT_ME_TOKEN_SECRET: recovery stores the "It wasn't me" token's hash with each contact change. Unset
+   * (allowed outside production) means recovery is off. Never logged.
+   */
+  notMeTokenSecret: string | undefined;
   /** Network-cost estimates for sends and withdrawals. */
   wallet: WalletProvider;
   payable: ReadonlyArray<{ chain: Chain; asset: Asset }>;

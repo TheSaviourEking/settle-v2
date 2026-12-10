@@ -27,7 +27,7 @@ describe("transfer poll", () => {
     await sendTransfer(deps, sent.transferId);
     expect((await transfer(h, unknown.transferId)).state).toBe("send_unknown");
     await h.t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
-      values ('feature_flags', 2, ${h.t.owner.json({ payoutsPaused: false, offrampFromAccount: false, sendsPaused: true, withdrawalsEnabled: false })}, now() - interval '1 minute', 'seed', 'test')`;
+      values ('feature_flags', 2, ${h.t.owner.json({ payoutsPaused: false, offrampFromAccount: false, sendsPaused: true, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true })}, now() - interval '1 minute', 'seed', 'test')`;
     expect(await createTransferPoll(deps)()).toBe(true);
     expect((await transfer(h, unknown.transferId)).state).toBe("completed");
     expect((await transfer(h, sent.transferId)).state).toBe("completed");

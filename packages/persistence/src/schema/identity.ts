@@ -16,6 +16,10 @@ export const users = pgTable("users", {
   /** Public-profile switches (migration 0024). */
   showMemberSince: boolean("show_member_since").notNull().default(true),
   showPaymentsReceived: boolean("show_payments_received").notNull().default(true),
+  /** While set, no money leaves ("It wasn't me", migration 0027). Only ops clears it. */
+  frozenAt: timestamp("frozen_at", { withTimezone: true }),
+  /** When the person last confirmed their contacts are still theirs (migration 0027). */
+  recoveryCheckedAt: timestamp("recovery_checked_at", { withTimezone: true }),
 });
 
 export const contacts = pgTable(

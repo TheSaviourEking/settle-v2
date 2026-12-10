@@ -2,10 +2,10 @@ import { enqueueDepositHint } from "@settle/application";
 import { renderNotification } from "@settle/contracts";
 import { FixedClock } from "@settle/fakes";
 import type { ChainObserver } from "@settle/ports";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runOutboxOnce } from "../loops/outbox.js";
 import { createTransferPoll } from "../loops/transferPoll.js";
-import { outboxRows, useWorker } from "../testing/harness.js";
+import { dbNow, outboxRows, useWorker } from "../testing/harness.js";
 import { payoutDeps, payoutFakes, seedConfig, type PayoutFakes } from "../testing/payouts.js";
 import { seedSend, transfer, transferMsg } from "../testing/transfers.js";
 import { transferSend } from "./transferSend.js";
@@ -15,10 +15,47 @@ let clock: FixedClock;
 let fakes: PayoutFakes;
 
 beforeEach(async () => {
-  clock = new FixedClock(new Date());
+  // Database time: product code dates the messages it enqueues by this clock, and the claim reads the database's.
+  clock = new FixedClock(await dbNow(h));
   fakes = payoutFakes(clock);
   h.logs.length = 0;
 });
+
+const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
+afterEach(() => {
+  globalThis.setTimeout = realSetTimeout;
+  globalThis.clearTimeout = realClearTimeout;
+});
+
+/** A handler budget (`handlerTimeoutMs`) that only `captureBudget().expire()` runs out, never the wall clock. */
+const BUDGET_MARK = 7_777;
+
+/**
+ * Captures the outbox's handler-timeout timer (the one scheduled with `BUDGET_MARK`) instead of scheduling it, so
+ * the test decides the moment the handler's budget runs out. Every other timer is the real one; afterEach restores.
+ */
+function captureBudget(): { expire: () => void } {
+  const captured = new Map<object, () => void>();
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== BUDGET_MARK) return realSetTimeout(fn, ms, ...(rest as []));
+    const handle = {};
+    captured.set(handle, fn);
+    return handle as unknown as NodeJS.Timeout;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((t: unknown) => {
+    if (captured.delete(t as object)) return;
+    realClearTimeout(t as NodeJS.Timeout);
+  }) as typeof clearTimeout;
+  return {
+    expire: () => {
+      for (const [handle, fn] of [...captured]) {
+        captured.delete(handle);
+        fn();
+      }
+    },
+  };
+}
 
 /** The fake chain with `head` replaced (spreading the class instance would drop its methods). */
 const observerWith = (over: Partial<ChainObserver>): ChainObserver => ({
@@ -87,6 +124,36 @@ describe("transfer.send", () => {
     expect((await transfer(h, s.transferId)).state).toBe("reserved");
   });
 
+  it("a frozen or locked sender holds the queued send: no call, no attempt, the reserve stays (D9)", async () => {
+    await seedConfig(h);
+    const s = await seedSend(h, clock, fakes, { amount: "50.00" });
+    await h.t.owner`update users set frozen_at = ${clock.now()} where id = ${s.senderId}`;
+    await runOutboxOnce(payoutDeps(h, clock, fakes));
+    const [frozen] = await outboxRows(h, "transfer.send");
+    expect(frozen).toMatchObject({ status: "pending", attempts: 0 });
+    expect(frozen?.in_future_s).toBeGreaterThan(50);
+    // Locked with a time: held until it.
+    await h.t.owner`update users set frozen_at = null, money_out_locked_until = ${new Date(Date.now() + 7_200_000)} where id = ${s.senderId}`;
+    await h.t.owner`update outbox set available_at = now() where topic = 'transfer.send'`;
+    await runOutboxOnce(payoutDeps(h, clock, fakes));
+    const [locked] = await outboxRows(h, "transfer.send");
+    expect(locked).toMatchObject({ status: "pending", attempts: 0 });
+    expect(locked?.in_future_s).toBeGreaterThan(3_600);
+    expect(fakes.transfers).toEqual([]);
+    expect((await transfer(h, s.transferId)).state).toBe("reserved");
+    // The first hold warns (ops sees it); later looks are info.
+    expect(h.logs.filter((l) => l.event.startsWith("transfer.send_held"))).toEqual([
+      { event: "transfer.send_held_first", transferId: s.transferId, serial: s.serial, block: "ACCOUNT_FROZEN" },
+      { event: "transfer.send_held", transferId: s.transferId, serial: s.serial, block: "MONEY_OUT_LOCKED" },
+    ]);
+    // Unlocked by ops (as the owner): the send goes.
+    await h.t.owner`update users set money_out_locked_until = null where id = ${s.senderId}`;
+    await h.t.owner`update outbox set available_at = now() where topic = 'transfer.send'`;
+    await runOutboxOnce(payoutDeps(h, clock, fakes));
+    expect(fakes.transfers).toHaveLength(1);
+    expect((await transfer(h, s.transferId)).state).not.toBe("reserved");
+  });
+
   it("is never retried: a send job that dies before the call alerts a person once and keeps the reserve", async () => {
     await seedConfig(h);
     const s = await seedSend(h, clock, fakes, { amount: "50.00" });
@@ -104,8 +171,14 @@ describe("transfer.send", () => {
   it("a send job that dies mid-call is left to the stale sweep, never sent again", async () => {
     await seedConfig(h);
     const s = await seedSend(h, clock, fakes, { amount: "50.00" });
-    fakes.afterTransfer = () => new Promise(() => {}); // the money moved; the answer never comes
-    await runOutboxOnce(payoutDeps(h, clock, fakes, { handlerTimeoutMs: 50 }));
+    // The money moved; the answer never comes, and the handler's budget runs out while it waits: after `sending` is
+    // committed, however slow the database work before the call.
+    const budget = captureBudget();
+    fakes.afterTransfer = () => {
+      budget.expire();
+      return new Promise(() => {});
+    };
+    await runOutboxOnce(payoutDeps(h, clock, fakes, { handlerTimeoutMs: BUDGET_MARK }));
     expect((await outboxRows(h, "transfer.send"))[0]).toMatchObject({ status: "dead", attempts: 1 });
     expect((await transfer(h, s.transferId)).state).toBe("sending");
     expect(h.logs.filter((l) => l.event === "transfer.needs_review")).toEqual([]);
@@ -114,6 +187,17 @@ describe("transfer.send", () => {
     await createTransferPoll(payoutDeps(h, clock, fakes))();
     expect((await transfer(h, s.transferId)).state).toBe("completed");
     expect(fakes.transfers).toHaveLength(1);
+  });
+
+  it("a send seeded while the host clock runs 60 s ahead of the database's is still claimed and sent", async () => {
+    // The seed is dated by a clock a minute ahead of the database's, as after a Docker VM stall: the queued send is
+    // due by the database's clock all the same.
+    await seedConfig(h);
+    const ahead = new FixedClock(new Date((await dbNow(h)).getTime() + 60_000));
+    const s = await seedSend(h, ahead, fakes, { amount: "50.00" });
+    expect(await runOutboxOnce(payoutDeps(h, clock, fakes))).toBe(1);
+    expect((await outboxRows(h, "transfer.send"))[0]).toMatchObject({ status: "done" });
+    expect((await transfer(h, s.transferId)).state).toBe("sent");
   });
 
   it("a malformed payload is dead-lettered at once", async () => {

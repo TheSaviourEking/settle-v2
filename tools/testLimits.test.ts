@@ -15,7 +15,7 @@ const dbPackages = ["packages", "apps", "tools"].flatMap((d) =>
 
 describe("database test concurrency", () => {
   it("finds the database packages", () => {
-    expect(dbPackages.sort()).toEqual(["apps/api", "apps/worker", "packages/adapter-escrow", "packages/application", "packages/fakes", "packages/persistence", "tools/config", "tools/escrow"]);
+    expect(dbPackages.sort()).toEqual(["apps/api", "apps/worker", "packages/adapter-escrow", "packages/application", "packages/fakes", "packages/persistence", "tools/config", "tools/escrow", "tools/ops"]);
   });
 
   it.each(dbPackages)("%s uses the shared DB test limits (bounded workers, template-clone headroom)", (p) => {
@@ -23,6 +23,11 @@ describe("database test concurrency", () => {
     expect(cfg).toMatch(/\.\.\.DB_TEST_LIMITS/);
     // Nothing after the spread loosens them again.
     expect(cfg).not.toMatch(/maxWorkers|minWorkers|hookTimeout/);
+  });
+
+  it.each(dbPackages)("%s runs the stall watch, so a failure during a host freeze says so", (p) => {
+    const cfg = read(`${p}/vitest.config.ts`);
+    expect(cfg).toMatch(p === "packages/persistence" ? /setupFiles: \["\.\/src\/test\/stallWatchSetup\.ts"\]/ : /setupFiles: \["@settle\/persistence\/testing\/stall-watch"\]/);
   });
 
   it("the shared limits cap each package at 2 workers and give the clone 5 minutes", async () => {

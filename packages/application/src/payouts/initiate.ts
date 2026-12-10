@@ -1,7 +1,8 @@
 import { normalizeAddress, type Outcome } from "@settle/contracts";
-import type { PayoutEvent } from "@settle/domain";
-import type { OfframpProvider, OfframpView, PayoutPatch, PayoutRecord } from "@settle/ports";
+import { moneyOutBlock, type MoneyOutBlock, type PayoutEvent } from "@settle/domain";
+import { OUTBOX_MAX_DEFER_MS, type OfframpProvider, type OfframpView, type PayoutPatch, type PayoutRecord, type Repos } from "@settle/ports";
 import { applyTransition, payoutTx, payoutWallet, type PayoutJobDeps } from "./applyTransition.js";
+import { logHeld } from "./held.js";
 
 export type InitiateDeps = PayoutJobDeps & { offramp: OfframpProvider; feeRecipient: string };
 
@@ -18,6 +19,26 @@ export const PAUSED_DEFER_MS = 60_000;
 const AUTH_REFUSED = "PROVIDER_REJECTED";
 /** A lost optimistic race: look again shortly. */
 export const CONFLICT_DEFER_MS = 1_000;
+
+/**
+ * D9: how long a reserved payout or transfer of a frozen or locked account waits before looking again. A lock
+ * with an end waits until it, at most the outbox's longest defer (a longer lock defers again); a freeze, or a lock
+ * with no valid end, on the paused backoff. Nothing is released: the money stays reserved, and ops decides on a
+ * frozen account.
+ */
+export function heldDeferMs(block: NonNullable<MoneyOutBlock>, now: Date): number {
+  if (block.code === "MONEY_OUT_LOCKED" && block.unlockAt !== null) {
+    const ms = block.unlockAt.getTime() - now.getTime();
+    if (Number.isFinite(ms)) return Math.min(Math.max(ms, CONFLICT_DEFER_MS), OUTBOX_MAX_DEFER_MS);
+  }
+  return PAUSED_DEFER_MS;
+}
+
+/** The money-out block on `userId` now, if any (D9). */
+export async function blockOf(r: Repos, userId: string, now: Date): Promise<MoneyOutBlock> {
+  const profile = await r.accounts.getCashoutProfile(userId);
+  return profile ? moneyOutBlock(profile, now) : null;
+}
 
 /**
  * The provider pays at least the quoted naira, less the drift tolerance:
@@ -61,6 +82,8 @@ function fromView(p: PayoutRecord, view: OfframpView, toleranceBps: number, now:
  * `payout.initiate`: creates the provider payment for a reserved payout. Retry-safe, because the
  * payout id is the provider reference (an `unknown` is retried and finds the same payment).
  * - paused (D15): defer
+ * - the account frozen or locked since the confirm (D9), read again just before the provider call: defer
+ *   (`heldDeferMs`), no provider call, reserve kept
  * - ok: store the deposit and move to `initiated` (deposit address: `payout.fund` is enqueued), or `funded`
  *   (from account), or `failed` with the reserve released when the provider's terms drift
  * - rejected: `failed`, reserve released (from account: `needs_review`, reserve held)
@@ -72,6 +95,8 @@ export async function initiatePayout(deps: InitiateDeps, payoutId: string): Prom
     const p = await r.payouts.get(payoutId);
     if (!p || p.state !== "reserved") return null;
     if ((await r.config.effective("feature_flags", now)).value.payoutsPaused) return "paused" as const;
+    const block = await blockOf(r, p.userId, now);
+    if (block) return { held: block };
     return {
       p,
       risk: (await r.config.atVersion("risk_settings", p.riskVersion)).value,
@@ -82,6 +107,10 @@ export async function initiatePayout(deps: InitiateDeps, payoutId: string): Prom
   });
   if (pre === null) return DONE;
   if (pre === "paused") return { do: "defer", ms: PAUSED_DEFER_MS };
+  if ("held" in pre) {
+    logHeld(deps.log, "payout.initiate_held", payoutId, { payoutId, block: pre.held.code });
+    return { do: "defer", ms: heldDeferMs(pre.held, now) };
+  }
   const { p, risk, bank, wallet } = pre;
   // Giving up on a payout the provider may already hold. Deposit address: nothing moves until we fund it,
   // so the reserve is released. From account: the provider pulls the money itself, and an earlier attempt
@@ -91,6 +120,14 @@ export async function initiatePayout(deps: InitiateDeps, payoutId: string): Prom
   if (!bank || !wallet) {
     deps.log.warn("payout.initiate_unavailable", { payoutId, bank: bank !== null, wallet: wallet !== null });
     return giveUp(bank ? "wallet_unavailable" : "bank_account_unavailable");
+  }
+  // D9, once more just before the call (from account, the provider pulls the money itself): a freeze or lock
+  // since the pre-check holds it. Its own short read, committed before the call: no lock is held across it.
+  const lastLook = deps.clock.now();
+  const late = await deps.uow.run((r) => blockOf(r, p.userId, lastLook));
+  if (late) {
+    logHeld(deps.log, "payout.initiate_held", payoutId, { payoutId, block: late.code });
+    return { do: "defer", ms: heldDeferMs(late, lastLook) };
   }
 
   let out: Outcome<OfframpView>;

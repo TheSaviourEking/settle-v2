@@ -1,16 +1,28 @@
 import { alchemyWebhookToHints, verifyAlchemyWebhook } from "@settle/adapter-alchemy";
 import { createBrevoEmail, createBrevoSms } from "@settle/adapter-brevo";
+import { createDojah } from "@settle/adapter-dojah";
 import { createOnSwitch, onSwitchWebhookToHints, verifyOnSwitchWebhook } from "@settle/adapter-onswitch";
 import { createSesEmail } from "@settle/adapter-ses";
 import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
 import { TOKENS } from "@settle/adapter-evm";
-import { createRoutedNotifier, createUnconfiguredScreening, withFlagOverlay, smokeSinkEnabled, unconfiguredEmail, unconfiguredSms, withSmokeSink } from "@settle/application";
+import {
+  createRoutedNotifier,
+  createSanctionsListScreening,
+  createUnconfiguredKyc,
+  createUnconfiguredScreening,
+  joinScreening,
+  withFlagOverlay,
+  smokeSinkEnabled,
+  unconfiguredEmail,
+  unconfiguredSms,
+  withSmokeSink,
+} from "@settle/application";
 import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
 import { renderNotification } from "@settle/contracts";
-import { createFakeBanks, createFakeChain, createFakeFlagOverlay, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeUsers, createFakeVault, createFakeWallet } from "@settle/fakes";
-import { createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
+import { createFakeBanks, createFakeChain, createFakeFlagOverlay, createFakeKyc, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeUsers, createFakeVault, createFakeWallet } from "@settle/fakes";
+import { assertSharedSecret, createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { loggerFromEnv } from "@settle/observability";
-import type { BankDirectory, Clock, EmailSender, Logger, Notifier, OfframpProvider, ScreeningProvider, SmsSender, WalletProvider } from "@settle/ports";
+import type { BankDirectory, Clock, EmailSender, KycProvider, Logger, Notifier, OfframpProvider, ScreeningProvider, SmsSender, WalletProvider } from "@settle/ports";
 import type { Hono } from "hono";
 import { createApp } from "./app.js";
 import { systemClock, systemRandom } from "./system.js";
@@ -43,6 +55,8 @@ function assertComposable(env: Env): void {
     if (env.providers === "fake") throw new Error("PROVIDERS=fake is refused when SETTLE_ENV=production");
     if (env.email.primary === "fake" || env.email.primary === "none") throw new Error(`EMAIL_PROVIDER=${env.email.primary} is refused when SETTLE_ENV=production`);
     if (env.sms === "fake" || env.sms === "none") throw new Error(`SMS_PROVIDER=${env.sms} is refused when SETTLE_ENV=production`);
+    // The not-me link token is derived from it; the value itself is never part of the message.
+    if (Buffer.byteLength(env.notMeTokenSecret ?? "", "utf8") < 32) throw new Error("NOT_ME_TOKEN_SECRET (at least 32 bytes) is required when SETTLE_ENV=production");
   }
   if (env.providers === "real") {
     // The fake notifier's state lives in the fake schema, which real-provider environments never get.
@@ -101,6 +115,16 @@ function emailSender(name: Env["email"]["fallback"], env: Env, log: Logger, http
 }
 
 /**
+ * The identity provider (`KycProvider` and person screening) when both KYC_API_KEY and KYC_APP_ID are set. With
+ * either missing both stay unconfigured, and one boot line says so (key names only, never a value).
+ */
+function identityProvider(env: Env, log: Logger, http: HttpOpt): { kyc: KycProvider; screening: Pick<ScreeningProvider, "screenPerson"> } {
+  if (env.kyc) return createDojah({ apiKey: env.kyc.apiKey, appId: env.kyc.appId, log: log.child({ adapter: "kyc" }), ...http });
+  log.warn("kyc.unconfigured", { message: "identity checks are unconfigured: KYC_API_KEY and KYC_APP_ID are not both set" });
+  return { kyc: createUnconfiguredKyc(), screening: createUnconfiguredScreening() };
+}
+
+/**
  * Per channel: `fake` goes to the fake notifier (whose codes /_test/last-code reads), `none` fails
  * closed, and a real sender goes through the router, with the email fallback when one is set.
  */
@@ -143,12 +167,23 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
   const logger = opts.logger ?? loggerFromEnv("api", env);
   const http: HttpOpt = opts.fetch ? { fetch: opts.fetch } : {};
   const db = opts.db ?? createDb(env.databaseAppUrl);
-  let uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env) });
+  // The api builds the "It wasn't me" link token's hash and the worker the link: both must hold the same secret.
+  // A mismatch refuses to start (M4); the error names only the env variable.
+  if (env.notMeTokenSecret) {
+    try {
+      await assertSharedSecret(db, "not_me_token", "NOT_ME_TOKEN_SECRET", env.notMeTokenSecret);
+    } catch (err) {
+      if (!opts.db) await db.$client.end();
+      throw err;
+    }
+  }
+  let uow = createUnitOfWork(db, { cipher: fieldCipherForEnv(env), log: logger });
 
   let wallet: WalletProvider;
   let banks: BankDirectory;
   let offramp: OfframpProvider;
   let screening: ScreeningProvider;
+  let kyc: KycProvider;
   let fakes: Fakes | undefined;
   if (env.providers === "fake") {
     wallet = createFakeWallet({ db });
@@ -160,7 +195,9 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
     uow = withFlagOverlay(uow, flags);
     const fakeScreening = createFakeScreening({ db });
     screening = fakeScreening;
-    fakes = { chain: createFakeChain({ db }), notifier: createFakeNotifier({ db }), wallet, vault: createFakeVault({ db }), offramp: fakeOfframp, flags, screening: fakeScreening, users: createFakeUsers({ db }) };
+    const fakeKyc = createFakeKyc({ db });
+    kyc = fakeKyc;
+    fakes = { chain: createFakeChain({ db }), notifier: createFakeNotifier({ db }), wallet, vault: createFakeVault({ db }), offramp: fakeOfframp, flags, screening: fakeScreening, users: createFakeUsers({ db }), kyc: fakeKyc };
   } else {
     const onswitch = createOnSwitch({
       baseUrl: env.onswitchBaseUrl,
@@ -173,8 +210,12 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
     wallet = onswitch.wallet;
     banks = onswitch.banks;
     offramp = onswitch.offramp;
-    // No screening provider is chosen yet: every check is unknown, so withdrawals fail closed.
-    screening = createUnconfiguredScreening();
+    // Identity checks and person screening come from the identity provider when its keys are set, else they
+    // stay unconfigured (unknown: no tier is raised). Addresses are always screened against our own copy of the
+    // published sanctions list, which the worker refreshes hourly (empty or stale fails closed).
+    const identity = identityProvider(env, logger, http);
+    kyc = identity.kyc;
+    screening = joinScreening(identity.screening, createSanctionsListScreening({ uow, log: logger }));
   }
   const notifier = buildNotifier(env, () => fakes?.notifier ?? createFakeNotifier({ db }), logger, http);
 
@@ -195,6 +236,8 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
     banks,
     offramp,
     screening,
+    kyc,
+    notMeTokenSecret: env.notMeTokenSecret,
     wallet,
     payable,
     hooks: {

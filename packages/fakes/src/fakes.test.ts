@@ -15,10 +15,12 @@ import {
   createFakeWallet,
   createFakeWatcher,
   createFakeScreening,
+  createFakeKyc,
   FAKE_FEE_SINK,
   FAKE_NETWORK_FEE,
   memoryStore,
   createFakeFlagOverlay,
+  createFakeSanctionsSource,
   type FakeChain,
 } from "./index.js";
 import {
@@ -27,6 +29,10 @@ import {
   describeChainObserverConformance,
   describeOfframpConformance,
   describeWalletProviderConformance,
+  kycConformance,
+  sanctionsSourceConformance,
+  screenAddressConformance,
+  screenPersonConformance,
 } from "./conformance/index.js";
 
 const ctx = useTestDb();
@@ -96,6 +102,213 @@ for (const mode of ["memory", "postgres"] as const) {
       unknownAccount: () => ({ bankCode: "058", accountNumber: "0000000000" }),
     });
     describeWalletProviderConformance(`FakeWallet ${mode}`, () => createFakeWallet(opts()));
+    {
+      // One store per test (memory), or the truncated fake.kv (postgres): nothing set here outlives the test.
+      let kyc: ReturnType<typeof createFakeKyc>;
+      let screening: ReturnType<typeof createFakeScreening>;
+      const fresh = () => (mode === "postgres" ? { db: ctx.db } : { store: memoryStore() });
+      kycConformance(() => (kyc = createFakeKyc(fresh())), `FakeKyc ${mode}`, {
+        seedIdentity: async () => {
+          await kyc.setIdentity("bvn", "00000000001", { first: "Ada", middle: null, last: "Okonkwo" });
+          return { kind: "bvn", number: "00000000001" };
+        },
+        setLookupTimeout: async () => ({ kind: "bvn", number: "00000000099" }),
+        setUnrecognisedDocumentStatus: (ref) => kyc.setUnrecognisedDocumentStatus(ref),
+        setConfirmTimeout: async () => "00000000099",
+      });
+      screenPersonConformance(() => (screening = createFakeScreening(fresh())), `FakeScreening ${mode}`, {
+        setUnrecognisedResult: (last) => screening.setUnrecognisedPersonResult(last),
+      });
+      screenAddressConformance(() => (screening = createFakeScreening(fresh())), `FakeScreening ${mode}`, {
+        setUnrecognisedResult: (address) => screening.setUnrecognisedAddressResult(address),
+      });
+      let sanctions: ReturnType<typeof createFakeSanctionsSource>;
+      sanctionsSourceConformance(() => (sanctions = createFakeSanctionsSource(fresh())), `FakeSanctionsSource ${mode}`, {
+        failNext: () => sanctions.failNext("unknown"),
+      });
+    }
+
+    describe("FakeSanctionsSource", () => {
+      const fresh = () => (mode === "postgres" ? { db: ctx.db } : { store: memoryStore() });
+      const V2 = { lastModified: "fake-2", digest: null, publishDate: "12/08/2026" };
+
+      it("answers 1,000 EVM entries by default, and the same version again is unchanged", async () => {
+        const src = createFakeSanctionsSource(fresh());
+        const r = await src.fetchList({ since: null });
+        if (r.kind !== "ok" || !r.value.changed) throw new Error("expected a changed list");
+        expect(r.value.version).toEqual({ lastModified: "fake-1", digest: null, publishDate: "12/07/2026" });
+        expect(r.value.entries).toHaveLength(1000);
+        expect(r.value.entries[0]).toEqual({ address: `0x${"0".repeat(39)}1`, symbol: "ETH", sdnUid: 1 });
+        expect(r.value.entries[999]).toEqual({ address: `0x${(1000).toString(16).padStart(40, "0")}`, symbol: "ETH", sdnUid: 1000 });
+        expect(await src.fetchList({ since: r.value.version })).toEqual({ kind: "ok", value: { changed: false, version: r.value.version } });
+        // Another version (another instance's list) is a change.
+        expect(await src.fetchList({ since: V2 })).toMatchObject({ kind: "ok", value: { changed: true } });
+      });
+
+      it("setList, failNext and reset are shared through the store", async () => {
+        const opts = fresh();
+        const src = createFakeSanctionsSource(opts);
+        const other = createFakeSanctionsSource(opts);
+        const entries = [{ address: "TXN3hVukebhyYR31YPCYd7aJAvmUeXu1ab", symbol: "TRX", sdnUid: 58287 }];
+        await src.setList(entries, V2);
+        expect(await other.fetchList({ since: null })).toEqual({ kind: "ok", value: { changed: true, version: V2, entries } });
+        await src.failNext("unknown");
+        expect((await other.fetchList({ since: null })).kind).toBe("unknown");
+        expect((await other.fetchList({ since: null })).kind).toBe("ok");
+        await src.failNext("throw");
+        await expect(other.fetchList({ since: null })).rejects.toThrow(/fake sanctions source/);
+        await src.reset();
+        const r = await other.fetchList({ since: null });
+        expect(r.kind === "ok" && r.value.changed && r.value.entries.length).toBe(1000);
+      });
+
+      it("a list with no Last-Modified is always a change", async () => {
+        const src = createFakeSanctionsSource(fresh());
+        const version = { lastModified: null, digest: null, publishDate: null };
+        await src.setList([{ address: "T1", symbol: "TRX", sdnUid: 1 }], version);
+        expect(await src.fetchList({ since: version })).toMatchObject({ kind: "ok", value: { changed: true } });
+      });
+
+      it("a signal that is already aborted is unknown", async () => {
+        const src = createFakeSanctionsSource(fresh());
+        expect((await src.fetchList({ since: null, signal: AbortSignal.abort() })).kind).toBe("unknown");
+      });
+    });
+
+    describe("FakeKyc and person screening", () => {
+      const shared = () => (mode === "postgres" ? { db: ctx.db } : { store: memoryStore() });
+      const ada = { first: "Ada", middle: null, last: "Okonkwo" };
+
+      it("fake lookup returns the set identity", async () => {
+        const kyc = createFakeKyc(shared());
+        await kyc.setIdentity("bvn", "22222222201", ada);
+        expect(await kyc.lookupId({ kind: "bvn", number: "22222222201" })).toEqual({ kind: "ok", value: { name: ada, dob: "1990-01-01" } });
+        await kyc.setIdentity("nin", "22222222205", ada, null);
+        expect(await kyc.lookupId({ kind: "nin", number: "22222222205" })).toEqual({ kind: "ok", value: { name: ada, dob: null } });
+        // A BVN and a NIN with the same digits are different identities.
+        expect((await kyc.lookupId({ kind: "nin", number: "22222222201" })).kind).toBe("rejected");
+      });
+
+      it("createFakeKyc takes idKinds and confirmKinds", () => {
+        expect(createFakeKyc({ ...shared(), idKinds: ["nin"], confirmKinds: [] }).manifest).toEqual({ provider: "fake", idKinds: ["nin"], confirmKinds: [], documents: true, documentNames: true });
+        expect(createFakeKyc(shared()).manifest).toEqual({ provider: "fake", idKinds: ["bvn", "nin"], confirmKinds: ["bvn"], documents: true, documentNames: true });
+      });
+
+      it("fake confirmId matches the same person", async () => {
+        const kyc = createFakeKyc(shared());
+        await kyc.setIdentity("bvn", "22222222211", ada, "1985-04-02");
+        expect(await kyc.confirmId({ kind: "bvn", number: "22222222211", name: { first: " ada ", middle: "X", last: "OKONKWO" }, dob: "1985-04-02" })).toEqual({
+          kind: "ok",
+          value: { firstName: { match: true, confidence: 100 }, lastName: { match: true, confidence: 100 }, dob: { match: true, confidence: null } },
+        });
+        // No date of birth on either side: no dob answer.
+        expect(await kyc.confirmId({ kind: "bvn", number: "22222222211", name: ada, dob: null })).toMatchObject({ kind: "ok", value: { dob: null } });
+      });
+
+      it("a different first name confirms as a partial match", async () => {
+        const kyc = createFakeKyc(shared());
+        await kyc.setIdentity("bvn", "22222222212", ada);
+        expect(await kyc.confirmId({ kind: "bvn", number: "22222222212", name: { ...ada, first: "Adaeze" }, dob: "1990-01-01" })).toEqual({
+          kind: "ok",
+          value: { firstName: { match: false, confidence: 0 }, lastName: { match: true, confidence: 100 }, dob: { match: true, confidence: null } },
+        });
+      });
+
+      it("setConfirmation overrides the answer until clearConfirmation", async () => {
+        const kyc = createFakeKyc(shared());
+        await kyc.setIdentity("bvn", "22222222213", ada);
+        const low = { firstName: { match: true, confidence: 85 }, lastName: { match: true, confidence: 100 }, dob: { match: true, confidence: null } };
+        await kyc.setConfirmation("22222222213", low);
+        expect(await kyc.confirmId({ kind: "bvn", number: "22222222213", name: ada, dob: "1990-01-01" })).toEqual({ kind: "ok", value: low });
+        await kyc.clearConfirmation("22222222213");
+        expect(await kyc.confirmId({ kind: "bvn", number: "22222222213", name: ada, dob: "1990-01-01" })).toMatchObject({ value: { firstName: { confidence: 100 } } });
+      });
+
+      it("setConfirmRefusal makes confirmId refuse with that code until clearConfirmation", async () => {
+        const kyc = createFakeKyc(shared());
+        await kyc.setIdentity("bvn", "22222222215", ada);
+        await kyc.setConfirmRefusal("22222222215", "UNAUTHORIZED");
+        expect(await kyc.confirmId({ kind: "bvn", number: "22222222215", name: ada, dob: "1990-01-01" })).toMatchObject({ kind: "rejected", code: "UNAUTHORIZED" });
+        await kyc.clearConfirmation("22222222215");
+        expect((await kyc.confirmId({ kind: "bvn", number: "22222222215", name: ada, dob: "1990-01-01" })).kind).toBe("ok");
+      });
+
+      it("a BVN ending 99 confirms unknown", async () => {
+        const kyc = createFakeKyc(shared());
+        await kyc.setIdentity("bvn", "22222222299", ada);
+        expect((await kyc.confirmId({ kind: "bvn", number: "22222222299", name: ada, dob: null })).kind).toBe("unknown");
+      });
+
+      it("an unset BVN confirms NOT_FOUND", async () => {
+        const r = await createFakeKyc(shared()).confirmId({ kind: "bvn", number: "22222222214", name: ada, dob: null });
+        expect(r).toMatchObject({ kind: "rejected", code: "NOT_FOUND" });
+      });
+
+      it("an unset number is NOT_FOUND", async () => {
+        const r = await createFakeKyc(shared()).lookupId({ kind: "nin", number: "12345678901" });
+        expect(r).toMatchObject({ kind: "rejected", code: "NOT_FOUND" });
+      });
+
+      it("a number ending 99 is unknown, even when set", async () => {
+        const kyc = createFakeKyc(shared());
+        await kyc.setIdentity("bvn", "22222222299", ada);
+        expect((await kyc.lookupId({ kind: "bvn", number: "22222222299" })).kind).toBe("unknown");
+        expect((await kyc.lookupId({ kind: "bvn", number: "33333333399" })).kind).toBe("unknown");
+      });
+
+      it("clearIdentity undoes setIdentity, and a second instance on the same store sees it", async () => {
+        const s = shared();
+        const kyc = createFakeKyc(s);
+        await kyc.setIdentity("bvn", "22222222202", ada);
+        expect((await createFakeKyc(s).lookupId({ kind: "bvn", number: "22222222202" })).kind).toBe("ok");
+        await kyc.clearIdentity("bvn", "22222222202");
+        expect(await createFakeKyc(s).lookupId({ kind: "bvn", number: "22222222202" })).toMatchObject({ kind: "rejected", code: "NOT_FOUND" });
+      });
+
+      it("a submitted document's providerRef is doc_ plus the ref, and it starts pending", async () => {
+        const kyc = createFakeKyc(shared());
+        const img = new Uint8Array([1, 2, 3]);
+        expect(await kyc.submitDocument({ ref: "chk-1", front: img, selfie: img })).toEqual({ kind: "ok", value: { providerRef: "doc_chk-1" } });
+        expect(await kyc.documentResult("doc_chk-1")).toEqual({ kind: "ok", value: { status: "pending", name: null } });
+      });
+
+      it("setDocumentResult decides the next documentResult, before or after the submission", async () => {
+        const kyc = createFakeKyc(shared());
+        const img = new Uint8Array([1]);
+        await kyc.setDocumentResult("doc_chk-2", "approved", ada);
+        await kyc.submitDocument({ ref: "chk-2", front: img, selfie: img });
+        expect(await kyc.documentResult("doc_chk-2")).toEqual({ kind: "ok", value: { status: "approved", name: ada } });
+        await kyc.setDocumentResult("doc_chk-2", "rejected");
+        expect(await kyc.documentResult("doc_chk-2")).toEqual({ kind: "ok", value: { status: "rejected", name: null } });
+        // Submitting again keeps the decided result.
+        await kyc.submitDocument({ ref: "chk-2", front: img, selfie: img });
+        expect((await kyc.documentResult("doc_chk-2"))).toMatchObject({ value: { status: "rejected" } });
+      });
+
+      it("clearDocument removes the check, and a later submission starts pending again", async () => {
+        const kyc = createFakeKyc(shared());
+        const img = new Uint8Array([1]);
+        await kyc.setDocumentResult("doc_chk-3", "approved", ada);
+        await kyc.clearDocument("doc_chk-3");
+        expect(await kyc.documentResult("doc_chk-3")).toMatchObject({ kind: "rejected", code: "NOT_FOUND" });
+        await kyc.submitDocument({ ref: "chk-3", front: img, selfie: img });
+        expect(await kyc.documentResult("doc_chk-3")).toEqual({ kind: "ok", value: { status: "pending", name: null } });
+      });
+
+      it("a flagged surname screens as review or blocked, and unflagPerson undoes it", async () => {
+        const s = shared();
+        const screening = createFakeScreening(s);
+        const who = (last: string) => ({ name: { first: "Ada", middle: null, last }, dob: null, country: "NG" as const });
+        expect(await screening.screenPerson(who("Flagged"))).toEqual({ kind: "ok", value: { result: "clear" } });
+        await screening.flagPerson("Flagged", "review");
+        expect(await createFakeScreening(s).screenPerson(who("flagged"))).toEqual({ kind: "ok", value: { result: "review" } });
+        await screening.flagPerson("Flagged", "blocked");
+        expect(await screening.screenPerson(who("Flagged"))).toEqual({ kind: "ok", value: { result: "blocked" } });
+        expect(await screening.screenPerson(who("Other"))).toEqual({ kind: "ok", value: { result: "clear" } });
+        await screening.unflagPerson("Flagged");
+        expect(await screening.screenPerson(who("Flagged"))).toEqual({ kind: "ok", value: { result: "clear" } });
+      });
+    });
     {
       let offramp: ReturnType<typeof createFakeOfframp>;
       describeOfframpConformance(`FakeOfframp ${mode}`, () => (offramp = createFakeOfframp(opts())), {
@@ -591,6 +804,17 @@ describe("FakeBanks seed", () => {
   it("rejects with BANK_ACCOUNT_UNRESOLVED", async () => {
     const r = await createFakeBanks().resolveAccount({ bankCode: "044", accountNumber: "9999999999" });
     expect(r).toMatchObject({ kind: "rejected", code: "BANK_ACCOUNT_UNRESOLVED" });
+  });
+  it("resolves every number from 0800000000 to 0899999999 at a listed bank, so an e2e account can be the only one on its bank account", async () => {
+    const banks = createFakeBanks();
+    for (const accountNumber of ["0800000000", "0812345678", "0899999999"]) {
+      expect(await banks.resolveAccount({ bankCode: "058", accountNumber })).toEqual({ kind: "ok", value: { accountName: "ADA OKONKWO" } });
+    }
+    expect(await banks.resolveAccount({ bankCode: "044", accountNumber: "0855555555" })).toEqual({ kind: "ok", value: { accountName: "ADA OKONKWO" } });
+    // Not a listed bank, or outside the range: as before.
+    expect(await banks.resolveAccount({ bankCode: "033", accountNumber: "0812345678" })).toMatchObject({ kind: "rejected", code: "BANK_ACCOUNT_UNRESOLVED" });
+    expect(await banks.resolveAccount({ bankCode: "058", accountNumber: "0912345678" })).toMatchObject({ kind: "rejected", code: "BANK_ACCOUNT_UNRESOLVED" });
+    expect(await banks.resolveAccount({ bankCode: "058", accountNumber: "081234567" })).toMatchObject({ kind: "rejected", code: "BANK_ACCOUNT_UNRESOLVED" });
   });
 });
 

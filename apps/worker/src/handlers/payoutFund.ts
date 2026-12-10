@@ -14,7 +14,8 @@ export async function payoutFund(deps: WorkerDeps, msg: OutboxMessage): Promise<
   const payoutId = payoutIdOf(msg);
   if (payoutId === undefined) return failWith("malformed payout.fund payload", 1);
   const step = await fundPayout(deps, payoutId);
-  // fundPayout only defers before anything is committed (no chain head, or a lost race to retry).
+  // fundPayout only defers before anything is committed (no chain head, a lost race to retry, or a frozen or
+  // locked account, D9). A defer spends no attempt.
   if (step.do === "defer") return { do: "defer", delayMs: step.ms };
   return complete;
 }

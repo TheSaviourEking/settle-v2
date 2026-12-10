@@ -109,7 +109,9 @@ describe("send routes", () => {
     expect(err.code).toBe("LIMIT_EXCEEDED");
     expect(err.message).toContain("today's limit for money out");
     expect(err.message).not.toMatch(/cash-out limit/);
-    expect(err.detail).toEqual({ remainingUsd: "50000000" });
+    // The D20 verify hint rides along: Tier 2 (on in the seeded flags) would hold the day.
+    expect(err.detail).toEqual({ remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" });
+    expect(err.message).toMatch(/Getting paid is never paused by a limit\.$/);
   });
 
   it("quotes and confirms are limited to 20 per 10 minutes per user", async () => {

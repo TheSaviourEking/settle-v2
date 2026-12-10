@@ -62,8 +62,12 @@ describe("sessions", () => {
       balance: "0",
       display: "$0.00",
       canWithdraw: false,
+      frozen: false,
+      locked: false,
+      moneyOutLockedUntil: null,
+      paused: { sends: false, payouts: false },
     });
-    expect(Object.keys(me).sort()).toEqual(["balance", "canWithdraw", "display", "displayName", "tier", "username", "walletStatus"]);
+    expect(Object.keys(me).sort()).toEqual(["balance", "canWithdraw", "display", "displayName", "frozen", "locked", "moneyOutLockedUntil", "paused", "tier", "username", "walletStatus"]);
   });
 
   it("bearer works for mobile and is exempt from the origin check", async () => {

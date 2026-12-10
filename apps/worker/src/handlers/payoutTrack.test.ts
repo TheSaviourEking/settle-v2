@@ -5,7 +5,7 @@ import type { OutboxMessage } from "@settle/persistence";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createPayoutPoll } from "../loops/payoutPoll.js";
 import { runOutboxOnce } from "../loops/outbox.js";
-import { outboxRows, useWorker } from "../testing/harness.js";
+import { dbNow, outboxRows, useWorker } from "../testing/harness.js";
 import { balances, entryKinds, msgFor, payout, payoutDeps, payoutFakes, seedConfig, seedPayout, type PayoutFakes, type SeededPayout } from "../testing/payouts.js";
 import type { WorkerDeps } from "../types.js";
 import { depositHint } from "./depositHint.js";
@@ -19,8 +19,9 @@ const h = useWorker();
 let clock: FixedClock;
 
 beforeEach(async () => {
-  // Real time, so messages the clock dates are due to the outbox claim (which uses database time).
-  clock = new FixedClock(new Date());
+  // Database time, so messages the clock dates are due to the outbox claim (which uses database time), however far
+  // the host's clock is ahead of the database's.
+  clock = new FixedClock(await dbNow(h));
   await seedConfig(h);
 });
 

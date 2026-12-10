@@ -5,6 +5,10 @@ const SECRET_KEY = /(private_?key|secret|token|password|pepper|api_?key|authoriz
 const CODE_KEY = /code/i;
 const SIGN_IN_CODE = /^\d{4,8}$/;
 const ACCOUNT_KEY = /^account_?number$/i;
+/** A BVN or NIN under its own key: masked to the last four like an account number, even as a JSON number. */
+const NATIONAL_ID_KEY = /^(bvn|nin|id_?number)$/i;
+/** A bare `number` key carries an ID beside its `kind`: masked only when it is 11 digits, so counts stay readable. */
+const NUMBER_KEY = /^number$/i;
 const TX_HASH_KEY = /^tx_?hash$/i;
 const MAX_DEPTH = 12;
 
@@ -13,13 +17,16 @@ const EMAIL = /([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9-]+(?:\.[A-Za-z0-9
 const NG_PHONE = /(?<![\d+])(?:\+234|0)[789][01]\d[\s-]?\d{3}[\s-]?(\d{4})(?!\d)/g;
 /** A bare 10-digit run (a NUBAN account number). Digits inside hex or other identifiers are left alone. */
 const NUBAN = /(?<![0-9A-Za-z])\d{6}(\d{4})(?![0-9A-Za-z])/g;
+/** A bare 11-digit run (a BVN or NIN). Nigerian phone numbers are masked first, by NG_PHONE. */
+const NATIONAL_ID = /(?<![0-9A-Za-z])\d{7}(\d{4})(?![0-9A-Za-z])/g;
 
 function redactString(s: string): string {
   return s
     .replace(HEX_64, "[redacted-hex]")
     .replace(EMAIL, "$1***@$2")
     .replace(NG_PHONE, "+234******$1")
-    .replace(NUBAN, "******$1");
+    .replace(NUBAN, "******$1")
+    .replace(NATIONAL_ID, "*******$1");
 }
 
 const isSecretHandoff = (v: object): boolean => "reveal" in v && typeof (v as { reveal: unknown }).reveal === "function";
@@ -71,6 +78,8 @@ function redactUnsafe(value: unknown, seen: Set<object>, depth: number): unknown
 function redactEntry(key: string, v: unknown, seen: Set<object>, depth: number): unknown {
   if (SECRET_KEY.test(key)) return REDACTED;
   if (ACCOUNT_KEY.test(key)) return typeof v === "string" || typeof v === "number" ? `******${String(v).slice(-4)}` : REDACTED;
+  if (NATIONAL_ID_KEY.test(key)) return typeof v === "string" || typeof v === "number" ? `*******${String(v).slice(-4)}` : REDACTED;
+  if (NUMBER_KEY.test(key) && (typeof v === "string" || typeof v === "number") && /^\d{11}$/.test(String(v))) return `*******${String(v).slice(-4)}`;
   if (CODE_KEY.test(key) && (typeof v === "string" || typeof v === "number") && SIGN_IN_CODE.test(String(v))) return REDACTED;
   if (TX_HASH_KEY.test(key) && typeof v === "string") return v;
   return redactValue(v, seen, depth);

@@ -3,10 +3,10 @@ import {
   checkWithdrawAddress,
   confirmTransfer,
   getTransfer,
-  listWithdrawAddresses,
   quoteWithdraw,
   removeWithdrawAddress,
   transferStatus,
+  withdrawAddressesFor,
 } from "@settle/application";
 import { AddAddressBody, CheckAddressBody, formatUsd, TransferConfirmBody, usd, WithdrawQuoteBody } from "@settle/contracts";
 import type { WithdrawAddressView } from "@settle/application";
@@ -36,7 +36,7 @@ export function withdrawalRoutes(deps: AppDeps): Hono<AppEnv> {
   const session = requireSession(deps);
 
   app.get("/withdraw-addresses", session, async (c) => {
-    const addresses = await listWithdrawAddresses(deps, c.get("userId"));
+    const addresses = unwrap(await withdrawAddressesFor(deps, c.get("userId")));
     return c.json({ addresses: addresses.map(addressJson) });
   });
 

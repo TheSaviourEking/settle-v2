@@ -45,6 +45,18 @@ const schema = z
         .refine((v) => !/[?#]/.test(v), "must not carry a query string or fragment (callback paths are appended to it)")
         .optional(),
     ),
+    /**
+     * The browser-facing path of the api's `/v1` (default `/api/v1`): Caddy's `handle_path /api/*` (deploy/Caddyfile)
+     * and the dev rewrite `/api/v1/:path*` (apps/web/next.config.ts) strip `/api` before the api sees a request.
+     * Cookies scoped to a path (the recovery cookie, `${prefix}/recovery`) must use this path, or the browser
+     * never sends them back. Starts with `/`, no trailing slash. Change all three together.
+     */
+    PUBLIC_API_PREFIX: dflt(
+      z
+        .string()
+        .regex(/^(\/[A-Za-z0-9._~-]+)+$/, "must start with / and have no trailing slash, empty segment or other characters")
+        .default("/api/v1"),
+    ),
     /** The worker's internal health endpoint (compose healthcheck). Never publish it. */
     WORKER_HEALTH_PORT: dflt(z.coerce.number().int().min(1).max(65535).default(4100)),
     API_PORT: dflt(z.coerce.number().int().min(1).max(65535).default(4000)),
@@ -56,6 +68,11 @@ const schema = z
     /** Where the offramp provider sends Settle's cash-out fee. Required with PROVIDERS=real; fakes default to a fixed address. */
     OFFRAMP_FEE_RECIPIENT: optStr,
     CHAIN_HOOK_SECRET: z.string().min(16, "must be at least 16 characters"),
+    /**
+     * Derives the "It wasn't me" link token: base64url(HMAC-SHA256(secret, contact change id)). Never logged.
+     * Required in production; anywhere else, leaving it unset turns account recovery off.
+     */
+    NOT_ME_TOKEN_SECRET: z.preprocess(empty, z.string().refine((v) => Buffer.byteLength(v, "utf8") >= 32, "must be at least 32 bytes").optional()),
     /**
      * First block the worker scans on a fresh database: the deploy block, so never 0. Required with
      * PROVIDERS=real (a default would scan from the chain's genesis); 1 on fakes.
@@ -103,6 +120,12 @@ const schema = z
     ALCHEMY_NOTIFY_TOKEN: optStr,
     ALCHEMY_WEBHOOK_ID: optStr,
     ALCHEMY_SIGNING_KEY: optStr,
+    /**
+     * The identity provider (ID checks and person screening): the live secret key and app id. Both or neither:
+     * either one unset leaves identity checks unconfigured (every check `unknown`, so no tier is raised). Never logged.
+     */
+    KYC_API_KEY: optStr,
+    KYC_APP_ID: optStr,
     SENTRY_DSN: optStr,
   })
   .superRefine((e, ctx) => {
@@ -121,6 +144,7 @@ const schema = z
     if (prod && (e.SMS_PROVIDER === "fake" || e.SMS_PROVIDER === "none")) {
       issue("SMS_PROVIDER", `SMS_PROVIDER=${e.SMS_PROVIDER} is refused when SETTLE_ENV=production`);
     }
+    if (prod) requireAll("when SETTLE_ENV=production", ["NOT_ME_TOKEN_SECRET"]);
     if (prod && e.ENABLE_TEST_ROUTES) issue("ENABLE_TEST_ROUTES", "ENABLE_TEST_ROUTES is refused when SETTLE_ENV=production");
     if (e.SETTLE_ENV === "staging" && e.ENABLE_TEST_ROUTES && (e.TEST_ROUTES_KEY?.length ?? 0) < 32) {
       issue("TEST_ROUTES_KEY", "required (at least 32 characters) for test routes on staging");
@@ -233,6 +257,8 @@ export type Env = {
   webOrigin: string;
   /** Public base URL of the api with its path (e.g. `https://{host}/api`), no trailing slash. Callback URLs are `${publicApiUrl}/v1/...`. */
   publicApiUrl: string;
+  /** The browser-facing path of `/v1` (`/api/v1` by default): what path-scoped cookies are set with. */
+  publicApiPrefix: string;
   apiPort: number;
   workerHealthPort: number;
   evmRpcBase: string | undefined;
@@ -241,6 +267,8 @@ export type Env = {
   /** 0x + 40 hex. The fixed fake address on fakes. */
   offrampFeeRecipient: string;
   chainHookSecret: string;
+  /** The not-me link secret (at least 32 bytes). Set in production; unset elsewhere means recovery is off. Never log it. */
+  notMeTokenSecret: string | undefined;
   baseStartBlock: bigint;
   baseScanMaxBlocks: bigint;
   trustProxy: boolean;
@@ -252,8 +280,31 @@ export type Env = {
   zeptomail: { token: string; host: string; fromEmail: string; fromName: string } | undefined;
   brevo: { apiKey: string; fromEmail: string | undefined; fromName: string; smsSender: string } | undefined;
   alchemy: { notifyToken: string; webhookId: string; signingKey: string } | undefined;
+  /** Set only when both KYC_API_KEY and KYC_APP_ID are: identity checks and person screening. Never log it. */
+  kyc: { apiKey: string; appId: string } | undefined;
   sentryDsn: string | undefined;
 };
+
+/**
+ * Only what opening sealed columns needs: SETTLE_ENV and the PII keys, with loadEnv's rules (keys required on
+ * staging and production). For the ops CLI, which runs with the owner `DATABASE_URL` and none of the app's
+ * other settings. The error names the bad variable, never its value.
+ */
+export function loadPiiEnv(source: Record<string, string | undefined> = process.env): { settleEnv: (typeof SETTLE_ENVS)[number]; piiKeys: Pii } {
+  const settleEnv = z.enum(SETTLE_ENVS).safeParse(source["SETTLE_ENV"]);
+  if (!settleEnv.success) throw new Error(`Invalid environment:\nSETTLE_ENV: one of ${SETTLE_ENVS.join(", ")}`);
+  const raw = empty(source["PII_KEYS"]) as string | undefined;
+  const current = empty(source["PII_KEY_CURRENT"]) as string | undefined;
+  if (raw === undefined && current === undefined) {
+    if (settleEnv.data === "staging" || settleEnv.data === "production") {
+      throw new Error("Invalid environment:\nPII_KEYS: required when SETTLE_ENV is staging or production");
+    }
+    return { settleEnv: settleEnv.data, piiKeys: { current: "", keys: {}, order: [] } };
+  }
+  const r = parsePiiKeys(raw, current);
+  if ("error" in r && r.error !== undefined) throw new Error(`Invalid environment:\n${r.path}: ${r.error}`);
+  return { settleEnv: settleEnv.data, piiKeys: r.value };
+}
 
 /** Parses and validates the environment, throwing one error that names every bad variable. */
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
@@ -275,6 +326,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     codePepper: e.CODE_PEPPER,
     webOrigin: new URL(e.WEB_ORIGIN).origin,
     publicApiUrl: (e.PUBLIC_API_URL ?? `http://localhost:${e.API_PORT}`).replace(/\/+$/, ""),
+    publicApiPrefix: e.PUBLIC_API_PREFIX,
     apiPort: e.API_PORT,
     workerHealthPort: e.WORKER_HEALTH_PORT,
     evmRpcBase: e.EVM_RPC_BASE,
@@ -282,6 +334,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     onswitchApiKey: e.ONSWITCH_API_KEY,
     offrampFeeRecipient: e.OFFRAMP_FEE_RECIPIENT ?? FAKE_OFFRAMP_FEE_RECIPIENT,
     chainHookSecret: e.CHAIN_HOOK_SECRET,
+    notMeTokenSecret: e.NOT_ME_TOKEN_SECRET,
     baseStartBlock: e.BASE_START_BLOCK ?? 1n,
     baseScanMaxBlocks: e.BASE_SCAN_MAX_BLOCKS,
     trustProxy: e.TRUST_PROXY,
@@ -302,6 +355,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       e.ALCHEMY_NOTIFY_TOKEN && e.ALCHEMY_WEBHOOK_ID && e.ALCHEMY_SIGNING_KEY
         ? { notifyToken: e.ALCHEMY_NOTIFY_TOKEN, webhookId: e.ALCHEMY_WEBHOOK_ID, signingKey: e.ALCHEMY_SIGNING_KEY }
         : undefined,
+    kyc: e.KYC_API_KEY && e.KYC_APP_ID ? { apiKey: e.KYC_API_KEY, appId: e.KYC_APP_ID } : undefined,
     sentryDsn: e.SENTRY_DSN,
   };
 }

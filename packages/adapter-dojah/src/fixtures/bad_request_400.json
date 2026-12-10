@@ -1,0 +1,10 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://web.archive.org/web/20260511022430/https://docs.dojah.io/api-reference/endpoint/kyc_service/lookup_nin",
+  "_origin": "archived vendor docs, May 2026",
+  "status": 400,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "error": "Invalid request parameters"
+  }
+}

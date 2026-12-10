@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Field, Screen } from "@settle/ui";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiError, postJson } from "../lib/api";
@@ -22,7 +23,10 @@ const COPY = {
   },
 } as const;
 
-/** Email, then the 6-digit code. Both sign-in and sign-up start here; the API decides which one it is. */
+/**
+ * Email, then the 6-digit code. Both sign-in and sign-up start here; the API decides which one it is. Sign-in also
+ * offers account recovery (/recover), for someone who lost the email or phone on their account.
+ */
 export function CodeFlow({ mode }: { mode: "signin" | "signup" }) {
   const router = useRouter();
   const copy = COPY[mode];
@@ -117,6 +121,11 @@ export function CodeFlow({ mode }: { mode: "signin" | "signup" }) {
               <Button type="submit" block disabled={busy}>
                 Send me a code
               </Button>
+              {mode === "signin" ? (
+                <Link href="/recover" className="stl-btn stl-btn-quiet">
+                  Lost your phone or email?
+                </Link>
+              ) : null}
             </div>
           </form>
         ) : (
@@ -159,6 +168,11 @@ export function CodeFlow({ mode }: { mode: "signin" | "signup" }) {
               >
                 Use a different email
               </Button>
+              {mode === "signin" ? (
+                <Link href="/recover" className="stl-btn stl-btn-quiet">
+                  Can&apos;t get your code?
+                </Link>
+              ) : null}
             </div>
           </form>
         )}

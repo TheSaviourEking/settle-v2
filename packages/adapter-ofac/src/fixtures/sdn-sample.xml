@@ -1,0 +1,257 @@
+<?xml version="1.0" standalone="yes"?>
+<!-- Excerpted from SDN.XML (Publish_Date 12/07/2026), with hand-added prefix and multi-byte cases. Public domain US government data. -->
+<sdnList xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/XML" xmlns:sdn="https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/XML">
+  <publshInformation>
+    <Publish_Date>12/07/2026</Publish_Date>
+    <Record_Count>19567</Record_Count>
+  </publshInformation>
+  <sdnEntry>
+    <uid>36</uid>
+    <lastName>AEROCARIBBEAN AIRLINES</lastName>
+    <sdnType>Entity</sdnType>
+    <programList>
+      <program>CUBA</program>
+    </programList>
+    <akaList>
+      <aka>
+        <uid>12</uid>
+        <type>a.k.a.</type>
+        <category>strong</category>
+        <lastName>AERO-CARIBBEAN</lastName>
+      </aka>
+    </akaList>
+    <addressList>
+      <address>
+        <uid>25</uid>
+        <city>Havana</city>
+        <country>Cuba</country>
+      </address>
+    </addressList>
+  </sdnEntry>
+  <sdnEntry>
+    <uid>45314</uid>
+    <lastName>VALERIAN LABS, INC.</lastName>
+    <sdnType>Entity</sdnType>
+    <programList>
+      <program>ILLICIT-DRUGS-EO14059</program>
+    </programList>
+    <idList>
+      <id>
+        <uid>35018</uid>
+        <idType>Company Number</idType>
+        <idNumber>755260288</idNumber>
+        <idCountry>Canada</idCountry>
+      </id>
+      <id>
+        <uid>165750</uid>
+        <idType>Digital Currency Address - XBT</idType>
+        <idNumber>bc1qardcxz845jw83vgfvcmewhuxa0ag9gchjwmcfd</idNumber>
+      </id>
+      <id>
+        <uid>165751</uid>
+        <idType>Digital Currency Address - ETH</idType>
+        <idNumber>0x983a81ca6FB1e441266D2FbcB7D8E530AC2E05A2</idNumber>
+      </id>
+      <id>
+        <uid>166051</uid>
+        <idType>Website</idType>
+        <idNumber>www.valerianlabs.com</idNumber>
+      </id>
+      <id>
+        <uid>165752</uid>
+        <idType>Digital Currency Address - USDT</idType>
+        <idNumber>0x983a81ca6FB1e441266D2FbcB7D8E530AC2E05A2</idNumber>
+      </id>
+      <id>
+        <uid>165753</uid>
+        <idType>Digital Currency Address - USDC</idType>
+        <idNumber>0x983a81ca6FB1e441266D2FbcB7D8E530AC2E05A2</idNumber>
+      </id>
+    </idList>
+    <addressList>
+      <address>
+        <uid>67420</uid>
+        <address1>1130-1971 Broadway St</address1>
+        <city>Port Coquitlam</city>
+        <stateOrProvince>British Columbia</stateOrProvince>
+        <postalCode>V3C 0C9</postalCode>
+        <country>Canada</country>
+      </address>
+    </addressList>
+  </sdnEntry>
+  <sdnEntry>
+    <uid>43085</uid>
+    <firstName>John Desmond</firstName>
+    <lastName>HANAFIN</lastName>
+    <sdnType>Individual</sdnType>
+    <remarks>(Linked To: HURIYA PRIVATE FZE LLE)</remarks>
+    <programList>
+      <program>RUSSIA-EO14024</program>
+    </programList>
+    <idList>
+      <id>
+        <uid>32909</uid>
+        <idType>Passport</idType>
+        <idNumber>LT8338945</idNumber>
+        <idCountry>Ireland</idCountry>
+      </id>
+      <id>
+        <uid>162653</uid>
+        <idType>Gender</idType>
+        <idNumber>Male</idNumber>
+      </id>
+      <id>
+        <uid>175514</uid>
+        <idType>Secondary sanctions risk:</idType>
+        <idNumber>See Section 11 of Executive Order 14024.</idNumber>
+      </id>
+      <id>
+        <uid>162654</uid>
+        <idType>Digital Currency Address - USDT</idType>
+        <idNumber>0x38735f03b30FbC022DdD06ABED01F0Ca823C6a94</idNumber>
+      </id>
+    </idList>
+    <addressList>
+      <address>
+        <uid>64269</uid>
+        <country>United Arab Emirates</country>
+      </address>
+    </addressList>
+    <nationalityList>
+      <nationality>
+        <uid>62652</uid>
+        <country>Ireland</country>
+        <mainEntry>true</mainEntry>
+      </nationality>
+    </nationalityList>
+    <dateOfBirthList>
+      <dateOfBirthItem>
+        <uid>62651</uid>
+        <dateOfBirth>10 Jul 1974</dateOfBirth>
+        <mainEntry>true</mainEntry>
+      </dateOfBirthItem>
+    </dateOfBirthList>
+  </sdnEntry>
+  <sdnEntry>
+    <uid>58287</uid>
+    <lastName>SHPS SHELBIT</lastName>
+    <sdnType>Entity</sdnType>
+    <programList>
+      <program>SDGT</program>
+    </programList>
+    <idList>
+      <id>
+        <uid>52957</uid>
+        <idType>Registration Number</idType>
+        <idNumber>400430477</idNumber>
+        <idCountry>Georgia</idCountry>
+      </id>
+      <id>
+        <uid>200118</uid>
+        <idType>Secondary sanctions risk:</idType>
+        <idNumber>section 1(b) of Executive Order 13224, as amended by Executive Order 13886</idNumber>
+      </id>
+      <id>
+        <uid>200095</uid>
+        <idType>Organization Established Date</idType>
+        <idNumber>29 Apr 2025</idNumber>
+      </id>
+      <id>
+        <uid>200097</uid>
+        <idType>Organization Type:</idType>
+        <idNumber>Other business support service activities n.e.c.</idNumber>
+      </id>
+      <id>
+        <uid>200104</uid>
+        <idType>Digital Currency Address - TRX</idType>
+        <idNumber>TXN3hVukebhyYR31YPCYd7aJAvmUeXu1ab</idNumber>
+      </id>
+      <id>
+        <uid>200100</uid>
+        <idType>Digital Currency Address - SOL</idType>
+        <idNumber>6wjqWWra8ombzaw6VHrG5xpQ972jCYF6bbHiFCbWmr4U</idNumber>
+      </id>
+      <id>
+        <uid>200096</uid>
+        <idType>Website</idType>
+        <idNumber>www.shelbit.com</idNumber>
+      </id>
+      <id>
+        <uid>200102</uid>
+        <idType>Digital Currency Address - XBT</idType>
+        <idNumber>bc1qjzk63wwatq2f638psymq3qapn00aqgksyx56l3t8eg7zuuccwasq498khf</idNumber>
+      </id>
+      <id>
+        <uid>200105</uid>
+        <idType>Digital Currency Address - XBT</idType>
+        <idNumber>bc1qz654h5qcqzalv6ltpxsk4ksdcc3e20wkedqntgnarv3a0t2e2p7scr48pl</idNumber>
+      </id>
+      <id>
+        <uid>200098</uid>
+        <idType>Digital Currency Address - ETH</idType>
+        <idNumber>0xe05f529f5284d75624eba386cb716928c3b54a2a</idNumber>
+      </id>
+      <id>
+        <uid>200106</uid>
+        <idType>Digital Currency Address - ETH</idType>
+        <idNumber>0x6b69e2a7545c166417a80c61a77562052bffa9c5</idNumber>
+      </id>
+    </idList>
+    <akaList>
+      <aka>
+        <uid>90175</uid>
+        <type>a.k.a.</type>
+        <category>weak</category>
+        <lastName>SHELBIT EXCHANGE</lastName>
+      </aka>
+    </akaList>
+    <addressList>
+      <address>
+        <uid>89576</uid>
+        <city>Tblisi</city>
+        <country>Georgia</country>
+      </address>
+    </addressList>
+  </sdnEntry>
+  <!-- Hand-added: the same shape written with a namespace prefix, an EVM address listed without 0x (padded with
+       spaces), a passport id to skip and an escaped name. -->
+  <sdn:sdnEntry>
+    <sdn:uid>990001</sdn:uid>
+    <sdn:lastName>PREFIX &amp; TEST HOLDINGS</sdn:lastName>
+    <sdn:sdnType>Entity</sdn:sdnType>
+    <sdn:idList>
+      <sdn:id>
+        <sdn:uid>990101</sdn:uid>
+        <sdn:idType>Digital Currency Address - ETH</sdn:idType>
+        <sdn:idNumber>  ABCDEF0123456789ABCDEF0123456789ABCDEF01  </sdn:idNumber>
+      </sdn:id>
+      <sdn:id>
+        <sdn:uid>990102</sdn:uid>
+        <sdn:idType>Passport</sdn:idType>
+        <sdn:idNumber>X0000001</sdn:idNumber>
+        <sdn:idCountry>Nowhere</sdn:idCountry>
+      </sdn:id>
+      <sdn:id>
+        <sdn:uid>990103</sdn:uid>
+        <sdn:idType>Digital Currency Address - TRX</sdn:idType>
+        <sdn:idNumber>TPrefixTronAddressFixture111111111</sdn:idNumber>
+      </sdn:id>
+      <sdn:id>
+        <sdn:uid>990104</sdn:uid>
+        <sdn:idType>Digital Currency Address - SOL</sdn:idType>
+        <sdn:idNumber>PrefixSo1anaAddressFixture1111111111111111</sdn:idNumber>
+      </sdn:id>
+      <sdn:id>
+        <sdn:uid>990105</sdn:uid>
+        <sdn:idType>Digital Currency Address - USDT</sdn:idType>
+        <sdn:idNumber>0x00000000000000000000000000000000000Fe7c4</sdn:idNumber>
+      </sdn:id>
+    </sdn:idList>
+  </sdn:sdnEntry>
+  <!-- Hand-added: a multi-byte name right next to an id. -->
+  <sdnEntry>
+    <uid>990002</uid>
+    <lastName>ŁÓDŹ 東京 Ελλάδα 🚀</lastName><idList><id><uid>990201</uid><idType>Digital Currency Address - ŁTC</idType><idNumber>bc1qmultibytefixture0000000000000000000000</idNumber></id></idList>
+    <sdnType>Entity</sdnType>
+  </sdnEntry>
+</sdnList>

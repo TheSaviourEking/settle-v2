@@ -1,0 +1,14 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "constructed (vendor-api-reference X3)",
+  "_origin": "constructed: no source shows this shape; replace after the staging call named in _note",
+  "_note": "an unrecognised match_status",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "match_status": "Unknown",
+      "results": []
+    }
+  }
+}

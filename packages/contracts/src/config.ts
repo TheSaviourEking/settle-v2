@@ -18,7 +18,14 @@ const usdString = z.string().refine(isUsd, { message: "must be a decimal USD amo
 const seconds = z.number().int().min(0).max(86_400);
 const bps = z.number().int().min(0).max(10_000);
 
-const tier = z.object({ dailyUsd: usdString, perTxUsd: usdString }).strict();
+const tier = z
+  .object({
+    dailyUsd: usdString,
+    perTxUsd: usdString,
+    /** Money in: a review threshold, never a refusal. A day's receipts above it open a case for ops. */
+    inDailyUsd: usdString,
+  })
+  .strict();
 
 export const feeScheduleShape = z.object({ cashoutFeeBps: z.number().int().min(0).max(1000) }).strict();
 const positiveUsd = (s: string): boolean => parseUsd(s) > 0n;
@@ -34,11 +41,12 @@ export const limitTiersShape = z
       const t = v.tiers[k];
       // usdString already ran for every field; skip a tier whose amounts did not parse.
       if (!isUsd(t.dailyUsd) || !isUsd(t.perTxUsd)) continue;
+      if (isUsd(t.inDailyUsd) && !positiveUsd(t.inDailyUsd)) issue(["tiers", k, "inDailyUsd"], "must be greater than 0");
       if (!positiveUsd(t.dailyUsd)) issue(["tiers", k, "dailyUsd"], "must be greater than 0");
       if (!positiveUsd(t.perTxUsd)) issue(["tiers", k, "perTxUsd"], "must be greater than 0");
       if (parseUsd(t.perTxUsd) > parseUsd(t.dailyUsd)) issue(["tiers", k, "perTxUsd"], "must not exceed dailyUsd");
     }
-    for (const field of ["dailyUsd", "perTxUsd"] as const) {
+    for (const field of ["dailyUsd", "perTxUsd", "inDailyUsd"] as const) {
       for (let i = 1; i < order.length; i++) {
         const lo = v.tiers[order[i - 1] as "1"][field];
         const hi = v.tiers[order[i] as "1"][field];
@@ -67,6 +75,18 @@ export const riskSettingsShape = z
     sendResolveSeconds: z.number().int().min(3_600).max(604_800),
     /** How long a newly saved withdrawal address waits before it can be used. */
     withdrawCoolingOffSeconds: seconds,
+    /** How long money cannot leave after recovery changes a sign-in contact. */
+    recoveryHoldSeconds: seconds,
+    /** How long a recovery attempt stays open. */
+    recoveryAttemptSeconds: seconds,
+    /** How long an "it wasn't me" link works (1 hour to 90 days). */
+    notMeTokenTtlSeconds: z.number().int().min(3_600).max(7_776_000),
+    /** The least name-match confidence (0 to 100) a BVN confirmation needs to pass on its own; below it a person reviews. */
+    bvnMinConfidence: z.number().int().min(50).max(100),
+    /** The fewest unique addresses a downloaded sanctions list may hold before it replaces the stored one. */
+    sanctionsMinAddresses: z.number().int().min(1),
+    /** The largest drop, in percent of the stored list (in total and per address family), a new list may make. */
+    sanctionsMaxDropPct: z.number().int().min(1).max(100),
   })
   .strict()
   .superRefine((v, ctx) => {
@@ -84,6 +104,14 @@ export const featureFlagsShape = z
     sendsPaused: z.boolean(),
     /** Withdrawals to an external wallet; off until a screening provider exists. */
     withdrawalsEnabled: z.boolean(),
+    /** Verifying a NIN (and a BVN, with `tier2RequiresBvn`) to reach Tier 2. */
+    tier2Enabled: z.boolean(),
+    /** Verifying an ID document to reach Tier 3; off until a document vendor is wired. */
+    tier3Enabled: z.boolean(),
+    /** Account recovery for someone who lost their sign-in contact. */
+    recoveryEnabled: z.boolean(),
+    /** Tier 2 asks for a BVN confirmed against the NIN's person as well as the NIN; off, the NIN alone is enough. */
+    tier2RequiresBvn: z.boolean(),
   })
   .strict();
 
@@ -117,6 +145,57 @@ export const CONFIG_SHAPES: { [K in ConfigKind]: z.ZodType<ConfigValueMap[K], z.
   limit_tiers: limitTiersShape,
   risk_settings: riskSettingsShape,
   feature_flags: featureFlagsShape,
+};
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * Every key added to a kind after its first version (migration 0014), with the default the migration that added it
+ * seeded: 0020 (Phase 4), then 0026, 0028 and 0029 (Phase 5). A version stored before a key existed lacks it.
+ */
+const ADDED_RISK_KEYS = {
+  sendFeeBufferBps: 15_000,
+  sendFeeMinUsd: "0.10",
+  minSendUsd: "1.00",
+  sendStaleSeconds: 120,
+  sendResolveSeconds: 86_400,
+  withdrawCoolingOffSeconds: 86_400,
+  recoveryHoldSeconds: 86_400,
+  recoveryAttemptSeconds: 1_800,
+  notMeTokenTtlSeconds: 2_592_000,
+  bvnMinConfidence: 90,
+  sanctionsMinAddresses: 1_000,
+  sanctionsMaxDropPct: 20,
+} as const;
+const ADDED_FLAGS = { sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true } as const;
+/** `inDailyUsd` per tier (0026). */
+const ADDED_IN_DAILY: Readonly<Record<string, string>> = { "1": "1000.00", "2": "10000.00", "3": "50000.00" };
+
+/** The stored value with each missing added key filled in; a stored key always wins. */
+const withAdded = (added: Readonly<Record<string, unknown>>) => (v: unknown) => (isRecord(v) ? { ...added, ...v } : v);
+function withAddedTiers(v: unknown): unknown {
+  const tiers = isRecord(v) ? v["tiers"] : undefined;
+  if (!isRecord(v) || !isRecord(tiers)) return v;
+  const filled = Object.fromEntries(
+    Object.entries(tiers).map(([k, t]) => {
+      const inDaily = ADDED_IN_DAILY[k];
+      return [k, isRecord(t) && inDaily !== undefined ? { inDailyUsd: inDaily, ...t } : t];
+    }),
+  );
+  return { ...v, tiers: filled };
+}
+
+/**
+ * The shapes for reading a stored version back (`ConfigRepo.atVersion`): a payout, send or quote names the version it
+ * was made under, which may predate keys added since. Each added key a version lacks reads as the default its
+ * migration seeded; everything else is checked as strictly as `CONFIG_SHAPES`. Never for writing or for the version
+ * in effect: those use `CONFIG_SHAPES`, so a value missing a key is refused there.
+ */
+export const CONFIG_READ_SHAPES: { [K in ConfigKind]: z.ZodType<ConfigValueMap[K], z.ZodTypeDef, unknown> } = {
+  fee_schedule: feeScheduleShape,
+  limit_tiers: z.preprocess(withAddedTiers, limitTiersShape),
+  risk_settings: z.preprocess(withAdded(ADDED_RISK_KEYS), riskSettingsShape),
+  feature_flags: z.preprocess(withAdded(ADDED_FLAGS), featureFlagsShape),
 };
 
 export const isConfigKind = (s: string): s is ConfigKind => (CONFIG_KINDS as readonly string[]).includes(s);

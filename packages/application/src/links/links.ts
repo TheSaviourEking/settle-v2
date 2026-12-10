@@ -110,7 +110,7 @@ export async function createLink(
       return "created" as const;
     });
     if (created === "cap") return rejected("VALIDATION", `You have ${OPEN_REQUESTS_MAX} open requests. Close one to make another`);
-    if (created === "pair") return rejected("RATE_LIMITED", `You've asked ${requesteeName} a few times today. Try again tomorrow.`);
+    if (created === "pair") return rejected("RATE_LIMITED", `You've asked ${requesteeName} a few times today. Nothing was changed. Try again tomorrow.`);
     if (created === "created") return ok({ linkId: id, slug });
   }
   return rejected("CONFLICT", "Could not allocate a link. Try again.");

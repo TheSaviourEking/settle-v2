@@ -26,9 +26,9 @@ const NOW = new Date("2026-11-19T10:00:00Z");
 const ADA_ADDR = "0x1200000000000000000000000000000000aaab34";
 const TUNDE_ADDR = "0xb0b0000000000000000000000000000000000b0b";
 const STRANGER = "0x5555555555555555555555555555555555555555";
-const LIMITS = { tiers: { "1": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" } } };
-const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 };
-const FLAGS = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false };
+const LIMITS = { tiers: { "1": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } };
+const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90, sanctionsMinAddresses: 1000, sanctionsMaxDropPct: 20 };
+const FLAGS = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true };
 const BUFFER = parseUsd("0.10"); // the fake's $0.05 estimate x 1.5 is below the $0.10 minimum
 const FEE = parseUsd("0.06"); // FAKE_NETWORK_FEE
 
@@ -56,11 +56,17 @@ const log: Logger = {
 };
 const reporter = { capture: (_e: unknown, ctx?: Record<string, unknown>) => void alerts.push(ctx ?? {}) };
 
+/** Waiting for the next wallet call: tests await the call itself, never poll on a timer for its effects. */
+let callWaiters: Array<() => void> = [];
+const nextCall = (): Promise<void> => new Promise((r) => callWaiters.push(r));
+
 const wallet = (): WalletProvider => ({
   ...inner,
   transfer: (i) => {
     calls += 1;
-    return transferImpl(i);
+    const out = transferImpl(i);
+    for (const called of callWaiters.splice(0)) called();
+    return out;
   },
 });
 
@@ -76,6 +82,7 @@ beforeEach(async () => {
   inner = createFakeWallet({ store, chain });
   notifier = createFakeNotifier();
   calls = 0;
+  callWaiters = [];
   transferImpl = (i) => inner.transfer(i);
   logs = [];
   alerts = [];
@@ -221,9 +228,12 @@ describe("sendTransfer: the one wallet call", () => {
   it("a stale sending transfer is never sent twice", async () => {
     const tr = await confirmSend("50");
     transferImpl = hang(true);
+    const called = nextCall();
     void sendTransfer(sendDeps(), tr.id); // dies mid-call
-    await expect.poll(async () => (await get(tr.id)).state).toBe("sending");
-    await expect.poll(() => calls).toBe(1);
+    await called;
+    // `sending` is committed before the wallet is called (D4).
+    expect((await get(tr.id)).state).toBe("sending");
+    expect(calls).toBe(1);
     // Redelivered jobs and racing jobs never call the wallet again.
     transferImpl = (i) => inner.transfer(i);
     expect(await Promise.all([sendTransfer(sendDeps(), tr.id), sendTransfer(sendDeps(), tr.id)])).toEqual([{ do: "done" }, { do: "done" }]);
@@ -319,11 +329,30 @@ describe("sendTransfer: the one wallet call", () => {
 
     const s = await confirmSend("20");
     transferImpl = hang(false);
+    const called = nextCall();
     void sendTransfer(sendDeps(), s.id);
-    await expect.poll(async () => (await get(s.id)).state).toBe("sending");
+    await called;
+    expect((await get(s.id)).state).toBe("sending");
     await sendTransferDead(sendDeps(), s.id);
     expect((await get(s.id)).reviewFlaggedAt).toBeNull();
     expect(alerts).toHaveLength(1);
+  });
+});
+
+describe("the receive threshold (D8)", () => {
+  it("a confirmed send linked to its deposit opens no case, even over the threshold", async () => {
+    await t.uow.run((r) =>
+      r.ledger.post(depositEntry({ userId: ADA, provider: "fake", providerAccountId: "acct-ada", asset: "USDC", chain: "base", txHash: `0x${"b".repeat(64)}`, logIndex: 0, amount: parseUsd("1500") })),
+    );
+    const tr = await confirmSend("1500");
+    await sendTransfer(sendDeps(), tr.id);
+    await poll();
+    const done = await get(tr.id);
+    expect(done.txHash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(await hint(done.txHash ?? "")).toBe("credited");
+    expect((await depositOf(tr.id)).rows.map((d) => d.transfer_id)).toEqual([tr.id]);
+    expect(await available(TUNDE)).toBe(parseUsd("1500"));
+    expect(await t.owner`select 1 from compliance_cases`).toHaveLength(0);
   });
 });
 
@@ -447,8 +476,10 @@ describe("resolveTransfers: unknowns from the chain alone (D5)", () => {
     const tr = await confirmSend("50");
     let answer!: (v: Awaited<ReturnType<WalletProvider["transfer"]>>) => void;
     transferImpl = () => new Promise((res) => (answer = res));
+    const called = nextCall();
     const job = sendTransfer(sendDeps(), tr.id);
-    await expect.poll(() => calls).toBe(1);
+    await called;
+    expect(calls).toBe(1);
     clock.advance(121_000);
     await poll(); // stale → send_unknown
     clock.advance(86_400_000);
@@ -757,17 +788,29 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
     const b = await confirmSend("50", { note: "Balance" });
     // Both deposits land before either send records its answer; then each send links its own.
     const answers: Array<() => void> = [];
+    // Both jobs held before their answers: a barrier, not a timer, however long their transactions take.
+    let bothIn!: () => void;
+    const bothArrived = new Promise<void>((r) => (bothIn = r));
     transferImpl = async (i) => {
       const out = await inner.transfer(i);
       if (out.kind === "ok" && out.value.txHash) await hint(out.value.txHash);
-      await new Promise<void>((res) => answers.push(res));
+      await new Promise<void>((res) => {
+        answers.push(res);
+        if (answers.length === 2) bothIn();
+      });
       return out;
     };
     const jobs = [sendTransfer(sendDeps(), a.id), sendTransfer(sendDeps(), b.id)];
-    await expect.poll(() => answers.length).toBe(2);
-    expect(await receipts()).toEqual([]);
-    for (const go of answers.reverse()) go();
-    await Promise.all(jobs);
+    try {
+      await bothArrived;
+      expect(await receipts()).toEqual([]);
+      for (const go of [...answers].reverse()) go();
+      await Promise.all(jobs);
+    } finally {
+      // Never leave a job alive into the next test (its writes would land after the truncate).
+      for (const go of answers) go();
+      await Promise.allSettled(jobs);
+    }
     const got = await receipts();
     expect(got).toHaveLength(2);
     expect(new Set(got.map((x) => `${x.serial}:${x.transfer_id}`))).toEqual(new Set([`${a.serial}:${a.id}`, `${b.serial}:${b.id}`]));
@@ -830,13 +873,20 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
     // Tunde has a cash-out at the provider, the same size as the send.
     const payoutId = await seedFundedPayout(TUNDE, "acct-tunde", parseUsd("50"));
     const tr = await confirmSend("50");
+    let hinted!: () => void;
+    const depositRecorded = new Promise<void>((r) => (hinted = r));
     transferImpl = async (i) => {
       const out = await inner.transfer(i);
-      if (out.kind === "ok" && out.value.txHash) await hint(out.value.txHash);
+      try {
+        if (out.kind === "ok" && out.value.txHash) await hint(out.value.txHash);
+      } finally {
+        hinted();
+      }
       return new Promise(() => {}); // the send never records its hash: the deposit stays unlinked
     };
     void sendTransfer(sendDeps(), tr.id);
-    await expect.poll(async () => (await depositOf(tr.id)).rows.length).toBe(1);
+    await depositRecorded;
+    expect((await depositOf(tr.id)).rows.length).toBe(1);
     // The cash-out fails and comes back: an earlier, unlinked deposit of its size would be taken as its refund.
     const moved = await t.uow.run(async (r) => {
       const p = await r.payouts.get(payoutId);
@@ -871,8 +921,10 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
     expect(await hint(p.txHash)).toBe("credited");
     const tr = await confirmSend("50.00");
     transferImpl = hang(false);
+    const called = nextCall();
     void sendTransfer(sendDeps(), tr.id);
-    await expect.poll(async () => (await get(tr.id)).state).toBe("sending");
+    await called;
+    expect((await get(tr.id)).state).toBe("sending");
     await poll();
     expect(await receipts()).toEqual([]); // a send on its way could still explain it
     clock.advance(2 * 86_400_000);

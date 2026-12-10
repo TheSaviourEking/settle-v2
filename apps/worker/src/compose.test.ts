@@ -14,7 +14,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { composeWorker } from "./compose.js";
 import { TRANSFER_SEND_MAX_ATTEMPTS } from "./handlers/transferSend.js";
 import { runOutboxOnce } from "./loops/outbox.js";
-import { HOSTS, providerFetch } from "./testing/providerFetch.js";
+import { HOSTS, providerFetch, SDN_LAST_MODIFIED } from "./testing/providerFetch.js";
 
 // Every connection composeWorker opens goes through createDb: record the URLs it is handed.
 const opened = vi.hoisted(() => ({ urls: [] as string[] }));
@@ -69,7 +69,10 @@ const REAL: Record<string, string> = {
   SES_SECRET_ACCESS_KEY: "synthetic-secret",
   SES_FROM_EMAIL: "no-reply@settle.test",
   BREVO_API_KEY: "synthetic-brevo-key",
+  NOT_ME_TOKEN_SECRET: "synthetic-not-me-token-secret-0123456789",
 };
+/** Synthetic identity provider keys: with both, identity checks and person screening are real. */
+const KYC = { KYC_API_KEY: "synthetic-kyc-secret-key", KYC_APP_ID: "synthetic-kyc-app-id" };
 const env = (src: Record<string, string>): Env => loadEnv(src);
 
 const t = useTestDb();
@@ -136,13 +139,12 @@ describe("composeWorker with PROVIDERS=real", () => {
     }
   });
 
-  it("the real-mode composition root wires unconfigured screening", async () => {
+  it("the real-mode composition root screens addresses against the sanctions list", async () => {
     const { deps, close } = await composeWorker(env(REAL), { db: t.db, log });
     try {
-      expect(await deps.screening.screenAddress({ chain: "base", address: `0x${"ab".repeat(20)}` })).toEqual({
-        kind: "unknown",
-        evidence: "no screening provider configured",
-      });
+      // Nothing loaded yet: every address check fails closed.
+      expect(deps.screening.manifest.provider).toBe("sanctions-list");
+      expect(await deps.screening.screenAddress({ chain: "base", address: `0x${"ab".repeat(20)}` })).toEqual({ kind: "unknown", evidence: "sanctions list empty" });
     } finally {
       await close();
     }
@@ -205,6 +207,31 @@ describe("composeWorker with PROVIDERS=real", () => {
     const prod = env({ ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" });
     await expect(composeWorker({ ...prod, providers: "fake" }, { db: t.db, log })).rejects.toThrow(/PROVIDERS=fake/);
   });
+
+  it("SETTLE_ENV=production refuses a missing or short NOT_ME_TOKEN_SECRET at compose, even if loadEnv was bypassed", async () => {
+    const prod = env({ ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" });
+    for (const notMeTokenSecret of [undefined, "", "x".repeat(31)]) {
+      await expect(composeWorker({ ...prod, notMeTokenSecret }, { db: t.db, log })).rejects.toThrow(/NOT_ME_TOKEN_SECRET/);
+    }
+  });
+});
+
+describe("the shared not-me secret (M4)", () => {
+  it("refuses to start when NOT_ME_TOKEN_SECRET differs from the one the api started with", async () => {
+    const p = providerFetch({ head: 1_000_000n });
+    const first = await composeWorker(env(REAL), { db: t.db, log, fetch: p.fetch });
+    await first.close();
+    const [row] = await t.owner<{ n: number }[]>`select count(*)::int as n from secret_fingerprints where name = 'not_me_token'`;
+    expect(row?.n).toBe(1);
+    const other = "another-not-me-token-secret-0123456789";
+    const err = await composeWorker(env({ ...REAL, NOT_ME_TOKEN_SECRET: other }), { db: t.db, log, fetch: p.fetch }).then(
+      (c) => c.close(),
+      (e: unknown) => e as Error,
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(/NOT_ME_TOKEN_SECRET differs/);
+    expect((err as Error).message).not.toContain(other);
+  });
 });
 
 describe("composeWorker offramp and transfer wiring", () => {
@@ -254,11 +281,111 @@ describe("composeWorker offramp and transfer wiring", () => {
   });
 });
 
+describe("composeWorker kyc wiring", () => {
+  beforeAll(async () => {
+    await migrateFakes(t.ownerUrl);
+  });
+
+  it("the worker composes kyc for fake and real providers", async () => {
+    const fake = await composeWorker(env(BASE), { db: t.db, log, fetch: providerFetch().fetch });
+    try {
+      expect(fake.deps.kyc.manifest.provider).toBe("fake");
+      // The fake's document checks live in the fake store the api's fake writes to.
+      expect(await fake.deps.kyc.submitDocument({ ref: "compose-kyc", front: new Uint8Array([0xff, 0xd8, 0xff]), selfie: new Uint8Array([0xff, 0xd8, 0xff]) })).toEqual({ kind: "ok", value: { providerRef: "doc_compose-kyc" } });
+      expect(await fake.deps.kyc.documentResult("doc_compose-kyc")).toEqual({ kind: "ok", value: { status: "pending", name: null } });
+      expect(fake.deps.screening.manifest.provider).toBe("fake");
+    } finally {
+      await fake.close();
+    }
+    const real = await composeWorker(env(REAL), { db: t.db, log, fetch: providerFetch().fetch });
+    try {
+      expect(real.deps.kyc.manifest.provider).toBe("unconfigured");
+      expect((await real.deps.kyc.documentResult("doc_anything")).kind).toBe("unknown");
+      // Person screening fails closed too: a document is never approved without an answer.
+      expect((await real.deps.screening.screenPerson({ name: { first: "Ada", middle: null, last: "Okafor" }, dob: null, country: "NG" })).kind).toBe("unknown");
+    } finally {
+      await real.close();
+    }
+  });
+
+  it("with the kyc keys, kyc and person screening come from the identity provider, and screenAddress still comes from the sanctions list", async () => {
+    const p = providerFetch();
+    const real = await composeWorker(env({ ...REAL, ...KYC }), { db: t.db, log, fetch: p.fetch });
+    try {
+      expect(real.deps.kyc.manifest).toEqual({ provider: "dojah", idKinds: ["nin"], confirmKinds: ["bvn"], documents: true, documentNames: false });
+      // The api mints the document reference; the worker reads the verdict back from it, with no vendor call.
+      expect(await real.deps.kyc.documentResult("doc_0192f0a0-0000-7000-8000-00000000d0c1:review")).toEqual({ kind: "ok", value: { status: "review", name: null } });
+      expect(await real.deps.screening.screenPerson({ name: { first: "Ada", middle: null, last: "Okafor" }, dob: null, country: "NG" })).toEqual({ kind: "ok", value: { result: "clear" } });
+      expect(real.deps.screening.manifest.provider).toBe("sanctions-list");
+      expect(await real.deps.screening.screenAddress({ chain: "base", address: `0x${"ab".repeat(20)}` })).toEqual({ kind: "unknown", evidence: "sanctions list empty" });
+      const kyc = p.calls.filter((c) => c.host === HOSTS.kyc);
+      expect(kyc.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/v2/aml/screening"]);
+      expect([kyc[0]?.headers.get("authorization"), kyc[0]?.headers.get("appid")]).toEqual([KYC.KYC_API_KEY, KYC.KYC_APP_ID]);
+    } finally {
+      await real.close();
+    }
+  });
+
+  it("without both kyc keys, identity checks stay unconfigured and one boot line says so, with no key value", async () => {
+    for (const keys of [{}, { KYC_API_KEY: KYC.KYC_API_KEY }, { KYC_APP_ID: KYC.KYC_APP_ID }]) {
+      const lines: string[] = [];
+      const captured = createLogger({ service: "worker", env: "ci", sink: (l) => lines.push(l) });
+      const real = await composeWorker(env({ ...REAL, ...keys }), { db: t.db, log: captured, fetch: providerFetch().fetch });
+      try {
+        expect(real.deps.kyc.manifest.provider).toBe("unconfigured");
+        expect(lines.filter((l) => JSON.parse(l).event === "kyc.unconfigured"), JSON.stringify(keys)).toHaveLength(1);
+        expect(lines.join("\n")).not.toContain(KYC.KYC_API_KEY);
+        expect(lines.join("\n")).not.toContain(KYC.KYC_APP_ID);
+      } finally {
+        await real.close();
+      }
+    }
+    const lines: string[] = [];
+    const real = await composeWorker(env({ ...REAL, ...KYC }), { db: t.db, log: createLogger({ service: "worker", env: "ci", sink: (l) => lines.push(l) }), fetch: providerFetch().fetch });
+    await real.close();
+    expect(lines.filter((l) => JSON.parse(l).event === "kyc.unconfigured")).toEqual([]);
+  });
+});
+
+describe("composeWorker sanctions wiring", () => {
+  beforeAll(async () => {
+    await migrateFakes(t.ownerUrl);
+  });
+
+  it("the worker composes the sanctions source for fake and real providers", async () => {
+    const fake = await composeWorker(env(BASE), { db: t.db, log, fetch: providerFetch().fetch });
+    try {
+      expect(fake.deps.sanctionsSource.manifest.provider).toBe("fake");
+      expect(await fake.deps.sanctionsSource.fetchList({ since: null })).toMatchObject({ kind: "ok", value: { changed: true, version: { lastModified: "fake-1" } } });
+      // Fake mode keeps the fake screening, so e2e block and unblock still work.
+      expect(fake.deps.screening.manifest.provider).toBe("fake");
+    } finally {
+      await fake.close();
+    }
+    const p = providerFetch();
+    const real = await composeWorker(env(REAL), { db: t.db, log, fetch: p.fetch });
+    try {
+      expect(real.deps.sanctionsSource.manifest.provider).toBe("ofac");
+      const r = await real.deps.sanctionsSource.fetchList({ since: null });
+      if (r.kind !== "ok" || !r.value.changed) throw new Error(`expected the fixture list, got ${JSON.stringify(r)}`);
+      expect(r.value.entries).toHaveLength(16);
+      expect(r.value.version).toEqual({ lastModified: SDN_LAST_MODIFIED, digest: null, publishDate: "12/07/2026" });
+      // The injected fetch is the one the real source called: a HEAD, then the download, both with our User-Agent.
+      const calls = p.calls.filter((c) => c.host === HOSTS.sanctions);
+      expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["HEAD /api/PublicationPreview/exports/SDN.XML", "GET /api/PublicationPreview/exports/SDN.XML"]);
+      expect(calls.every((c) => c.headers.get("user-agent") === "SettleSanctionsSync/1.0")).toBe(true);
+    } finally {
+      await real.close();
+    }
+  });
+});
+
 describe("composeWorker connections", () => {
   it("never connects as the owner", async () => {
     for (const src of [BASE, REAL]) {
       opened.urls.length = 0;
-      const { close } = await composeWorker({ ...env(src), databaseUrl: OWNER_URL }, { log, fetch: providerFetch().fetch });
+      // No not-me secret: its boot check would query APP_URL, which is never a real database here.
+      const { close } = await composeWorker({ ...env(src), databaseUrl: OWNER_URL, notMeTokenSecret: undefined }, { log, fetch: providerFetch().fetch });
       await close();
       expect(opened.urls).toEqual([APP_URL]);
     }
@@ -271,9 +398,9 @@ describe("composeWorker feature-flag overlay", () => {
   });
   const SEED = [
     ["fee_schedule", '{"cashoutFeeBps": 80}'],
-    ["limit_tiers", '{"tiers": {"1": {"dailyUsd": "200.00", "perTxUsd": "200.00"}, "2": {"dailyUsd": "2000.00", "perTxUsd": "2000.00"}, "3": {"dailyUsd": "10000.00", "perTxUsd": "10000.00"}}}'],
-    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00", "sendFeeBufferBps": 15000, "sendFeeMinUsd": "0.10", "minSendUsd": "1.00", "sendStaleSeconds": 120, "sendResolveSeconds": 86400, "withdrawCoolingOffSeconds": 86400}'],
-    ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false}'],
+    ["limit_tiers", '{"tiers": {"1": {"dailyUsd": "200.00", "perTxUsd": "200.00", "inDailyUsd": "1000.00"}, "2": {"dailyUsd": "2000.00", "perTxUsd": "2000.00", "inDailyUsd": "10000.00"}, "3": {"dailyUsd": "10000.00", "perTxUsd": "10000.00", "inDailyUsd": "50000.00"}}}'],
+    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00", "sendFeeBufferBps": 15000, "sendFeeMinUsd": "0.10", "minSendUsd": "1.00", "sendStaleSeconds": 120, "sendResolveSeconds": 86400, "withdrawCoolingOffSeconds": 86400, "recoveryHoldSeconds": 86400, "recoveryAttemptSeconds": 1800, "notMeTokenTtlSeconds": 2592000, "bvnMinConfidence": 90, "sanctionsMinAddresses": 1000, "sanctionsMaxDropPct": 20}'],
+    ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false, "tier2Enabled": true, "tier3Enabled": false, "recoveryEnabled": true, "tier2RequiresBvn": true}'],
   ] as const;
   const paused = async (u: { run: (fn: (r: import("@settle/ports").Repos) => Promise<unknown>) => Promise<unknown> }) =>
     ((await u.run((r) => r.config.effective("feature_flags", new Date()))) as { value: { payoutsPaused: boolean } }).value.payoutsPaused;

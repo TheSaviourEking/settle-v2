@@ -32,6 +32,8 @@ export {
   usableAddress,
   withdrawAddressNotice,
   withdrawalsAllowed,
+  withdrawAddressesFor,
+  type SecurityPayload,
   type WithdrawAddressDeps,
   type WithdrawAddressView,
 } from "./withdrawAddresses.js";

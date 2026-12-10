@@ -16,15 +16,15 @@ const NOW = new Date("2026-11-19T10:00:00Z");
 let adaBank = "";
 let bobBank = "";
 
-const LIMITS = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" } } };
-const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 };
+const LIMITS = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } };
+const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90, sanctionsMinAddresses: 1000, sanctionsMaxDropPct: 20 };
 
 async function seedConfig(over: Partial<Record<"fee_schedule" | "limit_tiers" | "risk_settings" | "feature_flags", unknown>> = {}) {
   const rows = {
     fee_schedule: { cashoutFeeBps: 80 },
     limit_tiers: LIMITS,
     risk_settings: RISK,
-    feature_flags: { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false },
+    feature_flags: { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true },
     ...over,
   };
   for (const [kind, value] of Object.entries(rows)) {
@@ -72,7 +72,8 @@ const good = (o: Awaited<ReturnType<typeof quote>>): Quote => {
 describe("createQuote", () => {
   it("quoting never opens the account number (a cipher that throws on open still quotes)", async () => {
     const noOpen = { seal: () => "x", index: () => "x", last4: () => "0000", open: () => { throw new Error("opened an account number"); } };
-    const uow = createUnitOfWork(t.db, { cipher: noOpen });
+    const log = { info: () => {}, warn: () => {}, error: () => {}, child: () => log };
+    const uow = createUnitOfWork(t.db, { cipher: noOpen, log });
     const q = good(await quote("50", deps({ uow })));
     expect(q.bank.last4).toBe("6789");
   });
@@ -138,7 +139,7 @@ describe("createQuote", () => {
 
   it("paused flag refuses quotes", async () => {
     await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
-      values ('feature_flags', 2, '{"payoutsPaused": true, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false}', '2026-11-01', 'ada', 'pause')`;
+      values ('feature_flags', 2, '{"payoutsPaused": true, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false, "tier2Enabled": true, "tier3Enabled": false, "recoveryEnabled": true, "tier2RequiresBvn": true}', '2026-11-01', 'ada', 'pause')`;
     expect(refusal(await quote("50"))).toBe("PAYOUTS_PAUSED");
     expect(await t.owner`select 1 from payout_quotes`).toHaveLength(0);
   });
@@ -174,7 +175,8 @@ describe("createQuote", () => {
     await insertPayout(ADA, q.id, "completed", 150_000_000n, new Date("2026-11-19T09:00:00Z"));
     const over = await quote("100");
     expect(refusal(over)).toBe("LIMIT_EXCEEDED");
-    expect(detailOf(over)).toEqual({ remainingUsd: "50000000" });
+    // The D20 verify hint rides along: Tier 2 would hold the day.
+    expect(detailOf(over)).toEqual({ remainingUsd: "50000000", verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" });
     expect(over.kind === "rejected" && over.message).toContain("today's limit for money out");
     expect(refusal(await quote("50"))).toBe("ok");
   });

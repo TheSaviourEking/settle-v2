@@ -15,6 +15,8 @@ const config: NextConfig = {
   // In development the browser only ever talks to its own origin and the API is reached through this
   // rewrite, so the browser's Origin header and the session cookie stay first-party. Deployed, the
   // reverse proxy routes /api/* itself, so with no API_ORIGIN at build time there is no rewrite.
+  // The api's PUBLIC_API_PREFIX (default /api/v1) must equal this source prefix and Caddy's handle_path /api/*
+  // (deploy/Caddyfile): path-scoped cookies (the recovery cookie) are set with it. Change the three together.
   async rewrites() {
     return API_ORIGIN ? [{ source: "/api/v1/:path*", destination: `${API_ORIGIN}/v1/:path*` }] : [];
   },

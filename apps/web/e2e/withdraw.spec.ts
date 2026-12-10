@@ -176,14 +176,22 @@ test("an address that is blocked by confirm time is refused again, and the dolla
   expect(BigInt(await balance(page.request))).toBe(100_000_000n);
 });
 
-test("a Tier 1 user sees no crypto wallet option", async ({ page }) => {
+test("a Tier 1 user is told what opens sending to a crypto wallet, and can't open the wallet screens", async ({ page }) => {
   await funded(page, 1);
   expect(((await (await page.request.get("/api/v1/me")).json()) as { canWithdraw: boolean }).canWithdraw).toBe(false);
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await expect(page.getByRole("link", { name: /^Privacy/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sending to a crypto wallet?" })).toHaveCount(0);
-  expect(await page.locator("body").innerText()).not.toMatch(/USDC|wallet|crypto|0x/i);
+  // Withdrawals are on (this file's beforeAll): the list answers TIER_REQUIRED, and Settings says what opens it.
+  const disclosure = page.getByRole("button", { name: "Sending to a crypto wallet?" });
+  await expect(disclosure).toBeVisible();
+  await disclosure.click();
+  const tier = page.getByTestId("crypto-tier");
+  await expect(tier).toContainText("Sending to a crypto wallet needs Tier 2. Your balance is unchanged. Getting paid is never paused by a limit.");
+  await expect(tier).toContainText("Verify your NIN and BVN to reach Tier 2, $2,000 a day.");
+  await expect(tier.getByRole("link", { name: "Verify" })).toHaveAttribute("href", "/settings/verify?return=/settings/crypto");
+  // No wallet list, address or USDC word below Tier 2.
+  await expect(page.getByRole("link", { name: /^Wallet addresses/ })).toHaveCount(0);
+  expect(await page.locator("body").innerText()).not.toMatch(/USDC|0x/i);
   await page.goto("/settings/crypto");
   await expect(page).toHaveURL(/\/settings$/);
 });

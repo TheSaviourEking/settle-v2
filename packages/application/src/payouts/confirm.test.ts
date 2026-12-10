@@ -14,8 +14,8 @@ const t = useTestDb();
 const ADA = "0192f0a0-0000-7000-8000-000000000001";
 const BOB = "0192f0a0-0000-7000-8000-000000000002";
 const NOW = new Date("2026-11-19T10:00:00Z");
-const LIMITS = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" } } };
-const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 };
+const LIMITS = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00", inDailyUsd: "1000.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00", inDailyUsd: "10000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00", inDailyUsd: "50000.00" } } };
+const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90, sanctionsMinAddresses: 1000, sanctionsMaxDropPct: 20 };
 
 let clock: FixedClock;
 let notifier: ReturnType<typeof createFakeNotifier>;
@@ -46,7 +46,7 @@ beforeEach(async () => {
   await config("fee_schedule", 1, { cashoutFeeBps: 80 });
   await config("limit_tiers", 1, LIMITS);
   await config("risk_settings", 1, RISK);
-  await config("feature_flags", 1, { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false });
+  await config("feature_flags", 1, { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true });
 });
 
 const random = {
@@ -263,7 +263,7 @@ describe("confirmCashout", () => {
   it("limits are checked with the quote's limits version, not today's", async () => {
     await credit(ADA, parseUsd("100"));
     const quoteId = await quoteOf("50");
-    const tight = { tiers: { ...LIMITS.tiers, "1": { dailyUsd: "10.00", perTxUsd: "10.00" } } };
+    const tight = { tiers: { ...LIMITS.tiers, "1": { dailyUsd: "10.00", perTxUsd: "10.00", inDailyUsd: "1000.00" } } };
     await config("limit_tiers", 2, tight, "2026-11-01");
     expect(codeOf(await confirmCashout(deps(), ADA, { quoteId, code: await codeFor(quoteId) }))).toBe("ok");
   });
@@ -352,7 +352,7 @@ describe("confirmCashout", () => {
     expect(codeOf(await confirmCashout(deps(), ADA, { quoteId: "not-an-id", code }))).toBe("NOT_FOUND");
     await t.owner`update users set wallet_status = 'pending' where id = ${ADA}`;
     expect(codeOf(await confirmCashout(deps(), ADA, { quoteId, code }))).toBe("WALLET_NOT_READY");
-    await config("feature_flags", 2, { payoutsPaused: true, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false }, "2026-11-01");
+    await config("feature_flags", 2, { payoutsPaused: true, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true }, "2026-11-01");
     expect(codeOf(await confirmCashout(deps(), ADA, { quoteId, code }))).toBe("PAYOUTS_PAUSED");
     expect((await t.owner<{ attempts: number }[]>`select attempts from step_up_codes`)[0]?.attempts).toBe(0);
     expect(await count("payouts")).toBe(0);
@@ -377,7 +377,7 @@ describe("confirmCashout", () => {
 
   it("funds from the account only when the flag is on and the provider supports it", async () => {
     await credit(ADA, parseUsd("100"));
-    await config("feature_flags", 2, { payoutsPaused: false, offrampFromAccount: true, sendsPaused: false, withdrawalsEnabled: false }, "2026-11-01");
+    await config("feature_flags", 2, { payoutsPaused: false, offrampFromAccount: true, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true }, "2026-11-01");
     const q1 = await quoteOf("10");
     const r1 = await confirmCashout(deps(), ADA, { quoteId: q1, code: await codeFor(q1) });
     if (r1.kind !== "ok") throw new Error(JSON.stringify(r1));

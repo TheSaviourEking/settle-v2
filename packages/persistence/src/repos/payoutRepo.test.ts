@@ -345,6 +345,27 @@ describe("payouts: Task 11 sweeps", () => {
     expect((await t.uow.run((r) => r.payouts.listStuck("returning", at(48 * 3600), 10))).map((x) => x.id)).toEqual([p.id]);
   });
 
+  it("listFrozenHeld: reserved or initiated, owner frozen, in the state since before the cut-off, not yet flagged in it", async () => {
+    const reserved = await inserted();
+    const initiated = await inserted();
+    const funded = await inserted();
+    await move(initiated.id, 0, { state: "initiated" }, at(10));
+    await move(funded.id, 0, { state: "funded" }, NOW);
+    const list = (cut: Date) => t.uow.run(async (r) => (await r.payouts.listFrozenHeld(cut, 10)).map((x) => x.id).sort());
+    // Nobody frozen, or only someone else: nothing.
+    expect(await list(at(7200))).toEqual([]);
+    await t.owner`update users set frozen_at = ${NOW} where id = ${BOB}`;
+    expect(await list(at(7200))).toEqual([]);
+    await t.owner`update users set frozen_at = ${NOW} where id = ${ADA}`;
+    expect(await list(at(5))).toEqual([reserved.id]);
+    expect(await list(at(7200))).toEqual([reserved.id, initiated.id].sort());
+    // Flagged once in its state, it is not listed again; a lock alone (not frozen) is not listed.
+    expect(await t.uow.run((r) => r.payouts.markReviewFlagged(reserved.id, "reserved", at(20)))).toBe(true);
+    expect(await list(at(7200))).toEqual([initiated.id]);
+    await t.owner`update users set frozen_at = null, money_out_locked_until = ${at(99_999)} where id = ${ADA}`;
+    expect(await list(at(7200))).toEqual([]);
+  });
+
   it("listFailedSince and setLateScanFrom (never backwards)", async () => {
     const watched = await inserted();
     const other = await inserted();
@@ -395,9 +416,13 @@ describe("deposits: refunds that landed first", () => {
     expect(await t.uow.run((r) => r.deposits.findUnlinkedRefund(BOB, NOW, usd(1n)))).toBeNull();
     const p = await inserted();
     expect(await t.uow.run((r) => r.deposits.payoutOf(want))).toBeNull();
+    const wantTx = `0x${want.replace(/-/g, "").padEnd(64, "0")}`;
+    expect(await t.uow.run((r) => r.deposits.receivedCredit("base", wantTx, 0))).toMatchObject({ id: want });
     expect(await t.uow.run((r) => r.deposits.linkPayout(want, p.id))).toBe(true);
     expect(await t.uow.run((r) => r.deposits.linkPayout(want, p.id))).toBe(false);
     expect(await t.uow.run((r) => r.deposits.payoutOf(want))).toBe(p.id);
+    // A refund linked to its payout is no money received: receivedCredit skips it (D8).
+    expect(await t.uow.run((r) => r.deposits.receivedCredit("base", wantTx, 0))).toBeNull();
     expect((await t.uow.run((r) => r.deposits.findUnlinkedRefund(ADA, NOW, usd(50_000_000n))))?.id).not.toBe(want);
   });
 
