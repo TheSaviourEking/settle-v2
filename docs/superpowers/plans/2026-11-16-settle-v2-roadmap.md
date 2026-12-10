@@ -12,12 +12,24 @@ Settle V2 is built in ten phases. Each phase gets its own detailed implementatio
 | 2 | **Production footing** ([plan](2026-11-17-settle-v2-p2-production-footing.md)) | envelope escrow under an offline key; the OnSwitch `WalletProvider` creating real wallets; indexer address webhooks as hints; one self-managed server (Docker Compose, Caddy, Postgres with WAL-G backups); observability and redaction; staging on fakes or a separate OnSwitch account. | Hosting accounts; OnSwitch staging account (ask) |
 | 3 | **Cash-out** ([plan](2026-11-19-settle-v2-p3-cash-out.md)) | Config tables (fee schedules, limit tiers, risk settings, flags) with versions; quotes with lock and drift; step-up; limits for Tier 1; the payout state machine including `funding_unknown` and `returning`; notifications for cash-out events. | Phase 2 |
 | 4 | **People** ([plan](2026-11-19-settle-v2-p4-people.md)) | Send to a user (fee buffer, actual fee from the receipt); request money; trust profile; withdraw to a crypto wallet (Tier 2, screening, 24-hour cooling-off). | Phase 3; screening provider choice |
-| 5 | **Compliance, tiers and recovery** | `KycProvider` (BVN, NIN, document); Tiers 2 and 3; limits engine across directions; `ScreeningProvider` for people and addresses; account recovery with a 24-hour hold and "It wasn't me". | KYC provider choice |
+| 5 | **Compliance, tiers and recovery** ([plan](2026-12-08-settle-v2-p5-compliance-tiers-recovery.md)) **Done.** | `KycProvider` (BVN, NIN, document); Tiers 2 and 3; limits engine across directions; `ScreeningProvider` for people and addresses; account recovery with a 24-hour hold and "It wasn't me". See the notes below. | KYC provider choice (Dojah) |
 | 6 | **Reconciliation and admin** | Reconciliation every 15 minutes; recon cases; two-approver adjustments; the admin console from `settle-admin.html` (users, journal, reconciliation, fees and limits, flags, audit log, roles, passkeys). | Phases 3–5 |
 | 7 | **More ways to pay** | `CollectionProvider` naira bank transfer (flagged); Ethereum, BNB Chain and Solana receive; payer-side "any coin" option shell behind a flag. | Phase 6 |
 | 8 | **Mobile** | Expo app at parity with web for every launch flow; SecureStore sessions; push. | Phase 4 (starts in parallel with 5–7) |
 | 9 | **Comms and site** | 14 emails, SMS, push copy; marketing email through Brevo campaigns from its own subdomain, with consent and unsubscribe; link previews and share cards; marketing site from `settle-site.html`. | Notification provider choice |
 | 10 | **Cutover and launch** | V1 import (freeze, on-chain opening balances, reviewed differences, two rehearsals); callback re-pointing; key escrow of V1 keys; exit-runbook rehearsal; founder's $10 smoke test; security review; go-live checklist. | Lawyer's custody answer; OnSwitch written approval |
+
+**Phase 5 notes** (ADR 0013, `docs/runbooks/compliance.md`):
+- **Phase 4 crypto withdrawals are unblocked in production by our own sanctions list** (Phase 5, Task 7c: the worker's
+  hourly copy of OFAC's SDN list), not by a vendor key. Withdrawals still ship off (`withdrawalsEnabled`); turning
+  them on follows `docs/runbooks/transfers.md` section 6.
+- Tier 2 is a NIN lookup plus a BVN confirmation (`tier2RequiresBvn`). The Dojah adapter's live check waits for the
+  founder's keys; until they are set, real mode raises no tier and verification answers "unavailable".
+- **D20 is a standing product rule: no ID is asked for up to the Tier 1 limits.** Identity is asked for only when a
+  money-out is refused for a limit a higher tier would allow, or a Tier 2-only feature is opened; never at sign-up,
+  as a banner, or on any receive path. Receiving is never blocked, held or delayed by missing KYC.
+- After Phase 5 (V2 requirement): bind Tier 2 to possession (an OTP to the BVN phone, or a selfie match); today it is
+  bound by name match only, and `ops id:release` settles disputes.
 
 **Rules that hold across every phase:**
 - Use test-driven development throughout.

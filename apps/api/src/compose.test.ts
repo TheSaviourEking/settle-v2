@@ -305,7 +305,7 @@ describe("wiring", () => {
   });
 });
 
-describe("real providers and the sanctions list", () => {
+describe("real providers: identity checks and the sanctions list", () => {
   const SEED = [
     ["fee_schedule", '{"cashoutFeeBps": 80}'],
     ["limit_tiers", '{"tiers": {"1": {"dailyUsd": "200.00", "perTxUsd": "200.00", "inDailyUsd": "1000.00"}, "2": {"dailyUsd": "2000.00", "perTxUsd": "2000.00", "inDailyUsd": "10000.00"}, "3": {"dailyUsd": "10000.00", "perTxUsd": "10000.00", "inDailyUsd": "50000.00"}}}'],
@@ -317,13 +317,13 @@ describe("real providers and the sanctions list", () => {
   const UNLISTED = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
   const UNLISTED_2 = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359";
 
-  /** A Tier 2 user with a live session, made directly: real providers have no fake sign-in. Returns the bearer token. */
-  async function signedIn(c: Composed): Promise<string> {
+  /** A user (Tier 2 unless told) with a live session, made directly: real providers have no fake sign-in. Returns the bearer token. */
+  async function signedIn(c: Composed, tier: 1 | 2 = 2): Promise<string> {
     for (const [kind, value] of SEED) {
       await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values (${kind}, 1, ${value}::jsonb, '1970-01-01', 'seed', 'seed')`;
     }
     const userId = "0192f0a0-0000-7000-8000-0000000000c7";
-    await t.owner`insert into users (id, username, display_name, wallet_status, tier) values (${userId}, 'ada', 'Ada', 'ready', 2)`;
+    await t.owner`insert into users (id, username, display_name, wallet_status, tier) values (${userId}, 'ada', 'Ada', 'ready', ${tier})`;
     const token = randomBytes(32).toString("base64url");
     const now = new Date();
     await c.services.uow.run((r) => r.identity.createSession({ userId, tokenSha256: createHash("sha256").update(token).digest("hex"), userAgent: "test", now, expiresAt: new Date(now.getTime() + 3_600_000) }));
@@ -332,6 +332,26 @@ describe("real providers and the sanctions list", () => {
   const check = (c: Composed, token: string, address: string) =>
     req(c, "POST", "/v1/withdraw-addresses/check", { json: { address }, headers: { authorization: `Bearer ${token}` } });
   const errorOf = async (res: Response) => ((await res.json()) as { error: { code: string; message: string } }).error;
+
+  it("real providers without a kyc vendor answer VERIFICATION_UNAVAILABLE and never raise a tier", async () => {
+    await withComposed(realEnv(), async (c, calls) => {
+      const token = await signedIn(c, 1);
+      const auth = { authorization: `Bearer ${token}` };
+      // No vendor is chosen: the page offers no ID kind to verify.
+      const view = await req(c, "GET", "/v1/verify", { headers: auth });
+      expect(view.status).toBe(200);
+      expect(await view.json()).toMatchObject({ tier: 1, idKinds: [] });
+      // A Tier 2 try fails closed: no answer, nothing spent, nothing stored, no tier.
+      const tried = await req(c, "POST", "/v1/verify/id", { json: { nin: "12345678902", bvn: "22345678901" }, headers: auth });
+      expect(tried.status).toBe(503);
+      expect((await errorOf(tried)).code).toBe("VERIFICATION_UNAVAILABLE");
+      expect(await t.owner`select tier from users where username = 'ada'`).toEqual([{ tier: 1 }]);
+      expect(await t.owner`select 1 from identity_checks`).toEqual([]);
+      expect(await t.owner`select 1 from verified_ids`).toEqual([]);
+      expect(await t.owner`select 1 from users_kyc`).toEqual([]);
+      expect(calls).toEqual([]);
+    });
+  });
 
   it("real providers refuse a withdrawal address while the sanctions list is empty", async () => {
     await withComposed(realEnv(), async (c) => {

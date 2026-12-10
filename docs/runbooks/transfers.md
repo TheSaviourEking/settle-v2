@@ -119,18 +119,19 @@ New quotes use the new version; a quote already made keeps the one it was made u
 
 ## 6. Turn withdrawals on
 
-Withdrawals ship off (`withdrawalsEnabled: false`) and, with `PROVIDERS=real`, the screening adapter answers
-`unknown`, so every withdrawal attempt fails closed ("We couldn't check this address right now") even with the flag on.
-Turn them on only once all of these are true:
+Withdrawals ship off (`withdrawalsEnabled: false`). With `PROVIDERS=real`, addresses are screened against our own copy
+of the OFAC sanctions list (Phase 5, ADR 0013; no vendor key is needed): until the worker's first clean load, or 48 h
+after the list was last confirmed, every withdrawal fails closed (`SCREENING_UNAVAILABLE`) even with the flag on
+(`compliance.md` section 10). Turn them on only once all of these are true:
 
-1. A real `ScreeningProvider` adapter is merged, wired in both composition roots (`apps/api/src/compose.ts`,
-   `apps/worker/src/compose.ts`) in place of `createUnconfiguredScreening()`, deployed, and has answered `clear` and
-   `blocked` for known test addresses on staging.
+1. The environment's worker `sanctions` loop is green and the list is loaded: `select address_count, evm_count,
+   checked_at from sanctions_list_state;` shows at least 1,000 addresses and a `checked_at` within the hour, and one
+   address from the stored list screens `blocked` on staging.
 2. Staging checklist (below) item 5 passed: a transfer to an external address works for `base:usdc`.
 3. The founder has approved.
 
 Then set the flag. Read first: run `pnpm config:show` and copy the current `feature_flags` value into `flags.json`, then
-change only `withdrawalsEnabled` to `true`. All four keys are required, and writing stale values would silently undo a
+change only `withdrawalsEnabled` to `true`. Every key is required, and writing stale values would silently undo a
 kill switch (`payoutsPaused`, `sendsPaused`) that is currently set.
 
 ```sh

@@ -1,0 +1,317 @@
+# Runbook: compliance (identity checks, cases, freezes, recovery, sanctions list)
+
+Design and the reasons behind each rule: ADR 0013. Run SQL as the owner (`psql "$DATABASE_URL"` from the box, owner
+env file), as in `payouts.md`. Never paste an ID number, a bank account number, a contact, a name, a date of birth,
+a token or an image into a ticket, a chat or an ops note: name things by id (case, check, attempt or user id).
+
+## 1. The ops CLI
+
+Every command below needs the **owner** `DATABASE_URL`, as `config:set` does: only the table owner may clear a
+freeze, lower a tier, delete a verified ID or release a recovery (the app role is refused by grants and triggers).
+The commands marked **PII** also need `SETTLE_ENV`, `PII_KEYS` and `PII_KEY_CURRENT` from the environment's app env
+file, because they open or index sealed data; set them for that one command only.
+
+Rules shared by every command:
+
+- `--note <text>` is required on every command that changes something. It is the reason, written to `ops_audit`. It
+  may name things by id; the CLI refuses a note carrying an ID, account or phone number, a date or an email address.
+- A command that cannot be undone by running another prints `database: host/db` and refuses until you add `--yes`.
+  Check the database it names first.
+- Each change writes one `ops_audit` row (actor `ops-cli:{your OS user}`, action, subject id, note) in the same
+  transaction. `ops_audit` is append-only for everyone, the owner included (triggers).
+- Errors print a database error code or class only, never a message (it could carry the connection URL).
+
+| Command | Changes | `ops_audit` action | PII |
+|---|---|---|---|
+| `pnpm ops:cases [--open]` | nothing | none | no |
+| `pnpm ops:case:close <caseId> --note <text>` | closes one case | `case:close` (subject: the case) | no |
+| `pnpm ops:kyc:decide <checkId> approve\|reject --note <text>` | decides a check (section 3) | `kyc:decide:approve`, `kyc:decide:reject`, or `kyc:decide:approve:{outcome}` when the outcome differs (`id_in_use`, `id_mismatch`, `mismatch`, `rejected_no_target`) (subject: the check, the NIN row for a pair) | yes |
+| `pnpm ops:unfreeze <username> --note <text> [--release-recoveries] --yes` | clears the freeze (section 5) | `unfreeze`, or `unfreeze:release-recoveries` (subject: the user) | no |
+| `pnpm ops:id:release <username> [--kind bvn\|nin] --note <text> --yes` | frees verified IDs (section 7) | `id:release:nin`, `id:release:bvn` or `id:release:nin+bvn` (subject: the user) | no |
+| `pnpm ops:recovery:held` | nothing | none | yes |
+| `pnpm ops:recovery:release <attemptId> --note <text> --yes` | releases one held recovery (section 6) | `recovery:release` (subject: the attempt) | yes |
+| `pnpm ops:recovery:reset-bank <bankCode> <accountNumber> --note <text> --yes` | clears a bank account's recovery limits (section 6) | `recovery:reset-bank` (subject: the account's key, bank code and blind index; never the number) | yes |
+
+Read the audit trail:
+
+```sql
+select at, actor, action, subject_id, note from ops_audit order by at desc limit 50;
+```
+
+## 2. Cases: read and close
+
+A case opens with the alert `compliance.case_opened` (error level, case id and kind only). List them:
+
+```sh
+pnpm ops:cases --open     # one line each: id, kind, status, user, subject, opened
+```
+
+| Kind | Subject | Opened when | What you do |
+|---|---|---|---|
+| `person_screen` | the NIN check id | person screening answered `review` or `blocked` | Decide the check with `kyc:decide` (section 3). |
+| `id_review` | the NIN check id | the BVN confirmed only partly, or below `bvnMinConfidence` | Decide the check with `kyc:decide` (section 3). |
+| `document_review` | the document check id | the vendor answered `review`, or the check was still pending after 72 h | Decide the check with `kyc:decide` (section 3). |
+| `receive_over_threshold` | the Lagos day | the user's received total for the day first passed their tier's `inDailyUsd` | Look at that day's deposits; close it with a note (below). Nothing was held. |
+| `not_me` | the contact change id | someone pressed "It wasn't me" | Section 5. `ops unfreeze` closes it. |
+
+Read a check and its pair (never the number):
+
+```sql
+select id, user_id, purpose, kind, status, confirm_verdict, pair_check_id, created_at, decided_at
+from identity_checks where id = '<check id>' or pair_check_id = '<check id>';
+```
+
+**Decide checks with `kyc:decide`, never `case:close`.** `case:close` only closes the case: it never applies or
+refuses the check. A pending check whose stale case was closed with `case:close` stays pending: it keeps refusing the
+user's next document (`VERIFICATION_IN_REVIEW`), and since its case already exists no new case and no further alert
+ever opens. Use `case:close` only for `receive_over_threshold`:
+
+```sh
+pnpm ops:case:close <caseId> --note "salary deposits, checked against receipts"
+```
+
+## 3. Deciding a check: `kyc:decide`
+
+```sh
+pnpm ops:kyc:decide <checkId> approve --note "<why, by id>"
+pnpm ops:kyc:decide <checkId> reject --note "<why, by id>"
+```
+
+It runs the application's own `settleCheck`, the same code as an automatic decision. It is safe to run again (a
+decision already made answers the same and writes nothing; the other decision is refused as `CONFLICT`). A failure
+part-way says so: run the same command again to finish it.
+
+- **A document** (`pending` or `review`): approve has the same effect as an automatic approval (Tier 3, or a
+  recovery's identity proved). Approving a recovery document only records the pass: the worker's sweep completes the
+  recovery within a minute. A recovery document with no attempt, no user or no verified account is rejected instead.
+- **A person-screen hit** (`screen_review`): approve when the user is not the listed person (a namesake: different
+  date of birth or other details); it applies Tier 2 in the same command.
+- **`id_review` cases** (a NIN and BVN pair): run `kyc:decide <NIN or BVN check id> approve|reject --note`. Either row
+  names the try. Before it acts it prints `pair <NIN check id>: BVN <verdict>; open cases: <kinds>`. One decision
+  settles both rows and every open case of the pair (`id_review` and `person_screen`). Approve when the BVN plainly
+  belongs to the NIN's person (spelling, a missing middle name, a married name); reject when it does not. Approve
+  claims both numbers, stores them and applies Tier 2; if either number is now verified on another account the
+  answer is `ID_IN_USE`, the try is closed as a mismatch, and the user is told.
+- Reject sends the user the refusal email for a tier check.
+
+## 4. The BVN requirement
+
+`feature_flags.tier2RequiresBvn` (default `true`) asks for a BVN next to the NIN for Tier 2. Change it with
+`config:set` (read the current flags first: every key is required, see `payouts.md` section 4):
+
+```sh
+pnpm config:show        # copy the current feature_flags value into flags.json; change only tier2RequiresBvn
+pnpm config:set feature_flags flags.json --actor "<your name>" --reason "<why>"
+```
+
+**Flipping it lowers no one.** A Tier 2 user who verified only a NIN keeps Tier 2 when it is turned on; the missing
+BVN is asked for only on Settings › Verify and the recovery check-up, never in a money flow. A Tier 3 document
+approved while the BVN is missing leaves the user at Tier 2 until they add it; then they reach Tier 3 with no new
+document.
+
+## 5. "It wasn't me" and unfreezing
+
+A press restores the account's old contacts, signs out every session, freezes the account (`frozen_at`), opens a
+`not_me` case and tells the old contacts. While frozen nothing can leave (cash-out, send, withdraw, and payouts or
+sends already reserved wait); receiving, signing in and reading still work. **Only the ops CLI, connecting as the
+owner, can clear `frozen_at` or shorten a money-out lock; the app role cannot** (`users_money_out_guard`).
+
+Before any unfreeze:
+
+1. **Call the old contact first**: the contacts now on the account are the ones the press restored.
+   ```sql
+   select kind, value from contacts where user_id = '<user id>';
+   ```
+   Confirm with the person who answers there what happened. **Never unfreeze on an inbound request alone** (an email
+   or a call from a number that is not on the account): that is exactly what an attacker would send.
+2. **Review what was added after the contact change**, and remove anything that is not the owner's:
+   ```sql
+   select created_at from contact_changes where user_id = '<user id>' order by created_at desc limit 1;  -- the change
+   select id, address, label, state, created_at from withdraw_addresses
+     where user_id = '<user id>' and created_at >= '<change created_at>';
+   select id, bank_code, account_name, verified, created_at from bank_accounts
+     where user_id = '<user id>' and created_at >= '<change created_at>';
+   ```
+   - A withdraw address that is not the owner's: `update withdraw_addresses set state = 'removed', removed_at = now()
+     where id = '<id>';`
+   - A bank account that is not the owner's: `delete from bank_accounts where id = '<id>';`. If the database refuses
+     (a payout or a recovery references it), leave the account frozen and escalate to the founder.
+3. See what recoveries are held (the command lists them before asking for `--yes`):
+   ```sh
+   pnpm ops:unfreeze <username> --note "called the restored contact, the owner confirmed"
+   ```
+4. Unfreeze:
+   ```sh
+   pnpm ops:unfreeze <username> --note "<what the owner confirmed, by id>" --yes
+   ```
+   It clears `frozen_at`, closes the user's open `not_me` cases and **ends (moves to `dead`) every recovery held at
+   `awaiting_review`**: one held while frozen is most likely the attacker the freeze stopped. Audit `unfreeze`.
+
+   Add `--release-recoveries` only when the owner confirmed on the call that **they** started the held recovery
+   (`pnpm ops:recovery:held` shows its start time and masked new contact). It leaves those attempts for the worker's
+   sweep and sets their `released_at`, which lifts the 30-day hold after the press for those attempts only. Audit
+   `unfreeze:release-recoveries`.
+
+After an unfreeze the money-out lock from the recovery (24 h after the contact change) still runs to its end.
+
+## 6. Held recoveries
+
+A recovery that proved identity waits at `awaiting_review`, changing nothing, while one of these holds it:
+
+- `frozen`: the account is frozen. Only `ops unfreeze` decides (section 5).
+- `recent_change`: another recovery changed a contact less than 24 h ago. It completes by itself when that hold ends.
+- `after_not_me`: "It wasn't me" was pressed within the last 30 days (`notMeTokenTtlSeconds`). It never completes on
+  its own; after 7 days the sweep ends it.
+
+List them:
+
+```sh
+pnpm ops:recovery:held
+# attempt <id> user=<user id> since=<start> via=identity|document identity=proved|pending contact=···9999 hold=after_not_me
+```
+
+`identity=pending` means a document still waits for a decision (section 3). `hold=none` means the sweep completes it
+once identity is proved. The listing is ops-only (no route answers it), never audited, and never prints a contact in
+full.
+
+### Release one attempt held after "It wasn't me"
+
+The 30-day hold can catch a real owner who loses their contacts again. When the account is not frozen:
+
+1. **Call the old contact first** (the contacts on the account now) and confirm the owner started this recovery: its
+   start time, its route and the last digits of the new contact.
+2. Release it:
+   ```sh
+   pnpm ops:recovery:release <attemptId> --note "called the account's contact, the owner started it" --yes
+   ```
+   It sets that attempt's `released_at` (set once) and audits `recovery:release`; the next sweep (within a minute)
+   completes it if nothing else holds it. It refuses, changing nothing, an attempt that is not at `awaiting_review`
+   (dead, done or under way), one already released, one older than 7 days, one on a frozen account (use
+   `ops unfreeze --release-recoveries`), and one not held after "It wasn't me".
+
+### A real owner locked out for the day: `recovery:reset-bank`
+
+Every recovery limit is keyed on the bank account given at step 1 (3 identity tries a day, the call budget, the
+minute guard, 3 document sends a day). Someone who knows the account number can spend them and block the owner until
+tomorrow. When the owner contacts support from a contact on the account and is plainly locked out:
+
+```sh
+pnpm ops:recovery:reset-bank <bankCode> <accountNumber> --note "the owner wrote from the account's email, locked out" --yes
+```
+
+It computes the account's key (bank code and blind index, with the same code the app uses), deletes those limit
+events and audits `recovery:reset-bank` with the key (never the number). It refuses an account with nothing recorded.
+The number goes on the command line only: never in the note, a ticket or chat, and clear it from your shell history.
+An attempt that already died stays dead: the owner starts again.
+
+## 7. ID disputes: `ops id:release`
+
+When someone proves a NIN or BVN verified on another account is theirs (`ID_IN_USE`), check the proof with the
+founder, then:
+
+```sh
+pnpm ops:id:release <username of the account holding it> --note "ID_IN_USE dispute, case <id>" --yes
+```
+
+By default it frees **both** of that user's IDs (an impersonator who used a stolen NIN usually used the BVN with it):
+it deletes their verified NIN and BVN, clears the stored numbers, puts them back to Tier 1, freezes them and audits
+`id:release:nin+bvn` (or the one kind held). Use `--kind bvn` or `--kind nin` only when the dispute is about one
+number. The real owner can then verify. `ops unfreeze` also needs `--yes`.
+
+## 8. When the KYC vendor is down
+
+Do nothing: no money is affected, and users retry.
+
+- Every check that gets no answer is `unknown`: nothing is recorded, no tier changes and no try is spent. Users see
+  "We couldn't check right now" with their balance safe; a NIN recovery try answers the same for every account.
+- **Worker `/healthz` turns red after about 3 minutes, by design** (the `kyc` loop: three 60 s polls plus the 30 s
+  handler deadline). The document poll keeps the Phase 4 poll contract: a pass with an unanswered check is not clean
+  and withholds its heartbeat. The api's `/readyz` does not depend on it, so nothing restarts.
+- What to check: the worker log `kyc.poll` lines (check ids and outcomes only), and the vendor's status page. When
+  the vendor answers again the next pass is clean and `/healthz` goes green. Checks pending more than 72 h open a
+  `document_review` case (section 3).
+- With no vendor configured (`PROVIDERS=real` before the Dojah keys are set) the same holds permanently: the verify
+  page offers no ID kind, and no tier is ever raised.
+
+## 9. ID photos at the vendor
+
+We never store ID or selfie images: the document routes pass them to the vendor (Dojah: document analysis and photo
+ID verification) and drop them; they never reach our database, disk or logs. What we keep is the check row (status,
+decision, our check id).
+
+The vendor's public API documents no retention period and no deletion endpoint. **Before launch, get the retention
+period and the deletion channel in writing from the vendor and record them here.** Until then, a deletion request (a
+user's request, or ours when an account closes) goes to the vendor's support from the founder's account, naming only
+the check id (`identity_checks.id`, also our reference to the vendor), the date and time of the check, and the
+vendor's request id if the worker logged one. Never attach or quote the image, the number or the name. Record the
+request and the answer in the ticket, by check id.
+
+## 10. The sanctions list
+
+Withdrawal addresses are screened against our own copy of OFAC's SDN list (`SDN.XML`), refreshed hourly by the
+worker's `sanctions` loop.
+
+**A stale `sanctions` loop on worker `/healthz`** (red after about 3 h: three hourly passes plus the 180 s pass
+deadline) means the hourly refresh has failed. Read the state:
+
+```sql
+SELECT address_count, evm_count, publish_date, loaded_at, checked_at, now() - checked_at AS age FROM sanctions_list_state;
+```
+
+Then the worker log: `sanctions.fetch_unavailable` (the download failed; OFAC's server or our network),
+`sanctions.lock_busy` (another worker held the refresh lock), `sanctions.list_refused` (below).
+
+**48 h after `checked_at`, by the database clock, every withdrawal answers `SCREENING_UNAVAILABLE`, by design.** No
+money moves, and receiving is unaffected. An empty list (before the first load) does the same. It clears on the next
+clean pass.
+
+**The alert "sanctions list refused"** means the new file was under `sanctionsMinAddresses` (1,000) unique addresses,
+or dropped more than `sanctionsMaxDropPct` (20%) in total or in the EVM family, or lost every EVM address. The stored
+list stays in use. Check OFAC's recent actions (Treasury's "Recent Actions" page) for a delisting.
+
+- **A real delisting** that drops more than 20%: `config:set` `risk_settings.sanctionsMaxDropPct` high enough to
+  accept it, wait for the next hourly pass (the `sanctions.loaded` log line), then set it back to 20.
+- **A real delisting that takes the list under 1,000:** `config:set` `risk_settings.sanctionsMinAddresses` just below
+  the new count, wait for the next pass, and leave it there. No release is needed.
+- **Not a delisting** (a truncated or malformed file): leave the guards alone. The stored list is kept and the next
+  passes retry; you have until 48 h after `checked_at` before withdrawals pause.
+
+```sh
+pnpm config:show        # copy the current risk_settings value into risk.json; change only the one key
+pnpm config:set risk_settings risk.json --actor "<your name>" --reason "<why: the OFAC action>"
+```
+
+**Download size:** OFAC's list service sends no `Last-Modified` header, so every hourly pass downloads the whole file,
+about 30 MB (about 22 GB a month). That is expected.
+
+The alert "sanctions list has unrecognised entries" (once per publish date) means the file carried address ids the
+parser could not read, or `0x` addresses outside the EVM format. The list was still loaded; report it so the parser
+can be checked.
+
+## 11. After each deploy: recovery and upload smoke checks
+
+The recovery cookie and the document uploads depend on three things staying in step: `PUBLIC_API_PREFIX`, the Next
+rewrite and Caddy's `handle_path /api/*` plus its upload matcher. The Caddy matcher has only been validated locally.
+After each deploy, against the deployed origin (`https://<host>`):
+
+1. **The recovery cookie comes back.** Start a recovery, then send the bank step with the cookie jar:
+   ```sh
+   H=https://<host>
+   curl -s -c jar -X POST "$H/api/v1/recovery/start" -i | grep -i '^set-cookie'
+   # expect: settle_recovery=...; Path=/api/v1/recovery; HttpOnly; Secure; SameSite=Strict
+   curl -s -b jar -X POST "$H/api/v1/recovery/bank" -H 'content-type: application/json' \
+     -d '{"bankCode":"<code>","accountNumber":"<a 10-digit account you own>"}'
+   # expect: {"step":"identity"}. RECOVERY_EXPIRED means the cookie never came back: the path and the proxy disagree.
+   rm jar
+   ```
+   It answers `{"step":"identity"}` whether or not the account is on Settle. The attempt expires on its own.
+2. **An upload above 1 MB passes Caddy.** Send two 2 MB files (a 4 MB body) to a document route:
+   ```sh
+   head -c 2000000 /dev/zero > big.bin
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST "$H/api/v1/recovery/document" \
+     -F front=@big.bin -F selfie=@big.bin
+   rm big.bin
+   ```
+   The api reads the whole body, then refuses the zero-filled file as not a photo: **422** (`UPLOAD_INVALID`, a JSON
+   `error` body) means Caddy let it through. **413 means Caddy's upload matcher is wrong**: fix `deploy/Caddyfile`
+   before anyone tries Tier 3 or a document recovery. Nothing is ever sent to the vendor by this check.
