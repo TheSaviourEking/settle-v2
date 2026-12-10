@@ -395,22 +395,18 @@ describe("contact changes", () => {
     expect(await t.uow.run((r) => r.recovery.latestContactChange(ADA, { live: true }))).toBeNull();
   });
 
-  it("liveChangesAfter lists the user's live changes newer by id than the one given, and nothing sealed", async () => {
-    const pressed = change({ createdAt: NOW });
-    const newer = change({ createdAt: at(MIN) });
-    const newest = change({ createdAt: at(2 * MIN) });
-    const bobs = change({ userId: BOB, createdAt: at(3 * MIN) });
+  it("contactChangesOf lists every change of the user, live or undone, oldest first by id, opened", async () => {
+    const first = change({ createdAt: NOW });
+    const second = change({ createdAt: at(MIN), oldContacts: [{ kind: "email", value: "ada@new.example" }, { kind: "phone", value: "+2348011111111" }], newContact: { kind: "phone", value: "+2348099999999" } });
+    const bobs = change({ userId: BOB, createdAt: at(2 * MIN) });
     await t.uow.run(async (r) => {
-      for (const c of [pressed, newer, newest, bobs]) await r.recovery.insertContactChange(c);
-      await r.recovery.markUndone(pressed.id, at(4 * MIN));
+      for (const c of [first, second, bobs]) await r.recovery.insertContactChange(c);
+      await r.recovery.markUndone(second.id, at(3 * MIN));
     });
-    expect(await t.uow.run((r) => r.recovery.liveChangesAfter(ADA, pressed.id))).toEqual([
-      { id: newer.id, createdAt: at(MIN) },
-      { id: newest.id, createdAt: at(2 * MIN) },
+    expect(await t.uow.run((r) => r.recovery.contactChangesOf(ADA))).toEqual([
+      { ...first, undoneAt: null },
+      { ...second, undoneAt: at(3 * MIN) },
     ]);
-    await t.uow.run((r) => r.recovery.markUndone(newer.id, at(5 * MIN)));
-    expect(await t.uow.run((r) => r.recovery.liveChangesAfter(ADA, pressed.id))).toEqual([{ id: newest.id, createdAt: at(2 * MIN) }]);
-    expect(await t.uow.run((r) => r.recovery.liveChangesAfter(ADA, newest.id))).toEqual([]);
-    expect(await t.uow.run((r) => r.recovery.liveChangesAfter(ADA, "not-an-id"))).toEqual([]);
+    expect(await t.uow.run((r) => r.recovery.contactChangesOf("not-an-id"))).toEqual([]);
   });
 });

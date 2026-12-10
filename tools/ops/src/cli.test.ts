@@ -1,6 +1,6 @@
 import { createFakeKyc, createFakeScreening, FixedClock, memoryStore } from "@settle/fakes";
 import { newId } from "@settle/contracts";
-import { completeAwaitingRecoveries, completeRecovery, recoveryBankBuckets, recoveryIdentity, verifyTier2, type RecoveryDeps } from "@settle/application";
+import { completeAwaitingRecoveries, completeRecovery, notMe, notMeToken, recoveryBankBuckets, recoveryIdentity, verifyTier2, type RecoveryDeps } from "@settle/application";
 import { createFieldCipher, createUnitOfWork, recoveryBankKey } from "@settle/persistence";
 import { useTestDb } from "@settle/persistence/testing";
 import type { Logger, UnitOfWork } from "@settle/ports";
@@ -245,6 +245,18 @@ describe("ops unfreeze", () => {
       expect([await stepOf(mine), await stepOf(other)]).toEqual(["done", "dead"]);
     });
 
+    it("a --release-recovery naming an attempt already released is skipped with a line, not an error", async () => {
+      const held = await frozenWithHeld();
+      const before = new Date(NOW.getTime() - 60_000);
+      await t.owner`update recovery_attempts set released_at = ${before.toISOString()} where id = ${held}`;
+      expect(await runUnfreeze(["ada", "--note", "the owner started it", "--release-recovery", held, "--yes"], io())).toBe(0);
+      expect(out).toContain(`held recovery ${held} was already released: left for the sweep as it was`);
+      expect(out).toContain(`user ${ADA} unfrozen; 0 not_me case(s) closed; 0 held recovery(ies) released for the sweep, 0 ended`);
+      expect(await stepOf(held)).toBe("awaiting_review");
+      expect((await t.owner<{ released_at: Date }[]>`select released_at from recovery_attempts where id = ${held}`)[0]?.released_at).toEqual(before);
+      expect((await audits()).map((a) => a.action)).toEqual(["unfreeze"]);
+    });
+
     it("a --release-recovery id that is not a held attempt of this user is refused, and nothing changes", async () => {
       const held = await frozenWithHeld();
       // Bob's own held attempt, an unknown id and a malformed one.
@@ -276,54 +288,131 @@ describe("ops unfreeze", () => {
     });
   });
 
-  describe("who to call: the pressed change", () => {
-    const OLD = [{ kind: "email" as const, value: "ada@example.com" }, { kind: "phone" as const, value: "+2348011112222" }];
-    /** A recovery change of Ada's made at `at`, and (with `press`) "It wasn't me" pressed on it: undone, a not_me case, frozen. */
-    async function changeOf(at: Date, press: boolean): Promise<string> {
+  describe("the clean-account chain check", () => {
+    const SECRET = "not-me-token-secret-0123456789abcdef";
+    const DAY = 86_400_000;
+    const OWNER = [{ kind: "email", value: "ada@example.com" }, { kind: "phone", value: "+2348011112222" }];
+    const contacts = () => t.owner<{ kind: string; value: string }[]>`select kind, value from contacts where user_id = ${ADA} order by kind`;
+    beforeEach(async () => {
+      await t.owner`insert into contacts (kind, value, user_id) values ('phone', '+2348011112222', ${ADA})`;
+    });
+    /**
+     * What a completed recovery leaves, as `completeRecovery` writes it: the snapshot is every contact the account
+     * has now (so it carries any contact an earlier attacker change installed), and `contact` replaces its kind.
+     */
+    async function recovered(daysAgo: number, contact: { kind: "email" | "phone"; value: string }): Promise<string> {
       const id = newId();
-      await uow.run(async (r) => {
-        await r.recovery.insertContactChange({
-          id, userId: ADA, attemptId: newId(), oldContacts: OLD, newContact: { kind: "email", value: "thief@new.example" },
-          notMeTokenSha256: `nm-${id}`, notMeExpiresAt: new Date(at.getTime() + 2_592_000_000), holdUntil: new Date(at.getTime() + 86_400_000), createdAt: at,
-        });
-        if (press) {
-          await r.recovery.markUndone(id, NOW);
-          await r.compliance.openCase({ id: newId(), userId: ADA, kind: "not_me", subjectId: id, openedAt: NOW });
-        }
-      });
-      if (press) await t.owner`update users set frozen_at = ${NOW.toISOString()} where id = ${ADA}`;
+      const at = new Date(NOW.getTime() - daysAgo * DAY);
+      const snapshot = (await contacts()).map((c) => ({ kind: c.kind as "email" | "phone", value: c.value }));
+      await uow.run((r) =>
+        r.recovery.insertContactChange({
+          id, userId: ADA, attemptId: newId(), oldContacts: snapshot, newContact: contact,
+          notMeTokenSha256: createHash("sha256").update(notMeToken(SECRET, id)).digest("hex"),
+          notMeExpiresAt: new Date(at.getTime() + 30 * DAY), holdUntil: new Date(at.getTime() + DAY), createdAt: at,
+        }),
+      );
+      await t.owner`update contacts set value = ${contact.value} where user_id = ${ADA} and kind = ${contact.kind}`;
       return id;
     }
+    /** "It wasn't me" pressed on a change's link `daysAgo` days before NOW, through the app's own `notMe`. */
+    async function press(changeId: string, daysAgo: number): Promise<void> {
+      const clock = new FixedClock(new Date(NOW.getTime() - daysAgo * DAY));
+      expect(await notMe({ uow, clock, log: quiet }, { token: notMeToken(SECRET, changeId) })).toEqual({ kind: "ok", value: { frozen: true } });
+    }
+    const T_EMAIL = { kind: "email" as const, value: "thief@new.example" };
+    const T_PHONE = { kind: "phone" as const, value: "+2348099999999" };
 
-    it("the dry run shows the pressed change and its old contacts masked, and audits that read", async () => {
-      const pressed = await changeOf(new Date(NOW.getTime() - 3_600_000), true);
+    it("pressed newest first: the dry run shows the chain, a clean verdict and the earliest snapshot to call, audits that read once, and --yes unfreezes a clean account", async () => {
+      const t1 = await recovered(5, T_EMAIL);
+      const t2 = await recovered(3, T_PHONE);
+      await press(t2, 2);
+      await press(t1, 1);
       expect(await runUnfreeze(["ada", "--note", "before calling the owner"], io())).toBe(1);
       const text = out.join("\n");
-      expect(text).toContain(`pressed change ${pressed} made ${new Date(NOW.getTime() - 3_600_000).toISOString()}, pressed ${NOW.toISOString()}`);
-      expect(text).toContain("call the contacts the not-me notice went to: email a···@example.com, phone ···2222");
-      expect(text).not.toMatch(/newer live change/);
-      expect([...out, ...err].join("\n")).not.toMatch(/ada@example\.com|2348011112222|thief/);
+      expect(text).toContain(`change ${t1} made ${new Date(NOW.getTime() - 5 * DAY).toISOString()} undone ${new Date(NOW.getTime() - DAY).toISOString()} new email t···@new.example link used`);
+      expect(text).toContain(`change ${t2} made ${new Date(NOW.getTime() - 3 * DAY).toISOString()} undone ${new Date(NOW.getTime() - 2 * DAY).toISOString()} new phone ···9999 link used`);
+      expect(text).toContain("verdict: clean");
+      expect(text).toContain("call the contacts of the earliest change's snapshot: email a···@example.com, phone ···2222");
+      expect([...out, ...err].join("\n")).not.toMatch(/ada@example\.com|2348011112222|thief@|2348099999999/);
       expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "unfreeze:read-contacts", subject_id: ADA, note: "before calling the owner" }]);
-      expect((await userRow(ADA))?.frozen_at).toEqual(NOW);
-    });
-
-    it("unfreeze is refused while a newer recovery change is live, and allowed once it is undone", async () => {
-      const pressed = await changeOf(new Date(NOW.getTime() - 3 * 86_400_000), true);
-      const newer = await changeOf(new Date(NOW.getTime() - 86_400_000), false);
-      expect(await runUnfreeze(["ada", "--note", "before calling the owner"], io())).toBe(1);
-      expect(out.join("\n")).toContain(`newer live change ${newer} made ${new Date(NOW.getTime() - 86_400_000).toISOString()}`);
-      out = [];
-      err = [];
-      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(1);
-      expect(err.join("\n")).toContain(`a later recovery change (${newer}) installed a contact the account still carries`);
-      expect(err.join("\n")).toMatch(/press the later notice's link, or escalate to the founder/);
-      expect((await userRow(ADA))?.frozen_at).toEqual(NOW);
-      expect((await audits()).map((a) => a.action)).toEqual(["unfreeze:read-contacts"]);
-      expect(pressed).not.toBe(newer);
-      // The owner presses the newer change's link too: now nothing newer is live.
-      await uow.run((r) => r.recovery.markUndone(newer, NOW));
       expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(0);
       expect((await userRow(ADA))?.frozen_at).toBeNull();
+      expect(await contacts()).toEqual(OWNER);
+    });
+
+    it("N1: only the newer change pressed, the older one still live: refused (a) until the owner presses the older link", async () => {
+      const t1 = await recovered(5, T_EMAIL);
+      const t2 = await recovered(3, T_PHONE);
+      await press(t2, 2);
+      // The press restored T2's snapshot, which carries T1's attacker email.
+      expect(await contacts()).toEqual([T_EMAIL, OWNER[1]]);
+      expect(await runUnfreeze(["ada", "--note", "before calling the owner"], io())).toBe(1);
+      expect(out.join("\n")).toContain(`change ${t1} made ${new Date(NOW.getTime() - 5 * DAY).toISOString()} live new email t···@new.example link works`);
+      expect(out.join("\n")).toContain("verdict: refused (a): 1 change(s) still live (listed above); the owner presses these links, newest first, then run this again");
+      // The contacts to call are T1's snapshot, the owner's: never the attacker email the account carries now.
+      expect(out.join("\n")).toContain("call the contacts of the earliest change's snapshot: email a···@example.com, phone ···2222");
+      err = [];
+      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(1);
+      expect(err.join("\n")).toContain(`change ${t1} made ${new Date(NOW.getTime() - 5 * DAY).toISOString()} new email t···@new.example link works`);
+      expect(err.join("\n")).toContain("the owner presses these links, newest first, then run this again; nothing was changed");
+      expect((await userRow(ADA))?.frozen_at).not.toBeNull();
+      expect((await audits()).map((a) => a.action)).toEqual(["unfreeze:read-contacts"]);
+      // The remedy: the owner presses T1's link (now the latest live change), which restores T1's own snapshot.
+      await press(t1, 1);
+      expect(await contacts()).toEqual(OWNER);
+      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(0);
+    });
+
+    it("N1 with the older link expired: refused (a), and the remedy is the founder", async () => {
+      await recovered(40, T_EMAIL);
+      const t2 = await recovered(15, T_PHONE);
+      await press(t2, 2);
+      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(1);
+      expect(err.join("\n")).toMatch(/link expired/);
+      expect(err.join("\n")).toContain("escalate to the founder; nothing was changed");
+      expect(err.join("\n")).not.toMatch(/presses these links/);
+    });
+
+    it("N2: the older change pressed first, then the newer: refused (b), and the refusal stays after the newer press", async () => {
+      const t1 = await recovered(5, T_EMAIL);
+      const t2 = await recovered(3, T_PHONE);
+      await press(t1, 2); // T2 was live: T1's press restored nothing
+      expect(await runUnfreeze(["ada", "--note", "before calling the owner"], io())).toBe(1);
+      expect(out.join("\n")).toContain("verdict: refused (b): a link was pressed out of order");
+      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(1);
+      expect(err.join("\n")).toContain("a link was pressed out of order; the contacts may still include one a recovery installed; escalate to the founder; nothing was changed");
+      await press(t2, 1); // restores T2's snapshot, the attacker email included
+      expect(await contacts()).toEqual([T_EMAIL, OWNER[1]]);
+      err = [];
+      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(1);
+      expect(err.join("\n")).toContain("a link was pressed out of order");
+      expect(err.join("\n")).not.toMatch(/presses these links/);
+      expect((await userRow(ADA))?.frozen_at).not.toBeNull();
+      // Only the dry run's read: the refusals wrote nothing.
+      expect((await audits()).map((a) => a.action)).toEqual(["unfreeze:read-contacts"]);
+    });
+
+    it("a lone live change outside the TTL of the pressed one does not block", async () => {
+      await recovered(60, { kind: "phone", value: "+2348077777777" }); // the owner's own recovery, two months ago
+      const t2 = await recovered(3, T_EMAIL);
+      await press(t2, 2);
+      expect(await runUnfreeze(["ada", "--note", "before calling the owner"], io())).toBe(1);
+      expect(out.join("\n")).toContain("verdict: clean");
+      expect(out.join("\n")).not.toContain("···7777 link");
+      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(0);
+    });
+
+    it("the attacker presses the newer change's link themselves (it reached their email): refused (a), and the contacts to call are the owner's", async () => {
+      const t1 = await recovered(5, T_EMAIL);
+      const t2 = await recovered(3, T_PHONE);
+      await press(t2, 1); // the case's snapshot holds the attacker's own email
+      expect(await runUnfreeze(["ada", "--note", "before calling the owner"], io())).toBe(1);
+      expect(out.join("\n")).toContain("call the contacts of the earliest change's snapshot: email a···@example.com, phone ···2222");
+      err = [];
+      expect(await runUnfreeze(["ada", "--note", "called the owner", "--yes"], io())).toBe(1);
+      expect(err.join("\n")).toContain(`change ${t1} `);
+      expect(err.join("\n")).not.toContain(`change ${t2} `);
+      expect((await userRow(ADA))?.frozen_at).not.toBeNull();
     });
   });
 

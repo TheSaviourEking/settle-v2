@@ -377,7 +377,12 @@ describe("one recovery change per hold period", () => {
     const second = await recover(NEW_PHONE);
     expect(await notMe(deps(), { token: second.token })).toEqual(ok({ frozen: true }));
     expect(await contacts()).toEqual([NEW_EMAIL, ADA_PHONE]);
+    // The newer change is undone, so the older one is the latest LIVE change: its press restores its own snapshot,
+    // the contacts from before the first attacker change (ops unfreeze's chain check relies on this order).
     expect(await notMe(deps(), { token: first.token })).toEqual(ok({ frozen: true }));
+    const firstSnapshot = (await t.uow.run((r) => r.recovery.contactChangeById(first.changeId)))?.oldContacts;
+    expect(firstSnapshot).toEqual(expect.arrayContaining([ADA_EMAIL, ADA_PHONE]));
+    expect(await contacts()).toEqual([...(firstSnapshot ?? [])].sort((a, b) => a.kind.localeCompare(b.kind) || a.value.localeCompare(b.value)));
     // Both changes undone: the account is back as it was before the first, and no further press changes it.
     expect(await contacts()).toEqual([ADA_EMAIL, ADA_PHONE]);
     for (const token of [first.token, second.token]) expect(used(await notMe(deps(), { token }))).toEqual({ code: "NOT_ME_USED", state: "used" });

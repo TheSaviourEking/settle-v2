@@ -199,13 +199,10 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
       return row ? toChange(row) : null;
     },
 
-    async liveChangesAfter(userId, changeId) {
-      if (!UUID.test(userId) || !UUID.test(changeId)) return [];
-      return tx
-        .select({ id: contactChanges.id, createdAt: contactChanges.createdAt })
-        .from(contactChanges)
-        .where(and(eq(contactChanges.userId, userId), isNull(contactChanges.undoneAt), gt(contactChanges.id, changeId)))
-        .orderBy(asc(contactChanges.id));
+    async contactChangesOf(userId) {
+      if (!UUID.test(userId)) return [];
+      const rows = await tx.select().from(contactChanges).where(eq(contactChanges.userId, userId)).orderBy(asc(contactChanges.id));
+      return rows.map(toChange);
     },
 
     async latestContactChange(userId, opts) {

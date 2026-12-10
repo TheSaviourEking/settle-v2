@@ -1,8 +1,8 @@
-import { identityProved, maskContact, RECOVERY_AWAITING_MAX_MS, recoveryBankBuckets, recoveryHolds, settleCheck } from "@settle/application";
+import { identityProved, maskContact, notMeChain, RECOVERY_AWAITING_MAX_MS, recoveryBankBuckets, recoveryHolds, settleCheck, type NotMeChain } from "@settle/application";
 import { loadPiiEnv } from "@settle/config";
 import { newId } from "@settle/contracts";
 import { createDb, createUnitOfWork, fieldCipherForEnv, recoveryBankKey, type Db, type FieldCipher } from "@settle/persistence";
-import type { Logger, RecoveryAttemptStep, RecoveryAttemptSummary, Repos, UnitOfWork } from "@settle/ports";
+import type { ContactRef, Logger, RecoveryAttemptStep, RecoveryAttemptSummary, Repos, UnitOfWork } from "@settle/ports";
 
 export type CliIo = {
   out(line: string): void;
@@ -10,9 +10,9 @@ export type CliIo = {
   /**
    * `DATABASE_URL` is the OWNER connection, as for `config:set`: only the table owner may clear a freeze, lower a
    * tier, delete a verified ID or release a recovery. `SETTLE_ENV` and the PII keys are read only by the commands
-   * that open or index personal data: `kyc:decide` (it opens a held ID number to apply it), `recovery:held` and
-   * `recovery:release` (they read an attempt, whose new contact is sealed) and `recovery:reset-bank` (it computes a
-   * bank account's blind index).
+   * that open or index personal data: `kyc:decide` (it opens a held ID number to apply it), `unfreeze` (it opens the
+   * user's recovery changes for its chain check), `recovery:held` and `recovery:release` (they read an attempt, whose
+   * new contact is sealed) and `recovery:reset-bank` (it computes a bank account's blind index).
    */
   env: { DATABASE_URL?: string | undefined; SETTLE_ENV?: string | undefined; PII_KEYS?: string | undefined; PII_KEY_CURRENT?: string | undefined };
   now(): Date;
@@ -334,37 +334,47 @@ function printHeld(io: CliIo, held: RecoveryAttemptSummary[]): void {
   if (held.length > 0) io.out(`${held.length} held recovery(ies): --yes ends them, except each named by --release-recovery <attemptId>, which the sweep then completes`);
 }
 
-/** The live recovery changes newer than a pressed one: a contact the account still carries that the press did not undo. */
-async function newerLive(r: Repos, userId: string): Promise<Array<{ id: string; createdAt: Date }>> {
-  const newer = new Map<string, { id: string; createdAt: Date }>();
-  for (const c of await r.compliance.openCasesOf(userId)) {
-    if (c.kind !== "not_me") continue;
-    for (const n of await r.recovery.liveChangesAfter(userId, c.subjectId)) newer.set(n.id, n);
-  }
-  return [...newer.values()];
+/** The chain check (`notMeChain`) for the user: from the subjects of their open `not_me` cases, with the app's TTL. */
+async function chainOf(r: Repos, userId: string, now: Date): Promise<NotMeChain> {
+  const pressed = (await r.compliance.openCasesOf(userId)).filter((c) => c.kind === "not_me").map((c) => c.subjectId);
+  const ttlMs = (await r.config.effective("risk_settings", now)).value.notMeTokenTtlSeconds * 1000;
+  return notMeChain(await r.recovery.contactChangesOf(userId), pressed, ttlMs, now);
+}
+
+const contactsLine = (cs: readonly ContactRef[]): string => cs.map((c) => `${c.kind} ${maskContact(c)}`).join(", ") || "none";
+const linkOf = (c: NotMeChain["chain"][number], now: Date): string =>
+  c.undoneAt !== null ? "link used" : c.notMeExpiresAt.getTime() > now.getTime() ? "link works" : "link expired";
+
+const OUT_OF_ORDER = "a link was pressed out of order; the contacts may still include one a recovery installed; escalate to the founder";
+
+/** Why the chain blocks an unfreeze, one line each, or none when it is clean. Masked contacts only. */
+function refusalOf(c: NotMeChain, now: Date): string[] {
+  if (c.outOfOrder.length > 0) return [OUT_OF_ORDER];
+  if (c.live.length === 0) return [];
+  return [
+    "the account still carries a contact a recovery installed; these changes are still live, newest first:",
+    ...c.live.map((x) => `  change ${x.id} made ${iso(x.createdAt)} new ${x.newContact.kind} ${maskContact(x.newContact)} ${linkOf(x, now)}`),
+    c.linksWork ? "the owner presses these links, newest first, then run this again" : "escalate to the founder",
+  ];
 }
 
 /**
- * The dry run's account of each open `not_me` case: the pressed change (the case's subject), when it was made and
- * pressed, the contacts it had replaced (masked: who to call, as the not-me notice reached them) and any newer live
- * change. True when a snapshot was opened (a read of personal data, which the caller audits).
+ * The dry run's account of the chain: each change (time, live or undone, new contact masked, link), the verdict,
+ * and the earliest change's snapshot, masked: the contacts to call, and the account's once the check passes. True
+ * when a change was opened (a read of personal data, which the caller audits).
  */
-async function printPressed(io: CliIo, r: Repos, userId: string): Promise<boolean> {
-  let opened = false;
-  for (const c of await r.compliance.openCasesOf(userId)) {
-    if (c.kind !== "not_me") continue;
-    const change = await r.recovery.contactChangeById(c.subjectId);
-    if (!change || change.userId !== userId) {
-      io.out(`not_me case ${c.id}: no contact change ${c.subjectId} of this user`);
-      continue;
-    }
-    opened = true;
-    io.out(`pressed change ${change.id} made ${iso(change.createdAt)}, pressed ${iso(change.undoneAt)}`);
-    const old = change.oldContacts.map((o) => `${o.kind} ${maskContact(o)}`).join(", ") || "none";
-    io.out(`call the contacts the not-me notice went to: ${old}`);
-    for (const n of await r.recovery.liveChangesAfter(userId, change.id)) io.out(`newer live change ${n.id} made ${iso(n.createdAt)}`);
+function printChain(io: CliIo, c: NotMeChain, now: Date): boolean {
+  if (c.chain.length === 0) return false;
+  for (const x of c.chain) {
+    const state = x.undoneAt === null ? "live" : `undone ${iso(x.undoneAt)}`;
+    io.out(`change ${x.id} made ${iso(x.createdAt)} ${state} new ${x.newContact.kind} ${maskContact(x.newContact)} ${linkOf(x, now)}`);
   }
-  return opened;
+  const remedy = c.linksWork ? "the owner presses these links, newest first, then run this again" : "escalate to the founder";
+  if (c.outOfOrder.length > 0) io.out(`verdict: refused (b): ${OUT_OF_ORDER}`);
+  else if (c.live.length > 0) io.out(`verdict: refused (a): ${c.live.length} change(s) still live (listed above); ${remedy}`);
+  else io.out("verdict: clean");
+  io.out(`call the contacts of the earliest change's snapshot: ${contactsLine(c.earliest?.oldContacts ?? [])}`);
+  return true;
 }
 
 /**
@@ -374,14 +384,17 @@ async function printPressed(io: CliIo, r: Repos, userId: string): Promise<boolea
  * was frozen may be the very attacker the freeze stopped, so by default it is never completed; `--release-recovery
  * <attemptId>` (repeatable) leaves that one attempt for the worker's sweep to complete (only the one the owner
  * confirmed on the call they started) and marks it released (`released_at`), which lifts the 30-day hold after "It
- * wasn't me" for it only. An id that is not a held attempt of this user is refused, changing nothing.
+ * wasn't me" for it only. An id that is not a held attempt of this user is refused, changing nothing; one already
+ * released is skipped with a line.
  *
- * Without `--yes` (a dry run, which needs the PII keys) it prints, for each open `not_me` case, the pressed change
- * (the case's subject): its time, the contacts it replaced masked (`a···@example.com`, `···2222`: the ones to call)
- * and any newer live change; it audits that read (`unfreeze:read-contacts`, subject the user); then it lists the
- * held recoveries. With `--yes` it refuses, with no override, while a recovery change newer than a pressed one is
- * still live: the account still carries a contact that change installed. Only the owner connection can unfreeze:
- * the app role is refused by a trigger.
+ * The gate is the clean-account chain check (`notMeChain`, ADR 0013): from the pressed changes of the open `not_me`
+ * cases, every change of the user within `notMeTokenTtlSeconds` of one in the chain, both ways. `--yes` refuses,
+ * with no override and nothing written, while (a) a change in the chain is still live (the owner presses those
+ * links newest first if they all still work, else the founder decides) or (b) a change was pressed out of order
+ * (it restored nothing: the founder decides). Without `--yes` (a dry run) it prints the chain, the verdict and the
+ * earliest change's snapshot masked (the contacts to call), audits that read (`unfreeze:read-contacts`, subject the
+ * user), and lists the held recoveries. Both need the PII keys: the changes are sealed. Only the owner connection can
+ * unfreeze: the app role is refused by a trigger.
  */
 export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
   const args = parse(argv, ["note"], ["yes"], ["release-recovery"]);
@@ -393,18 +406,19 @@ export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
   const release = [...new Set(args.lists["release-recovery"] ?? [])];
   const malformed = release.find((id) => !UUID.test(id));
   if (malformed !== undefined) return fail(io, `--release-recovery takes an attempt id, not ${JSON.stringify(malformed)}`, UNFREEZE_USAGE);
+  // The changes are sealed: the keys open them, for the dry run's account and for --yes's check.
+  const cipher = cipherOf(io);
+  if (typeof cipher === "number") return cipher;
   if (!args.flags.has("yes")) {
-    // Who to call and what --yes would end, before asking for it. The snapshot is sealed: the keys open it.
-    const cipher = cipherOf(io);
-    if (typeof cipher === "number") return cipher;
     const url = io.env.DATABASE_URL;
     if (url && POSTGRES_URL.test(url.trim())) {
-      await withDb(io, { what: "read the user's pressed changes and held recoveries" }, async (db) => {
+      await withDb(io, { what: "read the user's recovery changes and held recoveries" }, async (db) => {
         const userId = await userIdOf(db, username);
         if (!userId) return 0;
+        const now = io.now();
         await uowOf(db, cipher).run(async (r) => {
-          if (await printPressed(io, r, userId)) {
-            await r.compliance.audit({ at: io.now(), actor: actorOf(io), action: "unfreeze:read-contacts", subjectId: userId, note: n.note });
+          if (printChain(io, await chainOf(r, userId, now), now)) {
+            await r.compliance.audit({ at: now, actor: actorOf(io), action: "unfreeze:read-contacts", subjectId: userId, note: n.note });
           }
           printHeld(io, await r.recovery.attemptSummariesOf(userId, HELD));
         });
@@ -419,18 +433,16 @@ export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
     if (!userId) return fail(io, "no such user");
     const at = io.now();
     const actor = actorOf(io);
-    const done = await uowOf(db).run(async (r): Promise<string | { closed: number; released: number; ended: number }> => {
+    const done = await uowOf(db, cipher).run(async (r): Promise<string[] | { closed: number; released: number; skipped: string[]; ended: number }> => {
       const profile = await r.accounts.lockCashoutProfile(userId);
-      if (!profile?.frozenAt) return `user ${userId} is not frozen`;
+      if (!profile?.frozenAt) return [`user ${userId} is not frozen`];
       // Every check before any write: a refusal changes nothing.
-      const newer = await newerLive(r, userId);
-      if (newer.length > 0) {
-        return `a later recovery change (${newer.map((c) => c.id).join(", ")}) installed a contact the account still carries; have the owner press the later notice's link, or escalate to the founder`;
-      }
+      const refusal = refusalOf(await chainOf(r, userId, at), at);
+      if (refusal.length > 0) return refusal;
       const held = await r.recovery.attemptSummariesOf(userId, HELD);
       const heldIds = new Set(held.map((a) => a.id));
       const foreign = release.find((id) => !heldIds.has(id));
-      if (foreign !== undefined) return `${foreign} is not a held recovery of user ${userId}`;
+      if (foreign !== undefined) return [`${foreign} is not a held recovery of user ${userId}`];
       printHeld(io, held);
       await r.accounts.setFrozen(userId, null);
       let closed = 0;
@@ -439,18 +451,30 @@ export async function runUnfreeze(argv: string[], io: CliIo): Promise<number> {
       }
       await r.compliance.audit({ at, actor, action: "unfreeze", subjectId: userId, note: n.note });
       // A released attempt is marked (`released_at`), so the hold after "It wasn't me" no longer applies to it.
+      let released = 0;
       let ended = 0;
+      const skipped: string[] = [];
       for (const a of held) {
         if (release.includes(a.id)) {
-          if (!(await r.recovery.releaseAttempt(a.id, at))) throw new Error("a held recovery could not be released");
-          await r.compliance.audit({ at, actor, action: "unfreeze:release-recovery", subjectId: a.id, note: n.note });
+          // Under the user-row lock nothing else moves it: false means ops released it before (recovery:release).
+          if (await r.recovery.releaseAttempt(a.id, at)) {
+            released++;
+            await r.compliance.audit({ at, actor, action: "unfreeze:release-recovery", subjectId: a.id, note: n.note });
+          } else {
+            skipped.push(a.id);
+          }
         } else if (await r.recovery.advanceAttempt(a.id, HELD, { step: "dead" })) {
           ended++;
         }
       }
-      return { closed, released: release.length, ended };
+      return { closed, released, skipped, ended };
     });
-    if (typeof done === "string") return fail(io, `${done}; nothing was changed`);
+    if (Array.isArray(done)) {
+      const last = done.length - 1;
+      done.forEach((line, i) => (i === last ? fail(io, `${line}; nothing was changed`) : io.err(line)));
+      return 1;
+    }
+    for (const id of done.skipped) io.out(`held recovery ${id} was already released: left for the sweep as it was`);
     io.out(`user ${userId} unfrozen; ${done.closed} not_me case(s) closed; ${done.released} held recovery(ies) released for the sweep, ${done.ended} ended`);
     return 0;
   });

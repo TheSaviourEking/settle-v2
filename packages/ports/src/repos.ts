@@ -1147,10 +1147,10 @@ export interface RecoveryRepo {
    */
   latestContactChange(userId: string, opts?: { live?: boolean }): Promise<ContactChange | null>;
   /**
-   * The user's changes that are not undone and are newer by id than `changeId` (uuidv7: made later), oldest first:
-   * ids and times only, nothing sealed is opened. `ops unfreeze` refuses while a pressed change has any (C1).
+   * Every change of the user, live or undone, oldest first by id, opened (snapshot and new contact): `ops unfreeze`
+   * builds its chain check from them (`notMeChain`).
    */
-  liveChangesAfter(userId: string, changeId: string): Promise<Array<{ id: string; createdAt: Date }>>;
+  contactChangesOf(userId: string): Promise<ContactChange[]>;
   /** Sets `undone_at` once. False if unknown or already undone. */
   markUndone(id: string, at: Date): Promise<boolean>;
   /** When the user's most recently undone change was undone ("It wasn't me"), or null if none ever was. */

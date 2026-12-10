@@ -38,3 +38,4 @@ export {
   type RecoveryHold,
 } from "./recovery/complete.js";
 export { notMe, notMeStatus, type NotMeDeps, type NotMeStatus } from "./recovery/notMe.js";
+export { notMeChain, type NotMeChain } from "./recovery/chain.js";
