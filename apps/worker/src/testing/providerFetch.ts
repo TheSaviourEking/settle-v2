@@ -14,6 +14,7 @@ export const HOSTS = {
   zepto: "mail.zepto.test",
   brevo: "api.brevo.com",
   sanctions: "sanctionslistservice.ofac.treas.gov",
+  kyc: "api.dojah.io",
 } as const;
 
 /** The sanctions list adapter's fixture (excerpts of the real export), served as the list host's SDN.XML. */
@@ -61,6 +62,12 @@ export function providerFetch(opts: CannedOpts = {}): { fetch: typeof fetch; cal
         // The list host answers a HEAD with its own validators; the GET gets the file itself.
         if (init.method === "HEAD") return new Response(null, { status: 302, headers: { location: "https://s3.sanctions.test/SDN.XML", "last-modified": SDN_LAST_MODIFIED } });
         return new Response(new Uint8Array(await readFile(SDN_FIXTURE)), { status: 200, headers: { "content-type": "application/xml" } });
+      case HOSTS.kyc:
+        // The identity provider's documented shapes: a NIN record, a Validate BVN match and a no-hit screen.
+        if (url.pathname === "/api/v1/kyc/nin") return json({ entity: { first_name: "Ada", last_name: "Okafor", date_of_birth: "1990-01-01" } });
+        if (url.pathname === "/api/v1/kyc/bvn") return json({ entity: { first_name: { status: true, confidence_value: 100 }, last_name: { status: true, confidence_value: 100 } } });
+        if (url.pathname === "/api/v2/aml/screening") return json({ entity: { match_status: "No Match", results: [] } });
+        return json({ error: "Page Not Found" }, 404);
       default:
         throw new Error(`providerFetch: unexpected host ${url.host}`);
     }

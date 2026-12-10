@@ -1,0 +1,55 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://docs.dojah.io/api-reference/document-analysis/document-analysis.md",
+  "_origin": "live docs",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "status": {
+        "overall_status": 0,
+        "reason": "NOT_VALID",
+        "document_images": "Yes",
+        "text": "Yes",
+        "document_type": "Yes",
+        "expiry": "No"
+      },
+      "document_type": {
+        "document_name": "United States - Permanent Resident Card (2010)",
+        "document_country_name": "United States",
+        "document_country_code": "USA"
+      },
+      "document_images": {
+        "portrait": "BASE64_REMOVED",
+        "document_front_side": "BASE64_REMOVED",
+        "document_back_side": "BASE64_REMOVED"
+      },
+      "text_data": [
+        {
+          "field_name": "Document Number",
+          "field_key": "document_number",
+          "status": 1,
+          "value": "12345678"
+        },
+        {
+          "field_name": "Sex",
+          "field_key": "sex",
+          "status": 1,
+          "value": "M"
+        },
+        {
+          "field_name": "Date of Birth",
+          "field_key": "dob",
+          "status": 1,
+          "value": "1990-08-01"
+        },
+        {
+          "field_name": "Date of Expiry",
+          "field_key": "expiry_date",
+          "status": 0,
+          "value": ""
+        }
+      ]
+    }
+  }
+}

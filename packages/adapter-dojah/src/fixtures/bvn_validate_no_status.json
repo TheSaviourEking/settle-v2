@@ -1,0 +1,23 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://docs.dojah.io/api-reference/individual-verification/nigeria/validate-bvn.md",
+  "_origin": "constructed: no source shows this shape; replace after the staging call named in _note",
+  "_note": "a name object without its status boolean: must be unknown",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "bvn": {
+        "value": "2*****89012",
+        "status": true
+      },
+      "first_name": {
+        "confidence_value": 100
+      },
+      "last_name": {
+        "confidence_value": 100,
+        "status": true
+      }
+    }
+  }
+}

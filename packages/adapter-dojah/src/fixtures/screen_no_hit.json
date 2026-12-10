@@ -1,0 +1,20 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "constructed (vendor-api-reference X1)",
+  "_origin": "constructed: no source shows this shape; replace after the staging call named in _note",
+  "_note": "staging call S7: the real no-hit shape",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "entity_type": "individual",
+      "entity_id": "test-ref",
+      "total_results": 0,
+      "total_articles": 0,
+      "search_query": "Test Name",
+      "match_status": "No Match",
+      "results": [],
+      "weak_results": 0
+    }
+  }
+}

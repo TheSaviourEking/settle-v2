@@ -1,0 +1,20 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://docs.dojah.io/api-reference/individual-verification/nigeria/lookup-nin.md",
+  "_origin": "live docs",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "first_name": "John",
+      "last_name": "Musa",
+      "gender": "Male",
+      "middle_name": "Doe",
+      "photo": "BASE64_PHOTO_REMOVED",
+      "date_of_birth": "1982-01-01",
+      "phone_number": "08000000000",
+      "employment_status": "unemployment",
+      "marital_status": "Single"
+    }
+  }
+}

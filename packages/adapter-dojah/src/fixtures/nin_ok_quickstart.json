@@ -1,0 +1,16 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://docs.dojah.io/api-reference/get-started/quickstart.md",
+  "_origin": "live docs",
+  "_note": "value-format variant of the same endpoint: upper-case names, no middle name",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "first_name": "JOHN",
+      "last_name": "DOE",
+      "gender": "m",
+      "date_of_birth": "1990-01-01"
+    }
+  }
+}

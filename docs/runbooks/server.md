@@ -124,6 +124,7 @@ chmod 600 .env env/*.env
 | Secrets | `CODE_PEPPER`, `CHAIN_HOOK_SECRET`, `NOT_ME_TOKEN_SECRET` (required on production; unset, recovery is off), `PII_KEYS`, `PII_KEY_CURRENT` |
 | Chain | `BASE_START_BLOCK` (required with `PROVIDERS=real`, see below), `EVM_RPC_BASE`, `ALCHEMY_NOTIFY_TOKEN`, `ALCHEMY_WEBHOOK_ID`, `ALCHEMY_SIGNING_KEY` |
 | Wallet | `ONSWITCH_API_KEY`, `ONSWITCH_STAGING_ACCOUNT` |
+| Identity checks | `KYC_API_KEY`, `KYC_APP_ID`: the identity provider's live secret key and app id, filled in on the server by the founder. Both or neither: with either empty, identity checks and person screening fail closed (no tier is raised) and the api and worker each log `kyc.unconfigured` at boot. |
 | Escrow | `ESCROW_PUBLIC_KEY_PEM`, `ESCROW_KEY_ID` (from the key ceremony: [escrow-exit.md](escrow-exit.md)) |
 | Email and SMS | `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`, `SES_FROM_EMAIL`, `ZEPTOMAIL_TOKEN`, `ZEPTOMAIL_FROM_EMAIL`, `BREVO_API_KEY`, `BREVO_FROM_EMAIL` |
 | Optional overrides | `ZEPTOMAIL_HOST` (EU-region ZeptoMail accounts use `api.zeptomail.eu`), `SES_REGION`, `SES_CONFIGURATION_SET`, `SES_FROM_NAME`, `ZEPTOMAIL_FROM_NAME`, `BREVO_FROM_NAME`, `BREVO_SMS_SENDER`, `BASE_SCAN_MAX_BLOCKS`. Left empty, each takes its default. |

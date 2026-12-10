@@ -71,6 +71,8 @@ const REAL: Record<string, string> = {
   BREVO_API_KEY: "synthetic-brevo-key",
   NOT_ME_TOKEN_SECRET: "synthetic-not-me-token-secret-0123456789",
 };
+/** Synthetic identity provider keys: with both, identity checks and person screening are real. */
+const KYC = { KYC_API_KEY: "synthetic-kyc-secret-key", KYC_APP_ID: "synthetic-kyc-app-id" };
 const env = (src: Record<string, string>): Env => loadEnv(src);
 
 const t = useTestDb();
@@ -286,6 +288,44 @@ describe("composeWorker kyc wiring", () => {
     } finally {
       await real.close();
     }
+  });
+
+  it("with the kyc keys, kyc and person screening come from the identity provider, and screenAddress still comes from the sanctions list", async () => {
+    const p = providerFetch();
+    const real = await composeWorker(env({ ...REAL, ...KYC }), { db: t.db, log, fetch: p.fetch });
+    try {
+      expect(real.deps.kyc.manifest).toEqual({ provider: "dojah", idKinds: ["nin"], confirmKinds: ["bvn"], documents: true });
+      // The api mints the document reference; the worker reads the verdict back from it, with no vendor call.
+      expect(await real.deps.kyc.documentResult("doc_0192f0a0-0000-7000-8000-00000000d0c1:review")).toEqual({ kind: "ok", value: { status: "review", name: null } });
+      expect(await real.deps.screening.screenPerson({ name: { first: "Ada", middle: null, last: "Okafor" }, dob: null, country: "NG" })).toEqual({ kind: "ok", value: { result: "clear" } });
+      expect(real.deps.screening.manifest.provider).toBe("sanctions-list");
+      expect(await real.deps.screening.screenAddress({ chain: "base", address: `0x${"ab".repeat(20)}` })).toEqual({ kind: "unknown", evidence: "sanctions list empty" });
+      const kyc = p.calls.filter((c) => c.host === HOSTS.kyc);
+      expect(kyc.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /api/v2/aml/screening"]);
+      expect([kyc[0]?.headers.get("authorization"), kyc[0]?.headers.get("appid")]).toEqual([KYC.KYC_API_KEY, KYC.KYC_APP_ID]);
+    } finally {
+      await real.close();
+    }
+  });
+
+  it("without both kyc keys, identity checks stay unconfigured and one boot line says so, with no key value", async () => {
+    for (const keys of [{}, { KYC_API_KEY: KYC.KYC_API_KEY }, { KYC_APP_ID: KYC.KYC_APP_ID }]) {
+      const lines: string[] = [];
+      const captured = createLogger({ service: "worker", env: "ci", sink: (l) => lines.push(l) });
+      const real = await composeWorker(env({ ...REAL, ...keys }), { db: t.db, log: captured, fetch: providerFetch().fetch });
+      try {
+        expect(real.deps.kyc.manifest.provider).toBe("unconfigured");
+        expect(lines.filter((l) => JSON.parse(l).event === "kyc.unconfigured"), JSON.stringify(keys)).toHaveLength(1);
+        expect(lines.join("\n")).not.toContain(KYC.KYC_API_KEY);
+        expect(lines.join("\n")).not.toContain(KYC.KYC_APP_ID);
+      } finally {
+        await real.close();
+      }
+    }
+    const lines: string[] = [];
+    const real = await composeWorker(env({ ...REAL, ...KYC }), { db: t.db, log: createLogger({ service: "worker", env: "ci", sink: (l) => lines.push(l) }), fetch: providerFetch().fetch });
+    await real.close();
+    expect(lines.filter((l) => JSON.parse(l).event === "kyc.unconfigured")).toEqual([]);
   });
 });
 

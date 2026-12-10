@@ -1,5 +1,6 @@
 import { createAlchemyWatcher } from "@settle/adapter-alchemy";
 import { createBrevoEmail, createBrevoSms } from "@settle/adapter-brevo";
+import { createDojah } from "@settle/adapter-dojah";
 import { createEscrowVault } from "@settle/adapter-escrow";
 import { createEvmObserver, TOKENS } from "@settle/adapter-evm";
 import { createOfacSdnSource } from "@settle/adapter-ofac";
@@ -134,6 +135,16 @@ function emailSender(name: Env["email"]["fallback"], env: Env, log: Logger, http
   }
 }
 
+/**
+ * The identity provider (`KycProvider` and person screening) when both KYC_API_KEY and KYC_APP_ID are set. With
+ * either missing both stay unconfigured, and one boot line says so (key names only, never a value).
+ */
+function identityProvider(env: Env, log: Logger, http: HttpOpt): { kyc: KycProvider; screening: Pick<ScreeningProvider, "screenPerson"> } {
+  if (env.kyc) return createDojah({ apiKey: env.kyc.apiKey, appId: env.kyc.appId, log: log.child({ adapter: "kyc" }), ...http });
+  log.warn("kyc.unconfigured", { message: "identity checks are unconfigured: KYC_API_KEY and KYC_APP_ID are not both set" });
+  return { kyc: createUnconfiguredKyc(), screening: createUnconfiguredScreening() };
+}
+
 /** Per channel: `fake` to the fake notifier, `none` fails closed, a real sender via the router (with the email fallback). */
 function buildNotifier(env: Env, fake: () => Notifier, log: Logger, http: HttpOpt): Notifier {
   const base = buildChannels(env, fake, log, http);
@@ -230,12 +241,13 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     });
     wallet = onswitch.wallet;
     offramp = onswitch.offramp;
-    // Addresses are screened against our own copy of the published sanctions list, which the worker refreshes
-    // hourly (empty or stale fails closed). No person screening vendor is chosen yet: that half stays unknown.
-    screening = joinScreening(createUnconfiguredScreening(), createSanctionsListScreening({ uow, log }));
+    // Identity checks and person screening come from the identity provider when its keys are set, else they
+    // stay unconfigured (every document result unknown, so nothing is approved). Addresses are always screened
+    // against our own copy of the published sanctions list, refreshed hourly (empty or stale fails closed).
+    const identity = identityProvider(env, log, http);
+    kyc = identity.kyc;
+    screening = joinScreening(identity.screening, createSanctionsListScreening({ uow, log }));
     sanctionsSource = createOfacSdnSource({ ...http });
-    // No identity provider is chosen yet: every document result is unknown, so nothing is ever approved.
-    kyc = createUnconfiguredKyc();
     observer = createEvmObserver({ rpc: { base: need(env.evmRpcBase, "EVM_RPC_BASE") }, maxBlocks: env.baseScanMaxBlocks, ...http });
     vault = createEscrowVault({ db, publicKeyPem: escrow.publicKeyPem, keyId: escrow.keyId, clock, logger: log.child({ adapter: "escrow" }) });
     watcher = createAlchemyWatcher({ notifyToken: alchemy.notifyToken, webhookId: alchemy.webhookId, log: log.child({ adapter: "alchemy" }), ...http });

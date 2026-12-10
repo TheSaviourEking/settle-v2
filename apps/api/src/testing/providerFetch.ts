@@ -11,6 +11,7 @@ export const HOSTS = {
   indexer: "dashboard.alchemy.com",
   zepto: "mail.zepto.test",
   brevo: "api.brevo.com",
+  kyc: "api.dojah.io",
 } as const;
 
 const json = (body: unknown, status = 200): Response =>
@@ -50,6 +51,12 @@ export function providerFetch(opts: CannedOpts = {}): { fetch: typeof fetch; cal
         return json({ data: [{ code: "EM_104", message: "Email request received" }] });
       case HOSTS.brevo:
         return json({ messageId: 1 }, 201);
+      case HOSTS.kyc:
+        // The identity provider's documented shapes: a NIN record, a Validate BVN match and a no-hit screen.
+        if (url.pathname === "/api/v1/kyc/nin") return json({ entity: { first_name: "Ada", last_name: "Okafor", date_of_birth: "1990-01-01" } });
+        if (url.pathname === "/api/v1/kyc/bvn") return json({ entity: { first_name: { status: true, confidence_value: 100 }, last_name: { status: true, confidence_value: 100 } } });
+        if (url.pathname === "/api/v2/aml/screening") return json({ entity: { match_status: "No Match", results: [] } });
+        return json({ error: "Page Not Found" }, 404);
       default:
         throw new Error(`providerFetch: unexpected host ${url.host}`);
     }

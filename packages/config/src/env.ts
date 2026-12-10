@@ -120,6 +120,12 @@ const schema = z
     ALCHEMY_NOTIFY_TOKEN: optStr,
     ALCHEMY_WEBHOOK_ID: optStr,
     ALCHEMY_SIGNING_KEY: optStr,
+    /**
+     * The identity provider (ID checks and person screening): the live secret key and app id. Both or neither:
+     * either one unset leaves identity checks unconfigured (every check `unknown`, so no tier is raised). Never logged.
+     */
+    KYC_API_KEY: optStr,
+    KYC_APP_ID: optStr,
     SENTRY_DSN: optStr,
   })
   .superRefine((e, ctx) => {
@@ -274,6 +280,8 @@ export type Env = {
   zeptomail: { token: string; host: string; fromEmail: string; fromName: string } | undefined;
   brevo: { apiKey: string; fromEmail: string | undefined; fromName: string; smsSender: string } | undefined;
   alchemy: { notifyToken: string; webhookId: string; signingKey: string } | undefined;
+  /** Set only when both KYC_API_KEY and KYC_APP_ID are: identity checks and person screening. Never log it. */
+  kyc: { apiKey: string; appId: string } | undefined;
   sentryDsn: string | undefined;
 };
 
@@ -347,6 +355,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       e.ALCHEMY_NOTIFY_TOKEN && e.ALCHEMY_WEBHOOK_ID && e.ALCHEMY_SIGNING_KEY
         ? { notifyToken: e.ALCHEMY_NOTIFY_TOKEN, webhookId: e.ALCHEMY_WEBHOOK_ID, signingKey: e.ALCHEMY_SIGNING_KEY }
         : undefined,
+    kyc: e.KYC_API_KEY && e.KYC_APP_ID ? { apiKey: e.KYC_API_KEY, appId: e.KYC_APP_ID } : undefined,
     sentryDsn: e.SENTRY_DSN,
   };
 }

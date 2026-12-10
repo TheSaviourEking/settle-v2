@@ -1,0 +1,17 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://docs.dojah.io/api-reference/individual-verification/nigeria/bvn-nin-selfie.md",
+  "_origin": "live docs",
+  "_note": "date format of the BVN-plus-selfie endpoint (not called): tests DD-Mon-YYYY",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "first_name": "JOHN",
+      "middle_name": "DOE",
+      "last_name": "MUSA",
+      "date_of_birth": "15-Apr-1985",
+      "gender": "Male"
+    }
+  }
+}

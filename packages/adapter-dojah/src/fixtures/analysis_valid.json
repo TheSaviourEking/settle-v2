@@ -1,0 +1,40 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://docs.dojah.io/api-reference/document-analysis/document-analysis.md",
+  "_origin": "constructed: no source shows this shape; replace after the staging call named in _note",
+  "_note": "staging call S11b: a valid Nigerian document with readable name fields (field keys from the archived example)",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "status": {
+        "overall_status": 1,
+        "reason": "VALID",
+        "document_images": "Yes",
+        "text": "Yes",
+        "document_type": "Yes",
+        "expiry": "Yes"
+      },
+      "text_data": [
+        {
+          "field_name": "First Name",
+          "field_key": "first_name",
+          "status": 1,
+          "value": "JOHN"
+        },
+        {
+          "field_name": "Last Name",
+          "field_key": "last_name",
+          "status": 1,
+          "value": "MUSA"
+        },
+        {
+          "field_name": "Date of Birth",
+          "field_key": "dob",
+          "status": 1,
+          "value": "1990-08-01"
+        }
+      ]
+    }
+  }
+}

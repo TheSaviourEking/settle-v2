@@ -1,0 +1,10 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://sandbox.dojah.io/api/v1/kyc/bvn/full?bvn=22222222222",
+  "_origin": "observed without credentials, not in the docs",
+  "status": 401,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "error": "Your Secret Key is Missing"
+  }
+}

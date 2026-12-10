@@ -1,0 +1,25 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "constructed (vendor-api-reference X2)",
+  "_origin": "constructed: no source shows this shape; replace after the staging call named in _note",
+  "_note": "staging call S8: the sanctions source_type wire value",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "match_status": "Confirmed Match",
+      "risk_level": "High",
+      "results": [
+        {
+          "name": [
+            "Test Name"
+          ],
+          "entity_type": "individual",
+          "source_type": "SANCTIONS",
+          "match": true,
+          "match_strength": "confirmed"
+        }
+      ]
+    }
+  }
+}

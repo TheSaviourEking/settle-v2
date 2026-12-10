@@ -1,5 +1,6 @@
 import { alchemyWebhookToHints, verifyAlchemyWebhook } from "@settle/adapter-alchemy";
 import { createBrevoEmail, createBrevoSms } from "@settle/adapter-brevo";
+import { createDojah } from "@settle/adapter-dojah";
 import { createOnSwitch, onSwitchWebhookToHints, verifyOnSwitchWebhook } from "@settle/adapter-onswitch";
 import { createSesEmail } from "@settle/adapter-ses";
 import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
@@ -114,6 +115,16 @@ function emailSender(name: Env["email"]["fallback"], env: Env, log: Logger, http
 }
 
 /**
+ * The identity provider (`KycProvider` and person screening) when both KYC_API_KEY and KYC_APP_ID are set. With
+ * either missing both stay unconfigured, and one boot line says so (key names only, never a value).
+ */
+function identityProvider(env: Env, log: Logger, http: HttpOpt): { kyc: KycProvider; screening: Pick<ScreeningProvider, "screenPerson"> } {
+  if (env.kyc) return createDojah({ apiKey: env.kyc.apiKey, appId: env.kyc.appId, log: log.child({ adapter: "kyc" }), ...http });
+  log.warn("kyc.unconfigured", { message: "identity checks are unconfigured: KYC_API_KEY and KYC_APP_ID are not both set" });
+  return { kyc: createUnconfiguredKyc(), screening: createUnconfiguredScreening() };
+}
+
+/**
  * Per channel: `fake` goes to the fake notifier (whose codes /_test/last-code reads), `none` fails
  * closed, and a real sender goes through the router, with the email fallback when one is set.
  */
@@ -189,10 +200,12 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
     wallet = onswitch.wallet;
     banks = onswitch.banks;
     offramp = onswitch.offramp;
-    // Addresses are screened against our own copy of the published sanctions list, which the worker refreshes
-    // hourly (empty or stale fails closed). No person screening vendor is chosen yet: that half stays unknown.
-    screening = joinScreening(createUnconfiguredScreening(), createSanctionsListScreening({ uow, log: logger }));
-    kyc = createUnconfiguredKyc();
+    // Identity checks and person screening come from the identity provider when its keys are set, else they
+    // stay unconfigured (unknown: no tier is raised). Addresses are always screened against our own copy of the
+    // published sanctions list, which the worker refreshes hourly (empty or stale fails closed).
+    const identity = identityProvider(env, logger, http);
+    kyc = identity.kyc;
+    screening = joinScreening(identity.screening, createSanctionsListScreening({ uow, log: logger }));
   }
   const notifier = buildNotifier(env, () => fakes?.notifier ?? createFakeNotifier({ db }), logger, http);
 

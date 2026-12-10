@@ -1,0 +1,23 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://docs.dojah.io/api-reference/face-auth/face-doc-compare.md",
+  "_origin": "live docs",
+  "_note": "the docs example has photoId_glare and selfie_glare true; set false here so the clean path is testable",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "selfie": {
+        "age_range": "22-34 Years",
+        "card_type": "Driver's License",
+        "confidence_value": 99.30563354492188,
+        "match": true,
+        "photoId_glare": false,
+        "photoId_image_blurry": false,
+        "selfie_glare": false,
+        "selfie_image_blurry": false,
+        "sunglasses": false
+      }
+    }
+  }
+}

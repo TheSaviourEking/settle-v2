@@ -1,0 +1,11 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "constructed (vendor-api-reference X4)",
+  "_origin": "constructed: no source shows this shape; replace after the staging call named in _note",
+  "_note": "staging call S1: the real no-record answer on NIN lookup",
+  "status": 404,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "error": "Record Not Found"
+  }
+}

@@ -23,10 +23,20 @@ option for money and identity, and never lets an answer say whether an account e
 - `ScreeningProvider` gains `screenPerson` next to Phase 4's `screenAddress`.
 - Every call answers `Outcome` (`ok`, `rejected`, `unknown`) within 10 s. Provider text never crosses the port.
   **`unknown` never raises a tier, completes a recovery or clears a screen**; it records nothing and spends no try.
-- The vendor is Dojah for `KycProvider` and `screenPerson` (founder decision; Task 15). Until its keys are set, real
-  mode wires `createUnconfiguredKyc` and the unconfigured person screen: every check is `unknown`, the verify page
-  offers no ID kind, and no tier is raised (pinned by the api composition test `real providers without a kyc vendor
-  answer VERIFICATION_UNAVAILABLE and never raise a tier`).
+- The vendor is Dojah for `KycProvider` and `screenPerson` (founder decision; Task 15, `packages/adapter-dojah`).
+  Real mode wires it when both `KYC_API_KEY` and `KYC_APP_ID` are set. With either missing, it wires
+  `createUnconfiguredKyc` and the unconfigured person screen, and the api and worker each log one `kyc.unconfigured`
+  line at boot: every check is `unknown`, the verify page offers no ID kind, and no tier is raised (pinned by the api
+  composition test `real providers without a kyc vendor answer VERIFICATION_UNAVAILABLE and never raise a tier`).
+  `screenAddress` is always our sanctions list. The adapter only calls the production host: a sandbox answer is mock
+  data and must never raise a tier.
+- **Documents on the vendor's direct API (Task 15):** the face match and the document analysis answer at once, and
+  the vendor keeps nothing to poll. `submitDocument` makes both calls and derives the verdict; the verdict travels
+  in the `providerRef` (`doc_{checkId}:{approved|review|rejected}`), which the api stores and the worker's poll
+  reads back. The name the analysis read is never stored (D5), so `documentResult` always answers `name: null`, and
+  the poll holds every document that is not rejected for a person (`document_review`). A clean Tier 3 or recovery
+  document therefore always waits for review with this vendor; automatic approval needs a way to carry the name
+  that does not store it.
 
 ### Our name match (D3)
 

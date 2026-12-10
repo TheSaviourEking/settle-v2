@@ -47,6 +47,9 @@ importers:
       '@settle/adapter-brevo':
         specifier: workspace:*
         version: link:../../packages/adapter-brevo
+      '@settle/adapter-dojah':
+        specifier: workspace:*
+        version: link:../../packages/adapter-dojah
       '@settle/adapter-evm':
         specifier: workspace:*
         version: link:../../packages/adapter-evm
@@ -151,6 +154,9 @@ importers:
       '@settle/adapter-brevo':
         specifier: workspace:*
         version: link:../../packages/adapter-brevo
+      '@settle/adapter-dojah':
+        specifier: workspace:*
+        version: link:../../packages/adapter-dojah
       '@settle/adapter-escrow':
         specifier: workspace:*
         version: link:../../packages/adapter-escrow
@@ -221,6 +227,19 @@ importers:
       '@settle/ports':
         specifier: workspace:*
         version: link:../ports
+
+  packages/adapter-dojah:
+    dependencies:
+      '@settle/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@settle/ports':
+        specifier: workspace:*
+        version: link:../ports
+    devDependencies:
+      '@settle/fakes':
+        specifier: workspace:*
+        version: link:../fakes
 
   packages/adapter-escrow:
     dependencies:

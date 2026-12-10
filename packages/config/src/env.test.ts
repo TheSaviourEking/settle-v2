@@ -348,3 +348,15 @@ describe("happy paths", () => {
     expect(loadEnv({ ...base, SETTLE_ENV: "ci", ENABLE_TEST_ROUTES: "true" }).enableTestRoutes).toBe(true);
   });
 });
+
+describe("identity provider keys", () => {
+  it("both KYC_API_KEY and KYC_APP_ID configure identity checks", () => {
+    expect(loadEnv({ ...prod, KYC_API_KEY: "kk", KYC_APP_ID: "app" }).kyc).toEqual({ apiKey: "kk", appId: "app" });
+  });
+  it("either one missing or empty leaves identity checks unconfigured, without refusing to boot", () => {
+    for (const keys of [{}, { KYC_API_KEY: "kk" }, { KYC_APP_ID: "app" }, { KYC_API_KEY: "kk", KYC_APP_ID: "" }, { KYC_API_KEY: "", KYC_APP_ID: "" }]) {
+      expect(loadEnv({ ...prod, ...keys }).kyc, JSON.stringify(keys)).toBeUndefined();
+      expect(loadEnv({ ...base, ...keys }).kyc, JSON.stringify(keys)).toBeUndefined();
+    }
+  });
+});

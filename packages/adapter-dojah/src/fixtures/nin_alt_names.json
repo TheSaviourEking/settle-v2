@@ -1,0 +1,17 @@
+{
+  "_label": "from docs, verify on staging",
+  "_source": "https://docs.dojah.io/api-reference/individual-verification/nigeria/bvn-nin-selfie.md",
+  "_origin": "live docs",
+  "_note": "shape of the NIN-plus-selfie endpoint (not called): tests the alternate field names and DD-MM-YYYY",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "entity": {
+      "nin": "7*****83753",
+      "firstname": "JOHN",
+      "surname": "MUSA",
+      "gender": "m",
+      "birthdate": "10-06-1983"
+    }
+  }
+}

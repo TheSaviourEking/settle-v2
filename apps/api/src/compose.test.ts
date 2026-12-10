@@ -49,6 +49,8 @@ const REAL: Record<string, string> = {
   NOT_ME_TOKEN_SECRET: "synthetic-not-me-token-secret-0123456789",
 };
 const PROD = { ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" };
+/** Synthetic identity provider keys: with both, identity checks and person screening are real. */
+const KYC = { KYC_API_KEY: "synthetic-kyc-secret-key", KYC_APP_ID: "synthetic-kyc-app-id" };
 
 const t = useTestDb();
 /** handleNotFound's body: what an unregistered path answers. */
@@ -155,6 +157,41 @@ describe("compose with PROVIDERS=real", () => {
       expect(c.services.fakes?.kyc).toBeDefined();
       expect(await c.services.screening.screenPerson({ name: { first: "A", middle: null, last: "B" }, dob: null, country: "NG" })).toEqual({ kind: "ok", value: { result: "clear" } });
     });
+  });
+
+  it("with the kyc keys, kyc and person screening come from the identity provider, and screenAddress still comes from the sanctions list", async () => {
+    await withComposed(realEnv(KYC), async (c, calls) => {
+      expect(c.services.kyc.manifest).toEqual({ provider: "dojah", idKinds: ["nin"], confirmKinds: ["bvn"], documents: true });
+      expect(await c.services.kyc.lookupId({ kind: "nin", number: "12345678901" })).toEqual({ kind: "ok", value: { name: { first: "Ada", middle: null, last: "Okafor" }, dob: "1990-01-01" } });
+      expect(await c.services.screening.screenPerson({ name: { first: "Ada", middle: null, last: "Okafor" }, dob: null, country: "NG" })).toEqual({ kind: "ok", value: { result: "clear" } });
+      expect(c.services.screening.manifest.provider).toBe("sanctions-list");
+      expect(await c.services.screening.screenAddress({ chain: "base", address: `0x${"ab".repeat(20)}` })).toEqual({ kind: "unknown", evidence: "sanctions list empty" });
+      // Both identity calls carried the account's key and app id; the address screen never went to the vendor.
+      const kyc = calls.filter((x) => x.host === HOSTS.kyc);
+      expect(kyc.map((x) => `${x.method} ${x.path}`)).toEqual(["GET /api/v1/kyc/nin", "POST /api/v2/aml/screening"]);
+      for (const x of kyc) expect([x.headers.get("authorization"), x.headers.get("appid")]).toEqual([KYC.KYC_API_KEY, KYC.KYC_APP_ID]);
+    });
+  });
+
+  it("without both kyc keys, identity checks stay unconfigured and one boot line says so, with no key value", async () => {
+    for (const keys of [{}, { KYC_API_KEY: KYC.KYC_API_KEY }, { KYC_APP_ID: KYC.KYC_APP_ID }]) {
+      const lines: string[] = [];
+      const logger = createLogger({ service: "api", env: "ci", sink: (l) => lines.push(l) });
+      const c = await compose(realEnv(keys), { db: t.db, logger, fetch: providerFetch().fetch });
+      try {
+        expect(c.services.kyc.manifest.provider).toBe("unconfigured");
+        expect((await c.services.screening.screenPerson({ name: { first: "Ada", middle: null, last: "Okafor" }, dob: null, country: "NG" })).kind).toBe("unknown");
+        expect(lines.filter((l) => JSON.parse(l).event === "kyc.unconfigured"), JSON.stringify(keys)).toHaveLength(1);
+        expect(lines.join("\n")).not.toContain(KYC.KYC_API_KEY);
+        expect(lines.join("\n")).not.toContain(KYC.KYC_APP_ID);
+      } finally {
+        await c.close();
+      }
+    }
+    const lines: string[] = [];
+    const c = await compose(realEnv(KYC), { db: t.db, logger: createLogger({ service: "api", env: "ci", sink: (l) => lines.push(l) }), fetch: providerFetch().fetch });
+    await c.close();
+    expect(lines.filter((l) => JSON.parse(l).event === "kyc.unconfigured")).toEqual([]);
   });
 
   it("fails closed when real-provider config is missing, even if loadEnv was bypassed", async () => {

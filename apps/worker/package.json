@@ -15,6 +15,7 @@
   "dependencies": {
     "@settle/adapter-alchemy": "workspace:*",
     "@settle/adapter-brevo": "workspace:*",
+    "@settle/adapter-dojah": "workspace:*",
     "@settle/adapter-escrow": "workspace:*",
     "@settle/adapter-evm": "workspace:*",
     "@settle/adapter-ofac": "workspace:*",
