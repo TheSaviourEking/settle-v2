@@ -81,7 +81,7 @@ describe("recovery routes", () => {
   it("every recovery step answers only { step }", async () => {
     const ada = await signUpUser(api, "ada");
     const { started, bank, identity, contact, verify } = await recoverAda(api);
-    expect(RecoveryStatusResponse.parse(await started.json())).toEqual({});
+    expect(RecoveryStatusResponse.parse(await started.json())).toEqual({ photo: true });
     const steps = [bank, identity, contact, verify];
     const bodies = await Promise.all(steps.map(async (r) => ({ status: r.status, body: RecoveryResponse.parse(await r.json()) })));
     expect(bodies).toEqual([
@@ -151,7 +151,7 @@ describe("recovery routes", () => {
     const app = createApp({ ...api.composed.services, clock: new FixedClock(new Date()) });
     const res = await app.request("/v1/recovery/start", { method: "POST", headers: { origin: ORIGIN, "x-forwarded-for": freshIp() } });
     expect(res.status).toBe(200);
-    expect(RecoveryStatusResponse.parse(await res.json())).toEqual({});
+    expect(RecoveryStatusResponse.parse(await res.json())).toEqual({ photo: true });
     expect(recoveryCookieLine(res)).toMatch(/; Max-Age=1800;/);
   });
 
@@ -194,11 +194,11 @@ describe("recovery routes", () => {
       const res = await api.call("GET", "/v1/recovery", { headers: { cookie: `settle_recovery=${token}` } });
       return { status: res.status, body: RecoveryStatusResponse.parse(await res.json()) };
     };
-    expect(await status()).toEqual({ status: 200, body: {} }); // the bank form, as after start
+    expect(await status()).toEqual({ status: 200, body: { photo: true } }); // the bank form, as after start
     await recoveryStep(api, token, "bank", { bankCode: "058", accountNumber: "0123456789" });
-    expect(await status()).toEqual({ status: 200, body: { step: "identity" } });
+    expect(await status()).toEqual({ status: 200, body: { step: "identity", photo: true } });
     await recoveryStep(api, token, "identity", { kind: "nin", number: ADA_NIN });
-    expect(await status()).toEqual({ status: 200, body: { step: "contact" } });
+    expect(await status()).toEqual({ status: 200, body: { step: "contact", photo: true } });
     expect((await api.call("GET", "/v1/recovery")).status).toBe(410);
   });
 
@@ -216,7 +216,7 @@ describe("recovery routes", () => {
     expect(await json(await recoveryStep(api, token, "verify", { code }))).toEqual({ step: "done" });
     // A tab still holding the cookie reloads: done, and the cookie goes.
     const done = await read();
-    expect(RecoveryStatusResponse.parse(await done.json())).toEqual({ step: "done" });
+    expect(RecoveryStatusResponse.parse(await done.json())).toEqual({ step: "done", photo: true });
     expect(recoveryCookieLine(done)).toMatch(/^settle_recovery=; Max-Age=0; Path=\/api\/v1\/recovery;/);
   });
 
@@ -274,6 +274,32 @@ describe("recovery routes", () => {
     const bad = await multipart("/v1/recovery/document", f, { cookie: `settle_recovery=${other}` });
     expect(bad.status).toBe(422);
     expect((await json(bad))["error"]).toMatchObject({ code: "UPLOAD_INVALID" });
+  });
+
+  it("a provider whose document check reads no name offers no photo route: start and reload say so, and the route refuses (C1)", async () => {
+    await signUpUser(api, "ada");
+    const manifest = api.composed.services.kyc.manifest;
+    const was = manifest.documentNames;
+    manifest.documentNames = false;
+    try {
+      const started = await api.call("POST", "/v1/recovery/start", { ip: freshIp() });
+      expect(RecoveryStatusResponse.parse(await started.json())).toEqual({ photo: false });
+      const token = recoveryTokenOf(started) ?? "";
+      const read = await api.call("GET", "/v1/recovery", { headers: { cookie: `settle_recovery=${token}` } });
+      expect(RecoveryStatusResponse.parse(await read.json())).toEqual({ photo: false });
+      await recoveryStep(api, token, "bank", { bankCode: "058", accountNumber: "0123456789" });
+      const res = await multipart("/v1/recovery/document", photos(), { cookie: `settle_recovery=${token}` });
+      const body = await json(res);
+      expect(body["error"]).toMatchObject({ code: "VERIFICATION_UNAVAILABLE", detail: { kind: "document" } });
+      expect(JSON.stringify(body)).not.toMatch(/Dojah|vendor/i);
+      // Nothing was submitted: the attempt is still at the ID step, and a wrong number's words name no photo.
+      const wrong = await recoveryStep(api, token, "identity", { kind: "bvn", number: "22222222222" });
+      const refusal = (await json(wrong))["error"] as { code: string; message: string };
+      expect(refusal.code).toBe("RECOVERY_NO_MATCH");
+      expect(refusal.message).not.toContain("photo");
+    } finally {
+      manifest.documentNames = was;
+    }
   });
 
   it("the recovery start limit answers RATE_LIMITED on the eleventh start in an hour", async () => {

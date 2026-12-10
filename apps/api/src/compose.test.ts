@@ -161,7 +161,7 @@ describe("compose with PROVIDERS=real", () => {
 
   it("with the kyc keys, kyc and person screening come from the identity provider, and screenAddress still comes from the sanctions list", async () => {
     await withComposed(realEnv(KYC), async (c, calls) => {
-      expect(c.services.kyc.manifest).toEqual({ provider: "dojah", idKinds: ["nin"], confirmKinds: ["bvn"], documents: true });
+      expect(c.services.kyc.manifest).toEqual({ provider: "dojah", idKinds: ["nin"], confirmKinds: ["bvn"], documents: true, documentNames: false });
       expect(await c.services.kyc.lookupId({ kind: "nin", number: "12345678901" })).toEqual({ kind: "ok", value: { name: { first: "Ada", middle: null, last: "Okafor" }, dob: "1990-01-01" } });
       expect(await c.services.screening.screenPerson({ name: { first: "Ada", middle: null, last: "Okafor" }, dob: null, country: "NG" })).toEqual({ kind: "ok", value: { result: "clear" } });
       expect(c.services.screening.manifest.provider).toBe("sanctions-list");

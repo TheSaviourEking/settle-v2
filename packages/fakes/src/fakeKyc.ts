@@ -52,13 +52,14 @@ const field = (match: boolean) => ({ match, confidence: match ? 100 : 0 });
  *    null if either side has none). `setConfirmation` overrides the answer, and `setConfirmRefusal` makes it a
  *    refusal with any code.
  *  - A submitted document stays `pending` until a test decides it.
- * `idKinds` and `confirmKinds` shape the manifest, so a test can stand in for a vendor that cannot answer a kind.
+ * `idKinds`, `confirmKinds` and `documentNames` shape the manifest, so a test can stand in for a vendor that cannot
+ * answer a kind, or one whose document check reads no name (no recovery by photo).
  * Nothing returned is stored beyond the test's own hooks.
  */
-export function createFakeKyc(opts: { db?: Db; store?: FakeStore; idKinds?: Array<IdKind>; confirmKinds?: Array<"bvn"> } = {}): FakeKyc {
+export function createFakeKyc(opts: { db?: Db; store?: FakeStore; idKinds?: Array<IdKind>; confirmKinds?: Array<"bvn">; documentNames?: boolean } = {}): FakeKyc {
   const store = opts.store ?? storeFor(opts.db);
   return {
-    manifest: { provider: "fake", idKinds: opts.idKinds ?? ["bvn", "nin"], confirmKinds: opts.confirmKinds ?? ["bvn"], documents: true },
+    manifest: { provider: "fake", idKinds: opts.idKinds ?? ["bvn", "nin"], confirmKinds: opts.confirmKinds ?? ["bvn"], documents: true, documentNames: opts.documentNames ?? true },
     async lookupId({ kind, number }) {
       if (number.endsWith("99")) return unknown("fake kyc: number ends 99");
       const found = await store.get<Identity | false>(FAKE_KYC_NS, idKey(kind, number));

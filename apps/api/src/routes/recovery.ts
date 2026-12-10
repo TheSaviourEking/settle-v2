@@ -26,8 +26,9 @@ const tokenOf = (c: Context): string => getCookie(c, RECOVERY_COOKIE) ?? "";
 /**
  * Account recovery for someone who lost their sign-in contact (unauthenticated). The cookie is set on start and
  * cleared when the attempt is done, dead or gone. Every step answers `{ step }` and nothing else: no user id,
- * name or contact, masked or not (pre-flight C18, C24). The use cases decide every refusal; the routes only add
- * the per-IP limits and the cookies.
+ * name or contact, masked or not (pre-flight C18, C24). Start and the reload read also answer `photo`, whether the
+ * photo-of-ID route is offered (the provider's, the same for every account). The use cases decide every refusal;
+ * the routes only add the per-IP limits and the cookies.
  */
 export function recoveryRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -45,21 +46,21 @@ export function recoveryRoutes(deps: AppDeps): Hono<AppEnv> {
     return c.json({ step });
   };
 
-  // `{}` and the cookie: the client shows the bank form next. The 10-per-IP-per-hour limit lives only here (C19).
+  // `{ photo }` and the cookie: the client shows the bank form next. The 10-per-IP-per-hour limit lives only here (C19).
   app.post("/recovery/start", origin, limitByIp(deps, RATE.recoveryStart), async (c) => {
-    const { token, expiresAt } = unwrap(await startRecovery(rdeps));
+    const { token, expiresAt, photo } = unwrap(await startRecovery(rdeps));
     const maxAge = Math.max(0, Math.floor((expiresAt.getTime() - deps.clock.now().getTime()) / 1000));
     setCookie(c, RECOVERY_COOKIE, token, { ...cookieOpts, maxAge });
-    return c.json({});
+    return c.json({ photo });
   });
 
-  // For a page reload: the step the attempt is at (`{}` at the bank form), as the step routes answer it.
+  // For a page reload: the step the attempt is at (none at the bank form), as the step routes answer it, and `photo`.
   app.get("/recovery", limitByIp(deps, RATE.publicRead), async (c) => {
     const o = await recoveryStatus(rdeps, tokenOf(c));
     if (o.kind === "rejected" && o.code === "RECOVERY_EXPIRED") clearRecoveryCookie(c);
-    const { step } = unwrap(o);
+    const { step, photo } = unwrap(o);
     if (step === "done" || step === "dead") clearRecoveryCookie(c);
-    return c.json(step === undefined ? {} : { step });
+    return c.json(step === undefined ? { photo } : { step, photo });
   });
 
   // Each try resolves an account with the bank directory: limited like `/banks/resolve`, in the same bucket.

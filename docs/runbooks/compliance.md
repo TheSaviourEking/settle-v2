@@ -28,7 +28,7 @@ Rules shared by every command:
 |---|---|---|---|
 | `pnpm ops:cases [--open]` | nothing | none | no |
 | `pnpm ops:case:close <caseId> --note <text>` | closes one case; refuses a `not_me` case (`ops unfreeze` closes it) | `case:close` (subject: the case) | no |
-| `pnpm ops:kyc:decide <checkId> approve\|reject --note <text>` | decides a check (section 3) | `kyc:decide:approve`, `kyc:decide:reject`, or `kyc:decide:approve:{outcome}` when the outcome differs (`id_in_use`, `id_mismatch`, `mismatch`, `rejected_no_target`) (subject: the check, the NIN row for a pair) | yes |
+| `pnpm ops:kyc:decide <checkId> approve\|reject --note <text> [--yes]` | decides a check (section 3); approving a document needs `--yes` | `kyc:decide:approve`, `kyc:decide:reject`, or `kyc:decide:approve:{outcome}` when the outcome differs (`id_in_use`, `id_mismatch`, `mismatch`, `rejected_no_target`) (subject: the check, the NIN row for a pair); for a document also `kyc:decide:read` (subject: the check), for the lines it prints | yes |
 | `pnpm ops:unfreeze <username> --note <text> [--release-recovery <attemptId>]... --yes` | clears the freeze (section 5) | `unfreeze` (subject: the user), plus `unfreeze:release-recovery` per released attempt (subject: the attempt); the dry run (no `--yes`) audits `unfreeze:read-contacts` (subject: the user) | yes |
 | `pnpm ops:id:release <username> [--kind bvn\|nin] --note <text> --yes` | frees verified IDs (section 7) | `id:release:nin`, `id:release:bvn` or `id:release:nin+bvn` (subject: the user) | no |
 | `pnpm ops:recovery:held [<username>] [--note <text>]` | nothing | `recovery:held` (subject: the user, or `list`) | yes |
@@ -87,6 +87,30 @@ part-way says so: run the same command again to finish it.
 - **A document** (`pending` or `review`): approve has the same effect as an automatic approval (Tier 3, or a
   recovery's identity proved). Approving a recovery document only records the pass: the worker's sweep completes the
   recovery within a minute. A recovery document with no attempt, no user or no verified account is rejected instead.
+  Before it decides a document, the command prints what there is to go on, masked, and audits that read
+  (`kyc:decide:read`). **Approving a document needs `--yes`**: run it without `--yes` first, read the lines, then
+  decide. Reject needs no `--yes`.
+  ```sh
+  pnpm ops:kyc:decide <checkId> approve --note "case <case id>"
+  # document <check id> for tier3|recovery: review; vendor verdict approved|review|rejected|none
+  # verified name: <the names on the user's verified bank accounts>
+  # recovery <attempt id> at awaiting_review via document; bank 058 ···6789 (<account name>)   (recovery only)
+  # call the account's contacts before approving: email a···@example.com, phone ···1111         (recovery only)
+  ```
+  We keep no image and the vendor's document check gives us no name, so the vendor's verdict is the only evidence:
+  `approved` means a valid document whose face matches the selfie, and nothing more. It does not say whose document
+  it is.
+  - **Tier 3 document: the criterion.** Approve only when the vendor verdict is `approved` and the account already
+    holds Tier 2 (its NIN's name matched the verified name printed). Reject anything else (`review`, `rejected`,
+    `none`): the user can send new photos. The account is the user's own, signed in, and Tier 3 stays behind the
+    `tier3Enabled` flag.
+  - **Recovery document: call the old contacts first.** With today's vendor the recovery photo route is switched off
+    (the vendor's document check reads no name, so the step-1 account match cannot run; staging check S11b), so a
+    recovery document case should not arise. If one is left over from before: an `approved` verdict proves only that
+    someone holds a valid ID with their own face. **Never approve a recovery document on the verdict alone.** First
+    call one of the contacts printed (the account's contacts now, the ones the recovery would replace), as
+    `recovery:release` requires, and approve only when that person confirms they are recovering their own account.
+    If no one answers or they did not ask, reject.
 - **A person-screen hit** (`screen_review`): approve when the user is not the listed person (a namesake: different
   date of birth or other details); it applies Tier 2 in the same command.
 - **`id_review` cases** (a NIN and BVN pair): run `kyc:decide <NIN or BVN check id> approve|reject --note`. Either row
@@ -316,7 +340,7 @@ Do nothing: no money is affected, and users retry.
 
 We never store ID or selfie images: the document routes pass them to the vendor (Dojah: document analysis and photo
 ID verification) and drop them; they never reach our database, disk or logs. What we keep is the check row (status,
-decision, our check id).
+decision, our check id). So a person deciding a document sees no image: only what `kyc:decide` prints (section 3).
 
 The vendor's public API documents no retention period and no deletion endpoint. **Before launch, get the retention
 period and the deletion channel in writing from the vendor and record them here.** Until then, a deletion request (a
@@ -394,5 +418,6 @@ After each deploy, against the deployed origin (`https://<host>`):
    rm big.bin
    ```
    The api reads the whole body, then refuses the zero-filled file as not a photo: **422** (`UPLOAD_INVALID`, a JSON
-   `error` body) means Caddy let it through. **413 means Caddy's upload matcher is wrong**: fix `deploy/Caddyfile`
+   `error` body) means Caddy let it through. (The photos are checked first, so this holds while the recovery photo
+   route is switched off too.) **413 means Caddy's upload matcher is wrong**: fix `deploy/Caddyfile`
    before anyone tries Tier 3 or a document recovery. Nothing is ever sent to the vendor by this check.

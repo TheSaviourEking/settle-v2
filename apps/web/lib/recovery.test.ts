@@ -3,6 +3,7 @@ import { ApiError } from "./api";
 import { ID_NAMES } from "./copy";
 import {
   contactBody,
+  deadLede,
   fromText,
   heldLine,
   heldOf,
@@ -11,6 +12,7 @@ import {
   leftText,
   maskTyped,
   notMeViewOf,
+  photoOffered,
   refusalOf,
   triesLeft,
   triesLine,
@@ -41,6 +43,32 @@ describe("the recovery steps", () => {
     expect(waitingKind("photo")).toBe("photo");
     expect(waitingKind("id")).toBe("person");
     expect(waitingKind(null)).toBe("reload");
+  });
+});
+
+describe("the photo route (C1)", () => {
+  it("is offered only when start or the reload read says so", () => {
+    expect(photoOffered({ photo: true })).toBe(true);
+    expect(photoOffered({ step: "identity", photo: true })).toBe(true);
+    expect(photoOffered({ photo: false })).toBe(false);
+    // An answer without it, or anything else, hides it.
+    expect(photoOffered({})).toBe(false);
+    expect(photoOffered({ step: "identity" })).toBe(false);
+    expect(photoOffered({ photo: "true" })).toBe(false);
+    expect(photoOffered(null)).toBe(false);
+  });
+
+  it("the ended attempt names a photo only when it is offered", () => {
+    expect(deadLede(true)).toBe(`Start again with a photo of your ID, or try your number again tomorrow. ${SAFE}`);
+    expect(deadLede(false)).toBe(`Try your number again tomorrow. ${SAFE}`);
+    expect(deadLede(false)).not.toContain("photo");
+  });
+
+  it("a photo the API says is not offered hides the route and goes back to the ID step, in the API's words", () => {
+    const text = `We can't check a photo of your ID right now. Use your ${ID_NAMES.nin} or ${ID_NAMES.bvn} instead. ${SAFE}`;
+    expect(refusalOf("photo", err("VERIFICATION_UNAVAILABLE", text, 503, { kind: "document" }))).toEqual({ kind: "noPhoto", text });
+    // Any other unavailable answer stays on its step.
+    expect(refusalOf("id", err("VERIFICATION_UNAVAILABLE", "x", 503, { kind: "nin" }))).toEqual({ kind: "here", on: "field", text: "x" });
   });
 });
 

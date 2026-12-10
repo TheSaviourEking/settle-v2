@@ -12,6 +12,7 @@ import { ID_NAMES, PHONE_RULES, type IdKind } from "../../lib/copy";
 import { canSend, photoParts, type Photos, type Shot } from "../../lib/photos";
 import {
   contactBody,
+  deadLede,
   fromText,
   heldLine,
   heldOf,
@@ -19,6 +20,7 @@ import {
   idLengthError,
   leftText,
   maskTyped,
+  photoOffered,
   RECOVERY_COPY,
   refusalOf,
   triesLeft,
@@ -34,8 +36,11 @@ import {
 } from "../../lib/recovery";
 import { firstName } from "../../lib/send";
 
-/** Every recovery answer: `{}` at the bank form, else `{ step }`. Never a name or a contact (C18). */
-type Answer = { step?: RecoveryStep };
+/**
+ * Every recovery answer: `{}` at the bank form, else `{ step }`. Start and the reload read add `photo`, whether the
+ * photo-of-ID route is offered. Never a name or a contact (C18).
+ */
+type Answer = { step?: RecoveryStep; photo?: boolean };
 /** The new contact as typed on this page: the only place the page can show it from. */
 type Typed = { mode: ContactMode; value: string };
 /** Words a step keeps on its own screen: on the field, or under the form. */
@@ -78,6 +83,8 @@ export default function Recover() {
   const [route, setRoute] = useState<Route | null>(null);
   const [typed, setTyped] = useState<Typed | null>(null);
   const [starting, setStarting] = useState(false);
+  // The photo route, as start and the reload read answer it: hidden until the API says it is offered.
+  const [photo, setPhoto] = useState(false);
   // Tries left are known only for an attempt this page has seen since its start: a reload knows neither.
   const seen = useRef(0);
   const known = useRef(false);
@@ -96,7 +103,10 @@ export default function Recover() {
   // On load and on every reload: where the attempt stands. No live attempt (no cookie yet) is the start.
   useEffect(() => {
     api<Answer>("/recovery")
-      .then((r) => go(viewOf(r.step, null)))
+      .then((r) => {
+        setPhoto(photoOffered(r));
+        go(viewOf(r.step, null));
+      })
       .catch((e: unknown) => {
         const r = refusalOf("start", e);
         if (r.kind === "start" && r.off) setStart({ text: r.text, off: true });
@@ -110,7 +120,8 @@ export default function Recover() {
     if (starting) return;
     setStarting(true);
     try {
-      await api<Answer>("/recovery/start", { method: "POST" });
+      const r = await api<Answer>("/recovery/start", { method: "POST" });
+      setPhoto(photoOffered(r));
       seen.current = 0;
       known.current = true;
       routeRef.current = null;
@@ -145,7 +156,10 @@ export default function Recover() {
           setStart({ text: r.text, off: r.off });
           go("start");
         } else if (r.kind === "resume") go(viewOf(r.step, routeRef.current), { text: r.text, calm: true, field: false });
-        else go("contact", { text: r.text, calm: false, field: true });
+        else if (r.kind === "noPhoto") {
+          setPhoto(false);
+          go("id", { text: r.text, calm: false, field: false });
+        } else go("contact", { text: r.text, calm: false, field: true });
         return null;
       }
     },
@@ -184,8 +198,8 @@ export default function Recover() {
               <li>
                 <b>
                   Your {ID_NAMES.nin} or {ID_NAMES.bvn}.
-                </b>{" "}
-                Or a photo of your ID and a selfie, checked by a person.
+                </b>
+                {photo ? " Or a photo of your ID and a selfie, checked by a person." : null}
               </li>
               <li>
                 <b>A new phone or email.</b> Your codes go there from now on.
@@ -220,7 +234,7 @@ export default function Recover() {
     case "id":
       return (
         <Shell>
-          <IdStep key={key} arrival={arrival} run={run} onRestart={() => void begin()} onPhoto={() => go("photo")} onStep={(s) => onStep(s, "id")} />
+          <IdStep key={key} arrival={arrival} run={run} onRestart={() => void begin()} {...(photo ? { onPhoto: () => go("photo") } : {})} onStep={(s) => onStep(s, "id")} />
         </Shell>
       );
     case "photo":
@@ -268,7 +282,7 @@ export default function Recover() {
           <div className="su app-viewin" key={key}>
             <div className="su-gap" />
             <h1 className="title">{RECOVERY_COPY.deadTitle}</h1>
-            <p className="lede">{RECOVERY_COPY.deadLede}</p>
+            <p className="lede">{deadLede(photo)}</p>
             <div className="su-foot">
               <Button block disabled={starting} onClick={() => void begin()}>
                 Start again
@@ -408,7 +422,8 @@ function IdStep({
   arrival: Arrival | null;
   run: Run;
   onRestart: () => void;
-  onPhoto: () => void;
+  /** Absent when the photo route is not offered: the option is not shown. */
+  onPhoto?: () => void;
   onStep: (s: RecoveryStep | undefined) => void;
 }) {
   const [kind, setKind] = useState<IdKind>("nin");
@@ -476,9 +491,11 @@ function IdStep({
         <Button type="submit" block disabled={busy}>
           {busy ? "Checking" : "Check"}
         </Button>
-        <Button variant="quiet" disabled={busy} onClick={onPhoto}>
-          Use a photo of my ID instead
-        </Button>
+        {onPhoto ? (
+          <Button variant="quiet" disabled={busy} onClick={onPhoto}>
+            Use a photo of my ID instead
+          </Button>
+        ) : null}
       </div>
     </form>
   );

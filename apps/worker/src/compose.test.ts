@@ -294,7 +294,7 @@ describe("composeWorker kyc wiring", () => {
     const p = providerFetch();
     const real = await composeWorker(env({ ...REAL, ...KYC }), { db: t.db, log, fetch: p.fetch });
     try {
-      expect(real.deps.kyc.manifest).toEqual({ provider: "dojah", idKinds: ["nin"], confirmKinds: ["bvn"], documents: true });
+      expect(real.deps.kyc.manifest).toEqual({ provider: "dojah", idKinds: ["nin"], confirmKinds: ["bvn"], documents: true, documentNames: false });
       // The api mints the document reference; the worker reads the verdict back from it, with no vendor call.
       expect(await real.deps.kyc.documentResult("doc_0192f0a0-0000-7000-8000-00000000d0c1:review")).toEqual({ kind: "ok", value: { status: "review", name: null } });
       expect(await real.deps.screening.screenPerson({ name: { first: "Ada", middle: null, last: "Okafor" }, dob: null, country: "NG" })).toEqual({ kind: "ok", value: { result: "clear" } });

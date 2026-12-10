@@ -134,8 +134,22 @@ number.
   accounts gets two sets of tries.
 - **A try refused by the guard, the try cap or the call budget is a counted failed try** with the no-match answer and
   no call (Task 8), so a refusal looks exactly like a wrong number.
-- A document's name is matched only against the step-1 account's name. A document on an attempt with no user, or on
-  an account that is not one verified account of that user, is rejected by the poll and never completes.
+- **Recovery by a photo of an ID is offered only when the provider reports the name a document shows**
+  (`KycManifest.documentNames`, `recoveryPhotoOffered`). That name would be matched against the step-1 account's name
+  only. The current vendor's document check gives no reliable name (staging check S11b), so its manifest says
+  `documentNames: false`: the photo route is switched off. `POST /v1/recovery/document` answers
+  VERIFICATION_UNAVAILABLE (`detail.kind` "document"), start and `GET /v1/recovery` answer `photo: false` so the page
+  hides the option, and the no-match copy names no photo. Without the name, every recovery document would reach a
+  person with nothing to compare (we keep no image), and a valid document with a matching selfie says nothing about
+  whose account it is. A recovery document left over from before is decided with `ops kyc:decide`, which prints the
+  vendor's verdict, the verified name, the attempt's masked bank account and the contacts to call, audits that read
+  and needs `--yes` to approve; the runbook requires calling the old contacts first.
+- **Future work, gated on staging S11b:** restore the name match. `submitDocument` returns the name the analysis
+  read, synchronously; `recoveryDocument` (and `submitTier3`) match it at submit time against the step-1 account's
+  name and store only the verdict (`name_match` or `name_mismatch`) beside an HMAC-authenticated `providerRef`; the
+  manifest then says `documentNames: true`.
+- A document on an attempt with no user, or on an account that is not one verified account of that user, is rejected
+  by the poll and never completes.
 
 ### Completing recovery, and the holds (D12)
 

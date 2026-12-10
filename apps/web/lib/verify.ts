@@ -14,6 +14,8 @@ export interface VerificationView {
   /** The Tier 2 IDs a Tier 2 (or higher) account still lacks under today's rules; [] at Tier 1. */
   missing: IdKind[];
   tier3Enabled: boolean;
+  /** Recovery by a photo of an ID is offered. */
+  recoveryPhoto: boolean;
 }
 
 /** `GET /v1/limits`, as the API sends it: micro-USD strings. */

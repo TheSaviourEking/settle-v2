@@ -115,7 +115,7 @@ describe("verification routes", () => {
     expect(await json(await verifyId(ada, { nin: ADA_NIN, bvn: null }))).toEqual({ tier: 2 });
     expect(await view(ada)).toMatchObject({ tier: 2, idKinds: ["nin"], missing: [] });
     await fakes().flags.set({ tier2RequiresBvn: true });
-    expect(await view(ada)).toEqual({ tier: 2, pending: null, inReview: false, idKinds: ["nin", "bvn"], missing: ["bvn"], tier3Enabled: false });
+    expect(await view(ada)).toEqual({ tier: 2, pending: null, inReview: false, idKinds: ["nin", "bvn"], missing: ["bvn"], tier3Enabled: false, recoveryPhoto: true });
   });
 
   it("verify shows inReview while a person screen case is open", async () => {
@@ -143,7 +143,7 @@ describe("verification routes", () => {
     const ada = await signUpUser(api, "ada");
     // What the composition wires with PROVIDERS=real: no KYC vendor is chosen yet.
     const res = await appWith({ kyc: createUnconfiguredKyc() })("GET", "/v1/verify", ada);
-    expect(VerificationResponse.parse(await res.json())).toMatchObject({ tier: 1, idKinds: [] });
+    expect(VerificationResponse.parse(await res.json())).toMatchObject({ tier: 1, idKinds: [], recoveryPhoto: false });
   });
 
   it("verify document takes the photos and address as multipart, and the check shows as pending", async () => {

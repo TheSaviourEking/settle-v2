@@ -37,7 +37,11 @@ const ninWith = (entity: Record<string, unknown>): Handler => () => json({ entit
 
 describe("manifest", () => {
   it("is the brief's manifest", () => {
-    expect(makeDojah(routes).kyc.manifest).toEqual({ provider: "dojah", idKinds: ["nin"], confirmKinds: ["bvn"], documents: true });
+    expect(makeDojah(routes).kyc.manifest).toEqual({ provider: "dojah", idKinds: ["nin"], confirmKinds: ["bvn"], documents: true, documentNames: false });
+  });
+
+  it("reads no name from a document, so recovery by photo is not offered (C1)", () => {
+    expect(makeDojah(routes).kyc.manifest.documentNames).toBe(false);
   });
 
   afterEach(() => {

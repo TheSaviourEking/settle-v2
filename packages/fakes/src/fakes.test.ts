@@ -190,8 +190,8 @@ for (const mode of ["memory", "postgres"] as const) {
       });
 
       it("createFakeKyc takes idKinds and confirmKinds", () => {
-        expect(createFakeKyc({ ...shared(), idKinds: ["nin"], confirmKinds: [] }).manifest).toEqual({ provider: "fake", idKinds: ["nin"], confirmKinds: [], documents: true });
-        expect(createFakeKyc(shared()).manifest).toEqual({ provider: "fake", idKinds: ["bvn", "nin"], confirmKinds: ["bvn"], documents: true });
+        expect(createFakeKyc({ ...shared(), idKinds: ["nin"], confirmKinds: [] }).manifest).toEqual({ provider: "fake", idKinds: ["nin"], confirmKinds: [], documents: true, documentNames: true });
+        expect(createFakeKyc(shared()).manifest).toEqual({ provider: "fake", idKinds: ["bvn", "nin"], confirmKinds: ["bvn"], documents: true, documentNames: true });
       });
 
       it("fake confirmId matches the same person", async () => {

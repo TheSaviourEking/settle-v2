@@ -14,6 +14,12 @@ export const RECOVERY_STEPS = ["identity", "contact", "verify", "awaiting_review
 export type RecoveryStep = (typeof RECOVERY_STEPS)[number];
 export const isRecoveryStep = (s: unknown): s is RecoveryStep => typeof s === "string" && (RECOVERY_STEPS as readonly string[]).includes(s);
 
+/**
+ * Whether the photo-of-ID route is offered, as `POST /v1/recovery/start` and `GET /v1/recovery` answer it (`photo`).
+ * Anything but `true` hides it: an answer without it (an older API) offers no route a person could not finish.
+ */
+export const photoOffered = (answer: unknown): boolean => typeof answer === "object" && answer !== null && (answer as { photo?: unknown }).photo === true;
+
 /** The way the person proved who they are on this page: their NIN or BVN, or a photo of their ID. */
 export type Route = "id" | "photo";
 /** The screens of the flow. `done` reads /me to choose between the held screen and "sign in". */
@@ -75,9 +81,14 @@ export const RECOVERY_COPY = {
   /** The third failed try, for every account. */
   deadTitle: "For your safety, this attempt has ended.",
   deadLede: `Start again with a photo of your ID, or try your number again tomorrow. ${SAFE}`,
+  /** The same, when the photo route is not offered. */
+  deadLedeNoPhoto: `Try your number again tomorrow. ${SAFE}`,
   /** The bank list didn't load. */
   banksFailed: `We couldn't load the banks just now. ${SAFE} Try again.`,
 } as const;
+
+/** The words under the ended attempt's title: the photo route is named only when it is offered. */
+export const deadLede = (photo: boolean): string => (photo ? RECOVERY_COPY.deadLede : RECOVERY_COPY.deadLedeNoPhoto);
 
 /** The help under the ID field. */
 export const idHelp = `Use the ${ID_NAMES.nin} or ${ID_NAMES.bvn} you verified with. If you never verified one, use your ${ID_NAMES.nin}.`;
@@ -100,7 +111,9 @@ export type Refusal =
   /** CONFLICT: the attempt is at `step` (the bank form without one); the page goes there and says so calmly. */
   | { kind: "resume"; step: RecoveryStep | undefined; text: string }
   /** CONTACT_IN_USE: back at the contact form, on the field. */
-  | { kind: "contact"; text: string };
+  | { kind: "contact"; text: string }
+  /** The photo route is not offered (VERIFICATION_UNAVAILABLE, `detail.kind` "document"): hide it, back at the ID step. */
+  | { kind: "noPhoto"; text: string };
 
 const NO_ANSWER_CODES = new Set(["NETWORK", "INTERNAL", "UNKNOWN"]);
 
@@ -129,6 +142,8 @@ export function refusalOf(at: At, e: unknown): Refusal {
       return { kind: "contact", text: said(e) };
     case "CODE_EXPIRED":
       return { kind: "here", on: "field", text: said(e), resend: true };
+    case "VERIFICATION_UNAVAILABLE":
+      if (e.detail?.["kind"] === "document") return { kind: "noPhoto", text: said(e) };
   }
   const onField = at === "id" || (at === "contact" && e.code === "VALIDATION") || (at === "code" && (e.code === "CODE_INVALID" || e.code === "VALIDATION"));
   return { kind: "here", on: onField ? "field" : "form", text: said(e) };

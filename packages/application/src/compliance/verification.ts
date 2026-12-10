@@ -1,6 +1,7 @@
 import { ok, type Outcome, type VerificationView } from "@settle/contracts";
 import type { Clock, IdKind, KycProvider, UnitOfWork } from "@settle/ports";
 import { refuse } from "../payouts/refusal.js";
+import { recoveryPhotoOffered } from "../recovery/attempt.js";
 import { missingIdsFor } from "./limits.js";
 import { IN_REVIEW_CASES } from "./verifyId.js";
 
@@ -24,6 +25,7 @@ function idKindsOf(kyc: KycProvider, requiresBvn: boolean): IdKind[] {
  *    recovery check).
  *  - `inReview`: an open case a person is looking at (`IN_REVIEW_CASES`).
  *  - `missing`: the Tier 2 IDs a user at Tier 2 or above lacks under the flag in force (`missingIdsFor`), `[]` at Tier 1.
+ *  - `recoveryPhoto`: whether recovery by a photo of an ID is offered (`recoveryPhotoOffered`).
  * NOT_FOUND for an unknown user.
  */
 export async function verificationView(deps: VerificationDeps, userId: string): Promise<Outcome<VerificationView>> {
@@ -41,6 +43,7 @@ export async function verificationView(deps: VerificationDeps, userId: string): 
       idKinds: idKindsOf(deps.kyc, flags.tier2RequiresBvn),
       missing: await missingIdsFor(r, userId, profile.tier, flags),
       tier3Enabled: flags.tier3Enabled,
+      recoveryPhoto: recoveryPhotoOffered(deps.kyc),
     };
   });
   return view ? ok(view) : refuse("NOT_FOUND", "Not found");

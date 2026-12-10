@@ -41,12 +41,22 @@ const CODE_RE = /^\d{6}$/;
 const SAFE = "Your money is safe.";
 
 /**
- * The `recover.id` refusal. Every failed try answers exactly this, whatever failed and whoever the account is (D10),
- * and it tells everyone to wait a minute, because a try within the minute is refused and counted.
+ * Whether recovery by a photo of an ID is offered: the provider checks documents and reports the name a document
+ * shows, which the poll matches against the step-1 account (D11). Without the name a person approving the check would
+ * have nothing to compare (the images are not kept), so the route is not offered at all. It depends on the provider
+ * only, so it is the same for every account and every attempt.
  */
-const NO_MATCH = `We couldn't match these details to a Settle account. Check the bank account and number, or use a photo of your ID. Wait a minute before you try again. ${SAFE}`;
+export const recoveryPhotoOffered = (kyc: Pick<KycProvider, "manifest">): boolean => kyc.manifest.documents && kyc.manifest.documentNames;
+
+/**
+ * The `recover.id` refusal. Every failed try answers exactly this, whatever failed and whoever the account is (D10),
+ * and it tells everyone to wait a minute, because a try within the minute is refused and counted. It names the photo
+ * route only when that route is offered (`recoveryPhotoOffered`).
+ */
+const noMatchText = (photo: boolean): string =>
+  `We couldn't match these details to a Settle account. Check the bank account and number${photo ? ", or use a photo of your ID" : ""}. Wait a minute before you try again. ${SAFE}`;
 /** The third failure ends the attempt (`detail.step` "dead"), for a null user as for a real one. */
-const noMatch = (dead: boolean) => refuse("RECOVERY_NO_MATCH", NO_MATCH, dead ? { step: "dead" } : undefined);
+const noMatch = (dead: boolean, photo: boolean) => refuse("RECOVERY_NO_MATCH", noMatchText(photo), dead ? { step: "dead" } : undefined);
 /** A step out of order. Its step is answered, except the internal `bank`. */
 const wrongStep = (s: RecoveryAttemptStep) => refuse("CONFLICT", `That step isn't open on this recovery. ${SAFE}`, s === "bank" ? undefined : { step: s });
 const badKind = () => refuse("VALIDATION", `Choose your ${ID_NAMES.nin} or ${ID_NAMES.bvn}.`);
@@ -55,15 +65,18 @@ const badBank = () => refuse("VALIDATION", "Choose your bank and enter your 10-d
 const bankUnresolved = () => refuse("BANK_ACCOUNT_UNRESOLVED", "We couldn't find that bank account. Check the bank and the number and try again.");
 const bankUnavailable = () => refuse("PROVIDER_UNAVAILABLE", `We couldn't check that bank account right now. Try again shortly. ${SAFE}`);
 /**
- * The provider cannot answer this kind at all: no try is spent and no retry is promised (R6). It names the other ways
- * in instead, the same words for every account. The web shows this message as it comes.
+ * The provider cannot answer this kind at all, or the photo route is not offered (`recoveryPhotoOffered`): no try is
+ * spent and no retry is promised (R6). It names the other ways in instead, the same words for every account. The web
+ * shows this message as it comes.
  */
-const notOffered = (kind: IdKind) =>
-  refuse(
-    "VERIFICATION_UNAVAILABLE",
-    `We can't check a ${ID_NAMES[kind]} right now. Use your ${ID_NAMES[kind === "nin" ? "bvn" : "nin"]} if you verified one, or a photo of your ID. ${SAFE}`,
-    { kind },
-  );
+const notOffered = (kind: IdKind | "document", photo: boolean) =>
+  kind === "document"
+    ? refuse("VERIFICATION_UNAVAILABLE", `We can't check a photo of your ID right now. Use your ${ID_NAMES.nin} or ${ID_NAMES.bvn} instead. ${SAFE}`, { kind })
+    : refuse(
+        "VERIFICATION_UNAVAILABLE",
+        `We can't check a ${ID_NAMES[kind]} right now. Use your ${ID_NAMES[kind === "nin" ? "bvn" : "nin"]} if you verified one${photo ? ", or a photo of your ID" : ""}. ${SAFE}`,
+        { kind },
+      );
 /** No answer this time: no try is spent. The same for every account (D6, pre-flight C8). */
 const unavailable = (kind?: IdKind) =>
   refuse("VERIFICATION_UNAVAILABLE", `We couldn't check that right now, and this try doesn't count. Try again shortly. ${SAFE}`, kind ? { kind } : undefined);
@@ -108,9 +121,10 @@ type Bucket = { bucket: string; limit: number; windowMs: number };
  * Starts an attempt at the internal step `bank` (never answered: the client shows the bank form next) and
  * answers its token, which the route puts in the `settle_recovery` cookie; only its SHA-256 is stored. It lasts
  * `recoveryAttemptSeconds`, until `expiresAt` (the cookie's lifetime). RECOVERY_OFF unless `recoveryEnabled` and
- * a not-me secret is configured. The per-IP limit is the route's (pre-flight C19).
+ * a not-me secret is configured. The per-IP limit is the route's (pre-flight C19). `photo` says whether the photo
+ * route is offered (`recoveryPhotoOffered`), so the page offers it only then.
  */
-export async function startRecovery(deps: RecoveryDeps): Promise<Outcome<{ token: string; expiresAt: Date }>> {
+export async function startRecovery(deps: RecoveryDeps): Promise<Outcome<{ token: string; expiresAt: Date; photo: boolean }>> {
   const now = deps.clock.now();
   const token = Buffer.from(deps.random.bytes(32)).toString("base64url");
   const id = newId();
@@ -123,7 +137,7 @@ export async function startRecovery(deps: RecoveryDeps): Promise<Outcome<{ token
   });
   if (!expiresAt) return recoveryOff();
   deps.log.info("recovery.start", { attemptId: id });
-  return ok({ token, expiresAt });
+  return ok({ token, expiresAt, photo: recoveryPhotoOffered(deps.kyc) });
 }
 
 /** The live attempt (not expired, not dead), unlocked, with recovery still on. */
@@ -137,14 +151,15 @@ async function liveAttempt(deps: Pick<RecoveryDeps, "uow" | "clock" | "notMeToke
 const isAttempt = (x: Outcome<never> | RecoveryAttempt): x is RecoveryAttempt => !("kind" in x);
 
 /**
- * Where a live attempt stands, for a page reload: `{ step }` as the step routes answer it, or `{}` at the internal
- * `bank` step (as start answers: the bank form). RECOVERY_EXPIRED for an ended, dead or unknown attempt and
- * RECOVERY_OFF, as every step. Read-only, and nothing about the account.
+ * Where a live attempt stands, for a page reload: `{ step }` as the step routes answer it, or no step at the internal
+ * `bank` step (as start answers: the bank form), with `photo` as start answers it. RECOVERY_EXPIRED for an ended,
+ * dead or unknown attempt and RECOVERY_OFF, as every step. Read-only, and nothing about the account.
  */
-export async function recoveryStatus(deps: Pick<RecoveryDeps, "uow" | "clock" | "notMeTokenSecret">, token: string): Promise<Outcome<{ step?: RecoveryStep }>> {
+export async function recoveryStatus(deps: Pick<RecoveryDeps, "uow" | "clock" | "notMeTokenSecret" | "kyc">, token: string): Promise<Outcome<{ step?: RecoveryStep; photo: boolean }>> {
   const a = await liveAttempt(deps, token);
   if (!isAttempt(a)) return a;
-  return ok(a.step === "bank" ? {} : { step: a.step });
+  const photo = recoveryPhotoOffered(deps.kyc);
+  return ok(a.step === "bank" ? { photo } : { step: a.step, photo });
 }
 
 /**
@@ -184,11 +199,11 @@ export async function recoveryBank(deps: RecoveryDeps, token: string, i: { bankC
 }
 
 /** One failed try, in the caller's transaction: `identity_tries + 1`, and the third ends the attempt. */
-async function failTry(r: Repos, a: RecoveryAttempt): Promise<Outcome<never>> {
+async function failTry(r: Repos, a: RecoveryAttempt, photo: boolean): Promise<Outcome<never>> {
   const tries = a.identityTries + 1;
   const dead = tries >= RECOVERY_IDENTITY_TRIES;
   await r.recovery.advanceAttempt(a.id, "identity", { identityTries: tries, ...(dead ? { step: "dead" as const } : {}) });
-  return noMatch(dead);
+  return noMatch(dead, photo);
 }
 
 /** The pass: step `contact`, and when it passed (set once). */
@@ -224,7 +239,8 @@ export async function recoveryIdentity(deps: RecoveryDeps, token: string, i: { k
   const kind: IdKind = i.kind;
   if (typeof i.number !== "string" || !ELEVEN_DIGITS.test(i.number)) return badNumber(kind);
   const number = i.number;
-  if (kind === "nin" && !deps.kyc.manifest.idKinds.includes("nin")) return notOffered("nin");
+  const photo = recoveryPhotoOffered(deps.kyc);
+  if (kind === "nin" && !deps.kyc.manifest.idKinds.includes("nin")) return notOffered("nin", photo);
   const sha = sha256Hex(token);
   const checkId = newId();
 
@@ -242,7 +258,7 @@ export async function recoveryIdentity(deps: RecoveryDeps, token: string, i: { k
     const calls: Bucket[] = kind === "nin" ? [{ bucket: bankBucket("recovery:calls", a), limit: ID_CALLS_PER_DAY, windowMs: DAY_MS }] : [];
     if (!(await r.identity.consumeRate([tries, ...calls, guard], now))) {
       deps.log.info("recovery.identity", { attemptId: a.id, outcome: "refused" });
-      return stop(await failTry(r, a));
+      return stop(await failTry(r, a, photo));
     }
     if (kind === "nin") return { attemptId: a.id, now, refunds: [tries.bucket, guard.bucket] };
 
@@ -251,7 +267,7 @@ export async function recoveryIdentity(deps: RecoveryDeps, token: string, i: { k
     const pass = a.userId !== null && held === "match";
     await recordTry(r, a, { id: checkId, kind: "bvn", number, status: pass ? "matched" : "mismatch", at: now });
     deps.log.info("recovery.identity", { attemptId: a.id, checkId, outcome: pass ? "matched" : "mismatch" });
-    return stop(pass ? await passTry(r, a, now) : await failTry(r, a));
+    return stop(pass ? await passTry(r, a, now) : await failTry(r, a, photo));
   });
   if (isStop(gate)) return gate.stop;
 
@@ -286,7 +302,7 @@ export async function recoveryIdentity(deps: RecoveryDeps, token: string, i: { k
     }
     await recordTry(r, a, { id: checkId, kind: "nin", number, status, at: now });
     deps.log.info("recovery.identity", { attemptId: a.id, checkId, outcome: status });
-    return status === "matched" ? passTry(r, a, now) : failTry(r, a);
+    return status === "matched" ? passTry(r, a, now) : failTry(r, a, photo);
   });
 }
 
@@ -301,6 +317,8 @@ async function refund(deps: Pick<RecoveryDeps, "uow">, buckets: readonly string[
  * Step 2, the other route: an ID document and a selfie (D11). The check id is generated first and sent as `ref`
  * (D1); the check is stored `pending` (purpose `recovery`, the user null for a null attempt: the poll rejects it,
  * pre-flight C7) and the attempt moves to `contact`. The poll approves it against the step-1 account's name only.
+ *  - Offered only when `recoveryPhotoOffered`: otherwise, once the photos are JPEG or PNG, VERIFICATION_UNAVAILABLE
+ *    (`detail.kind` "document"), naming the ID route instead, before the attempt is read or anything is spent.
  *  - The limits are keyed on the step-1 bank account, the same for every attempt: the daily cap
  *    (`recovery:documents:bank:{k}`, RATE_LIMITED "too many times today") first, then the 30 s guard
  *    (`recovery:document:bank:{k}`, RATE_LIMITED "wait a minute"). A refusal submits and stores nothing and the
@@ -313,7 +331,7 @@ async function refund(deps: Pick<RecoveryDeps, "uow">, buckets: readonly string[
  */
 export async function recoveryDocument(deps: RecoveryDeps, token: string, i: { front: Uint8Array; back?: Uint8Array; selfie: Uint8Array }): Promise<Outcome<{ step: RecoveryStep }>> {
   if (!isUploadImage(i.front) || !isUploadImage(i.selfie) || (i.back !== undefined && !isUploadImage(i.back))) return uploadInvalid();
-  if (!deps.kyc.manifest.documents) return unavailable();
+  if (!recoveryPhotoOffered(deps.kyc)) return notOffered("document", false);
   const sha = sha256Hex(token);
 
   const gate = await deps.uow.run(async (r): Promise<Gate<{ step: RecoveryStep }> | { attempt: RecoveryAttempt; now: Date; cap: string; guard: string }> => {

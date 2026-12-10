@@ -7,7 +7,7 @@ describe("createUnconfiguredKyc", () => {
   it("unconfigured kyc confirmId is unknown with no confirmKinds, and kyc and screenPerson answer unknown", async () => {
     const kyc = createUnconfiguredKyc();
     const img = new Uint8Array([1]);
-    expect(kyc.manifest).toEqual({ provider: "unconfigured", idKinds: [], confirmKinds: [], documents: false });
+    expect(kyc.manifest).toEqual({ provider: "unconfigured", idKinds: [], confirmKinds: [], documents: false, documentNames: false });
     expect((await kyc.lookupId({ kind: "bvn", number: "22222222201" })).kind).toBe("unknown");
     expect((await kyc.lookupId({ kind: "nin", number: "22222222201" })).kind).toBe("unknown");
     expect((await kyc.confirmId({ kind: "bvn", number: "22222222201", name: { first: "Ada", middle: null, last: "Okonkwo" }, dob: null })).kind).toBe("unknown");

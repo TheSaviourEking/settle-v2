@@ -292,19 +292,56 @@ async function pairSummary(r: Repos, checkId: string): Promise<{ anchorId: strin
   return { anchorId: anchor.id, verdict: bvn.confirmVerdict, openCases: [...open].sort() };
 }
 
-const DECIDE_USAGE = "usage: pnpm ops:kyc:decide <checkId> approve|reject --note <text>";
+const DECIDE_USAGE = "usage: pnpm ops:kyc:decide <checkId> approve|reject --note <text> [--yes]";
 
 /**
- * `pnpm ops:kyc:decide <checkId> approve|reject --note <text>`: a person's decision on a document check (pending
- * or in review) or a Tier 2 ID try held for a person (the screen, or a BVN that only partly matched), through the
- * application's `settleCheck` (the same code as the automatic path). Either row of a NIN and BVN pair names the
- * try; before acting on one it prints the BVN's verdict and the try's open case kinds. Only this command applies
- * a pair: `case:close` on one of its cases never does. Needs the PII keys: approving an ID check opens the held
- * numbers to claim them. Approving a recovery document only records the pass (`identity_passed_at`): the worker's
- * sweep completes the recovery with its own not-me secret, so ops never holds that secret (ATO-2).
+ * The vendor's verdict carried in a document check's `providerRef` (`doc_{checkId}:{verdict}`), or `none` when the
+ * reference carries none. Unauthenticated text: shown to a person, never acted on.
+ */
+export function documentVerdictOf(providerRef: string | null): string {
+  const m = providerRef === null ? null : /:([a-z_]{1,32})$/.exec(providerRef);
+  return m?.[1] ?? "none";
+}
+
+/**
+ * What a person deciding a document check has to go on, one line each, masked: the vendor's verdict, the names the
+ * user's verified bank accounts carry (the account's verified legal name), and for a recovery document its attempt
+ * (step, route and the step-1 bank account, masked) and the account's contacts, the old contacts to call first. Null
+ * for a check that is not a document. Reads personal data: the caller audits it in the same transaction.
+ */
+async function documentEvidence(r: Repos, checkId: string): Promise<string[] | null> {
+  const c = await r.compliance.checkById(checkId);
+  if (!c || c.kind !== "document") return null;
+  const lines = [`document ${c.id} for ${c.purpose}: ${c.status}; vendor verdict ${documentVerdictOf(c.providerRef)}`];
+  if (c.userId === null) return [...lines, "no user: the attempt resolved no account, so this check can only be rejected"];
+  const accounts = await r.accounts.listBankAccountsPublic(c.userId);
+  lines.push(`verified name: ${[...new Set(accounts.map((a) => a.accountName))].join("; ") || "none"}`);
+  if (c.purpose !== "recovery") return lines;
+  const a = await r.recovery.attemptByDocumentCheck(c.id);
+  if (!a) return [...lines, "no recovery attempt: approve rejects it instead"];
+  const bank = accounts.find((b) => b.id === a.bankAccountId);
+  const route = a.documentCheckId === null ? "identity" : "document";
+  lines.push(`recovery ${a.id} at ${a.step} via ${route}; bank ${bank ? `${bank.bankCode} ···${bank.last4} (${bank.accountName})` : "not a verified account of the user"}`);
+  lines.push(`call the account's contacts before approving: ${contactsLine(await r.accounts.contactsOf(c.userId))}`);
+  return lines;
+}
+
+/**
+ * `pnpm ops:kyc:decide <checkId> approve|reject --note <text> [--yes]`: a person's decision on a document check
+ * (pending or in review) or a Tier 2 ID try held for a person (the screen, or a BVN that only partly matched),
+ * through the application's `settleCheck` (the same code as the automatic path). Either row of a NIN and BVN pair
+ * names the try; before acting on one it prints the BVN's verdict and the try's open case kinds. Only this command
+ * applies a pair: `case:close` on one of its cases never does. Needs the PII keys: approving an ID check opens the
+ * held numbers to claim them. Approving a recovery document only records the pass (`identity_passed_at`): the
+ * worker's sweep completes the recovery with its own not-me secret, so ops never holds that secret (ATO-2).
+ *
+ * For a document it first prints what there is to decide on (`documentEvidence`: the vendor's verdict, the verified
+ * name, and for a recovery its attempt, masked bank account and the contacts to call), audited as `kyc:decide:read`
+ * (subject the check) in the read's transaction. Approving a document needs `--yes`: without it the command stops
+ * after that read, so the person reads it (and, for a recovery, calls the account's contacts) before deciding.
  */
 export async function runKycDecide(argv: string[], io: CliIo): Promise<number> {
-  const args = parse(argv, ["note"]);
+  const args = parse(argv, ["note"], ["yes"]);
   if ("error" in args) return fail(io, args.error, DECIDE_USAGE);
   const [checkId, decision, ...extra] = args.positional;
   if (checkId === undefined || extra.length > 0) return fail(io, "expected a check id and a decision", DECIDE_USAGE);
@@ -319,6 +356,18 @@ export async function runKycDecide(argv: string[], io: CliIo): Promise<number> {
     // Before acting on a NIN and BVN pair, what a person is deciding: the BVN's verdict and the try's open cases.
     const pair = UUID.test(checkId) ? await uowOf(db, cipher).run((r) => pairSummary(r, checkId)) : null;
     if (pair) io.out(`pair ${pair.anchorId}: BVN ${pair.verdict ?? "unconfirmed"}; open cases: ${pair.openCases.join(", ") || "none"}`);
+    // Before acting on a document: what there is to go on, audited with the read.
+    const evidence = UUID.test(checkId)
+      ? await uowOf(db, cipher).run(async (r) => {
+          const lines = await documentEvidence(r, checkId);
+          if (lines) await r.compliance.audit({ at: io.now(), actor: actorOf(io), action: "kyc:decide:read", subjectId: checkId, note: n.note });
+          return lines;
+        })
+      : null;
+    for (const l of evidence ?? []) io.out(l);
+    if (evidence && decision === "approve" && !args.flags.has("yes")) {
+      return fail(io, "approving a document needs --yes: read the lines above (for a recovery, call the account's contacts first), then run the same command with --yes; nothing was decided", DECIDE_USAGE);
+    }
     const settled = await settleCheck({ uow: uowOf(db, cipher), clock: { now: io.now }, log: quiet }, checkId, decision, { actor: actorOf(io), note: n.note });
     if (settled.kind !== "ok") return fail(io, settled.kind === "rejected" ? `${settled.code}: ${settled.message}` : "unavailable");
     io.out(`check ${checkId} ${settled.value.status}`);

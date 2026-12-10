@@ -187,10 +187,10 @@ describe("startRecovery", () => {
 describe("recoveryStatus", () => {
   it("answers only the step, as the step routes do, and RECOVERY_EXPIRED for an ended or unknown attempt", async () => {
     const token = await start();
-    // The internal `bank` step is never named: `{}`, as start answers (the client shows the bank form).
-    expect(await recoveryStatus(deps(), token)).toEqual(ok({}));
+    // The internal `bank` step is never named: no step, as start answers (the client shows the bank form).
+    expect(await recoveryStatus(deps(), token)).toEqual(ok({ photo: true }));
     await recoveryBank(deps(), token, ADA_BANK);
-    expect(await recoveryStatus(deps(), token)).toEqual(ok({ step: "identity" }));
+    expect(await recoveryStatus(deps(), token)).toEqual(ok({ step: "identity", photo: true }));
     expect(codeOf(await recoveryStatus(deps(), "not-a-token"))).toBe("RECOVERY_EXPIRED");
     clock.advance(1_800_000);
     expect(codeOf(await recoveryStatus(deps(), token))).toBe("RECOVERY_EXPIRED");
@@ -546,6 +546,48 @@ describe("recoveryIdentity", () => {
     expect(codeOf(again)).toBe("CONFLICT");
     expect(detailOf(again)).toEqual({ step: "identity" });
     expect((await attempt(token))?.user_id).toBe(ADA);
+  });
+});
+
+describe("the photo route when the provider reads no name (C1)", () => {
+  const nameless = () => createFakeKyc({ store: memoryStore(), documentNames: false });
+
+  it("start and the reload read say the photo route is not offered", async () => {
+    const d = deps({ kyc: counted(nameless()) });
+    const s = await startRecovery(d);
+    expect(s.kind === "ok" && s.value.photo).toBe(false);
+    const token = await atIdentity(ADA_BANK, d);
+    expect(await recoveryStatus(d, token)).toEqual(ok({ step: "identity", photo: false }));
+    const offered = await startRecovery(deps());
+    expect(offered.kind === "ok" && offered.value.photo).toBe(true);
+  });
+
+  it("refuses a recovery document with the not-offered answer, the same for every account, and submits and spends nothing", async () => {
+    const answers: Outcome<unknown>[] = [];
+    for (const bank of [NOBODY_BANK, ADA_BANK]) {
+      const d = deps({ kyc: counted(nameless()) });
+      const token = await atIdentity(bank, d);
+      answers.push(await recoveryDocument(d, token, { front: JPEG, selfie: JPEG }));
+      expect((await attempt(token))?.step).toBe("identity");
+      expect((await attempt(token))?.document_check_id).toBeNull();
+    }
+    expect(answers[0]).toMatchObject({ kind: "rejected", code: "VERIFICATION_UNAVAILABLE", message: `We can't check a photo of your ID right now. Use your NIN or BVN instead. ${SAFE_LINE}` });
+    expect(detailOf(answers[0] as Outcome<unknown>)).toEqual({ kind: "document" });
+    expect(answers[1]).toEqual(answers[0]);
+    expect(calls.submit).toBe(0);
+    expect(await recoveryChecks()).toEqual([]);
+    expect(await events("recovery:document")).toBe(0);
+  });
+
+  it("a wrong number, and a NIN the provider cannot check, name no photo", async () => {
+    const d = deps({ kyc: counted(nameless()) });
+    const token = await atIdentity(ADA_BANK, d);
+    expect(await recoveryIdentity(d, token, { kind: "bvn", number: BVN })).toEqual(
+      rejected("RECOVERY_NO_MATCH", `We couldn't match these details to a Settle account. Check the bank account and number. Wait a minute before you try again. ${SAFE_LINE}`),
+    );
+    const none = createFakeKyc({ store: memoryStore(), idKinds: [], documentNames: false });
+    const out = await recoveryIdentity(deps({ kyc: counted(none) }), await atIdentity(NOBODY_BANK), { kind: "nin", number: NIN });
+    expect(out).toMatchObject({ kind: "rejected", message: `We can't check a NIN right now. Use your BVN if you verified one. ${SAFE_LINE}` });
   });
 });
 

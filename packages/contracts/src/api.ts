@@ -23,12 +23,15 @@ export type FieldMatch = { match: boolean; confidence: number | null };
  */
 export type IdConfirmation = { firstName: FieldMatch; lastName: FieldMatch; dob: FieldMatch | null };
 
-/** Where a recovery attempt stands. Every recovery response is `{ step }`. */
+/** Where a recovery attempt stands. Every recovery step's response is `{ step }`. */
 export const RECOVERY_STEPS = ["identity", "contact", "verify", "awaiting_review", "done", "dead"] as const;
 export type RecoveryStep = (typeof RECOVERY_STEPS)[number];
 export const RecoveryResponse = z.object({ step: z.enum(RECOVERY_STEPS) }).strict();
-/** `POST /v1/recovery/start` (`{}`) and `GET /v1/recovery`: `{}` at the bank form, else `{ step }`. */
-export const RecoveryStatusResponse = z.object({ step: z.enum(RECOVERY_STEPS).optional() }).strict();
+/**
+ * `POST /v1/recovery/start` and `GET /v1/recovery`: no step at the bank form, else `{ step }`, and `photo`, whether
+ * the photo-of-ID route is offered (the provider's, the same for every account: nothing about the account).
+ */
+export const RecoveryStatusResponse = z.object({ step: z.enum(RECOVERY_STEPS).optional(), photo: z.boolean() }).strict();
 
 /**
  * Settings > Limits. Amounts are micro-USD strings, as in the cash-out options; `usedTodayUsd`/`remainingUsd`
@@ -58,6 +61,8 @@ export type VerificationView = {
   idKinds: string[];
   missing: string[];
   tier3Enabled: boolean;
+  /** Whether recovery by a photo of an ID is offered (the provider's; the same as the recovery page's `photo`). */
+  recoveryPhoto: boolean;
 };
 
 // ---- requests -------------------------------------------------------------------------------
@@ -256,6 +261,7 @@ export const VerificationResponse = z
     idKinds: z.array(z.enum(["nin", "bvn"])),
     missing: z.array(z.enum(["nin", "bvn"])),
     tier3Enabled: z.boolean(),
+    recoveryPhoto: z.boolean(),
   })
   .strict();
 /** `GET /v1/limits` (`LimitsView`): micro-USD strings. */

@@ -174,7 +174,9 @@ function statusOfRef(providerRef: string): DocStatus | null {
  */
 export function createDojahKyc(http: Http): KycProvider {
   return {
-    manifest: { provider: "dojah", idKinds: ID_KINDS, confirmKinds: ["bvn"], documents: true },
+    // documentNames: the vendor's document API gives no reliable name field (staging check S11b), so
+    // `documentResult` always answers `name: null` and the D11 name match cannot run: no recovery by photo.
+    manifest: { provider: "dojah", idKinds: ID_KINDS, confirmKinds: ["bvn"], documents: true, documentNames: false },
 
     async lookupId({ kind, number }) {
       if (kind !== "nin") return unknown("bvn lookup is not offered: a bvn is confirmed, never looked up");

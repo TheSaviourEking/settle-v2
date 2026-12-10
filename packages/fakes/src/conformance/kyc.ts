@@ -25,6 +25,7 @@ export function kycConformance(make: () => KycProvider | Promise<KycProvider>, n
       expect(p.manifest.provider).toMatch(/\S/);
       expect(Array.isArray(p.manifest.idKinds)).toBe(true);
       expect(typeof p.manifest.documents).toBe("boolean");
+      expect(typeof p.manifest.documentNames).toBe("boolean");
     });
 
     it("manifest.confirmKinds is a subset of [\"bvn\"]", async () => {

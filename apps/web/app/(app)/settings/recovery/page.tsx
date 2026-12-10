@@ -113,7 +113,7 @@ export default function Recovery() {
           ) : verified ? (
             <Way k={ids} v="Verified" sub="Gets you back in within minutes." />
           ) : (
-            <Way k={ids} v="Not added" sub="Add them to get back in within minutes, without a photo of your ID." add />
+            <Way k={ids} v="Not added" sub={view.recoveryPhoto ? "Add them to get back in within minutes, without a photo of your ID." : "Add them to get back in within minutes."} add />
           )}
         </div>
         <h2 className="st-h why-h">Recovery check-up</h2>
@@ -136,7 +136,8 @@ export default function Recovery() {
         <h2 className="st-h why-h">If you lose access</h2>
         <ol className="del-list">
           <li>
-            <b>Show it&apos;s you</b> with your bank account, then your {joinIdNames(["nin"])} or {joinIdNames(["bvn"])}, or a photo of your ID.
+            <b>Show it&apos;s you</b> with your bank account, then your {joinIdNames(["nin"])} or {joinIdNames(["bvn"])}
+            {view.recoveryPhoto ? ", or a photo of your ID." : "."}
           </li>
           <li>
             <b>Set a new email or phone.</b> We tell the old ones straight away.

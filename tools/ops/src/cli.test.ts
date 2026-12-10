@@ -739,9 +739,45 @@ describe("ops kyc:decide", () => {
     }
     const attemptRow = async (id: string) => (await t.owner<{ step: string; passed: boolean }[]>`select step, identity_passed_at is not null as passed from recovery_attempts where id = ${id}`)[0];
 
-    it("kyc:decide approve leaves a pending recovery for the worker's sweep, which completes it", async () => {
+    it("approve without --yes prints what there is to decide on, masked, audits the read and decides nothing (C1)", async () => {
       const h = await heldRecovery();
-      expect(await runKycDecide([h.checkId, "approve", "--note", "looked at it"], io())).toBe(0);
+      await t.owner`update identity_checks set provider_ref = ${`doc_${h.checkId}:approved`} where id = ${h.checkId}`;
+      expect(await runKycDecide([h.checkId, "approve", "--note", "case 1"], io())).toBe(1);
+      expect(out).toEqual([
+        `database: ${target()}`,
+        `document ${h.checkId} for recovery: review; vendor verdict approved`,
+        "verified name: OKAFOR ADA CHIOMA",
+        `recovery ${h.attemptId} at awaiting_review via document; bank 058 ···6789 (OKAFOR ADA CHIOMA)`,
+        "call the account's contacts before approving: email a···@example.com",
+      ]);
+      expect(err.join("\n")).toMatch(/needs --yes/);
+      expect(await attemptRow(h.attemptId)).toEqual({ step: "awaiting_review", passed: false });
+      expect((await t.owner<{ status: string }[]>`select status from identity_checks where id = ${h.checkId}`)[0]?.status).toBe("review");
+      expect(await audits()).toEqual([{ actor: "ops-cli:tester", action: "kyc:decide:read", subject_id: h.checkId, note: "case 1" }]);
+      const printed = [...out, ...err].join("\n");
+      for (const secret of ["0123456789", "ada@example.com", "+2348099999999"]) expect(printed).not.toContain(secret);
+    });
+
+    it("reject needs no --yes, and still prints and audits the read", async () => {
+      const h = await heldRecovery();
+      expect(await runKycDecide([h.checkId, "reject", "--note", "case 1"], io())).toBe(0);
+      expect(out).toContain(`document ${h.checkId} for recovery: review; vendor verdict none`);
+      expect(out).toContain(`check ${h.checkId} rejected`);
+      expect((await audits()).map((a) => a.action)).toEqual(["kyc:decide:read", "kyc:decide:reject"]);
+    });
+
+    it("a Tier 3 document prints the verdict and the verified name, with no recovery lines", async () => {
+      const checkId = newId();
+      await uow.run((r) =>
+        r.compliance.insertCheck({ id: checkId, userId: ADA, purpose: "tier3", kind: "document", number: null, providerRef: `doc_${checkId}:review`, status: "review", createdAt: NOW, decidedAt: null, pairCheckId: null, confirmVerdict: null }),
+      );
+      expect(await runKycDecide([checkId, "approve", "--note", "case 2"], io())).toBe(1);
+      expect(out).toEqual([`database: ${target()}`, `document ${checkId} for tier3: review; vendor verdict review`, "verified name: OKAFOR ADA CHIOMA"]);
+    });
+
+    it("kyc:decide approve --yes leaves a pending recovery for the worker's sweep, which completes it", async () => {
+      const h = await heldRecovery();
+      expect(await runKycDecide([h.checkId, "approve", "--note", "looked at it", "--yes"], io())).toBe(0);
       expect(out).toContain(`check ${h.checkId} approved`);
       // Ops holds no not-me secret: it records the pass and changes nothing else.
       expect(await attemptRow(h.attemptId)).toEqual({ step: "awaiting_review", passed: true });

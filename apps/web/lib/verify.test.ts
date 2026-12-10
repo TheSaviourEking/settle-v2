@@ -33,6 +33,7 @@ const view = (o: Partial<VerificationView> = {}): VerificationView => ({
   idKinds: ["nin", "bvn"],
   missing: [],
   tier3Enabled: true,
+  recoveryPhoto: true,
   ...o,
 });
 

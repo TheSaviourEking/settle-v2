@@ -30,7 +30,7 @@ beforeEach(async () => {
 
 describe("verificationView", () => {
   it("a Tier 1 user: both IDs asked for, nothing pending, in review or missing", async () => {
-    expect(await view()).toEqual({ kind: "ok", value: { tier: 1, pending: null, inReview: false, idKinds: ["nin", "bvn"], missing: [], tier3Enabled: false } });
+    expect(await view()).toEqual({ kind: "ok", value: { tier: 1, pending: null, inReview: false, idKinds: ["nin", "bvn"], missing: [], tier3Enabled: false, recoveryPhoto: true } });
   });
 
   it("is NOT_FOUND for an unknown user", async () => {

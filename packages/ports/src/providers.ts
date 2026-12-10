@@ -115,7 +115,14 @@ export interface KycManifest {
   idKinds: Array<"bvn" | "nin">;
   /** The kinds `confirmId` can answer. */
   confirmKinds: Array<"bvn">;
+  /** Whether `submitDocument` and `documentResult` work at all (Tier 3, and the recovery photo route). */
   documents: boolean;
+  /**
+   * Whether `documentResult` reports the name the document shows (`name` non-null on a decided check). Recovery by
+   * photo is offered only when it does: the name is the step-1 account match D11 needs, and without it a person
+   * approving the check would have nothing to compare (the images are not kept).
+   */
+  documentNames: boolean;
 }
 
 /**
