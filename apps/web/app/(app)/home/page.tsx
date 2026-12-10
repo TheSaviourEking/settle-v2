@@ -10,8 +10,9 @@ import { linkUrl } from "../../../lib/config";
 import { payerInSentence, walletNotice } from "../../../lib/copy";
 import { api } from "../../../lib/api";
 import { cashoutLine, unlockTime, type CashoutOptions } from "../../../lib/cashout";
+import { sentLine } from "../../../lib/send";
 import { toUsd } from "../../../lib/money";
-import type { ActivityItem } from "../../../lib/useActivity";
+import { firstPaymentGate, type ActivityItem } from "../../../lib/useActivity";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -41,12 +42,32 @@ function CashOutRow({ item }: { item: ActivityItem }) {
   );
 }
 
+function SentRow({ item }: { item: ActivityItem }) {
+  const line = sentLine(item.label ?? null, item.status ?? null);
+  const voided = line.sign === "";
+  return (
+    <li className={`app-row${voided ? " is-void" : ""}`}>
+      <span className="app-row-who">{line.who}</span>
+      <span className="app-row-amt">
+        {line.sign ? <span aria-hidden="true">{line.sign}</span> : null}
+        <Amount value={toUsd(item.amount)} size="row" />
+      </span>
+      <span className="app-row-sub">
+        {voided ? "Didn't go through, " : ""}
+        {when(item.createdAt)}, <Link href={`/activity/${item.serial}`}>{item.serial}</Link>
+      </span>
+      <span className="app-chip">{line.chip}</span>
+    </li>
+  );
+}
+
 function Row({ item }: { item: ActivityItem }) {
   if (item.kind === "cash_out") return <CashOutRow item={item} />;
+  if (item.kind === "sent" || item.kind === "withdrawal") return <SentRow item={item} />;
   return (
     <li className="app-row">
       <Mark seed={item.serial} size={34} />
-      <span className="app-row-who">{payerInSentence(item.payerName)}</span>
+      <span className="app-row-who">{item.label ?? payerInSentence(item.payerName)}</span>
       <span className="app-row-amt">
         <span aria-hidden="true">+</span>
         <Amount value={toUsd(item.amount)} size="row" />
@@ -85,6 +106,8 @@ function useCashoutState(): Pick<CashoutOptions, "paused" | "moneyOutLockedUntil
 export default function Home() {
   const { me, items, error, retry } = useAppActivity();
   const cashout = useCashoutState();
+  // Only a loaded account with no payment yet is gated: nothing is claimed while it loads.
+  const opened = !firstPaymentGate(me, items);
   const [canShare, setCanShare] = useState(false);
   useEffect(() => setCanShare(typeof navigator.share === "function"), []);
 
@@ -141,10 +164,27 @@ export default function Home() {
           </div>
           <p className="home-sub">Your dollars</p>
           <div className="btns co-acts">
-            <Link href="/cash-out" className="stl-btn stl-btn-line">
-              Cash out
-            </Link>
+            {opened ? (
+              <>
+                <Link href="/cash-out" className="stl-btn stl-btn-line">
+                  Cash out
+                </Link>
+                <Link href="/send" className="stl-btn stl-btn-line">
+                  Send
+                </Link>
+              </>
+            ) : (
+              <>
+                <button type="button" className="stl-btn stl-btn-line" disabled>
+                  Cash out
+                </button>
+                <button type="button" className="stl-btn stl-btn-line" disabled>
+                  Send
+                </button>
+              </>
+            )}
           </div>
+          {opened ? null : <p className="small">Cash out and Send open after your first payment.</p>}
           {walletNotice(me.walletStatus) ? (
             <p className="small" data-testid="wallet-notice" aria-live="polite">
               {walletNotice(me.walletStatus)}
@@ -164,7 +204,7 @@ export default function Home() {
                   Share
                 </button>
               ) : null}
-              <Link href="/links/new" className="stl-btn stl-btn-line">
+              <Link href="/requests/new" className="stl-btn stl-btn-line">
                 Ask for an amount
               </Link>
             </div>
@@ -173,8 +213,8 @@ export default function Home() {
           <section data-testid="activity" aria-label="Activity">
             <div className="sect">
               <h2 className="sect-h">Activity</h2>
-              <Link href="/links" className="stl-btn stl-btn-quiet">
-                Links
+              <Link href="/requests" className="stl-btn stl-btn-quiet">
+                Requests
               </Link>
             </div>
             {items.length === 0 ? (
@@ -190,6 +230,11 @@ export default function Home() {
               </ul>
             )}
           </section>
+          <p className="home-foot">
+            <Link href="/settings" className="stl-btn stl-btn-quiet">
+              Settings
+            </Link>
+          </p>
         </div>
       )}
     </Screen>

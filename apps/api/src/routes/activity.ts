@@ -17,8 +17,8 @@ export function activityRoutes(deps: AppDeps): Hono<AppEnv> {
         kind: i.kind,
         serial: i.serial,
         amount: i.amount.toString(),
-        // A cash-out in flight or done leaves the balance: shown with a minus sign (U+2212). One that failed or came back never did.
-        display: i.kind === "cash_out" && i.status !== "back_in_balance" ? `\u2212${formatUsd(i.amount)}` : formatUsd(i.amount),
+        // Money out in flight or done leaves the balance: shown with a minus sign (U+2212). One that failed or came back never did.
+        display: i.kind !== "received" && i.status !== "back_in_balance" ? `\u2212${formatUsd(i.amount)}` : formatUsd(i.amount),
         payerName: i.payerName,
         label: i.label,
         status: i.status,

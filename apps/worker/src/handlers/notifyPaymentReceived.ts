@@ -4,7 +4,16 @@ import { complete, failWith, type Action, type WorkerDeps } from "../types.js";
 
 export const NOTIFY_MAX_ATTEMPTS = 5;
 
-type Payload = { userId: string; depositId: string | null; amount: string; payerName: string | null };
+type Payload = {
+  userId: string;
+  depositId: string | null;
+  serial: string | null;
+  amount: string;
+  payerName: string | null;
+  /** `send`: money from another Settle user (the comms "Received money"), with the sender's note. */
+  via: "send" | null;
+  note: string | null;
+};
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function parse(payload: unknown): Payload | null {
@@ -13,7 +22,10 @@ function parse(payload: unknown): Payload | null {
   if (typeof p["userId"] !== "string" || typeof p["amount"] !== "string" || !/^\d+$/.test(p["amount"])) return null;
   const payerName = typeof p["payerName"] === "string" ? p["payerName"] : null;
   const depositId = typeof p["depositId"] === "string" && UUID.test(p["depositId"]) ? p["depositId"] : null;
-  return { userId: p["userId"], depositId, amount: p["amount"], payerName };
+  const serial = typeof p["serial"] === "string" ? p["serial"] : null;
+  const via = p["via"] === "send" ? "send" : null;
+  const note = typeof p["note"] === "string" ? p["note"] : null;
+  return { userId: p["userId"], depositId, serial, amount: p["amount"], payerName, via, note };
 }
 
 /**
@@ -24,10 +36,12 @@ function parse(payload: unknown): Payload | null {
 export async function notifyPaymentReceived(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
   const n = parse(msg.payload);
   if (!n) return failWith("malformed notify.payment_received payload", 1);
-  const { contact, refund } = await deps.uow.run(async (r) => ({
+  const { contact, refund, receiptName } = await deps.uow.run(async (r) => ({
     contact: await r.accounts.contactOf(n.userId),
     // Read at send time: a deposit since taken as a cash-out's refund is "back in your balance", not "you got paid".
     refund: n.depositId !== null && (await r.deposits.payoutOf(n.depositId)) !== null,
+    // Read at send time too: a send's name may have been filled on the receipt after this was queued.
+    receiptName: n.serial !== null ? ((await r.deposits.findReceipt(n.serial))?.payerName ?? null) : null,
   }));
   if (refund) {
     deps.log.info("outbox.notify_skipped", { topic: msg.topic, key: msg.key, reason: "refund" });
@@ -41,7 +55,11 @@ export async function notifyPaymentReceived(deps: WorkerDeps, msg: OutboxMessage
     channel: contact.kind === "email" ? "email" : "sms",
     to: contact.value,
     template: "payment_received",
-    data: { amount: formatUsd(usd(BigInt(n.amount))), payer: n.payerName ?? "Someone" },
+    data: {
+      amount: formatUsd(usd(BigInt(n.amount))),
+      payer: receiptName ?? n.payerName ?? "Someone",
+      ...(n.via === "send" ? { via: "send", ...(n.serial ? { serial: n.serial } : {}), ...(n.note ? { note: n.note } : {}) } : {}),
+    },
   });
   if (sent.kind === "ok") return complete;
   if (sent.kind === "rejected") {

@@ -8,3 +8,4 @@ export * from "./api.js";
 export * from "./notifications.js";
 export * from "./config.js";
 export * from "./payouts.js";
+export * from "./transfers.js";

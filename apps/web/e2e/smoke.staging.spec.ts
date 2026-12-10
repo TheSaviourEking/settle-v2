@@ -62,6 +62,16 @@ test("sign up, create a link, pay it from the fake chain, see the receipt", asyn
   expect(optionsText).toContain("bankAccounts");
   expect(optionsText).not.toContain("0123456789");
 
+  // 1c. The public profile shows the trust fields (read-only, no auth): a verified bank, the member-since month
+  // and the payments count. The bank itself is never named.
+  const profile = await request.get(`/api/v1/public/${username}`);
+  expect(profile.status(), "GET /v1/public/:username").toBe(200);
+  const profileBody = (await profile.json()) as { verifiedBank: boolean; memberSince: string | null; paymentsReceived: number | null };
+  expect(profileBody.verifiedBank).toBe(true);
+  expect(profileBody.memberSince).toMatch(/^\d{4}-\d{2}$/);
+  expect(profileBody.paymentsReceived).toBe(0);
+  expect(JSON.stringify(profileBody)).not.toMatch(/bank(Code|Name)|0123456789/);
+
   // 2. Create a link.
   const created = await request.post("/api/v1/links", { data: { amount: AMOUNT, note: "Smoke test" }, headers: { origin: BASE ?? "" } });
   expect(created.ok()).toBe(true);

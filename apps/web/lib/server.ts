@@ -6,8 +6,11 @@ export const API_ORIGIN = process.env["API_ORIGIN"] ?? "http://localhost:4000";
 export interface PublicProfile {
   username: string;
   displayName: string;
-  verifiedBank: true;
-  memberSince: string;
+  verifiedBank: boolean;
+  /** `YYYY-MM`, or null when the person hides it. */
+  memberSince: string | null;
+  /** Receipts counted, or null when hidden. */
+  paymentsReceived: number | null;
 }
 
 export interface PublicLink {

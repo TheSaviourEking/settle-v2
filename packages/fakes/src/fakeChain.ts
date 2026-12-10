@@ -1,6 +1,6 @@
 import { normalizeAddress, ok, unknown, usd, type Asset, type Chain, type Usd } from "@settle/contracts";
 import type { Db } from "@settle/persistence";
-import type { ChainObserver, ObservedTransfer } from "@settle/ports";
+import type { ChainObserver, ObservedTransfer, TxReceipt } from "@settle/ports";
 import { randomBytes } from "node:crypto";
 import { storeFor, type FakeStore } from "./store.js";
 
@@ -22,6 +22,8 @@ export type EmitInput = Partial<ObservedTransfer> & { to: string; amount: Usd };
 export interface FakeChain extends ChainObserver {
   emit(t: EmitInput): Promise<ObservedTransfer>;
   confirm(txHash: string, confirmations: number): Promise<void>;
+  /** A mined transaction that reverted: a receipt with no Transfer logs, in the next block. */
+  emitReverted(t?: { txHash?: string; chain?: Chain }): Promise<{ txHash: string; blockNumber: bigint }>;
   vanish(txHash: string): Promise<void>;
   setHead(block: bigint, chain?: Chain): Promise<void>;
   /** Test hook: the next transfersInTx/transfersTo call returns `unknown`. */
@@ -100,6 +102,17 @@ class FakeChainImpl implements FakeChain {
     );
   }
 
+  async emitReverted(t: { txHash?: string; chain?: Chain } = {}): Promise<{ txHash: string; blockNumber: bigint }> {
+    const chain = t.chain ?? "base";
+    const txHash = (t.txHash ?? `0x${randomBytes(32).toString("hex")}`).toLowerCase();
+    return this.store.lock(`emit:${chain}`, async () => {
+      const block = (await this.tip(chain)) + 1n;
+      await this.store.put("reverted", `${chain}:${txHash}`, String(block));
+      await this.store.raise("head", chain, Number(block));
+      return { txHash, blockNumber: block };
+    });
+  }
+
   async vanish(txHash: string): Promise<void> {
     for (const s of await this.byTx(txHash)) await this.store.put("transfer", keyOf(s), { ...s, vanished: true });
   }
@@ -120,6 +133,17 @@ class FakeChainImpl implements FakeChain {
 
   async head(chain: Chain) {
     return ok(await this.tip(chain));
+  }
+
+  async txReceipt(chain: Chain, txHash: string) {
+    if (await this.consumeFailure()) return unknown<TxReceipt | "not_found">("fake chain lookup failed");
+    const head = await this.tip(chain);
+    const at = (block: bigint, status: TxReceipt["status"]): TxReceipt => ({ blockNumber: block, confirmations: head >= block ? Number(head - block + 1n) : 0, status });
+    const [live] = (await this.byTx(txHash, chain)).filter((s) => !s.vanished);
+    if (live) return ok(at(BigInt(live.blockNumber), "success"));
+    const reverted = await this.store.get<string>("reverted", `${chain}:${txHash.toLowerCase()}`);
+    if (reverted !== undefined && reverted !== null) return ok(at(BigInt(reverted), "reverted"));
+    return ok("not_found" as const);
   }
 
   async transfersInTx(chain: Chain, txHash: string) {

@@ -49,6 +49,11 @@ describe("checkLimits", () => {
     expect(check("500", { tier: 2, corridorMaxUsd: parseUsd("400") })).toEqual({ ok: false, code: "AMOUNT_TOO_LARGE" });
     expect(check("400", { tier: 2, corridorMaxUsd: parseUsd("400") })).toEqual({ ok: true });
   });
+  it("a send passes no corridor maximum: only the tier's per-transaction limit applies", () => {
+    const noCorridor = { tier: base.tier, limits, usedToday: base.usedToday, minUsd: base.minUsd };
+    expect(checkLimits({ ...noCorridor, tier: 2, available: parseUsd("5000"), amount: parseUsd("2000") })).toEqual({ ok: true });
+    expect(checkLimits({ ...noCorridor, tier: 2, available: parseUsd("5000"), amount: parseUsd("2000.01") })).toEqual({ ok: false, code: "AMOUNT_TOO_LARGE" });
+  });
   it("LIMIT_EXCEEDED when today's use plus this amount passes the daily limit, with what remains", () => {
     expect(check("100", { usedToday: parseUsd("150") })).toEqual({ ok: false, code: "LIMIT_EXCEEDED", remaining: parseUsd("50") });
     expect(check("50", { usedToday: parseUsd("150") })).toEqual({ ok: true });

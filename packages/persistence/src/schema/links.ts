@@ -20,6 +20,10 @@ export const paymentLinks = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     status: text("status").$type<"open" | "paid" | "closed">().notNull().default("open"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** The Settle user this request is addressed to (migration 0024). */
+    requestedFrom: uuid("requested_from").references(() => users.id),
+    /** The requested user hid it from "For you" (migration 0024). It is still payable. */
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
   },
   (t) => [unique().on(t.userId, t.slug), index("payment_links_user_id_idx").on(t.userId, t.createdAt, t.id)],
 );

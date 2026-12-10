@@ -3,6 +3,7 @@ import { CreateLinkBody, formatUsd, usd } from "@settle/contracts";
 import type { PaymentLink } from "@settle/ports";
 import { Hono } from "hono";
 import { parseJson, unwrap } from "../middleware/errors.js";
+import { consumeUserRate, limitByUser, RATE } from "../middleware/rateLimit.js";
 import { requireSession } from "../middleware/session.js";
 import type { AppDeps, AppEnv } from "../types.js";
 
@@ -21,13 +22,17 @@ export function linkRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const session = requireSession(deps);
 
-  app.post("/links", session, async (c) => {
+  app.post("/links", session, limitByUser(deps, RATE.links), async (c) => {
     const body = await parseJson(c, CreateLinkBody);
+    // A request looks a username up, so it spends the same per-user budget as GET /people/:username.
+    if (body.requestFrom !== undefined) await consumeUserRate(deps, c.get("userId"), RATE.people);
     const r = unwrap(
       await createLink(deps, c.get("userId"), {
         ...(body.amount !== undefined ? { amount: usd(BigInt(body.amount)) } : {}),
         ...(body.note !== undefined ? { note: body.note } : {}),
         ...(body.expiresAt !== undefined ? { expiresAt: new Date(body.expiresAt) } : {}),
+        // A username, never a user id (the body is strict).
+        ...(body.requestFrom !== undefined ? { requestFrom: body.requestFrom } : {}),
       }),
     );
     return c.json({ id: r.linkId, slug: r.slug });

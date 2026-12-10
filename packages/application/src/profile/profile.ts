@@ -1,35 +1,71 @@
 import { usd, type Usd } from "@settle/contracts";
 import { userAvailable, validateUsername } from "@settle/domain";
-import type { UnitOfWork, WalletStatus } from "@settle/ports";
+import type { Clock, Privacy, UnitOfWork, WalletStatus } from "@settle/ports";
 import { isId } from "../links/links.js";
 
 export type ProfileDeps = { uow: UnitOfWork };
 
-export type Me = { username: string; displayName: string; tier: number; walletStatus: WalletStatus; balance: Usd };
+export type Me = {
+  username: string;
+  displayName: string;
+  tier: number;
+  walletStatus: WalletStatus;
+  balance: Usd;
+  /** Tier 2 or above with withdrawals switched on (P4 D10): whether Settings may offer a wallet. */
+  canWithdraw: boolean;
+};
 
 /** The signed-in user's own view. The balance is the ledger's, read in the same transaction as the profile. */
-export async function getMe(deps: ProfileDeps, userId: string): Promise<Me | null> {
+export async function getMe(deps: ProfileDeps & { clock: Clock }, userId: string): Promise<Me | null> {
   return deps.uow.run(async (r) => {
     const p = await r.accounts.getProfile(userId);
     if (!p) return null;
-    return { ...p, balance: usd(await r.ledger.balance(userAvailable(userId))) };
+    const flags = (await r.config.effective("feature_flags", deps.clock.now())).value;
+    return { ...p, balance: usd(await r.ledger.balance(userAvailable(userId))), canWithdraw: p.tier >= 2 && flags.withdrawalsEnabled };
   });
 }
 
-/** `YYYY-MM` in UTC. */
-const month = (d: Date): string => d.toISOString().slice(0, 7);
+/** `YYYY-MM` in Lagos time (UTC+1, no daylight saving): the month the person joined as they would say it. */
+const month = (d: Date): string => new Date(d.getTime() + 3_600_000).toISOString().slice(0, 7);
 
-export type PublicProfile = { username: string; displayName: string; memberSince: string };
+export type PublicProfile = {
+  username: string;
+  displayName: string;
+  /** A verified bank account exists. The bank itself is never read or shown. */
+  verifiedBank: boolean;
+  /** `YYYY-MM`, or null when the person hides it. */
+  memberSince: string | null;
+  /** Receipts on credited deposits (not dust), or null when the person hides it. */
+  paymentsReceived: number | null;
+};
 
 /**
- * What anyone may see about a username: display name, username, member-since month. Contact,
- * bank and wallet detail are not even read. Null if the username is malformed or unknown.
+ * What anyone may see about a username: the name, the verified-bank flag, and the two signals the person
+ * chooses to show. Contact, bank and wallet detail are not even read. Null if the username is malformed or unknown.
  */
 export async function getPublicProfile(deps: ProfileDeps, rawUsername: string): Promise<PublicProfile | null> {
   const u = validateUsername(rawUsername);
   if (!u.ok) return null;
   const p = await deps.uow.run((r) => r.accounts.getPublicProfile(u.username));
-  return p ? { username: p.username, displayName: p.displayName, memberSince: month(p.createdAt) } : null;
+  if (!p) return null;
+  return {
+    username: p.username,
+    displayName: p.displayName,
+    verifiedBank: p.verifiedBank,
+    memberSince: p.showMemberSince ? month(p.createdAt) : null,
+    paymentsReceived: p.showPaymentsReceived ? p.paymentsReceived : null,
+  };
+}
+
+export type { Privacy } from "@settle/ports";
+
+export async function getPrivacy(deps: ProfileDeps, userId: string): Promise<Privacy | null> {
+  return deps.uow.run((r) => r.accounts.getPrivacy(userId));
+}
+
+/** Changes only the switches given. Null if the user does not exist. */
+export async function setPrivacy(deps: ProfileDeps, userId: string, change: Partial<Privacy>): Promise<Privacy | null> {
+  return deps.uow.run((r) => r.accounts.setPrivacy(userId, change));
 }
 
 /** False for a malformed, reserved or taken username. */

@@ -68,6 +68,7 @@ const hint = (txHash: string, firstSeenAt = NOW, c: Chain = "base") => ({ chain:
 /** The fake chain with some methods replaced (spreading the class instance would drop its methods). */
 const observerWith = (over: Partial<ChainObserver>): ChainObserver => ({
   head: (c) => chain.head(c),
+  txReceipt: (c, h) => chain.txReceipt(c, h),
   transfersInTx: (c, h) => chain.transfersInTx(c, h),
   transfersTo: (c, a, f) => chain.transfersTo(c, a, f),
   ...over,
@@ -155,6 +156,7 @@ describe("handleDepositHint", () => {
     // The fake knows no bsc tokens, so stub the asset in: only the confirmation gate is under test.
     const withAsset: ChainObserver = {
       head: chain.head.bind(chain),
+      txReceipt: chain.txReceipt.bind(chain),
       transfersTo: chain.transfersTo.bind(chain),
       transfersInTx: async (c, h) => {
         const r = await chain.transfersInTx(c, h);
@@ -303,6 +305,7 @@ describe("handleDepositHint", () => {
     // An observer that reports the checksum-cased address, as some indexers and providers do.
     const checksummed: ChainObserver = {
       head: chain.head.bind(chain),
+      txReceipt: chain.txReceipt.bind(chain),
       transfersTo: chain.transfersTo.bind(chain),
       transfersInTx: async (c, h) => {
         const r = await chain.transfersInTx(c, h);
@@ -373,6 +376,36 @@ describe("handleDepositHint", () => {
     expect(rows).toEqual([{ payer_name: null, intent_id: null }, { payer_name: null, intent_id: null }]);
     const [intent] = await t.owner<{ status: string }[]>`select status from payer_intents`;
     expect(intent?.status).toBe("open");
+  });
+
+  it("a payment from another Settle user's wallet is a send: credited, no intent, no refund, and no receipt until a send explains it", async () => {
+    const intentDeps = { uow: t.uow, clock, payable: [{ chain: "base" as const, asset: "USDC" as const }] };
+    const i = await createIntent(intentDeps, { username: "ada", payerName: "Hans", amount: parseUsd("10") });
+    if (i.kind !== "ok") throw new Error("intent setup failed");
+    // Bob's send has not recorded its transaction yet (no transfer row at all here).
+    const e = await confirmed(ADA_ADDR, parseUsd("10"), { from: BOB_ADDR });
+    expect(await handleDepositHint(deps(), hint(e.txHash))).toBe("credited");
+    expect(await balance(ADA)).toBe(parseUsd("10"));
+    const [intent] = await t.owner<{ status: string }[]>`select status from payer_intents where id = ${i.value.intentId}`;
+    expect(intent?.status).toBe("open");
+    expect(await count("receipts")).toBe(0);
+    expect(await count("outbox where topic = 'notify.payment_received'")).toBe(0);
+    const [d] = await t.owner<{ from_settle: boolean }[]>`select from_settle from deposits`;
+    expect(d?.from_settle).toBe(true);
+  });
+
+  it("a payment from an outside wallet still matches its intent", async () => {
+    const intentDeps = { uow: t.uow, clock, payable: [{ chain: "base" as const, asset: "USDC" as const }] };
+    const i = await createIntent(intentDeps, { username: "ada", payerName: "Hans", amount: parseUsd("10") });
+    if (i.kind !== "ok") throw new Error("intent setup failed");
+    const e = await confirmed(ADA_ADDR, parseUsd("10"), { from: STRANGER });
+    expect(await handleDepositHint(deps(), hint(e.txHash))).toBe("credited");
+    const [r] = await t.owner<{ payer_name: string | null; intent_id: string | null }[]>`select payer_name, intent_id from receipts`;
+    expect(r).toEqual({ payer_name: "Hans", intent_id: i.value.intentId });
+    const [msg] = await t.owner<{ payload: Record<string, unknown> }[]>`select payload from outbox where topic = 'notify.payment_received'`;
+    expect(msg?.payload).not.toHaveProperty("via");
+    const [d] = await t.owner<{ from_settle: boolean }[]>`select from_settle from deposits`;
+    expect(d?.from_settle).toBe(false);
   });
 
   it("matches on the time the transfer was first seen, not the time it was credited", async () => {
@@ -466,6 +499,7 @@ describe("pollDeposits", () => {
     const observer: ChainObserver = {
       head: inner.head.bind(inner),
       transfersInTx: inner.transfersInTx.bind(inner),
+      txReceipt: inner.txReceipt.bind(inner),
       transfersTo: async (c, addresses, fromBlock) => {
         calls.push({ addresses: [...addresses].sort(), fromBlock });
         return inner.transfersTo(c, addresses, fromBlock);

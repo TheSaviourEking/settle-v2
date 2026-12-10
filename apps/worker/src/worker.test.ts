@@ -462,7 +462,7 @@ describe("heartbeats", () => {
     try {
       await until(async () => {
         const rows = await h.t.owner<{ name: string }[]>`select name from worker_heartbeats`;
-        return ["outbox", "poll", "payouts", "retention"].every((n) => rows.some((r) => r.name === n));
+        return ["outbox", "poll", "payouts", "transfers", "retention"].every((n) => rows.some((r) => r.name === n));
       });
     } finally {
       await worker.stop();
@@ -472,6 +472,6 @@ describe("heartbeats", () => {
     clock.advance(20_000);
     expect(worker.health.status().ok).toBe(true);
     clock.advance(20_000);
-    expect(worker.health.status()).toEqual({ ok: false, stale: ["outbox", "poll", "payouts"] });
+    expect(worker.health.status()).toEqual({ ok: false, stale: ["outbox", "poll", "payouts", "transfers"] });
   });
 });

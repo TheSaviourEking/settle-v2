@@ -1,9 +1,12 @@
 import { newId } from "@settle/contracts";
-import type { AccountRepo } from "@settle/ports";
-import { and, eq, gt, isNull, ne } from "drizzle-orm";
+import type { AccountRepo, Privacy } from "@settle/ports";
+import { and, count, eq, gt, gte, isNull, ne, sql } from "drizzle-orm";
 import type { FieldCipher } from "../crypto/fieldCipher.js";
 import type { Tx } from "../db.js";
-import { bankAccounts, contacts, signupTickets, users, walletAccounts, walletAddresses } from "../schema/index.js";
+import { bankAccounts, contacts, deposits, receipts, signupTickets, users, walletAccounts, walletAddresses } from "../schema/index.js";
+
+/** One cent in micro-USD: a credit below it is dust and is never a payment received. */
+const RECEIPT_FLOOR = 10_000n;
 
 /** Conflicts are reported as `false` via ON CONFLICT DO NOTHING: a unique violation would abort the transaction. */
 const ACCOUNT_NUMBER = "bank_accounts.account_number";
@@ -119,11 +122,15 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
     },
 
     async lockCashoutProfile(userId) {
+      // FOR NO KEY UPDATE, not FOR UPDATE: it still serialises two confirms for one user, but it does not block the
+      // FOR KEY SHARE that Postgres takes on this row for a foreign-key check. A step-up verify updates its code row
+      // twice in one transaction, and the second update re-checks the code's user_id key: under FOR UPDATE that
+      // waited on this lock while the confirm holding it waited on the code row, a deadlock.
       const [row] = await tx
         .select({ tier: users.tier, walletStatus: users.walletStatus, moneyOutLockedUntil: users.moneyOutLockedUntil })
         .from(users)
         .where(eq(users.id, userId))
-        .for("update");
+        .for("no key update");
       return row ?? null;
     },
 
@@ -136,10 +143,58 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
     },
 
     async getPublicProfile(username) {
+      // Column by column: `bank_accounts` is asked only whether a verified row exists, never what is in it.
       const [row] = await tx
-        .select({ username: users.username, displayName: users.displayName, createdAt: users.createdAt })
+        .select({
+          id: users.id,
+          username: users.username,
+          displayName: users.displayName,
+          createdAt: users.createdAt,
+          showMemberSince: users.showMemberSince,
+          showPaymentsReceived: users.showPaymentsReceived,
+          verifiedBank: sql<boolean>`exists (select 1 from bank_accounts ba where ba.user_id = "users"."id" and ba.verified)`,
+        })
         .from(users)
         .where(eq(users.username, username));
+      if (!row) return null;
+      // Read only when shown. Credited deposits only; a credit under a cent has no receipt, and the floor is kept here too.
+      let paymentsReceived: number | null = null;
+      if (row.showPaymentsReceived) {
+        const [c] = await tx
+          .select({ n: count() })
+          .from(receipts)
+          .innerJoin(deposits, eq(deposits.id, receipts.depositId))
+          .where(and(eq(receipts.userId, row.id), eq(deposits.status, "credited"), gte(receipts.amount, RECEIPT_FLOOR)));
+        paymentsReceived = c?.n ?? 0;
+      }
+      return {
+        username: row.username,
+        displayName: row.displayName,
+        createdAt: row.createdAt,
+        verifiedBank: row.verifiedBank,
+        showMemberSince: row.showMemberSince,
+        showPaymentsReceived: row.showPaymentsReceived,
+        paymentsReceived,
+      };
+    },
+
+    async getPrivacy(userId) {
+      const [row] = await tx
+        .select({ showMemberSince: users.showMemberSince, showPaymentsReceived: users.showPaymentsReceived })
+        .from(users)
+        .where(eq(users.id, userId));
+      return row ?? null;
+    },
+
+    async setPrivacy(userId, change) {
+      const set: Partial<Privacy> = {};
+      if (change.showMemberSince !== undefined) set.showMemberSince = change.showMemberSince;
+      if (change.showPaymentsReceived !== undefined) set.showPaymentsReceived = change.showPaymentsReceived;
+      if (Object.keys(set).length > 0) await tx.update(users).set(set).where(eq(users.id, userId));
+      const [row] = await tx
+        .select({ showMemberSince: users.showMemberSince, showPaymentsReceived: users.showPaymentsReceived })
+        .from(users)
+        .where(eq(users.id, userId));
       return row ?? null;
     },
 
@@ -148,6 +203,17 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
       // Email first (a deterministic pick), then phone.
       const best = rows.find((c) => c.kind === "email") ?? rows.find((c) => c.kind === "phone");
       return best ? { kind: best.kind, value: best.value } : null;
+    },
+
+    async contactsOf(userId) {
+      const rows = await tx.select({ kind: contacts.kind, value: contacts.value }).from(contacts).where(eq(contacts.userId, userId)).orderBy(contacts.value);
+      // At most one per kind, email first: a security notice goes to each way the person can be reached.
+      const out: Array<{ kind: "email" | "phone"; value: string }> = [];
+      for (const kind of ["email", "phone"] as const) {
+        const c = rows.find((x) => x.kind === kind);
+        if (c) out.push({ kind, value: c.value });
+      }
+      return out;
     },
 
     async getWalletTarget(userId) {

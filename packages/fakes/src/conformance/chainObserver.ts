@@ -11,6 +11,8 @@ export interface ChainObserverControls {
   confirm(txHash: string, n: number): Promise<void>;
   /** Arranges a transfer to `to` of a token contract the adapter does not recognise. */
   emitUnknownTokenTransfer?(to: string): Promise<{ txHash: string; logIndex: number }>;
+  /** Arranges a mined transaction that reverted (a receipt with no Transfer logs). */
+  emitReverted?(): Promise<{ txHash: string }>;
   /** Arranges that the next lookup (either method) fails inconclusively, e.g. an RPC timeout. */
   failNextLookup?(): Promise<void>;
 }
@@ -71,6 +73,27 @@ export function describeChainObserverConformance(
       const { txHash } = await controls.emitTransfer({ to: randomAddress(), amount: usd(1n) });
       const found = await transfersOf(await makeObserver(), `0x${txHash.slice(2).toUpperCase()}`);
       expect(found.length).toBeGreaterThan(0);
+    });
+
+    it("txReceipt returns not_found for an unknown tx, and the block and confirmations of a mined one", async () => {
+      const obs = await makeObserver();
+      expect(await obs.txReceipt("base", `0x${randomBytes(32).toString("hex")}`)).toEqual({ kind: "ok", value: "not_found" });
+      const { txHash } = await controls.emitTransfer({ to: randomAddress(), amount: usd(1n) });
+      await controls.confirm(txHash, 12);
+      const [t] = await transfersOf(obs, txHash);
+      const r = await obs.txReceipt("base", `0x${txHash.slice(2).toUpperCase()}`);
+      expect(r).toEqual({ kind: "ok", value: { blockNumber: t?.blockNumber, confirmations: 12, status: "success" } });
+    });
+
+    it("txReceipt finds a reverted transaction that transfersInTx shows no transfers for", async () => {
+      const { txHash } = await need(controls, "emitReverted")();
+      const obs = await makeObserver();
+      const r = await obs.txReceipt("base", txHash);
+      if (r.kind !== "ok" || r.value === "not_found") throw new Error(`expected a receipt, got ${JSON.stringify(r, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v))}`);
+      expect(r.value.status).toBe("reverted");
+      expect(typeof r.value.blockNumber).toBe("bigint");
+      const logs = await obs.transfersInTx("base", txHash);
+      expect(logs.kind === "ok" && (logs.value === "not_found" || logs.value.length === 0)).toBe(true);
     });
 
     it("reports the confirmations the controls arranged", async () => {

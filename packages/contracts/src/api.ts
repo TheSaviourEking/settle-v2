@@ -23,20 +23,40 @@ export const SignupBody = z.object({
 });
 export const ResolveBankBody = z.object({ bankCode: z.string().min(1).max(16), accountNumber: z.string().min(1).max(32) });
 /** Strict: the code goes to the account's own contact, so a `contact` (or any other) field is a 400. */
-export const StepUpCodeBody = z.object({ purpose: z.literal("cash_out"), subjectId: z.string().min(1).max(128) }).strict();
+export const StepUpCodeBody = z.object({ purpose: z.enum(["cash_out", "send", "withdraw", "add_withdraw_address"]), subjectId: z.string().min(1).max(128) }).strict();
 /** `amountUsd` is whole micro-USD, like every other amount on the wire. The user comes from the session, never the body. */
 export const CashoutQuoteBody = z.object({ amountUsd: Money, bankAccountId: z.string().min(1).max(64) });
 /** Confirms a quote with the step-up code sent for it. The user comes from the session, never the body. */
 export const CashoutConfirmBody = z.object({ quoteId: z.string().min(1).max(64), code: z.string().min(1).max(16) });
-export const CreateLinkBody = z.object({
-  amount: Money.optional(),
-  note: z.string().max(500).optional(),
-  expiresAt: Iso.optional(),
-});
+/** A note's most characters (code points), as the server keeps it (links, requests, intents and sends). */
+export const NOTE_MAX_CHARS = 80;
+/** A note on the wire: at most 80 characters, counted like the server (code points, not UTF-16 units). */
+const Note = z.string().refine((v) => [...v].length <= NOTE_MAX_CHARS, { message: `at most ${NOTE_MAX_CHARS} characters` });
+/** Strict: the owner is the session. `requestFrom` is a username, never a user id, and any other field (a `userId`) is a 400. */
+export const CreateLinkBody = z
+  .object({
+    amount: Money.optional(),
+    note: Note.optional(),
+    expiresAt: Iso.optional(),
+    requestFrom: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+/** People and transfers: every body is strict, so a `userId` (or any recipient id) is a 400. The person is named by username or saved-address id. */
+export const SendQuoteBody = z
+  .object({ username: z.string().min(1).max(64), amount: Money, note: Note.optional(), linkId: Id.optional() })
+  .strict();
+export const TransferConfirmBody = z.object({ quoteId: z.string().min(1).max(64), code: z.string().min(1).max(16) }).strict();
+export const WithdrawQuoteBody = z.object({ addressId: z.string().min(1).max(64), amount: Money }).strict();
+export const CheckAddressBody = z.object({ address: z.string().min(1).max(128), label: z.string().max(200).optional() }).strict();
+export const AddAddressBody = z.object({ pendingId: z.string().min(1).max(64), code: z.string().min(1).max(16) }).strict();
+export const PrivacyBody = z
+  .object({ showMemberSince: z.boolean().optional(), showPaymentsReceived: z.boolean().optional() })
+  .strict()
+  .refine((b) => b.showMemberSince !== undefined || b.showPaymentsReceived !== undefined, "set at least one switch");
 export const CreateIntentBody = z.object({
   slug: z.string().regex(/^[a-z0-9]{1,32}$/).optional(),
   payerName: z.string().max(200),
-  note: z.string().max(500).optional(),
+  note: Note.optional(),
   amount: Money,
 });
 export const ActivityQuery = z
@@ -60,9 +80,17 @@ export const ChainHookBody = z.object({
 export const TestEmitBody = z.object({ to: z.string().min(1).max(128), amount: Money });
 /** Fake surface only: which feature flags to override. At least one. */
 export const TestFlagsBody = z
-  .object({ payoutsPaused: z.boolean().optional(), offrampFromAccount: z.boolean().optional() })
+  .object({
+    payoutsPaused: z.boolean().optional(),
+    offrampFromAccount: z.boolean().optional(),
+    sendsPaused: z.boolean().optional(),
+    withdrawalsEnabled: z.boolean().optional(),
+  })
   .strict()
-  .refine((b) => b.payoutsPaused !== undefined || b.offrampFromAccount !== undefined, "set at least one flag");
+  .refine((b) => Object.values(b).some((v) => v !== undefined), "set at least one flag");
+export const TestScreeningBlockBody = z.object({ address: z.string().min(1).max(128) }).strict();
+export const TestTierBody = z.object({ username: z.string().min(1).max(64), tier: z.number().int().min(1).max(3) }).strict();
+export const TestRipenBody = z.object({ username: z.string().min(1).max(64), address: z.string().min(1).max(128) }).strict();
 export const TestConfirmBody = z.object({ txHash: z.string().min(1).max(128), n: z.number().int().min(1).max(1_000_000) });
 
 // ---- responses ------------------------------------------------------------------------------
@@ -83,19 +111,21 @@ export const MeResponse = z
     walletStatus: z.enum(["pending", "ready", "needs_review"]),
     balance: Money.or(z.string().regex(/^-\d+$/)),
     display: z.string(),
+    /** Tier 2 or above with withdrawals switched on. */
+    canWithdraw: z.boolean(),
   })
   .strict();
 export const ActivityItemJson = z
   .object({
-    kind: z.enum(["received", "cash_out"]),
+    kind: z.enum(["received", "cash_out", "sent", "withdrawal"]),
     serial: z.string(),
     amount: Money,
-    /** "$10.00" for money received, "−$50.00" for a cash-out (no minus once it is back in the balance). */
+    /** "$10.00" for money received, "−$50.00" for money out (no minus once it is back in the balance). For a send or withdrawal the amount is what was paid, or the attempted amount once it failed. */
     display: z.string(),
     payerName: z.string().nullable(),
-    /** "Cash out to GTBank ···6789"; null for money received. */
+    /** "Cash out to GTBank ···6789", "Sent to Tunde", "Sent to a saved address ···ab34", or "From @ada" for a received send; null for any other payment. */
     label: z.string().nullable(),
-    /** A cash-out's outcome for display; null for money received. `back_in_balance` was never a deduction. */
+    /** Money out's outcome for display; null for money received. `back_in_balance` was never a deduction. */
     status: z.enum(["on_its_way", "delayed", "arrived", "coming_back", "back_in_balance", "checking"]).nullable(),
     createdAt: Iso,
   })
@@ -120,13 +150,99 @@ export const PublicProfileResponse = z
   .object({
     username: z.string(),
     displayName: z.string(),
-    verifiedBank: z.literal(true),
-    /** `YYYY-MM`, UTC. */
-    memberSince: z.string().regex(/^\d{4}-\d{2}$/),
+    verifiedBank: z.boolean(),
+    /** `YYYY-MM`, Lagos time; null when the person hides it. */
+    memberSince: z.string().regex(/^\d{4}-\d{2}$/).nullable(),
+    /** Receipts on credited deposits (not dust); null when the person hides it. */
+    paymentsReceived: z.number().int().nonnegative().nullable(),
     /** The Mark is drawn from the username. */
     markSeed: z.string(),
   })
   .strict();
+export const PersonResponse = z.object({ username: z.string(), displayName: z.string(), verifiedBank: z.literal(true) }).strict();
+export const RecentPeopleResponse = z
+  .object({ people: z.array(z.object({ username: z.string(), displayName: z.string(), lastSentAt: Iso }).strict()) })
+  .strict();
+const MoneyDisplay = z.object({ amount: z.string(), networkCost: z.string(), total: z.string() }).strict();
+export const SendQuoteResponse = z
+  .object({
+    quoteId: z.string(),
+    amount: Money,
+    networkCost: Money,
+    total: Money,
+    display: MoneyDisplay,
+    recipient: z.object({ username: z.string(), displayName: z.string() }).strict(),
+    expiresAt: Iso,
+  })
+  .strict();
+export const WithdrawQuoteResponse = z
+  .object({
+    quoteId: z.string(),
+    amount: Money,
+    networkCost: Money,
+    total: Money,
+    display: MoneyDisplay,
+    /** The saved address as the confirm screen shows it: a label and a shortened address. */
+    address: z.object({ id: z.string(), label: z.string().nullable(), address: z.string() }).strict(),
+    expiresAt: Iso,
+  })
+  .strict();
+/** What a confirmed send or withdrawal says; an internal state never crosses the wire. */
+export const TransferStatusJson = z.enum(["on_its_way", "arrived", "checking", "back_in_balance"]);
+export const TransferConfirmResponse = z.object({ transferId: z.string(), serial: z.string(), status: TransferStatusJson }).strict();
+export const TransferResponse = z
+  .object({
+    id: z.string(),
+    serial: z.string(),
+    kind: z.enum(["send", "withdraw"]),
+    status: TransferStatusJson,
+    amount: Money,
+    networkCost: Money,
+    charged: Money.nullable(),
+    /** What the sender paid; 0 for a transfer that failed (the money is back in the balance). */
+    total: Money,
+    display: z.object({ amount: z.string(), networkCost: z.string(), total: z.string() }).strict(),
+    recipient: z.union([
+      z.object({ username: z.string(), displayName: z.string() }).strict(),
+      z.object({ address: z.string(), label: z.string().nullable() }).strict(),
+    ]),
+    note: z.string().nullable(),
+    createdAt: Iso,
+    completedAt: Iso.nullable(),
+  })
+  .strict();
+/** The one place a full address is shown: to its owner, in Settings. */
+export const WithdrawAddressJson = z
+  .object({ id: z.string(), label: z.string().nullable(), address: z.string(), usableFrom: Iso, coolingOff: z.boolean() })
+  .strict();
+export const WithdrawAddressesResponse = z.object({ addresses: z.array(WithdrawAddressJson) }).strict();
+export const CheckAddressResponse = z.object({ pendingId: z.string(), expiresAt: Iso }).strict();
+export const RemoveAddressResponse = z.object({ removed: z.literal(true) }).strict();
+const RequestPerson = z.object({ username: z.string(), displayName: z.string() }).strict();
+export const RequestsResponse = z
+  .object({
+    sent: z.array(
+      z
+        .object({
+          id: Id,
+          slug: z.string().nullable(),
+          amount: Money,
+          display: z.string(),
+          note: z.string().nullable(),
+          expiresAt: Iso.nullable(),
+          status: z.enum(["waiting", "paid", "expired", "closed"]),
+          requestedFrom: RequestPerson.nullable(),
+          paidAt: Iso.nullable(),
+        })
+        .strict(),
+    ),
+    forYou: z.array(
+      z.object({ id: Id, from: RequestPerson, amount: Money, display: z.string(), note: z.string().nullable(), expiresAt: Iso.nullable() }).strict(),
+    ),
+  })
+  .strict();
+export const DismissRequestResponse = z.object({ dismissed: z.literal(true) }).strict();
+export const PrivacyResponse = z.object({ showMemberSince: z.boolean(), showPaymentsReceived: z.boolean() }).strict();
 export const CreateIntentResponse = z
   .object({
     intentId: Id,

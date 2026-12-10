@@ -17,14 +17,14 @@ let adaBank = "";
 let bobBank = "";
 
 const LIMITS = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" } } };
-const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00" };
+const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 };
 
 async function seedConfig(over: Partial<Record<"fee_schedule" | "limit_tiers" | "risk_settings" | "feature_flags", unknown>> = {}) {
   const rows = {
     fee_schedule: { cashoutFeeBps: 80 },
     limit_tiers: LIMITS,
     risk_settings: RISK,
-    feature_flags: { payoutsPaused: false, offrampFromAccount: false },
+    feature_flags: { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false },
     ...over,
   };
   for (const [kind, value] of Object.entries(rows)) {
@@ -138,7 +138,7 @@ describe("createQuote", () => {
 
   it("paused flag refuses quotes", async () => {
     await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
-      values ('feature_flags', 2, '{"payoutsPaused": true, "offrampFromAccount": false}', '2026-11-01', 'ada', 'pause')`;
+      values ('feature_flags', 2, '{"payoutsPaused": true, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false}', '2026-11-01', 'ada', 'pause')`;
     expect(refusal(await quote("50"))).toBe("PAYOUTS_PAUSED");
     expect(await t.owner`select 1 from payout_quotes`).toHaveLength(0);
   });
@@ -175,6 +175,7 @@ describe("createQuote", () => {
     const over = await quote("100");
     expect(refusal(over)).toBe("LIMIT_EXCEEDED");
     expect(detailOf(over)).toEqual({ remainingUsd: "50000000" });
+    expect(over.kind === "rejected" && over.message).toContain("today's limit for money out");
     expect(refusal(await quote("50"))).toBe("ok");
   });
 

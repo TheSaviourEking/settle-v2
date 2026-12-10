@@ -3,9 +3,12 @@ import { addressWatch, ADDRESS_WATCH_MAX_ATTEMPTS } from "../handlers/addressWat
 import { depositHint, DEPOSIT_HINT_MAX_ATTEMPTS } from "../handlers/depositHint.js";
 import { notifyCashout } from "../handlers/notifyCashout.js";
 import { notifyPaymentReceived, NOTIFY_MAX_ATTEMPTS } from "../handlers/notifyPaymentReceived.js";
+import { notifyRequestReceived } from "../handlers/notifyRequestReceived.js";
+import { notifySecurity } from "../handlers/notifySecurity.js";
 import { payoutFund, payoutFundDead, PAYOUT_FUND_MAX_ATTEMPTS } from "../handlers/payoutFund.js";
 import { payoutInitiate, payoutInitiateDead, PAYOUT_INITIATE_MAX_ATTEMPTS } from "../handlers/payoutInitiate.js";
 import { payoutTrack, PAYOUT_TRACK_MAX_ATTEMPTS } from "../handlers/payoutTrack.js";
+import { transferSend, transferSendDead, TRANSFER_SEND_MAX_ATTEMPTS } from "../handlers/transferSend.js";
 import { walletProvision, walletProvisionDead, WALLET_PROVISION_MAX_ATTEMPTS } from "../handlers/walletProvision.js";
 import { errorName } from "../log.js";
 import { withTimeout } from "../timeout.js";
@@ -29,7 +32,18 @@ const ROUTES: Record<string, Route> = {
   "payout.fund": { handle: payoutFund, maxAttempts: PAYOUT_FUND_MAX_ATTEMPTS, onDead: payoutFundDead },
   "payout.track": { handle: payoutTrack, maxAttempts: PAYOUT_TRACK_MAX_ATTEMPTS },
   "notify.cashout": { handle: notifyCashout, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+  // Security notices (a withdrawal address was added): one message per channel, email and SMS.
+  "notify.request_received": { handle: notifyRequestReceived, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+  "notify.security": { handle: notifySecurity, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+  // Never retried (P4 D4): a dead send still `reserved` alerts a person once; `sending` is left to the stale sweep.
+  "transfer.send": { handle: transferSend, maxAttempts: TRANSFER_SEND_MAX_ATTEMPTS, onDead: transferSendDead },
 };
+
+/**
+ * A message key as logged: deposit hints are keyed by transaction hash, and a send's hash must never be logged
+ * whole, so every long hex run is shortened to its first and last characters.
+ */
+export const loggableKey = (key: string): string => key.replace(/0x[0-9a-f]{20,}/gi, (m) => `${m.slice(0, 6)}…${m.slice(-4)}`);
 
 /** Errors may echo user or provider data: only the class name is stored, for every topic. */
 const describe = (e: unknown): string => `handler threw ${errorName(e)}`;
@@ -84,14 +98,14 @@ export async function runOutboxOnce(deps: WorkerDeps, shouldStop: () => boolean 
     if (action.do === "complete") await complete(deps.db, msg.id, deps.workerId);
     else if (action.do === "defer") await defer(deps.db, msg.id, action.delayMs, deps.workerId);
     else if ((await fail(deps.db, msg.id, action.error, { maxAttempts: action.maxAttempts, workerId: deps.workerId })) === "dead") {
-      deps.log.warn("outbox.dead_letter", { topic: msg.topic, key: msg.key });
+      deps.log.warn("outbox.dead_letter", { topic: msg.topic, key: loggableKey(msg.key) });
       try {
         await ROUTES[msg.topic]?.onDead?.(deps, msg);
       } catch (e) {
         deps.log.error("outbox.on_dead", { topic: msg.topic, outcome: "error", errorName: errorName(e) }, e);
       }
     }
-    deps.log.info("outbox", { topic: msg.topic, key: msg.key, outcome: action.do });
+    deps.log.info("outbox", { topic: msg.topic, key: loggableKey(msg.key), outcome: action.do });
     handled++;
   }
   return handled;

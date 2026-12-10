@@ -1,8 +1,9 @@
 import type { Asset, Chain } from "@settle/contracts";
-import { bigint, customType, index, integer, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, customType, index, integer, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
 import { users } from "./identity.js";
 import { paymentLinks, payerIntents } from "./links.js";
 import { payouts } from "./payouts.js";
+import { transfers } from "./transfers.js";
 
 /** numeric(38,0) <-> bigint, exact: the driver returns numeric as a string, never a JS Number. */
 const amount = customType<{ data: bigint; driverData: string }>({
@@ -37,6 +38,12 @@ export const deposits = pgTable(
     entryKey: text("entry_key"),
     /** The payout this deposit funds or refunds (migration 0017); null for an ordinary deposit. */
     payoutId: uuid("payout_id").references(() => payouts.id),
+    /** The send this deposit credits (migration 0021); null for an ordinary deposit. */
+    transferId: uuid("transfer_id").references(() => transfers.id),
+    /** Paid from a Settle user's own wallet (migration 0022): never an intent's payment or a refund. */
+    fromSettle: boolean("from_settle").notNull().default(false),
+    /** A Settle-origin deposit no send explained was raised to a person at this time (migration 0022). */
+    reviewFlaggedAt: timestamp("review_flagged_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -57,6 +64,8 @@ export const receipts = pgTable(
     intentId: uuid("intent_id").unique().references(() => payerIntents.id),
     payerName: text("payer_name"),
     amount: amount("amount").notNull(),
+    /** The send this receipt is for (migration 0022), set once. */
+    transferId: uuid("transfer_id").references(() => transfers.id),
     depositStatus: text("deposit_status").$type<"credited">().notNull().default("credited"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

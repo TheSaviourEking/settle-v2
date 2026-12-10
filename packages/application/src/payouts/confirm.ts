@@ -1,9 +1,9 @@
 import { newId, ok, parseUsd, usd, type Outcome, type PayoutState } from "@settle/contracts";
-import { checkLimits, lagosDayStart, newSerial, payoutReserveEntry, userAvailable, userReserved, type SerialRandom } from "@settle/domain";
+import { checkLimits, newSerial, payoutReserveEntry, userAvailable, userReserved, type SerialRandom } from "@settle/domain";
 import type { CashoutProfile, FundingMode, PayoutQuoteRecord, PayoutRecord, Repos, StepUpKey } from "@settle/ports";
 import { consumeStepUp, verifyStepUpCode } from "../identity/stepUp.js";
 import { isId } from "../links/links.js";
-import { bankNames, corridorOf, minCashout, type CashoutDeps } from "./options.js";
+import { bankNames, corridorOf, minCashout, moneyOutToday, type CashoutDeps } from "./options.js";
 import { limitRefusal } from "./quote.js";
 import { refuse } from "./refusal.js";
 
@@ -119,7 +119,8 @@ export async function confirmCashout(deps: ConfirmDeps, userId: string, i: { quo
         amount: quote.amountUsd,
         tier: profile.tier,
         limits,
-        usedToday: await r.payouts.usedToday(userId, lagosDayStart(at)),
+        // Cash-outs and sends share the day's limit (P4 D12), read under the lock both confirms take.
+        usedToday: await moneyOutToday(r, userId, at),
         available: usd(await r.ledger.balance(userAvailable(userId))),
         minUsd,
         corridorMaxUsd: corridor.maxUsd,

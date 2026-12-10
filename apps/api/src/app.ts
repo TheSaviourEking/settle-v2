@@ -13,11 +13,15 @@ import { healthRoutes } from "./routes/health.js";
 import { hookRoutes } from "./routes/hooks.js";
 import { linkRoutes } from "./routes/links.js";
 import { meRoutes } from "./routes/me.js";
+import { peopleRoutes } from "./routes/people.js";
 import { publicRoutes } from "./routes/public.js";
 import { receiptRoutes } from "./routes/receipts.js";
+import { requestRoutes } from "./routes/requests.js";
+import { sendRoutes } from "./routes/sends.js";
 import { signupRoutes } from "./routes/signup.js";
 import { stepUpRoutes } from "./routes/stepUp.js";
 import { testRoutes } from "./routes/testing.js";
+import { withdrawalRoutes } from "./routes/withdrawals.js";
 import type { AppDeps, AppEnv, Fakes } from "./types.js";
 
 /** Real errors go to `logger.error` (and so to the reporter); a rejection's detail text is only a warning. */
@@ -66,7 +70,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   const apiCors = cors({
     origin: deps.env.webOrigin,
     credentials: true,
-    allowMethods: ["GET", "POST", "OPTIONS"],
+    allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: ["content-type", "authorization", "x-settle-ticket"],
     maxAge: 600,
   });
@@ -95,6 +99,10 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   v1.route("/", activityRoutes(deps));
   v1.route("/", linkRoutes(deps));
   v1.route("/", cashoutRoutes(deps));
+  v1.route("/", peopleRoutes(deps));
+  v1.route("/", sendRoutes(deps));
+  v1.route("/", withdrawalRoutes(deps));
+  v1.route("/", requestRoutes(deps));
   v1.route("/", stepUpRoutes(deps));
   v1.route("/", receiptRoutes(deps));
   v1.route("/", hookRoutes(deps));

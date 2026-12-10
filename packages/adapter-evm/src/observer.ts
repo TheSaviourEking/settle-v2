@@ -174,6 +174,30 @@ export function createEvmObserver(cfg: EvmObserverConfig): ChainObserver {
       return ok(parsed.value);
     },
 
+    async txReceipt(chain, txHash) {
+      const rpc = client(chain);
+      if (!rpc) return rejected("CHAIN_NOT_CONFIGURED", `no RPC configured for ${chain}`);
+      const hash = normalizeAddress(chain, txHash);
+      if (!TX_HASH.test(hash)) return rejected("INVALID_TX_HASH", "tx hash must be 32 bytes of hex");
+      const receipt = await rpc.call("eth_getTransactionReceipt", [hash]);
+      if (receipt.kind !== "ok") return receipt;
+      if (receipt.value === null) return ok("not_found" as const);
+      const rec = receipt.value;
+      if (!isObj(rec) || typeof rec.blockNumber !== "string" || !HEX_QTY.test(rec.blockNumber)) {
+        return unknown("eth_getTransactionReceipt: malformed receipt");
+      }
+      if (rec.transactionHash !== undefined && String(rec.transactionHash).toLowerCase() !== hash) {
+        return unknown("eth_getTransactionReceipt: receipt is for a different transaction");
+      }
+      // EIP-658: 0x1 success, 0x0 reverted. Anything else is not an answer.
+      if (rec.status !== "0x1" && rec.status !== "0x0") return unknown("eth_getTransactionReceipt: no status");
+      const head = await headOf(rpc);
+      if (head.kind !== "ok") return head;
+      const blockNumber = BigInt(rec.blockNumber);
+      const confirmations = head.value >= blockNumber ? Number(head.value - blockNumber + 1n) : 0;
+      return ok({ blockNumber, confirmations, status: rec.status === "0x1" ? ("success" as const) : ("reverted" as const) });
+    },
+
     /**
      * Scans `fromBlock..min(head, fromBlock + maxBlocks - 1)` for Transfer logs to `addresses`:
      * a large backlog is worked through over several calls, each one advancing the cursor.

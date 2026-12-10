@@ -24,4 +24,19 @@ export type ErrorCode =
   | "MONEY_OUT_LOCKED"
   | "QUOTE_EXPIRED"
   | "BANK_ACCOUNT_NOT_FOUND"
-  | "WALLET_NOT_READY";
+  | "WALLET_NOT_READY"
+  | "SENDS_PAUSED"
+  | "RECIPIENT_NOT_FOUND"
+  | "RECIPIENT_NOT_READY"
+  | "CANNOT_SEND_TO_SELF"
+  | "TIER_REQUIRED"
+  | "WITHDRAWALS_OFF"
+  | "ADDRESS_INVALID"
+  /** Carries `usableFrom` (ISO time) in the error detail. */
+  | "ADDRESS_COOLING_OFF"
+  | "ADDRESS_BLOCKED"
+  | "ADDRESS_IS_SETTLE_USER"
+  | "SCREENING_UNAVAILABLE"
+  | "REQUEST_NOT_FOUND"
+  /** The network cost could not be estimated; nothing was quoted or sent. */
+  | "FEE_UNAVAILABLE";

@@ -10,6 +10,7 @@ import type {
   Notifier,
   OfframpProvider,
   RandomSource,
+  ScreeningProvider,
   UnitOfWork,
   WalletProvider,
 } from "@settle/ports";
@@ -23,6 +24,7 @@ export type WorkerDeps = {
   observer: ChainObserver;
   wallet: WalletProvider;
   offramp: OfframpProvider;
+  screening: ScreeningProvider;
   /** D3: where Settle's cash-out fee is paid on-chain (env OFFRAMP_FEE_RECIPIENT, never database config). */
   feeRecipient: string;
   vault: KeyVault;

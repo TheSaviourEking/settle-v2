@@ -1,4 +1,4 @@
-import { newId, ngn, parseUsd, usd, type Usd } from "@settle/contracts";
+import { newId, ngn, parseUsd, usd, type FeatureFlags, type Usd } from "@settle/contracts";
 import { depositEntry, holder, payoutReserveEntry, userAvailable, userReserved } from "@settle/domain";
 import { createFakeChain, createFakeOfframp, createFakeWallet, memoryStore, type FakeChain, type FakeOfframp, type FakeStore, type FixedClock } from "@settle/fakes";
 import type { OutboxMessage } from "@settle/persistence";
@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import type { WorkerDeps } from "../types.js";
 import type { Harness } from "./harness.js";
 
-export const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00" };
+export const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 };
 const LIMITS = { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" } } };
 /** Kobo per USD at the fake offramp's rate (1416.74). */
 const RATE_KOBO = 141_674n;
@@ -20,15 +20,15 @@ async function config(h: Harness, kind: string, version: number, value: unknown,
 }
 
 /** Version 1 of every config kind, in effect since 1970. */
-export async function seedConfig(h: Harness, flags: { payoutsPaused?: boolean; offrampFromAccount?: boolean } = {}): Promise<void> {
+export async function seedConfig(h: Harness, flags: Partial<FeatureFlags> = {}): Promise<void> {
   await config(h, "fee_schedule", 1, { cashoutFeeBps: 80 }, "1970-01-01");
   await config(h, "limit_tiers", 1, LIMITS, "1970-01-01");
   await config(h, "risk_settings", 1, RISK, "1970-01-01");
-  await config(h, "feature_flags", 1, { payoutsPaused: false, offrampFromAccount: false, ...flags }, "1970-01-01");
+  await config(h, "feature_flags", 1, { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, ...flags }, "1970-01-01");
 }
 
 /** Appends a feature_flags version in effect from `from`. */
-export async function setFlags(h: Harness, version: number, flags: { payoutsPaused: boolean; offrampFromAccount: boolean }, from: Date): Promise<void> {
+export async function setFlags(h: Harness, version: number, flags: FeatureFlags, from: Date): Promise<void> {
   await config(h, "feature_flags", version, flags, from);
 }
 
@@ -44,6 +44,18 @@ export type PayoutFakes = {
   afterTransfer: ((outcome: Awaited<ReturnType<WalletProvider["transfer"]>>) => Promise<Awaited<ReturnType<WalletProvider["transfer"]>>>) | null;
 };
 
+/**
+ * Wallets `seedPayout` inserted straight into the database, by provider account id. The fake wallet
+ * refuses a transfer from an account it never created, so `payoutFakes` registers these on first use.
+ */
+const seededWallets = new Map<string, string>();
+
+/** Lets the fake wallet send from an account seeded straight into the database (see `seededWallets`). */
+export async function registerSeededWallet(fakes: PayoutFakes, providerAccountId: string, address: string): Promise<void> {
+  seededWallets.set(providerAccountId, address);
+  await fakes.store.put("wallet-account-base", providerAccountId, address);
+}
+
 export function payoutFakes(clock: FixedClock, opts: { offrampStore?: FakeStore } = {}): PayoutFakes {
   const store = memoryStore();
   const chain = createFakeChain({ store });
@@ -58,6 +70,8 @@ export function payoutFakes(clock: FixedClock, opts: { offrampStore?: FakeStore 
       ...inner,
       async transfer(i) {
         fakes.transfers.push({ to: i.to, amount: i.amount });
+        const seeded = seededWallets.get(i.providerAccountId);
+        if (seeded !== undefined) await store.put("wallet-account-base", i.providerAccountId, seeded);
         const out = await inner.transfer(i);
         return fakes.afterTransfer ? fakes.afterTransfer(out) : out;
       },
@@ -93,6 +107,7 @@ export async function seedPayout(
   const quoteId = newId();
   const serial = `STL-${randomBytes(4).toString("hex").toUpperCase()}`;
   const email = `ada.${randomBytes(4).toString("hex")}@example.com`;
+  seededWallets.set(providerAccountId, address);
   const deps = h.deps({ clock });
   await deps.uow.run(async (r) => {
     await r.accounts.insertUser({ id: userId, username: `u${randomBytes(4).toString("hex")}`, displayName: "Ada Okonkwo", now });

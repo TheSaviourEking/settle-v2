@@ -54,8 +54,12 @@ test("stranger sees name, mark and no bank number or email", async ({ browser, r
   await page.goto(`/${ada.username}`);
 
   await expect(page.getByRole("heading", { name: ada.displayName })).toBeVisible();
-  await expect(page.getByText("Verified bank")).toBeVisible();
-  await expect(page.getByText(/^Member since [A-Z][a-z]+ \d{4}$/)).toBeVisible();
+  await expect(page.getByText("You're paying")).toBeVisible();
+  await expect(page.getByText("@" + ada.username, { exact: true })).toBeVisible();
+  await expect(page.getByText("Verified with their bank")).toBeVisible();
+  await expect(page.getByText("On Settle since")).toBeVisible();
+  await expect(page.getByText(/^[A-Z][a-z]+ \d{4}$/)).toBeVisible();
+  await expect(page.getByText("Payments received")).toBeVisible();
   await expect(page.getByTestId("owner-mark").locator("svg")).toBeVisible();
   await expect(page.getByLabel("Your name")).toBeVisible();
 

@@ -1,10 +1,13 @@
 import { handleDepositHint, parseDepositHint } from "@settle/application";
 import { IntentStatusResponse, ReceiptResponse } from "@settle/contracts";
 import type { Logger } from "@settle/ports";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { freshIp, giveWallet, HOOK_SECRET, json, signUpUser, useApi } from "../testing/harness.js";
+import { seedMoneyConfig } from "../testing/money.js";
 
 const api = useApi();
+// /me reads the feature flags; every table is truncated per test.
+beforeEach(() => seedMoneyConfig(api));
 
 const quietLog: Logger = { info: () => {}, warn: () => {}, error: () => {}, child: () => quietLog };
 

@@ -1,8 +1,9 @@
 import { Mark, Screen } from "@settle/ui";
 import { PUBLIC_LINK_HOST } from "../lib/config";
-import { linkState, memberSince, type LinkState } from "../lib/pay";
+import { linkState, type LinkState } from "../lib/pay";
 import type { PublicLink, PublicProfile } from "../lib/server";
 import { PayForm } from "./PayForm";
+import { TrustBlock } from "./TrustBlock";
 import { TopBar } from "./TopBar";
 
 const firstWord = (name: string): string => name.trim().split(/\s+/)[0] || "them";
@@ -23,7 +24,6 @@ function unavailable(state: Exclude<LinkState, "open">, first: string): { title:
 export function PayPage({ profile, link, slug, now, prefill }: { profile: PublicProfile; link?: PublicLink; slug?: string; now: number; prefill?: { amount?: string; note?: string } }) {
   const first = firstWord(profile.displayName);
   const state = link ? linkState(link, now) : "open";
-  const since = memberSince(profile.memberSince);
   const closed = state === "open" ? undefined : unavailable(state, first);
 
   return (
@@ -33,13 +33,14 @@ export function PayPage({ profile, link, slug, now, prefill }: { profile: Public
         <span data-testid="owner-mark" role="img" aria-label={`${profile.displayName}'s mark`}>
           <Mark seed={profile.username} size={72} framed />
         </span>
+        <p className="small pay-lbl">You're paying</p>
         <h1 className="pay-name">{profile.displayName}</h1>
-        <p className="pay-meta">Verified bank</p>
-        {since ? <p className="pay-meta">Member since {since}</p> : null}
+        <p className="pay-meta">@{profile.username}</p>
         <p className="pay-url">
           {PUBLIC_LINK_HOST}/{profile.username}
         </p>
       </header>
+      <TrustBlock profile={profile} />
 
       {link?.note && !closed ? <p className="pay-for">For {link.note}</p> : null}
 

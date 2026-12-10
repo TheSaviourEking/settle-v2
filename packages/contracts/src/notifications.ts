@@ -1,5 +1,15 @@
 /** Template ids and the exact copy for each. Vendor-neutral: adapters send what this renders. */
-export type NotifyTemplate = "sign_in_code" | "step_up_code" | "payment_received" | "cashout_done" | "cashout_slow" | "cashout_returned";
+export type NotifyTemplate =
+  | "sign_in_code"
+  | "step_up_code"
+  | "payment_received"
+  | "cashout_done"
+  | "cashout_slow"
+  | "cashout_returned"
+  /** Security: a withdrawal address was added. Email and SMS. */
+  | "withdraw_address_added"
+  /** Someone asked this Settle user for money. Email to an email contact, SMS to a phone contact. */
+  | "request_received";
 
 export interface RenderedNotification {
   subject: string;
@@ -16,7 +26,7 @@ const page = (heading: string, line: string): string =>
 
 type Row = [label: string, value: string];
 
-/** A cash-out email: hidden pre-text, the lede lines, labelled rows, and an optional link. */
+/** A money email (cash-outs, money from a person): hidden pre-text, the lede lines, labelled rows, and an optional link. */
 function cashoutEmail(o: { subject: string; pre: string; lines: string[]; rows?: Row[]; link?: { label: string; url: string }; small?: string }): RenderedNotification {
   const rows = o.rows ?? [];
   const text = [
@@ -83,6 +93,49 @@ function renderCashout(template: "cashout_done" | "cashout_slow" | "cashout_retu
   });
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** An instant as Lagos reads it (UTC+1, no daylight saving): "10:05 on 21 Nov 2026". Empty for a bad input. */
+export function lagosTime(iso: string): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  const d = new Date(t + 3_600_000);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${hh}:${mm} on ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()] ?? ""} ${d.getUTCFullYear()}`;
+}
+
+/**
+ * The security notice for a new withdrawal address. Names it by its label and a shortened address only
+ * (`0x12…ab34`): the full address is never in a message. Sent by email and SMS.
+ */
+function renderWithdrawAddressAdded(data: Record<string, string>): RenderedNotification {
+  const label = data["label"]?.trim() ?? "";
+  const address = data["address"] ?? "";
+  const named = label ? `${label} ${address}` : address;
+  const subject = "A new address was added to your Settle account";
+  const when = `It can receive money from you from ${lagosTime(data["usableFrom"] ?? "")}, Lagos time.`;
+  const act = "If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.";
+  const mail = cashoutEmail({ subject, pre: named, lines: [when, act], rows: [...(label ? [["Name", label] as Row] : []), ["Address", address]] });
+  // Both lines, always: the safety line is never shortened. If an SMS ever has to be shorter, trim `when` only.
+  return { ...mail, sms: `${subject}: ${named}. ${when} ${act}` };
+}
+
+/**
+ * The request notice: subject "<requester> requested $<amount>" plus " for <note>" when there is one, pre
+ * "Tap to review and pay.", linking to the Requests page. `requester` is a display name only: no contact detail ever
+ * goes in this message. `amount` is bare ("50.00").
+ */
+function renderRequestReceived(data: Record<string, string>): RenderedNotification {
+  const note = data["note"]?.trim();
+  const requester = data["requester"]?.trim() || "Someone";
+  const subject = `${requester} requested $${data["amount"] ?? ""}${note ? ` for ${note}` : ""}`;
+  const pre = "Tap to review and pay.";
+  const url = data["url"] ?? "";
+  const mail = cashoutEmail({ subject, pre, lines: [], link: { label: "Review request", url } });
+  return { ...mail, sms: `${subject}. ${pre} ${url}`.trim() };
+}
+
 export function renderNotification(template: NotifyTemplate, data: Record<string, string>): RenderedNotification {
   // A step-up code reads exactly like a sign-in code: it is the same kind of message to the person.
   if (template === "sign_in_code" || template === "step_up_code") {
@@ -98,9 +151,18 @@ export function renderNotification(template: NotifyTemplate, data: Record<string
     };
   }
   if (template === "cashout_done" || template === "cashout_slow" || template === "cashout_returned") return renderCashout(template, data);
+  if (template === "withdraw_address_added") return renderWithdrawAddressAdded(data);
+  if (template === "request_received") return renderRequestReceived(data);
   const payer = data["payer"]?.trim() || "Someone";
   const amount = data["amount"] ?? "";
   const serial = data["serial"];
+  if (data["via"] === "send") {
+    // The comms "Received money": money from another Settle user.
+    const note = data["note"]?.trim();
+    const pre = note ? `For ${note}. It's in your balance now.` : "It's in your balance now.";
+    const sent = cashoutEmail({ subject: `${payer} sent you ${amount}`, pre, lines: serial ? [`Receipt ${serial}.`] : [] });
+    return { ...sent, sms: `${sent.subject}. ${pre}` };
+  }
   const subject = `${payer} paid you ${amount}`;
   const line = serial ? `It's in your balance now. Receipt ${serial}.` : "It's in your balance now.";
   return { subject, text: `${subject}\n\n${line}`, html: page(subject, line), sms: `${subject}. ${line}` };

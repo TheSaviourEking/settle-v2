@@ -1,8 +1,9 @@
 import { usd } from "@settle/contracts";
+import { normalizeTxHash } from "@settle/domain";
 import type { ActivityItem, DepositRepo } from "@settle/ports";
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
-import { chainCursors, deposits, paymentLinks, payerIntents, receipts, users, walletAccounts, walletAddresses } from "../schema/index.js";
+import { chainCursors, deposits, paymentLinks, payerIntents, receipts, transfers, users, walletAccounts, walletAddresses } from "../schema/index.js";
 
 /** Conflicts are reported as `false` via ON CONFLICT DO NOTHING: a unique violation would abort the transaction. */
 export function createDepositRepo(tx: Tx): DepositRepo {
@@ -87,6 +88,80 @@ export function createDepositRepo(tx: Tx): DepositRepo {
       return rows.length === 1;
     },
 
+    async linkTransfer(depositId, transferId) {
+      const rows = await tx
+        .update(deposits)
+        .set({ transferId })
+        .where(and(eq(deposits.id, depositId), isNull(deposits.transferId)))
+        .returning({ id: deposits.id });
+      return rows.length === 1;
+    },
+
+    async depositByTx(chain, txHash, toAddress) {
+      const [row] = await tx
+        .select({ id: deposits.id, userId: deposits.userId, amount: deposits.amount, status: deposits.status, transferId: deposits.transferId })
+        .from(deposits)
+        .where(and(eq(deposits.chain, chain), eq(deposits.txHash, txHash), eq(deposits.toAddress, toAddress)))
+        .orderBy(asc(deposits.logIndex))
+        .limit(1);
+      return row ? { ...row, amount: row.amount === null ? null : usd(row.amount) } : null;
+    },
+
+    async fillPayerName(depositId, name) {
+      const rows = await tx
+        .update(receipts)
+        .set({ payerName: name })
+        .where(and(eq(receipts.depositId, depositId), isNull(receipts.payerName)))
+        .returning({ id: receipts.id });
+      return rows.length === 1;
+    },
+
+    async lockTx(chain, txHash) {
+      // Transaction-scoped: released at commit or rollback. Keyed by chain and the normalised hash, so any
+      // casing of one hash takes the same lock.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`tx:${chain}:${normalizeTxHash(chain, txHash)}`}, 0))`);
+    },
+
+    async receiptOf(depositId) {
+      const [row] = await tx.select({ serial: receipts.serial, payerName: receipts.payerName }).from(receipts).where(eq(receipts.depositId, depositId));
+      return row ?? null;
+    },
+
+    async listUnlinkedSettleDeposits(limit) {
+      const rows = await tx
+        .select({
+          id: deposits.id,
+          chain: deposits.chain,
+          txHash: deposits.txHash,
+          userId: deposits.userId,
+          toAddress: deposits.toAddress,
+          amount: deposits.amount,
+          createdAt: deposits.createdAt,
+        })
+        .from(deposits)
+        .where(
+          and(
+            eq(deposits.fromSettle, true),
+            isNull(deposits.transferId),
+            isNull(deposits.reviewFlaggedAt),
+            eq(deposits.status, "credited"),
+            sql`not exists (select 1 from ${receipts} rc where rc.deposit_id = ${deposits.id})`,
+          ),
+        )
+        .orderBy(asc(deposits.createdAt), asc(deposits.id))
+        .limit(limit);
+      return rows.flatMap((r) => (r.amount === null ? [] : [{ ...r, amount: usd(r.amount) }]));
+    },
+
+    async markDepositReviewFlagged(depositId, now) {
+      const rows = await tx
+        .update(deposits)
+        .set({ reviewFlaggedAt: now })
+        .where(and(eq(deposits.id, depositId), isNull(deposits.reviewFlaggedAt)))
+        .returning({ id: deposits.id });
+      return rows.length === 1;
+    },
+
     async findUnlinkedRefund(userId, after, minAmount) {
       const [row] = await tx
         .select({ id: deposits.id, amount: deposits.amount })
@@ -95,6 +170,10 @@ export function createDepositRepo(tx: Tx): DepositRepo {
           and(
             eq(deposits.userId, userId),
             isNull(deposits.payoutId),
+            // A send's credit is a payment from a person, never a cash-out coming back.
+            isNull(deposits.transferId),
+            // Paid from a Settle wallet: a send whose link may not have landed yet, never a refund.
+            eq(deposits.fromSettle, false),
             eq(deposits.chain, "base"),
             eq(deposits.asset, "USDC"),
             eq(deposits.status, "credited"),
@@ -164,8 +243,18 @@ export function createDepositRepo(tx: Tx): DepositRepo {
 
     async listReceipts(userId, { after, limit }) {
       const rows = await tx
-        .select({ serial: receipts.serial, amount: receipts.amount, payerName: receipts.payerName, createdAt: receipts.createdAt })
+        .select({
+          serial: receipts.serial,
+          amount: receipts.amount,
+          payerName: receipts.payerName,
+          createdAt: receipts.createdAt,
+          fromUsername: users.username,
+          fromDisplayName: users.displayName,
+        })
         .from(receipts)
+        // The sender of the send this receipt is for, if any (no join row for an ordinary payment).
+        .leftJoin(transfers, eq(transfers.id, receipts.transferId))
+        .leftJoin(users, eq(users.id, transfers.userId))
         .where(
           and(
             eq(receipts.userId, userId),
@@ -176,7 +265,15 @@ export function createDepositRepo(tx: Tx): DepositRepo {
         // Forward from a cursor: ascending. Otherwise newest first.
         .orderBy(...(after ? [asc(receipts.createdAt), asc(receipts.serial)] : [desc(receipts.createdAt), desc(receipts.serial)]))
         .limit(limit);
-      return rows.map((r): ActivityItem => ({ ...r, amount: usd(r.amount) }));
+      return rows.map(
+        (r): ActivityItem => ({
+          serial: r.serial,
+          amount: usd(r.amount),
+          payerName: r.payerName,
+          from: r.fromUsername !== null && r.fromDisplayName !== null ? { username: r.fromUsername, displayName: r.fromDisplayName } : null,
+          createdAt: r.createdAt,
+        }),
+      );
     },
 
     async cursor(chain) {

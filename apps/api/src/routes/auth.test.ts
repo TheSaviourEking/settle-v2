@@ -1,8 +1,11 @@
 import { MeResponse } from "@settle/contracts";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { cookieOf, freshIp, giveWallet, json, ORIGIN, signUpUser, signupTicket, useApi } from "../testing/harness.js";
+import { seedMoneyConfig } from "../testing/money.js";
 
 const api = useApi();
+// /me reads the feature flags; every table is truncated per test.
+beforeEach(() => seedMoneyConfig(api));
 
 async function signIn(email: string, ip = freshIp()) {
   await api.call("POST", "/v1/auth/code", { json: { contact: email }, ip });
@@ -58,8 +61,9 @@ describe("sessions", () => {
       walletStatus: "pending",
       balance: "0",
       display: "$0.00",
+      canWithdraw: false,
     });
-    expect(Object.keys(me).sort()).toEqual(["balance", "display", "displayName", "tier", "username", "walletStatus"]);
+    expect(Object.keys(me).sort()).toEqual(["balance", "canWithdraw", "display", "displayName", "tier", "username", "walletStatus"]);
   });
 
   it("bearer works for mobile and is exempt from the origin check", async () => {

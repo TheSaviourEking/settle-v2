@@ -22,7 +22,11 @@ export type JournalKind =
   | "payout_sent"
   | "payout_late_sent"
   | "payout_complete"
-  | "network_cost";
+  | "network_cost"
+  | "transfer_reserve"
+  | "transfer_release"
+  | "transfer_sent"
+  | "transfer_complete";
 
 export type JournalDraft = {
   kind: JournalKind;

@@ -1,4 +1,4 @@
-import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, usd } from "@settle/contracts";
+import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, TestRipenBody, TestScreeningBlockBody, TestTierBody, usd } from "@settle/contracts";
 import { Hono } from "hono";
 import { ApiError, parseJson } from "../middleware/errors.js";
 import { ipOf } from "../middleware/rateLimit.js";
@@ -30,8 +30,31 @@ export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env">): Hono<AppEn
     const patch = {
       ...(body.payoutsPaused !== undefined ? { payoutsPaused: body.payoutsPaused } : {}),
       ...(body.offrampFromAccount !== undefined ? { offrampFromAccount: body.offrampFromAccount } : {}),
+      ...(body.sendsPaused !== undefined ? { sendsPaused: body.sendsPaused } : {}),
+      ...(body.withdrawalsEnabled !== undefined ? { withdrawalsEnabled: body.withdrawalsEnabled } : {}),
     };
     return c.json({ overlay: await fakes.flags.set(patch) });
+  });
+
+  /** From now on the fake screening provider answers blocked for this address. */
+  app.post("/_test/screening/block", async (c) => {
+    const body = await parseJson(c, TestScreeningBlockBody);
+    await fakes.screening.block(body.address);
+    return c.json({ blocked: true as const });
+  });
+
+  /** Sets `users.tier` for a username (tier 2 unlocks sends and withdrawals in tests). */
+  app.post("/_test/users/tier", async (c) => {
+    const body = await parseJson(c, TestTierBody);
+    if (!(await fakes.users.setTier(body.username, body.tier))) throw new ApiError("NOT_FOUND", "Unknown user");
+    return c.json({ tier: body.tier });
+  });
+
+  /** Ends a saved withdrawal address's cooling-off now, so e2e tests need not wait 24 hours. */
+  app.post("/_test/withdraw-addresses/ripen", async (c) => {
+    const body = await parseJson(c, TestRipenBody);
+    if (!(await fakes.users.ripenWithdrawAddress(body.username, body.address))) throw new ApiError("NOT_FOUND", "No such saved address");
+    return c.json({ ripe: true as const });
   });
 
   app.get("/_test/last-code", async (c) => {

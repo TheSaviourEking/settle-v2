@@ -18,11 +18,14 @@ import type {
   ObservedTransfer,
   OutboxRepo,
   RandomSource,
+  Repos,
+  TransferRecord,
   UnitOfWork,
 } from "@settle/ports";
 import type { Payable } from "../links/intents.js";
 import { payoutTx } from "../payouts/applyTransition.js";
 import { linkRefund } from "../payouts/returns.js";
+import { writeSendReceipt } from "../transfers/applyTransition.js";
 
 export const DEPOSIT_HINT_TOPIC = "deposit.hint";
 export const PAYMENT_RECEIVED_TOPIC = "notify.payment_received";
@@ -175,6 +178,8 @@ async function recordTransfer(
   const depositId = newId();
 
   return payoutTx(deps, async (r, alerts): Promise<DepositStatus> => {
+    // 0. Paid from a Settle user's own wallet? Only a send moves money between them (D7). Fixed on the row.
+    const fromSettle = chain === "base" && (await paidFromSettle(r, x, owner));
     // 1. The exactly-once gate: one row per (chain, tx_hash, log_index), whoever gets here first.
     const inserted = await r.deposits.insertDeposit({
       id: depositId,
@@ -189,6 +194,7 @@ async function recordTransfer(
       amount,
       status: entry ? "credited" : "unsupported",
       entryKey: entry?.idempotencyKey ?? null,
+      fromSettle,
       createdAt: at.now,
     });
     if (!inserted.created) return inserted.status;
@@ -203,6 +209,21 @@ async function recordTransfer(
       // The key was posted without its deposit row: never attach a second receipt to it.
       throw new Error(`Journal entry ${entry.idempotencyKey} exists without its deposit`);
     }
+    // 2b. D7: a Settle send. Credited above like any deposit, and only there; it never meets a payer's intent
+    // or a cash-out's refund. Under the transaction's lock, shared with the send side (`linkSendDeposit`), so
+    // whichever records second sees the other: exactly one receipt, written by whichever side comes second.
+    if (chain === "base" && asset === "USDC") {
+      await r.deposits.lockTx("base", x.txHash);
+      const sent = await r.transfers.sentWithHash("base", x.txHash);
+      if (sent && isThisSend(sent, owner, amount)) {
+        if (!(await r.deposits.linkTransfer(depositId, sent.id))) throw new Error(`deposit ${depositId} could not be linked to its send`);
+        await writeSendReceipt(r, deps.random, { depositId, userId: owner.userId, amount, now: at.now }, sent);
+        return "credited";
+      }
+    }
+    // The send has not recorded its transaction yet: no receipt and no notice until it says which send it is
+    // (`linkSendDeposit`). One no send ever explains is receipted by the poll and goes to a person.
+    if (fromSettle) return "credited";
     if (amount < RECEIPT_MIN_MICROS) return "credited"; // dust: credited, never shown
 
     // 3. Match the oldest open intent for exactly this amount whose window contains the payment.
@@ -242,6 +263,16 @@ async function recordTransfer(
     });
     return "credited";
   });
+}
+
+/** The confirmed `sent`/`completed` send of this transaction, to this owner and address, for exactly this amount. */
+const isThisSend = (t: TransferRecord, owner: AddressOwner, amount: Usd): boolean =>
+  t.kind === "send" && t.recipientUserId === owner.userId && normalizeAddress("base", t.toAddress) === owner.address && t.amountUsd === amount;
+
+/** Whether the payer address belongs to another Settle user (whose wallet only a send moves money out of). */
+async function paidFromSettle(r: Repos, x: ObservedTransfer, owner: AddressOwner): Promise<boolean> {
+  const [payer] = await r.deposits.ownersOf("base", [normalizeAddress("base", x.from)]);
+  return payer !== undefined && payer.userId !== owner.userId;
 }
 
 async function insertReceipt(random: RandomSource, tryInsert: (serial: string) => Promise<boolean>): Promise<string> {

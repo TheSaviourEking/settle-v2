@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkState, memberSince, payerError, prefillNote, receiptDate, SERIAL, SLUG_PATH, USERNAME_PATH } from "./pay";
+import { linkState, memberSince, trustRows, payerError, prefillNote, receiptDate, SERIAL, SLUG_PATH, USERNAME_PATH } from "./pay";
 
 describe("memberSince", () => {
   it("names the month", () => {
@@ -62,5 +62,23 @@ describe("payerError", () => {
     expect(payerError("WEIRD", "stack trace")).not.toContain("stack");
     expect(payerError("RATE_LIMITED", "x")).toContain("Nothing has been sent.");
     expect(payerError("VALIDATION", "Amounts are in whole cents")).toBe("Amounts are in whole cents. Nothing has been sent.");
+  });
+});
+
+describe("trustRows", () => {
+  it("is the You're paying block: only what is true and shown", () => {
+    expect(trustRows({ verifiedBank: true, memberSince: "2026-03", paymentsReceived: 142 })).toEqual([
+      { label: "Name", value: "Verified with their bank" },
+      { label: "On Settle since", value: "March 2026" },
+      { label: "Payments received", value: "142" },
+    ]);
+  });
+  it("leaves out what is hidden or not verified", () => {
+    expect(trustRows({ verifiedBank: false, memberSince: "2026-03", paymentsReceived: null })).toEqual([{ label: "On Settle since", value: "March 2026" }]);
+    expect(trustRows({ verifiedBank: true, memberSince: null, paymentsReceived: 0 })).toEqual([
+      { label: "Name", value: "Verified with their bank" },
+      { label: "Payments received", value: "0" },
+    ]);
+    expect(trustRows({ verifiedBank: false, memberSince: null, paymentsReceived: null })).toEqual([]);
   });
 });

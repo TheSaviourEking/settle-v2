@@ -7,6 +7,8 @@ export type FakeFlagOverlay = {
   flags(): Promise<Partial<FeatureFlags>>;
   /** Merges `patch` into the stored overlay. */
   set(patch: Partial<FeatureFlags>): Promise<Partial<FeatureFlags>>;
+  /** Clears the overlay: every flag reads from `config_versions` again. Tests call it after setting one. */
+  reset(): Promise<void>;
 };
 
 const NS = "config-overlay";
@@ -25,5 +27,6 @@ export function createFakeFlagOverlay(opts: { db?: Db } = {}): FakeFlagOverlay {
         await store.put(NS, KEY, next);
         return next;
       }),
+    reset: () => store.lock(`${NS}:${KEY}`, () => store.put(NS, KEY, {})),
   };
 }

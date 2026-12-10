@@ -19,6 +19,20 @@ describe("renderNotification", () => {
     expect(r.subject).toBe("Someone paid you $12.00");
     expect(r.text).not.toContain("Receipt");
   });
+  it("payment_received via a send: the comms Received money subject and pre-text", () => {
+    const r = renderNotification("payment_received", { payer: "Ada Okafor", amount: "$50.00", serial: "STL-2P8V-7731", via: "send", note: "Second shooter, Saturday" });
+    expect(r.subject).toBe("Ada Okafor sent you $50.00");
+    expect(r.text).toContain("For Second shooter, Saturday. It's in your balance now.");
+    expect(r.text).toContain("Receipt STL-2P8V-7731.");
+    expect(r.html).toContain('<span style="display:none">For Second shooter, Saturday. It&#39;s in your balance now.</span>');
+    expect(r.sms).toBe("Ada Okafor sent you $50.00. For Second shooter, Saturday. It's in your balance now.");
+  });
+  it("payment_received via a send without a note or a name", () => {
+    const r = renderNotification("payment_received", { amount: "$50.00", via: "send" });
+    expect(r.subject).toBe("Someone sent you $50.00");
+    expect(r.text).toContain("It's in your balance now.");
+    expect(r.text).not.toContain("For ");
+  });
   it("escapes html in names", () => {
     const r = renderNotification("payment_received", { payer: "<b>x</b>", amount: "$1.00" });
     expect(r.html).not.toContain("<b>x</b>");
@@ -55,5 +69,42 @@ describe("renderNotification", () => {
       expect(`${r.subject} ${r.text}`).not.toMatch(/sorry|free|always/i);
       expect(r.html).not.toContain("<b>");
     }
+  });
+  it("withdraw_address_added: the security subject, the Lagos time it becomes usable, the label and a shortened address", () => {
+    const r = renderNotification("withdraw_address_added", { label: "My Ledger", address: "0x12…ab34", usableFrom: "2026-11-21T09:05:00.000Z" });
+    expect(r.subject).toBe("A new address was added to your Settle account");
+    expect(r.text).toContain("It can receive money from you from 10:05 on 21 Nov 2026, Lagos time.");
+    expect(r.text).toContain("If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.");
+    expect(r.text).toContain("My Ledger");
+    expect(r.text).toContain("0x12…ab34");
+    expect(r.html).toContain("If this wasn&#39;t you, remove it in Settings now.");
+    // A security message goes by SMS too.
+    expect(r.sms).toContain("A new address was added to your Settle account");
+    expect(r.sms).toContain("My Ledger 0x12…ab34");
+    expect(r.sms).toContain("10:05 on 21 Nov 2026, Lagos time");
+    expect(r.sms).toContain("It can receive money from you from 10:05 on 21 Nov 2026, Lagos time.");
+    expect(r.sms).toContain("If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.");
+  });
+  it("withdraw_address_added without a label shows the shortened address alone, and escapes the label", () => {
+    const plain = renderNotification("withdraw_address_added", { address: "0x12…ab34", usableFrom: "2026-12-31T23:30:00.000Z" });
+    expect(plain.text).toContain("It can receive money from you from 00:30 on 1 Jan 2027, Lagos time.");
+    expect(plain.sms).toContain("account: 0x12…ab34.");
+    const odd = renderNotification("withdraw_address_added", { label: "<b>x</b>", address: "0x12…ab34", usableFrom: "2026-11-21T09:05:00.000Z" });
+    expect(odd.html).not.toContain("<b>x</b>");
+  });
+  it("request_received: who asked, how much, the note, and where to pay", () => {
+    const r = renderNotification("request_received", { requester: "Ada Okafor", amount: "50.00", note: "Second shooter", url: "https://app.example/requests" });
+    expect(r.subject).toBe("Ada Okafor requested $50.00 for Second shooter");
+    expect(r.text).toContain("Tap to review and pay.");
+    expect(r.text).toContain("https://app.example/requests");
+    expect(r.html).toContain('href="https://app.example/requests"');
+    expect(r.sms).toBe("Ada Okafor requested $50.00 for Second shooter. Tap to review and pay. https://app.example/requests");
+  });
+  it("request_received without a note has no 'for', and escapes the name and note", () => {
+    const plain = renderNotification("request_received", { requester: "Ada", amount: "5.00", url: "https://app.example/requests" });
+    expect(plain.subject).toBe("Ada requested $5.00");
+    const odd = renderNotification("request_received", { requester: "<b>x</b>", amount: "5.00", note: "<i>y</i>", url: "https://app.example/requests" });
+    expect(odd.html).not.toContain("<b>x</b>");
+    expect(odd.html).not.toContain("<i>y</i>");
   });
 });

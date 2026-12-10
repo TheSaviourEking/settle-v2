@@ -207,6 +207,7 @@ interface FakeLog {
 interface FakeTx {
   block: bigint;
   logs: FakeLog[];
+  status?: "0x1" | "0x0";
 }
 
 const hex = (n: bigint | number) => `0x${n.toString(16)}`;
@@ -237,6 +238,11 @@ class FakeChain {
   }
   emitUsdc(to: string, amount: Usd) {
     return this.emit(to, USDC, amount);
+  }
+  emitReverted() {
+    const txHash = `0x${randomBytes(32).toString("hex")}`;
+    this.txs.set(txHash, { block: this.head, logs: [], status: "0x0" });
+    return { txHash };
   }
   emitOther(to: string) {
     return this.emit(to, `0x${randomBytes(20).toString("hex")}`, 10n ** 18n);
@@ -272,7 +278,7 @@ class FakeChain {
       return rpcOk({
         transactionHash: String(req.params[0]),
         blockNumber: hex(tx.block),
-        status: "0x1",
+        status: tx.status ?? "0x1",
         logs: tx.logs.map((l) => this.wire(l, tx.block)),
       });
     }
@@ -305,6 +311,7 @@ describeChainObserverConformance(
     emitTransfer: async ({ to, amount }) => chain.emitUsdc(to, amount),
     confirm: async (txHash, n) => chain.confirm(txHash, n),
     emitUnknownTokenTransfer: async (to) => chain.emitOther(to),
+    emitReverted: async () => chain.emitReverted(),
     failNextLookup: async () => {
       chain.failNext = true;
     },

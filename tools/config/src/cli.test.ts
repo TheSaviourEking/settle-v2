@@ -23,8 +23,8 @@ async function seed() {
   const rows = [
     ["fee_schedule", { cashoutFeeBps: 80 }],
     ["limit_tiers", { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "200.00" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" } } }],
-    ["risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00" }],
-    ["feature_flags", { payoutsPaused: false, offrampFromAccount: false }],
+    ["risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 }],
+    ["feature_flags", { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false }],
   ] as const;
   for (const [kind, value] of rows) {
     await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
@@ -81,7 +81,7 @@ describe("config:set", () => {
   });
 
   it.each([
-    ["risk_settings with a minCashoutUsd above tier 1 perTxUsd", "risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "250.00" }],
+    ["risk_settings with a minCashoutUsd above tier 1 perTxUsd", "risk_settings", { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "250.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 }],
     ["limit_tiers with a tier 1 perTxUsd below minCashoutUsd", "limit_tiers", { tiers: { "1": { dailyUsd: "200.00", perTxUsd: "0.50" }, "2": { dailyUsd: "2000.00", perTxUsd: "2000.00" }, "3": { dailyUsd: "10000.00", perTxUsd: "10000.00" } } }],
   ])("refuses %s and writes nothing", async (_n, kind, value) => {
     await writeFile(join(dir, "cross.json"), JSON.stringify(value));
@@ -91,9 +91,17 @@ describe("config:set", () => {
   });
 
   it("accepts a risk_settings min equal to tier 1 perTxUsd", async () => {
-    await writeFile(join(dir, "edge.json"), JSON.stringify({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "200.00" }));
+    await writeFile(join(dir, "edge.json"), JSON.stringify({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "200.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 }));
     expect(await runSet(["risk_settings", "edge.json", "--actor", "ada", "--reason", "x"], io())).toBe(0);
     expect(await count()).toBe(5);
+  });
+
+  it("config:set accepts the phase 4 example files", async () => {
+    await writeFile(join(dir, "risk4.json"), JSON.stringify({ driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400 }));
+    await writeFile(join(dir, "flags4.json"), JSON.stringify({ payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false }));
+    expect(await runSet(["risk_settings", "risk4.json", "--actor", "ada", "--reason", "phase 4"], io())).toBe(0);
+    expect(await runSet(["feature_flags", "flags4.json", "--actor", "ada", "--reason", "phase 4"], io())).toBe(0);
+    expect(await count()).toBe(6);
   });
 
   it("refuses without DATABASE_URL", async () => {
@@ -117,7 +125,9 @@ describe("config:show", () => {
     expect(text).toContain('fee_schedule v1 {"cashoutFeeBps":80}');
     expect(text).toContain("limit_tiers v1");
     expect(text).toContain("risk_settings v1");
-    expect(text).toContain('feature_flags v1 {"payoutsPaused":false,"offrampFromAccount":false}');
+    // jsonb does not keep key order, so check the line and each flag.
+    const flagsLine = text.split("\n").find((l) => l.startsWith("feature_flags v1 ")) ?? "";
+    for (const kv of ['"payoutsPaused":false', '"offrampFromAccount":false', '"sendsPaused":false', '"withdrawalsEnabled":false']) expect(flagsLine).toContain(kv);
     expect(text).toContain("seed");
   });
 });

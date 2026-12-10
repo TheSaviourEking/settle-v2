@@ -12,12 +12,24 @@ describe("public profile", () => {
     expect(res.status).toBe(200);
     const text = await res.text();
     const body = PublicProfileResponse.parse(JSON.parse(text));
-    expect(Object.keys(body).sort()).toEqual(["displayName", "markSeed", "memberSince", "username", "verifiedBank"]);
+    expect(Object.keys(body).sort()).toEqual(["displayName", "markSeed", "memberSince", "paymentsReceived", "username", "verifiedBank"]);
     expect(body).toMatchObject({ username: "ada", displayName: "Ada Okonkwo", verifiedBank: true, markSeed: "ada" });
     expect(body.memberSince).toMatch(/^\d{4}-(0[1-9]|1[0-2])$/);
+    expect(body.paymentsReceived).toBe(0);
     for (const secret of ["ada@example.com", "0123456789", "GTBank", "058", "ADA OKONKWO", "tier", "wallet"]) {
       expect(text).not.toContain(secret);
     }
+  });
+
+  it("memberSince and paymentsReceived are null when hidden, and nothing else about the person appears", async () => {
+    const ada = await signUpUser(api, "ada");
+    const patch = await api.call("PATCH", "/v1/me/privacy", { cookie: ada.token, json: { showMemberSince: false, showPaymentsReceived: false } });
+    expect(patch.status).toBe(200);
+    const res = await api.call("GET", "/v1/public/ada");
+    const text = await res.text();
+    const body = PublicProfileResponse.parse(JSON.parse(text));
+    expect(body).toEqual({ username: "ada", displayName: "Ada Okonkwo", verifiedBank: true, memberSince: null, paymentsReceived: null, markSeed: "ada" });
+    for (const secret of [ada.userId, "GTBank", "0123456789", "ada@example.com", "balance"]) expect(text).not.toContain(secret);
   });
 
   it("is case-insensitive; an unknown or malformed username is 404", async () => {

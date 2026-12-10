@@ -1,4 +1,4 @@
-import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, Usd, Versioned } from "@settle/contracts";
+import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, TransferState, Usd, Versioned } from "@settle/contracts";
 
 export type LedgerEntryLine = {
   entryId: string;
@@ -41,7 +41,7 @@ export type CodeAttempt =
   | { status: "dead" }
   | { status: "attempt"; codeId: string; codeHmac: string };
 
-export type StepUpPurpose = "cash_out";
+export type StepUpPurpose = "cash_out" | "send" | "withdraw" | "add_withdraw_address";
 export type StepUpKey = { userId: string; purpose: StepUpPurpose; subjectId: string };
 
 export interface IdentityRepo {
@@ -121,10 +121,27 @@ export interface AccountRepo {
   lockCashoutProfile(userId: string): Promise<CashoutProfile | null>;
   /** What cash-out needs to know about the user. Null if the user does not exist. */
   getCashoutProfile(userId: string): Promise<CashoutProfile | null>;
-  /** What a public page may show about a username (already lowercased). No contact, bank or wallet detail. */
-  getPublicProfile(username: string): Promise<{ username: string; displayName: string; createdAt: Date } | null>;
+  /**
+   * What a public page may show about a username (already lowercased): the name, the join time, the verified-bank
+   * flag, the two privacy switches and, only when `showPaymentsReceived`, the receipt count (null when hidden).
+   * Read column by column: no contact, bank detail, wallet or balance is selected.
+   */
+  getPublicProfile(username: string): Promise<{
+    username: string;
+    displayName: string;
+    createdAt: Date;
+    verifiedBank: boolean;
+    showMemberSince: boolean;
+    showPaymentsReceived: boolean;
+    paymentsReceived: number | null;
+  } | null>;
+  getPrivacy(userId: string): Promise<Privacy | null>;
+  /** Changes only the switches given; returns the result. Null if the user does not exist. */
+  setPrivacy(userId: string, change: Partial<Privacy>): Promise<Privacy | null>;
   /** Where to reach the user: their email if they have one, else their phone. Null if they have no contact. */
   contactOf(userId: string): Promise<ContactRef | null>;
+  /** Every way to reach the user, at most one per kind: email first, then phone. For security notices. */
+  contactsOf(userId: string): Promise<ContactRef[]>;
   getWalletTarget(userId: string): Promise<{ username: string; walletStatus: WalletStatus; hasWallet: boolean } | null>;
   /** Never changes a `ready` wallet: a late writer cannot downgrade it. */
   setWalletStatus(userId: string, status: WalletStatus): Promise<void>;
@@ -142,6 +159,8 @@ export interface AccountRepo {
   }): Promise<void>;
 }
 
+export type Privacy = { showMemberSince: boolean; showPaymentsReceived: boolean };
+
 export type LinkStatus = "open" | "paid" | "closed";
 
 /** A `null` slug is the user's default link `settleme.cash/<username>`. */
@@ -153,6 +172,29 @@ export type PaymentLink = {
   note: string | null;
   expiresAt: Date | null;
   status: LinkStatus;
+  /** The Settle user this request is addressed to, or null for an ordinary link. */
+  requestedFrom: string | null;
+};
+
+/** A request the user made, with who it is for. `paidAt` is when the money was credited. */
+export type SentRequestRow = PaymentLink & {
+  createdAt: Date;
+  requestee: { username: string; displayName: string } | null;
+  paidAt: Date | null;
+};
+
+/** A request addressed to the user. */
+export type ForYouRow = { id: string; from: { username: string; displayName: string }; amount: Usd; note: string | null; expiresAt: Date | null };
+
+/** What the notice for a request needs, read when it is sent. */
+export type RequestNotice = {
+  requestedFrom: string;
+  requesterName: string;
+  amount: Usd;
+  note: string | null;
+  status: LinkStatus;
+  expiresAt: Date | null;
+  dismissedAt: Date | null;
 };
 
 export type IntentRecord = {
@@ -176,10 +218,28 @@ export interface LinkRepo {
   listLinks(userId: string): Promise<PaymentLink[]>;
   /** Null unless the link exists and belongs to `userId`. */
   getLink(userId: string, linkId: string): Promise<PaymentLink | null>;
+  /** Like `getLink`, holding the row (`FOR UPDATE`) until the transaction ends, so concurrent confirms for one request run one at a time. */
+  getLinkForUpdate(userId: string, linkId: string): Promise<PaymentLink | null>;
   /** Null unless the user has a link with this slug. */
   getLinkBySlug(userId: string, slug: string): Promise<PaymentLink | null>;
   /** "closed" also when it was already closed; "not_open" for a paid link; "not_found" if absent or not the user's. */
   closeLink(userId: string, linkId: string): Promise<"closed" | "not_open" | "not_found">;
+  /** The user a request would go to. Null if the username is unknown. */
+  findRequestee(username: string): Promise<{ userId: string; displayName: string } | null>;
+  /** Takes a transaction-scoped advisory lock for the requester's open requests; later callers wait for commit. */
+  lockRequests(userId: string): Promise<void>;
+  /** The requester's requests that are still open and unexpired at `now`. */
+  countOpenRequests(requesterId: string, now: Date): Promise<number>;
+  /** The requester's requests to one person made at or after `since`, in any status (closing one does not undo the ask). */
+  countRequestsTo(requesterId: string, requesteeId: string, since: Date): Promise<number>;
+  /** The user's fixed-amount links (requests), newest first, with the requested user and when each was paid. */
+  listSentRequests(userId: string): Promise<SentRequestRow[]>;
+  /** Requests addressed to the user that are open, unexpired at `now` and not dismissed, newest first. */
+  listForYou(userId: string, now: Date): Promise<ForYouRow[]>;
+  /** Hides the request from the requested user's "For you". False unless the link is requested from `userId`. Idempotent; the link stays payable. */
+  dismissRequest(userId: string, linkId: string, now: Date): Promise<boolean>;
+  /** Null unless the link is a request addressed to a user. */
+  requestNotice(linkId: string): Promise<RequestNotice | null>;
   /** Takes a transaction-scoped advisory lock for the payee's intents; later callers wait for commit. */
   lockIntents(userId: string): Promise<void>;
   /** Open intents whose window has not ended at `now`. */
@@ -220,6 +280,8 @@ export type DepositRecord = {
   status: DepositStatus;
   /** The journal entry's idempotency key; set exactly when `status` is "credited". */
   entryKey: string | null;
+  /** Paid from a Settle user's own wallet (a send). Fixed when recorded; false if omitted. */
+  fromSettle?: boolean;
   createdAt: Date;
 };
 
@@ -242,8 +304,13 @@ export type ReceiptRecord = {
   intentId: string | null;
   payerName: string | null;
   amount: Usd;
+  /** The send this receipt is for; null (or omitted) for any other payment. */
+  transferId?: string | null;
   createdAt: Date;
 };
+
+/** A Settle-origin deposit no send has linked, as the poll's sweep sees it. */
+export type UnlinkedSettleDeposit = { id: string; chain: Chain; txHash: string; userId: string; toAddress: string; amount: Usd; createdAt: Date };
 
 /** Public receipt data only: no internal ids, addresses, hashes or bank details. */
 export type PublicReceipt = {
@@ -255,9 +322,19 @@ export type PublicReceipt = {
   createdAt: Date;
 };
 
-export type ActivityItem = { serial: string; amount: Usd; payerName: string | null; createdAt: Date };
+export type ActivityItem = {
+  serial: string;
+  amount: Usd;
+  payerName: string | null;
+  /** The Settle user whose send this receipt is for; null for any other payment. */
+  from: { username: string; displayName: string } | null;
+  createdAt: Date;
+};
 /** A position in a user's activity: the last item's `createdAt` and `serial` (serials are unique). */
 export type ActivityCursor = { at: Date; serial: string };
+
+/** A stored deposit, as `depositByTx` finds it. */
+export type DepositByTx = { id: string; userId: string; amount: Usd | null; status: DepositStatus; transferId: string | null };
 
 /** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
 export interface DepositRepo {
@@ -280,12 +357,41 @@ export interface DepositRepo {
   linkPayout(depositId: string, payoutId: string): Promise<boolean>;
   /**
    * The user's oldest credited base USDC deposit created after `after`, of at least `minAmount`, linked to
-   * no payout and not claimed by a payer's intent: a refund that landed before its payout was known to be
-   * coming back.
+   * no payout or send, not paid from a Settle wallet, and not claimed by a payer's intent: a refund that landed before its payout was known
+   * to be coming back.
    */
   findUnlinkedRefund(userId: string, after: Date, minAmount: Usd): Promise<{ id: string; amount: Usd } | null>;
   /** The payout a deposit is linked to, or null (also for an unknown deposit). */
   payoutOf(depositId: string): Promise<string | null>;
+  /**
+   * Points the deposit at the send it credits, if it points nowhere yet. False if it is already linked.
+   * Set once: a trigger refuses re-pointing or clearing it.
+   */
+  linkTransfer(depositId: string, transferId: string): Promise<boolean>;
+  /**
+   * The deposit of `chain`/`txHash` to `toAddress` (both normalised), or null. A transaction can carry several
+   * transfers, so the destination picks the one; the lowest log index wins.
+   */
+  depositByTx(chain: Chain, txHash: string, toAddress: string): Promise<DepositByTx | null>;
+  /**
+   * Fills the receipt's payer name (the sender's) for the deposit, only if it has none. False if the
+   * receipt does not exist yet or already carries a name. Receipts have no repo of their own: they live here.
+   */
+  fillPayerName(depositId: string, name: string): Promise<boolean>;
+  /**
+   * Holds a transaction-scoped lock on `chain`/`txHash` until this transaction ends. The deposit side and the
+   * send side of one transaction take it before looking for each other, so whichever runs second sees what the
+   * first committed and a send's deposit is always linked.
+   */
+  lockTx(chain: Chain, txHash: string): Promise<void>;
+  /** The receipt of a deposit (its serial and payer name), or null if it has none yet. */
+  receiptOf(depositId: string): Promise<{ serial: string; payerName: string | null } | null>;
+  /**
+   * Credited Settle-origin deposits with no linked send, no receipt and not yet raised to a person, oldest first.
+   */
+  listUnlinkedSettleDeposits(limit: number): Promise<UnlinkedSettleDeposit[]>;
+  /** Sets `review_flagged_at` if it is null. False if it was already set. */
+  markDepositReviewFlagged(depositId: string, now: Date): Promise<boolean>;
   /** `status = 'matched' WHERE status = 'open'`. False if another transaction matched (or expired) it first. */
   claimIntent(intentId: string): Promise<boolean>;
   /** Marks the link paid if it is open and has a fixed amount; otherwise leaves it. */
@@ -489,7 +595,201 @@ export interface PayoutRepo {
   listForActivity(userId: string, opts: { after?: ActivityCursor; limit: number }): Promise<PayoutActivityItem[]>;
 }
 
+/** An outgoing transfer's quote as stored: the figures the person was shown and the config versions they were decided under. */
+export type TransferQuoteRecord = {
+  id: string;
+  userId: string;
+  kind: TransferKind;
+  /** Set exactly for a send. */
+  recipientUserId: string | null;
+  /** Set exactly for a withdrawal. */
+  withdrawAddressId: string | null;
+  toAddress: string;
+  amountUsd: Usd;
+  /** The network cost reserved on top of the amount. */
+  bufferUsd: Usd;
+  /** The provider's fee estimate the buffer was derived from. */
+  estimateUsd: Usd;
+  linkId: string | null;
+  note: string | null;
+  riskVersion: number;
+  limitsVersion: number;
+  flagsVersion: number;
+  expiresAt: Date;
+  createdAt: Date;
+};
+
+export type TransferKind = "send" | "withdraw";
+
+/** What confirming a quote writes. Never changes afterwards. */
+export type NewTransfer = {
+  id: string;
+  userId: string;
+  serial: string;
+  quoteId: string;
+  kind: TransferKind;
+  recipientUserId: string | null;
+  withdrawAddressId: string | null;
+  toAddress: string;
+  amountUsd: Usd;
+  bufferUsd: Usd;
+  linkId: string | null;
+  note: string | null;
+  createdAt: Date;
+};
+
+/** What moves as a transfer progresses (the columns the app role may update). */
+export type TransferPatch = Partial<{
+  state: TransferState;
+  fromBlock: bigint | null;
+  txHash: string | null;
+  providerRef: string | null;
+  reportedFeeUsd: Usd | null;
+  actualFeeUsd: Usd | null;
+  failureReason: string | null;
+  reviewFlaggedAt: Date | null;
+  sendingAt: Date | null;
+  sentAt: Date | null;
+  completedAt: Date | null;
+  unseenAt: Date | null;
+}>;
+
+export type TransferRecord = NewTransfer & {
+  state: TransferState;
+  stateVersion: number;
+  fromBlock: bigint | null;
+  txHash: string | null;
+  providerRef: string | null;
+  reportedFeeUsd: Usd | null;
+  actualFeeUsd: Usd | null;
+  failureReason: string | null;
+  reviewFlaggedAt: Date | null;
+  sendingAt: Date | null;
+  sentAt: Date | null;
+  completedAt: Date | null;
+  /** The last block the D5 evidence scan fully read; null before the first scan. */
+  scanCursorBlock: bigint | null;
+  /** When it entered send_unseen; its late-evidence watch runs 7 days from here. */
+  unseenAt: Date | null;
+  updatedAt: Date;
+};
+
+/** One of the user's own transfers as the activity feed reads it. `toAddress` is for the last four characters only: never shown whole. */
+export type TransferActivityItem = {
+  serial: string;
+  kind: TransferKind;
+  state: TransferState;
+  amountUsd: Usd;
+  bufferUsd: Usd;
+  actualFeeUsd: Usd | null;
+  toAddress: string;
+  /** A send's recipient; null for a withdrawal. */
+  recipientDisplayName: string | null;
+  createdAt: Date;
+};
+
+/** A position in a transfer sweep: the last row's `updatedAt` and `id`. */
+export type TransferCursor = { updatedAt: Date; id: string };
+
+/** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
+export interface TransferRepo {
+  insertQuote(q: TransferQuoteRecord): Promise<void>;
+  /** The user's own quote, with when it was used (null while unused). Null if unknown or another user's. */
+  getQuote(userId: string, quoteId: string): Promise<(TransferQuoteRecord & { usedAt: Date | null }) | null>;
+  /** Sets `used_at` if the quote is unused. False if it was already used. */
+  markQuoteUsed(quoteId: string, now: Date): Promise<boolean>;
+  /**
+   * Inserts the transfer in state `reserved` at version 0 (`updated_at = createdAt`) and its first
+   * `transfer_events` row. False if the serial is taken (the caller draws another). A second transfer
+   * for the same quote still throws.
+   */
+  insert(t: NewTransfer): Promise<boolean>;
+  get(id: string): Promise<TransferRecord | null>;
+  /** The user's own transfer made from `quoteId`, or null (unknown, unused, or another user's). */
+  findByQuote(userId: string, quoteId: string): Promise<TransferRecord | null>;
+  /** The user's own transfer, by id or by serial (`idOrSerial`: a serial must already be upper case). */
+  getForUser(userId: string, idOrSerial: string): Promise<TransferRecord | null>;
+  /**
+   * Optimistic update: applies `patch` only if the transfer is still at `fromVersion`, bumps the version,
+   * sets `updated_at = event.at` and appends a `transfer_events` row (from the old state to the new one,
+   * or to the same state when the patch does not move it). False on a version conflict: nothing changes,
+   * no event is written. A tx hash already on another transfer throws (unique violation).
+   */
+  advance(id: string, fromVersion: number, patch: TransferPatch, event: { at: Date; data: Record<string, unknown> }): Promise<boolean>;
+  /**
+   * Transfers in any of `states`, least recently updated first; with `after`, only those strictly after that
+   * (updated_at, id), so a sweep pages through rows that never change instead of re-reading the first page.
+   */
+  listActive(states: readonly TransferState[], limit: number, after?: TransferCursor): Promise<TransferRecord[]>;
+  /** The id of the transfer whose `tx_hash` is `txHash` (normalised), in any state, or null. */
+  holderOfHash(txHash: string): Promise<string | null>;
+  /** Moves the evidence scan's cursor forward to `block` (never backwards). No version bump, no event. */
+  setScanCursor(id: string, block: bigint): Promise<void>;
+  /**
+   * Whether a send to `recipientUserId` of exactly `amount` is still on its way (`sending`, `send_unknown`,
+   * `send_unseen` or `sent`): it could still explain a Settle-origin deposit that no send has linked yet.
+   */
+  sendCouldExplain(recipientUserId: string, amount: Usd): Promise<boolean>;
+  /** Total of the user's transfers created at or after `since` that are not `failed`. */
+  usedToday(userId: string, since: Date): Promise<Usd>;
+  /**
+   * The `sent` or `completed` transfer whose transaction is `txHash` (normalised) on `chain`, or null.
+   * Transfers are Base only for now: any other chain answers null.
+   */
+  sentWithHash(chain: Chain, txHash: string): Promise<TransferRecord | null>;
+  /** Distinct Settle users the user last sent to (failed sends excluded), most recent send first. */
+  recentRecipients(userId: string, limit: number): Promise<{ userId: string; lastSentAt: Date }[]>;
+  /** Whether a transfer that is not `failed` is already paying the link: a request is paid by one send at a time. */
+  linkInFlight(linkId: string): Promise<boolean>;
+  /** The user's own transfers, any state. Same ordering and cursor rules as `DepositRepo.listReceipts`. */
+  listForActivity(userId: string, opts: { after?: ActivityCursor; limit: number }): Promise<TransferActivityItem[]>;
+}
+
+export type WithdrawAddressState = "pending" | "active" | "removed";
+
+/** A saved withdrawal destination. `address` is lowercased; only its owner ever sees it whole. */
+export type WithdrawAddressRecord = {
+  id: string;
+  userId: string;
+  chain: "base";
+  address: string;
+  label: string | null;
+  state: WithdrawAddressState;
+  /** Set when it becomes active: added + the cooling-off period. Nothing can be sent to it before then. */
+  usableFrom: Date | null;
+  /** When it was screened clear when added. Confirm re-screens every withdrawal but does not write this. */
+  screenedAt: Date;
+  createdAt: Date;
+  activatedAt: Date | null;
+  removedAt: Date | null;
+};
+
+/** Writes that can lose a uniqueness race report it as `false` (the transaction stays usable) instead of throwing. */
+export interface WithdrawAddressRepo {
+  /** Inserts a `pending` row. False if the user already has a live (not removed) row for this address. */
+  insertPending(a: { id: string; userId: string; chain: "base"; address: string; label: string | null; screenedAt: Date; createdAt: Date }): Promise<boolean>;
+  /** The user's own row, in any state. Null if unknown or another user's. */
+  get(userId: string, id: string): Promise<WithdrawAddressRecord | null>;
+  /**
+   * The same as `get`, but holds the row (`FOR SHARE`) for the rest of the transaction: a concurrent remove
+   * waits for it, and a remove that committed first is seen.
+   */
+  getForUse(userId: string, id: string): Promise<WithdrawAddressRecord | null>;
+  /** The user's live (pending or active) row for `address` (lowercased), or null. */
+  findLive(userId: string, chain: "base", address: string): Promise<WithdrawAddressRecord | null>;
+  /** `pending → active` with `usable_from`. False unless the row is the user's and still pending. */
+  activate(userId: string, id: string, at: Date, usableFrom: Date): Promise<boolean>;
+  /** `pending | active → removed`. False if unknown, another user's or already removed. */
+  remove(userId: string, id: string, at: Date): Promise<boolean>;
+  /** The user's active addresses, oldest first. */
+  listActive(userId: string): Promise<WithdrawAddressRecord[]>;
+  /** Whether any Settle wallet holds `address`, on any chain, compared case-insensitively. */
+  isSettleAddress(address: string): Promise<boolean>;
+}
+
 export interface Repos {
+  withdrawAddresses: WithdrawAddressRepo;
+  transfers: TransferRepo;
   payouts: PayoutRepo;
   config: ConfigRepo;
   ops: OpsRepo;

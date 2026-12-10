@@ -109,6 +109,15 @@ describe("compose with PROVIDERS=real", () => {
     });
   });
 
+  it("the real-mode composition root wires unconfigured screening", async () => {
+    await withComposed(realEnv(), async (c) => {
+      expect(await c.services.screening.screenAddress({ chain: "base", address: `0x${"ab".repeat(20)}` })).toEqual({
+        kind: "unknown",
+        evidence: "no screening provider configured",
+      });
+    });
+  });
+
   it("fails closed when real-provider config is missing, even if loadEnv was bypassed", async () => {
     const env = realEnv();
     for (const broken of [{ escrow: undefined }, { onswitchApiKey: undefined }, { alchemy: undefined }, { evmRpcBase: undefined }]) {
@@ -254,8 +263,8 @@ describe("feature-flag overlay wiring", () => {
   const SEED = [
     ["fee_schedule", '{"cashoutFeeBps": 80}'],
     ["limit_tiers", '{"tiers": {"1": {"dailyUsd": "200.00", "perTxUsd": "200.00"}, "2": {"dailyUsd": "2000.00", "perTxUsd": "2000.00"}, "3": {"dailyUsd": "10000.00", "perTxUsd": "10000.00"}}}'],
-    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00"}'],
-    ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false}'],
+    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00", "sendFeeBufferBps": 15000, "sendFeeMinUsd": "0.10", "minSendUsd": "1.00", "sendStaleSeconds": 120, "sendResolveSeconds": 86400, "withdrawCoolingOffSeconds": 86400}'],
+    ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false}'],
   ] as const;
   const paused = async (c: Composed): Promise<boolean> => (await c.services.uow.run((r) => r.config.effective("feature_flags", new Date()))).value.payoutsPaused;
 
@@ -264,10 +273,15 @@ describe("feature-flag overlay wiring", () => {
       await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values (${kind}, 1, ${value}::jsonb, '1970-01-01', 'seed', 'seed')`;
     }
     await t.owner`insert into fake.kv (ns, key, value) values ('config-overlay', 'feature_flags', '{"payoutsPaused": true}'::jsonb)`;
-    await withComposed(testEnv(t.ownerUrl), async (c) => expect(await paused(c)).toBe(true));
-    await withComposed(realEnv(), async (c) => {
-      expect(c.services.fakes).toBeUndefined();
-      expect(await paused(c)).toBe(false);
-    });
+    try {
+      await withComposed(testEnv(t.ownerUrl), async (c) => expect(await paused(c)).toBe(true));
+      await withComposed(realEnv(), async (c) => {
+        expect(c.services.fakes).toBeUndefined();
+        expect(await paused(c)).toBe(false);
+      });
+    } finally {
+      // The fake store is not truncated between tests.
+      await t.owner`delete from fake.kv where ns = 'config-overlay' and key = 'feature_flags'`;
+    }
   });
 });

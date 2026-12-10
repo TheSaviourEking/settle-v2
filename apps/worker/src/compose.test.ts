@@ -12,6 +12,8 @@ import { resolve } from "node:path";
 import { parse } from "yaml";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { composeWorker } from "./compose.js";
+import { TRANSFER_SEND_MAX_ATTEMPTS } from "./handlers/transferSend.js";
+import { runOutboxOnce } from "./loops/outbox.js";
 import { HOSTS, providerFetch } from "./testing/providerFetch.js";
 
 // Every connection composeWorker opens goes through createDb: record the URLs it is handed.
@@ -134,6 +136,18 @@ describe("composeWorker with PROVIDERS=real", () => {
     }
   });
 
+  it("the real-mode composition root wires unconfigured screening", async () => {
+    const { deps, close } = await composeWorker(env(REAL), { db: t.db, log });
+    try {
+      expect(await deps.screening.screenAddress({ chain: "base", address: `0x${"ab".repeat(20)}` })).toEqual({
+        kind: "unknown",
+        evidence: "no screening provider configured",
+      });
+    } finally {
+      await close();
+    }
+  });
+
   it("fails closed when real-provider config is missing, even if loadEnv was bypassed", async () => {
     const e = env(REAL);
     for (const broken of [{ escrow: undefined }, { onswitchApiKey: undefined }, { evmRpcBase: undefined }, { alchemy: undefined }]) {
@@ -218,6 +232,21 @@ describe("composeWorker offramp and transfer wiring", () => {
     }
   });
 
+  it("compose wires transfer.send with maxAttempts 1", async () => {
+    expect(TRANSFER_SEND_MAX_ATTEMPTS).toBe(1);
+    const { deps, close } = await composeWorker(env(REAL), { db: t.db, log, fetch: providerFetch().fetch });
+    try {
+      // The route is registered (an unknown topic would say so) and one failure is final: no second attempt.
+      await deps.uow.run((r) => r.outbox.enqueue({ topic: "transfer.send", key: "compose-test", payload: {} }));
+      expect(await runOutboxOnce(deps)).toBe(1);
+      const [row] = await t.owner<{ status: string; attempts: number; last_error: string }[]>`
+        select status, attempts, last_error from outbox where topic = 'transfer.send' and key = 'compose-test'`;
+      expect(row).toMatchObject({ status: "dead", attempts: 1, last_error: "malformed transfer.send payload" });
+    } finally {
+      await close();
+    }
+  });
+
   it("SETTLE_ENV=production refuses the fake offramp, even if loadEnv was bypassed", async () => {
     const prod = env({ ...REAL, SETTLE_ENV: "production", NODE_ENV: "production" });
     await expect(composeWorker({ ...prod, providers: "fake" }, { db: t.db, log })).rejects.toThrow(/PROVIDERS=fake/);
@@ -243,8 +272,8 @@ describe("composeWorker feature-flag overlay", () => {
   const SEED = [
     ["fee_schedule", '{"cashoutFeeBps": 80}'],
     ["limit_tiers", '{"tiers": {"1": {"dailyUsd": "200.00", "perTxUsd": "200.00"}, "2": {"dailyUsd": "2000.00", "perTxUsd": "2000.00"}, "3": {"dailyUsd": "10000.00", "perTxUsd": "10000.00"}}}'],
-    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00"}'],
-    ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false}'],
+    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00", "sendFeeBufferBps": 15000, "sendFeeMinUsd": "0.10", "minSendUsd": "1.00", "sendStaleSeconds": 120, "sendResolveSeconds": 86400, "withdrawCoolingOffSeconds": 86400}'],
+    ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false}'],
   ] as const;
   const paused = async (u: { run: (fn: (r: import("@settle/ports").Repos) => Promise<unknown>) => Promise<unknown> }) =>
     ((await u.run((r) => r.config.effective("feature_flags", new Date()))) as { value: { payoutsPaused: boolean } }).value.payoutsPaused;
@@ -254,10 +283,15 @@ describe("composeWorker feature-flag overlay", () => {
       await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values (${kind}, 1, ${value}::jsonb, '1970-01-01', 'seed', 'seed')`;
     }
     await t.owner`insert into fake.kv (ns, key, value) values ('config-overlay', 'feature_flags', '{"payoutsPaused": true}'::jsonb)`;
-    const fake = await composeWorker(env(BASE), { log, db: t.db, fetch: providerFetch().fetch });
-    expect(await paused(fake.deps.uow)).toBe(true);
-    const real = await composeWorker(env(REAL), { log, db: t.db, fetch: providerFetch().fetch });
-    expect(await paused(real.deps.uow)).toBe(false);
-    expect(await t.owner`select 1 from config_versions where kind = 'feature_flags'`).toHaveLength(1);
+    try {
+      const fake = await composeWorker(env(BASE), { log, db: t.db, fetch: providerFetch().fetch });
+      expect(await paused(fake.deps.uow)).toBe(true);
+      const real = await composeWorker(env(REAL), { log, db: t.db, fetch: providerFetch().fetch });
+      expect(await paused(real.deps.uow)).toBe(false);
+      expect(await t.owner`select 1 from config_versions where kind = 'feature_flags'`).toHaveLength(1);
+    } finally {
+      // The fake store is not truncated between tests.
+      await t.owner`delete from fake.kv where ns = 'config-overlay' and key = 'feature_flags'`;
+    }
   });
 });

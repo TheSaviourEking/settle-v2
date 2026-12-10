@@ -7,3 +7,5 @@ export * from "./deposits.js";
 export * from "./webhooks.js";
 export * from "./config.js";
 export * from "./payouts.js";
+export * from "./transfers.js";
+export * from "./withdrawAddresses.js";

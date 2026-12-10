@@ -7,6 +7,7 @@ const MESSAGES: Record<string, string> = {
   PAYOUT_NOT_FOUND: "no payment with this reference",
   PAYOUT_DECLINED: "provider declined the payout",
   TRANSFER_REFUSED: "provider refused the transfer",
+  FEE_UNAVAILABLE: "network fee is not available for this amount",
 };
 
 /** Re-issues a provider failure with a fixed message; `ok` passes through untouched. */

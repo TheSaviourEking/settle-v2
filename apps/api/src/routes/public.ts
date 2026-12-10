@@ -18,8 +18,9 @@ export function publicRoutes(deps: AppDeps): Hono<AppEnv> {
     return c.json({
       username: p.username,
       displayName: p.displayName,
-      verifiedBank: true as const,
+      verifiedBank: p.verifiedBank,
       memberSince: p.memberSince,
+      paymentsReceived: p.paymentsReceived,
       markSeed: p.username,
     });
   });

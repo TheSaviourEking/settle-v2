@@ -903,6 +903,19 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 .outcome{font-size:15px;color:var(--ink-2);margin:-12px 0 24px;line-height:1.5}
 .outcome b{color:var(--ink);font-weight:500}
 
+/* phase 4: people. Unknown usernames, request groups, wallet addresses */
+.uname.err{border-bottom-color:var(--warn)}
+.help.err{color:var(--warn)}
+.uname+.help{margin:-12px 0 14px}
+.uname+.help:empty{display:none}
+.chip.expired{color:var(--ink-3)}
+.chip.expired::before{background:none;box-shadow:inset 0 0 0 1px currentColor}
+.reqgrp+.reqgrp{margin-top:32px}
+.rowd .more .row2{margin-top:-4px}
+.opts.who{margin:-6px 0 18px}
+.opts.who .opt{min-height:48px;padding:10px 0;font-size:15px}
+.addrm{font-variant-numeric:tabular-nums;letter-spacing:.02em;white-space:nowrap}
+
 /* design language: every screen */
 .idx{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:24px 32px}
 .idx h3{font-size:13px;color:var(--ink-3);font-weight:450;margin-bottom:8px}
@@ -943,6 +956,8 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <button role="tab" data-screen="cashout">Cash out</button>
 <button role="tab" data-screen="send">Send</button>
 <button role="tab" data-screen="settings">Settings</button>
+<button role="tab" data-screen="crypto">Crypto wallet</button>
+
 <button role="tab" data-screen="states">States</button>
 <button role="tab" data-screen="system">Design language</button>
 </nav>
@@ -1077,10 +1092,9 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <p class="ph">@ada, brand and logo designer in Lagos</p>
 </div>
 <dl class="kv trust" style="margin-top:28px">
-<div><dt>Name</dt><dd><span class="ok">Verified with her bank</span></dd></div>
-<div><dt>Bank account</dt><dd>Kuda, verified</dd></div>
-<div><dt>On Settle since</dt><dd>March 2025</dd></div>
-<div><dt>Payments received</dt><dd>142</dd></div>
+<div><dt>Name</dt><dd><span class="ok">Verified with their bank</span></dd></div>
+<div class="js-tropt"><dt>On Settle since</dt><dd>March 2025</dd></div>
+<div class="js-tropt"><dt>Payments received</dt><dd>142</dd></div>
 </dl>
 </div>
 <div class="payright">
@@ -1355,8 +1369,9 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <section class="view" data-view="send.pick" aria-label="Send to">
 <div class="flow">
 <div class="flowhead"><h1>Send</h1><button class="btn-quiet btn" data-go="home:home">Cancel</button></div>
-<label class="uname"><span>@</span><input id="uq" placeholder="username" autocomplete="off" aria-label="Username"></label>
-<p class="small" style="margin-bottom:8px">Recent</p>
+<label class="uname" id="uqF"><span>@</span><input id="uq" placeholder="username" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Username" aria-describedby="uqH"></label>
+<p class="help" id="uqH" aria-live="polite"></p>
+<p class="small" style="margin-bottom:8px" id="uqRecent">Recent</p>
 <div class="people" id="people">
 <button class="person" data-user="tunde"><span class="pmk" data-mark="tunde" data-size="40"></span><span><b>Tunde Bakare <svg class="vmark" style="width:13px;height:13px" aria-label="Verified"><use href="#m-ver"/></svg></b><span>@tunde</span></span><span class="micro">Today</span></button>
 <button class="person" data-user="chioma"><span class="pmk" data-mark="chioma" data-size="40"></span><span><b>Chioma Eze <svg class="vmark" style="width:13px;height:13px" aria-label="Verified"><use href="#m-ver"/></svg></b><span>@chioma</span></span><span class="micro">9 Nov</span></button>
@@ -1401,14 +1416,21 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 </section>
 
 <!-- SEND: done -->
-<section class="view v-paid" data-view="send.done" aria-label="Sent">
-<div class="flow">
+<section class="view v-paid" data-view="send.done" aria-label="Sent" id="sendDoneView">
+<div class="flow" aria-live="polite">
 <div class="done-top" style="margin-bottom:20px">
-<svg class="check" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="21"/><path d="M14 22.5l5.5 5.5L30.5 16"/></svg>
+<svg class="check ph-ok" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="21"/><path d="M14 22.5l5.5 5.5L30.5 16"/></svg>
+<div class="ph-on" style="height:44px;margin-bottom:22px" aria-hidden="true"></div>
 </div>
 <div class="figure" id="sendDoneBig"></div>
-<p class="title" style="margin-top:14px">sent. <span class="js-rfirst">Tunde</span> has it now.</p>
-<div class="seal" style="margin-top:28px">
+<p class="title ph-on" style="margin-top:14px">On its way to <span class="js-rfirst">Tunde</span>.</p>
+<p class="title ph-ok" style="margin-top:14px">sent. <span class="js-rfirst">Tunde</span> has it now.</p>
+<div class="ph-on" style="margin-top:28px">
+<div class="track ind"><i></i></div>
+<div class="timer"><span>Sending</span><span>Usually a few seconds</span></div>
+<p class="small" style="margin-top:14px">You can leave this screen. We'll tell you the moment <span class="js-rfirst">Tunde</span> has it.</p>
+</div>
+<div class="seal ph-ok" style="margin-top:28px">
 <span data-mark="STL-7H3D-1180" data-size="64" role="img" aria-label="Payment mark for STL-7H3D-1180"></span>
 <div><p class="sn">STL-7H3D-1180</p><p class="why"><span class="js-rfirst">Tunde</span>'s receipt carries the same mark.</p></div>
 </div>
@@ -1416,6 +1438,50 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <div><dt>Left in your dollars</dt><dd class="js-sleft">$1,598.50</dd></div>
 </dl>
 <div class="flowfoot"><button class="btn btn-ink block" data-go="home:home">Done</button></div>
+</div>
+</section>
+
+<!-- SEND: checking -->
+<section class="view" data-view="send.checking" aria-label="Checking this send">
+<div class="flow">
+<div class="fail-big">
+<p class="lede" style="margin-bottom:12px">Your send to <span class="js-rname">Tunde Bakare</span></p>
+<div class="figure-m js-sdamt"></div>
+<p class="title" style="margin-top:12px">is being checked.</p>
+</div>
+<p class="lede">We're confirming this send. Your money is held until we know, and nothing is lost.</p>
+<div class="track ind" style="margin-top:22px"><i></i></div>
+<div class="timer"><span><span class="chip pending">Checking</span></span><span>Started 12:04</span></div>
+<dl class="kv" style="margin-top:24px">
+<div><dt>To</dt><dd class="js-ruser">@tunde</dd></div>
+<div><dt>Held for this send</dt><dd class="js-stotal">$50.05</dd></div>
+</dl>
+<p class="small" style="margin-top:14px">Most checks finish within a few minutes. When it's done, either <span class="js-rfirst">Tunde</span> has it, or it's all back in your balance. You don't need to do anything.</p>
+<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" data-go="send:done">It arrives</button><button class="btn btn-quiet" data-go="send:back">It comes back to your balance</button></p>
+<div class="flowfoot"><button class="btn btn-ink block" data-go="home:home">Done</button></div>
+</div>
+</section>
+
+<!-- SEND: back in balance -->
+<section class="view" data-view="send.back" aria-label="Send didn't go through">
+<div class="flow">
+<div class="fail-big">
+<p class="lede" style="margin-bottom:12px">This send didn't go through.</p>
+<div class="figure-m js-sdtot"></div>
+<p class="title" style="margin-top:12px">is back in your balance.</p>
+</div>
+<p class="lede"><span class="js-rfirst">Tunde</span> wasn't sent anything, and the network cost came back too. Nothing is lost.</p>
+<dl class="kv" style="margin-top:22px">
+<div><dt>To</dt><dd class="js-ruser">@tunde</dd></div>
+<div><dt>Status</dt><dd><span class="chip refunded">Back in balance</span></dd></div>
+<div class="strong"><dt>You paid</dt><dd>$0.00</dd></div>
+<div><dt>Back in your balance</dt><dd class="js-stotal">$50.05</dd></div>
+</dl>
+<p class="small" style="margin-top:14px">You can try again now. If it happens again, we'll look into it and message you.</p>
+<div class="flowfoot" style="display:flex;gap:10px">
+<button class="btn btn-primary" style="flex:1" data-go="send:confirm">Try again</button>
+<button class="btn btn-line" style="flex:1;margin-top:0" data-go="home:home">Back to home</button>
+</div>
 </div>
 </section>
 
@@ -1704,7 +1770,14 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <section class="view" data-view="request.amount" aria-label="Request amount">
 <div class="flow">
 <div class="flowhead"><h1>Request</h1><button class="btn-quiet btn" data-go="home:home">Cancel</button></div>
-<p class="recip">Anyone with the link can pay it</p>
+<div class="opts who" role="radiogroup" aria-label="Who can pay">
+<button class="opt" role="radio" aria-checked="true" data-rw="any"><span>Anyone with the link can pay it</span><span></span><span class="rd"></span></button>
+<button class="opt" role="radio" aria-checked="false" data-rw="ask"><span>Ask someone on Settle</span><span></span><span class="rd"></span></button>
+</div>
+<div id="reqAsk" hidden>
+<label class="uname" id="reqUqF"><span>@</span><input id="reqUq" placeholder="username" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Username to ask" aria-describedby="reqUqH"></label>
+<p class="help" id="reqUqH" aria-live="polite"></p>
+</div>
 <div class="entry figure" id="reqEntry" aria-live="polite"></div>
 <div class="note"><input id="reqNote" value="Brand guidelines" aria-label="What's it for?" placeholder="What's it for?"></div>
 <p class="entry-sub" id="reqSub" style="font-size:13px;color:var(--ink-3)"></p>
@@ -1734,7 +1807,8 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <section class="view" data-view="request.status" aria-label="Requests">
 <div class="flow">
 <div class="flowhead"><h1>Requests</h1><button class="btn-quiet btn" data-go="home:home">Done</button></div>
-<div class="list reqlist" id="reqList"></div>
+<div class="reqgrp"><div class="sect"><h2>Sent</h2><span class="micro">Sample</span></div><div class="list reqlist" id="reqList"></div></div>
+<div class="reqgrp"><div class="sect"><h2>For you</h2></div><div class="list reqlist" id="reqFor"></div></div>
 <p class="small" style="margin-top:16px">Requests also show in your activity on Home. We'll tell you the moment one is paid.</p>
 <p class="sim"><span>Prototype:</span><button class="btn btn-quiet" id="reqPay">Hans pays this one</button></p>
 </div>
@@ -1789,6 +1863,11 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <button class="nrow" data-go="settings:recovery"><b>Recovery</b><span class="m" id="stRec">3 of 4 ready</span><span class="cv" aria-hidden="true">›</span></button>
 <button class="nrow" data-go="settings:privacy"><b>Privacy</b><span class="m">What payers see</span><span class="cv" aria-hidden="true">›</span></button>
 </div>
+<div class="disc" id="stCry" style="margin-top:0;border-top:0" hidden><button aria-expanded="false" aria-controls="stCryB"><span class="lbl2">Sending to a crypto wallet?</span><span class="pm" aria-hidden="true"></span></button>
+<div class="disc-body" id="stCryB"><div inert>
+<p class="small" style="margin-bottom:8px;max-width:40ch">You can send your dollars as USDC on Base to a wallet you own. This is open to you at Tier 2.</p>
+<div class="nrows"><button class="nrow" data-go="crypto:list"><b>Wallet addresses</b><span class="m" id="stCryN">2 added</span><span class="cv" aria-hidden="true">›</span></button></div>
+</div></div></div>
 <div class="nrows" style="margin-top:32px">
 <button class="nrow plain" id="soBtn"><b>Sign out</b></button>
 <div id="soCfm"></div>
@@ -2030,7 +2109,165 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 </div>
 </section>
 
+<!-- CRYPTO: wallet addresses (Tier 2, behind "Sending to a crypto wallet?" in Settings) -->
+<section class="view" data-view="crypto.list" aria-label="Wallet addresses">
+<div class="flow wide">
+<div class="flowhead"><h1>Wallet addresses</h1><button class="btn-quiet btn" data-go="settings:index">Back</button></div>
+<p class="lede" style="margin-bottom:24px">Send dollars as USDC on Base to a wallet you own. Settle checks every address, and a new address can receive money 24 hours after you add it.</p>
+<div class="pfs" id="cryList"></div>
+<div id="cryEmpty" hidden>
+<p class="empty-h" style="margin-top:4px">No addresses yet</p>
+<p class="small" style="max-width:36ch">Add the address of a wallet you own. Once it's ready, you can send to it from here.</p>
+</div>
+<div class="flowfoot">
+<button class="btn btn-primary block" id="crySendB" data-go="crypto:amount">Send to a wallet</button>
+<button class="btn btn-line block" id="cryAddB" data-go="crypto:add">Add an address</button>
+</div>
+<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" id="cryClear">No addresses</button><button class="btn btn-quiet" id="cryReset">Sample addresses</button></p>
+</div>
+</section>
+
+<!-- CRYPTO: add an address. Form, then the check, then the code, then added -->
+<section class="view" data-view="crypto.add" aria-label="Add an address">
+<div class="flow wide">
+<div class="flowhead"><h1>Add an address</h1><button class="btn-quiet btn" data-go="crypto:list">Back</button></div>
+<div id="caForm">
+<div class="fld" id="caAF"><label class="lb" for="caA"><span>Address on Base</span><span class="cnt" id="caCnt"></span></label><div class="inp"><input id="caA" style="font-size:13.5px;font-weight:400;letter-spacing:0" placeholder="0x…" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="42" aria-describedby="caAH"></div><p class="help" id="caAH" aria-live="polite"></p></div>
+<div class="fld"><label class="lb" for="caN"><span>Name it (optional)</span></label><div class="inp"><input id="caN" placeholder="Savings wallet" maxlength="24" autocomplete="off"></div><p class="help">Only you see this name.</p></div>
+<div id="caRes" aria-live="polite"></div>
+<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" data-cafill="ok">Use a sample address</button><button class="btn btn-quiet" data-cafill="refused">One we can't send to</button><button class="btn btn-quiet" data-cafill="unchecked">One we can't check</button><button class="btn btn-quiet" data-cafill="onsettle">One on Settle</button></p>
+<div class="flowfoot"><button class="btn btn-primary block" id="caGo"><span class="lbl">Check address</span><i class="prog"></i></button></div>
+</div>
+<div id="caCode" hidden>
+<p class="lede">Settle checked <b class="js-caname" style="font-weight:500;color:var(--ink)">this address</b>, <span class="addrm js-camask"></span>. To add it, enter the 6-digit code we just sent to 0803 ··· 4417.</p>
+<div id="caCodeF"></div>
+<div class="coderow"><button class="btn-quiet btn" id="caFill">Use sample code 204 817</button><span class="micro" id="caResend"></span></div>
+</div>
+<div id="caDone" hidden style="animation:rise .5s var(--ease-quiet)">
+<p class="title" style="margin-top:8px">Added. It can receive money from <span class="js-caready">17 Nov, 12:04</span>.</p>
+<div class="pfs" style="margin-top:24px"><div class="pf"><div class="bk-r"><b class="js-caname">Savings wallet</b><span class="micro"><span class="chip pending js-cachip">Ready from 17 Nov, 12:04</span></span><span class="small addrm js-camask"></span></div></div></div>
+<p class="small" style="margin-top:12px;max-width:40ch">The wait gives you time to stop an address you didn't add. We'll tell you when it's ready.</p>
+<div class="flowfoot"><button class="btn btn-ink block" data-go="crypto:list">Back to addresses</button></div>
+</div>
+</div>
+</section>
+
+<!-- CRYPTO: amount -->
+<section class="view" data-view="crypto.amount" aria-label="Amount to send to a wallet">
+<div class="flow">
+<div class="flowhead"><h1>Send to a wallet</h1><button class="btn-quiet btn" data-go="crypto:list">Cancel</button></div>
+<p class="recip">To <b class="js-cl">Savings wallet</b>, <span class="addrm js-cm">0x12…ab34</span></p>
+<div class="entry figure" id="cryEntry" aria-live="polite"></div>
+<p class="entry-sub" id="crySub"></p>
+<div class="avail"><span>Available $1,648.50</span><button data-max="cry" id="cryMax">Use all</button></div>
+<p class="limline" id="cryLim"></p>
+<div class="keypad" data-pad="cry"></div>
+<div class="flowfoot"><button class="btn btn-primary block" id="cryNext" data-go="crypto:confirm">Review</button></div>
+</div>
+</section>
+
+<!-- CRYPTO: confirm -->
+<section class="view" data-view="crypto.confirm" aria-label="Confirm send to a wallet">
+<div class="flow">
+<div class="flowhead"><h1>Confirm</h1><button class="btn-quiet btn" data-go="crypto:amount">Edit</button></div>
+<div class="figure" style="margin:8px 0 24px" id="cryBig"></div>
+<p class="outcome" style="margin:0 0 24px" id="cryOut"></p>
+<dl class="kv">
+<div><dt>To</dt><dd><span class="js-cl">Savings wallet</span>, <span class="addrm js-cm">0x12…ab34</span></dd></div>
+<div><dt>Network cost</dt><dd class="js-cnc">$0.05</dd></div>
+<div class="strong"><dt>You pay</dt><dd class="js-ctot">$50.05</dd></div>
+<div><dt>Arrives</dt><dd>Usually under a minute</dd></div>
+</dl>
+<p class="small" style="margin-top:12px">Money sent to a wallet can't be pulled back, so check this address is yours. The network cost goes to the network that carries the money, not to Settle.</p>
+<div id="cryRes" aria-live="polite" style="margin-top:16px"></div>
+<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" id="cryBlockSim">Address is blocked now</button><button class="btn btn-quiet" id="cryUncSim">Address can't be checked now</button></p>
+<div class="flowfoot"><button class="btn btn-primary block" id="cryGo"><span class="lbl js-crylbl">Send $50.00</span><i class="prog"></i></button></div>
+</div>
+</section>
+
+<!-- CRYPTO: code -->
+<section class="view" data-view="crypto.code" aria-label="Enter code">
+<div class="flow">
+<div class="flowhead"><h1>Confirm it's you</h1><button class="btn-quiet btn" data-go="crypto:confirm">Back</button></div>
+<p class="lede">Enter the 6-digit code we just sent to 0803 ··· 4417.</p>
+<div id="cryCodeF"></div>
+<div class="coderow"><button class="btn-quiet btn" id="cryFill">Use sample code 204 817</button><span class="micro" id="cryResend"></span></div>
+<label class="sim"><input type="checkbox" id="cryCheckSim"> Prototype: it needs checking</label>
+<label class="sim" style="margin-top:8px"><input type="checkbox" id="cryFailSim"> Prototype: it doesn't go through</label>
+</div>
+</section>
+
+<!-- CRYPTO: checking -->
+<section class="view" data-view="crypto.checking" aria-label="Checking this send">
+<div class="flow">
+<div class="fail-big">
+<p class="lede" style="margin-bottom:12px">Your send to <span class="js-cl">Savings wallet</span></p>
+<div class="figure-m js-cyamt"></div>
+<p class="title" style="margin-top:12px">is being checked.</p>
+</div>
+<p class="lede">We're confirming this send. Your money is held until we know, and nothing is lost.</p>
+<div class="track ind" style="margin-top:22px"><i></i></div>
+<div class="timer"><span><span class="chip pending">Checking</span></span><span>Started 12:04</span></div>
+<dl class="kv" style="margin-top:24px">
+<div><dt>To</dt><dd class="addrm js-cm">0x12…ab34</dd></div>
+<div><dt>Held for this send</dt><dd class="js-ctot">$50.05</dd></div>
+</dl>
+<p class="small" style="margin-top:14px">Most checks finish within a few minutes. When it's done, either it's in <span class="js-cl">Savings wallet</span>, or it's all back in your balance. You don't need to do anything.</p>
+<p class="sim"><span>Prototype:</span><button class="btn btn-quiet" data-go="crypto:done">It arrives</button><button class="btn btn-quiet" data-go="crypto:back">It comes back to your balance</button></p>
+<div class="flowfoot"><button class="btn btn-ink block" data-go="home:home">Done</button></div>
+</div>
+</section>
+
+<!-- CRYPTO: back in balance -->
+<section class="view" data-view="crypto.back" aria-label="Send didn't go through">
+<div class="flow">
+<div class="fail-big">
+<p class="lede" style="margin-bottom:12px">This send didn't go through.</p>
+<div class="figure-m js-cytot"></div>
+<p class="title" style="margin-top:12px">is back in your balance.</p>
+</div>
+<p class="lede">Nothing reached <span class="js-cl">Savings wallet</span>, and the network cost came back too. Nothing is lost.</p>
+<dl class="kv" style="margin-top:22px">
+<div><dt>To</dt><dd class="addrm js-cm">0x12…ab34</dd></div>
+<div><dt>Status</dt><dd><span class="chip refunded">Back in balance</span></dd></div>
+<div class="strong"><dt>You paid</dt><dd>$0.00</dd></div>
+<div><dt>Back in your balance</dt><dd class="js-ctot">$50.05</dd></div>
+</dl>
+<p class="small" style="margin-top:14px">You can try again now. If it happens again, we'll look into it and message you.</p>
+<div class="flowfoot" style="display:flex;gap:10px">
+<button class="btn btn-primary" style="flex:1" data-go="crypto:confirm">Try again</button>
+<button class="btn btn-line" style="flex:1;margin-top:0" data-go="home:home">Back to home</button>
+</div>
+</div>
+</section>
+
+<!-- CRYPTO: done, on its way then arrived -->
+<section class="view v-paid" data-view="crypto.done" aria-label="Sent to a wallet" id="cryDoneView">
+<div class="flow" aria-live="polite">
+<div class="done-top" style="margin-bottom:20px">
+<svg class="check ph-ok" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="21"/><path d="M14 22.5l5.5 5.5L30.5 16"/></svg>
+<div class="ph-on" style="height:44px;margin-bottom:22px" aria-hidden="true"></div>
+</div>
+<div class="figure" id="cryDoneBig"></div>
+<p class="title ph-on" style="margin-top:14px">On its way to <span class="js-cl">Savings wallet</span>.</p>
+<p class="title ph-ok" style="margin-top:14px">sent. It's in <span class="js-cl">Savings wallet</span> now.</p>
+<div class="ph-on" style="margin-top:28px">
+<div class="track ind"><i></i></div>
+<div class="timer"><span>Sending</span><span>Usually under a minute</span></div>
+<p class="small" style="margin-top:14px">You can leave this screen. We'll tell you the moment it lands.</p>
+</div>
+<dl class="kv" style="margin-top:28px">
+<div><dt>Sent as</dt><dd><span class="js-cusdc">50.00</span> USDC on Base</dd></div>
+<div><dt>To</dt><dd class="addrm js-cm">0x12…ab34</dd></div>
+<div><dt>Network cost</dt><dd class="js-cnc">$0.05</dd></div>
+<div><dt>Left in your dollars</dt><dd class="js-cleft">$1,598.45</dd></div>
+</dl>
+<div class="flowfoot"><button class="btn btn-ink block" data-go="home:home">Done</button></div>
+</div>
+</section>
+
 <!-- STATES: empty home -->
+
 <section class="view" data-view="states.empty" aria-label="Home on the first day">
 <div class="homegrid">
 <div class="home-left">
@@ -2581,17 +2818,17 @@ function clearTimers(){timers.forEach(function(t){if(t<0)clearInterval(-t-1);els
 /* ---------- navigation ---------- */
 var SUBS={
 welcome:[["welcome","Welcome"],["link","Your link"],["anywhere","Paid from anywhere"],["cash","Cash out in seconds"]],
-pay:[["preview","Link preview"],["page","Payment page"],["page","Another coin","coin"],["bank","Bank transfer"],["waiting","Waiting"],["expired","Account closed"],["paid","Paid"]],
+pay:[["preview","Link preview"],["page","Payment page"],["page","Another coin","coin"],["page","Details hidden","hidden"],["bank","Bank transfer"],["waiting","Waiting"],["expired","Account closed"],["paid","Paid"]],
 arrive:[["lock","Notification"],["moment","In the app"]],
 home:[["home","Home"]],
 cashout:[["amount","Amount"],["amount","Over today's limit","limit"],["review","Review"],["code","Code"],["done","Success"],["slow","Taking longer"],["slow","Then arrives","arrived"],["failed","Failure, or came back"]],
-send:[["pick","Who"],["amount","Amount"],["amount","Over today's limit","limit"],["confirm","Confirm"],["confirm","Short of the cost","short"],["done","Sent"]],
+send:[["pick","Who"],["pick","Unknown username","unknown"],["amount","Amount"],["amount","Over today's limit","limit"],["confirm","Confirm"],["confirm","Short of the cost","short"],["done","Sent"],["done","On its way","onway"],["checking","Checking"],["back","Back in balance"]],
 system:[]
 };
 var URLS={"welcome.welcome":"settleme.cash","welcome.link":"app.settleme.cash/start","welcome.anywhere":"app.settleme.cash/start","welcome.cash":"app.settleme.cash/start","pay.preview":"Messages","pay.page":"settleme.cash/ada?amount=400&note=Logo%20design","pay.paid":"settleme.cash/r/STL-4Q7K-2291",
 "arrive.lock":"app.settleme.cash","arrive.moment":"app.settleme.cash","home.home":"app.settleme.cash","cashout.amount":"app.settleme.cash/cash-out","cashout.review":"app.settleme.cash/cash-out",
 "cashout.code":"app.settleme.cash/cash-out","cashout.done":"app.settleme.cash/cash-out","cashout.failed":"app.settleme.cash/cash-out",
-"send.pick":"app.settleme.cash/send","send.amount":"app.settleme.cash/send","send.confirm":"app.settleme.cash/send","send.done":"app.settleme.cash/send"};
+"send.pick":"app.settleme.cash/send","send.amount":"app.settleme.cash/send","send.confirm":"app.settleme.cash/send","send.done":"app.settleme.cash/send","send.checking":"app.settleme.cash/send","send.back":"app.settleme.cash/send"};
 var cur={screen:"welcome",sub:"welcome",st:""};
 var device=$("#device"),screenEl=$("#screen"),system=$("#system");
 
@@ -2786,7 +3023,7 @@ document.addEventListener("click",function(e){var b=e.target.closest("[data-rais
 
 var rcp=null;
 /* ---------- keypads ---------- */
-var pads={cash:{v:"50",max:BAL},send:{v:"50",max:BAL},req:{v:"250",max:1e6}};
+var pads={cash:{v:"50",max:BAL},send:{v:"50",max:BAL},req:{v:"250",max:1e6},cry:{v:"50",max:BAL}};
 $$(".keypad").forEach(function(k){
 var id=k.dataset.pad;
 k.innerHTML=["1","2","3","4","5","6","7","8","9",".","0","del"].map(function(x){return '<button data-key="'+x+'" aria-label="'+(x==="del"?"Delete":x==="."?"Decimal point":x)+'">'+(x==="del"?"⌫":x)+'</button>'}).join("");
@@ -2803,15 +3040,20 @@ s=(s==="0")?key:s+key;
 }
 p.v=s;renderPad(id);
 }
-function nudge(id){var e=$(id==="cash"?"#cashEntry":id==="req"?"#reqEntry":"#sendEntry");e.classList.remove("shake");e.offsetWidth;e.classList.add("shake")}
+function nudge(id){var e=$(id==="cash"?"#cashEntry":id==="req"?"#reqEntry":id==="cry"?"#cryEntry":"#sendEntry");e.classList.remove("shake");e.offsetWidth;e.classList.add("shake")}
 function entryHTML(s){
 var parts=s.split("."),i=(+parts[0]).toLocaleString("en-US");
 return '<span class="amt"><span class="cur">$</span>'+i+(parts.length>1?'<span class="dec">.'+(parts[1]||"")+'</span>':'')+'</span>';
 }
 function renderPad(id){
 var p=pads[id],v=parseFloat(p.v)||0,over=v>p.max;
-if(id==="req"){$("#reqEntry").innerHTML=entryHTML(p.v);$("#reqSub").textContent=v>0?"They can pay from any country.":"Enter an amount";$("#reqNext").disabled=v<1;return}
+if(id==="req"){$("#reqEntry").innerHTML=entryHTML(p.v);$("#reqSub").textContent=v>0?(REQ.ask?"They pay from their Settle balance.":"They can pay from any country."):"Enter an amount";$("#reqNext").disabled=v<1||(REQ.ask&&!REQ.to);return}
 var left=limLeft(),overLim,cap,nx;
+if(id==="cry"){var overB=r2(v+NETC)>BAL;overLim=!overB&&v>left;cap=Math.min(r2(BAL-NETC),left);
+$("#cryEntry").innerHTML=entryHTML(p.v);var cs=$("#crySub");cs.classList.toggle("over",overB);
+cs.innerHTML=overB?"With the "+usd(NETC)+" network cost, that's more than your "+usd(BAL)+" balance.":overLim?"That's over today's limit.":v>0?"Arrives as <b>"+f2(v)+" USDC</b>. Network cost "+usd(NETC)+".":"Enter an amount";
+$("#cryLim").innerHTML=limLine(overLim,"send");$("#cryMax").textContent="Use "+usd(cap);
+$("#cryNext").disabled=overB||overLim||v<1;if(overB)nudge(id);return}
 if(id==="cash"){
 overLim=!over&&v>left;cap=Math.min(BAL,left);
 $("#cashEntry").innerHTML=entryHTML(p.v);
@@ -2834,11 +3076,12 @@ $("#sendRaise").hidden=!overLim;
 }
 }
 $("[data-max=cash]").addEventListener("click",function(){pads.cash.v=String(Math.min(BAL,limLeft()));renderPad("cash")});
+$("[data-max=cry]").addEventListener("click",function(){pads.cry.v=String(Math.min(r2(BAL-NETC),limLeft()));renderPad("cry")});
 /* "instead" buttons take the most allowed today, then go on as normal */
 $("#cashNext").addEventListener("click",function(){var v=parseFloat(pads.cash.v)||0,l=limLeft();if(v<=BAL&&v>l)pads.cash.v=String(Math.min(BAL,l))});
 $("#sendNext").addEventListener("click",function(){var v=parseFloat(pads.send.v)||0,l=limLeft();if(v<=SBAL&&v>l)pads.send.v=Math.min(r2(SBAL-NETC),l).toFixed(2)});
 document.addEventListener("keydown",function(e){
-var id=cur.screen==="cashout"&&cur.sub==="amount"?"cash":cur.screen==="send"&&cur.sub==="amount"?"send":cur.screen==="request"&&cur.sub==="amount"?"req":null;
+var id=cur.screen==="cashout"&&cur.sub==="amount"?"cash":cur.screen==="send"&&cur.sub==="amount"?"send":cur.screen==="request"&&cur.sub==="amount"?"req":cur.screen==="crypto"&&cur.sub==="amount"?"cry":null;
 if(!id||e.target.tagName==="INPUT")return;
 if(/^[0-9.]$/.test(e.key)){press(id,e.key);e.preventDefault()}
 else if(e.key==="Backspace"){press(id,"del");e.preventDefault()}
@@ -2871,10 +3114,21 @@ var s="204817".split(""),j=0;
 });
 
 /* send */
-var USERS={tunde:["Tunde Bakare","@tunde","Tunde"],chioma:["Chioma Eze","@chioma","Chioma"],kemi:["Kemi Adebayo","@kemi","Kemi"]};
+var USERS={tunde:["Tunde Bakare","@tunde","Tunde"],chioma:["Chioma Eze","@chioma","Chioma"],kemi:["Kemi Adebayo","@kemi","Kemi"],kofi:["Kofi Owusu","@kofi","Kofi"],grace:["Grace Mensah","@grace","Grace"]};
 rcp=USERS.tunde;
 $$(".person").forEach(function(b){b.addEventListener("click",function(){rcp=USERS[b.dataset.user];fillSend();go("send","amount")})});
-$("#uq").addEventListener("input",function(e){var q=e.target.value.toLowerCase().replace("@","");$$(".person").forEach(function(b){b.style.display=(b.dataset.user.indexOf(q)>=0||USERS[b.dataset.user][0].toLowerCase().indexOf(q)>=0)?"":"none"})});
+/* a username nobody has: say so inline, under the field */
+function unknownUser(q){return q.length>=3&&!USERS[q]&&!Object.keys(USERS).some(function(k){return k.indexOf(q)===0})}
+function uqCheck(){var q=$("#uq").value.toLowerCase().replace(/^@/,"").trim(),n=0;
+$$(".person").forEach(function(b){var on=b.dataset.user.indexOf(q)>=0||USERS[b.dataset.user][0].toLowerCase().indexOf(q)>=0;b.style.display=on?"":"none";if(on)n++});
+var miss=!n&&unknownUser(q),u=!n&&USERS[q],h=$("#uqH");
+$("#uqF").classList.toggle("err",miss);h.classList.toggle("err",miss);$("#uq").setAttribute("aria-invalid",String(miss));$("#uqRecent").hidden=!n;
+h.innerHTML=miss?"No one on Settle has that username.":u?"<b>"+u[0]+"</b>, verified. "+'<button class="btn btn-quiet linkish" data-uqgo="'+q+'">Send to '+u[2]+'</button>':""}
+$("#uq").addEventListener("input",uqCheck);
+document.addEventListener("click",function(e){var b=e.target.closest("[data-uqgo]");if(!b)return;rcp=USERS[b.dataset.uqgo];fillSend();go("send","amount")});
+/* on its way, then arrived: one view, two phases */
+function sdPhase(v,on){$$(".ph-on",v).forEach(function(e){e.toggleAttribute("hidden",!on)});$$(".ph-ok",v).forEach(function(e){e.toggleAttribute("hidden",on)})}
+function sdRun(v){sdPhase(v,true);later(function(){sdPhase(v,false);try{if(navigator.vibrate)navigator.vibrate(8)}catch(e){}},1600)}
 function fillSend(){
 var a=parseFloat(pads.send.v)||0;
 $$(".js-rname").forEach(function(e){e.textContent=rcp[0]});
@@ -2895,6 +3149,7 @@ sh.innerHTML='<div class="cfm" role="alert"><b>Not enough for the network cost</
 $("#sendAlt").addEventListener("click",function(){pads.send.v=alt.toFixed(2);fillSend();try{$("#sendGo").focus({preventScroll:true})}catch(e){}})}
 else sh.innerHTML="";
 $("#sendBig").innerHTML=staticAmt("$",a);$("#sendDoneBig").innerHTML=staticAmt("$",a);
+$$(".js-sdamt").forEach(function(e){e.innerHTML=staticAmt("$",a)});$$(".js-sdtot").forEach(function(e){e.innerHTML=staticAmt("$",tot)});
 }
 $("#sendGo").addEventListener("click",function(){
 var b=$("#sendGo");if(b.classList.contains("busy"))return;b.classList.add("busy");
@@ -2977,7 +3232,7 @@ var HOOKS={
 "welcome.link":sceneLink,
 "welcome.anywhere":sceneWorld,
 "welcome.cash":sceneCash,
-"pay.page":function(){payRender();var n=30;every(function(){n=n<=1?30:n-1;var q=$(".js-ocq");if(q)q.textContent="Updates in 0:"+("0"+n).slice(-2)},1000)},
+"pay.page":function(){$$(".js-tropt").forEach(function(e){e.hidden=false});payRender();var n=30;every(function(){n=n<=1?30:n-1;var q=$(".js-ocq");if(q)q.textContent="Updates in 0:"+("0"+n).slice(-2)},1000)},
 "pay.bank":function(){fillBank();bankClock()},
 "pay.waiting":fillWaiting,
 "pay.expired":fillBank,
@@ -2991,7 +3246,9 @@ var HOOKS={
 "cashout.failed":function(){fillCash()},
 "send.amount":function(){fillSend();renderPad("send")},
 "send.confirm":function(){fillSend();$("#sendGo").classList.remove("busy")},
-"send.done":function(){fillSend()}
+"send.done":function(){fillSend();sdRun($("#sendDoneView"))},
+"send.checking":function(){fillSend()},
+"send.back":function(){fillSend()}
 };
 
 /* cash out: the normal run, or the slow tail. Shown 10x faster up to 0:10, then real time */
@@ -3042,13 +3299,14 @@ Object.assign(SUBS,{
 signup:[["country","Country"],["bank","Bank account"],["email","Email"],["username","Username"],["code","Code"],["done","Done"]],
 signin:[["who","Account"],["code","Code"]],
 recover:[["start","Can't get your code?"],["bank","Bank account"],["bank","Not on Settle","wrong"],["id","BVN or NIN"],["id","Doesn't match","nomatch"],["photo","No BVN: photo ID"],["contact","New email or phone"],["held","24-hour hold"],["notice","Notice to old contact"],["notme","It wasn't me"]],
-request:[["amount","Amount"],["link","Link"],["status","Status"]],
+request:[["amount","Amount"],["amount","Ask someone on Settle","ask"],["amount","Unknown username","unknown"],["link","Link"],["status","Sent and for you"],["status","Paid","paid"],["status","Not now","notnow"]],
 receipt:[["receipt","Public receipt"]],
-settings:[["index","Settings"],["profile","Profile"],["banks","Bank accounts"],["auto","Cash out"],["notify","Notifications"],["security","Security"],["limits","Limits"],["limits","Asking for Tier 3","t3"],["verify","Tier 2: BVN or NIN"],["verify","Doesn't match","nomatch"],["verified","Verified"],["recovery","Recovery"],["privacy","Privacy"],["delete","Delete account"]],
+crypto:[["list","Addresses"],["list","No addresses yet","empty"],["add","Add an address"],["add","Checking","check"],["add","Code","code"],["add","Added","added"],["add","We can't send to it","refused"],["add","Couldn't check","unchecked"],["add","Someone on Settle","onsettle"],["amount","Amount"],["confirm","Confirm"],["confirm","Address blocked","blocked"],["confirm","Couldn't check","unchecked"],["code","Code"],["done","Sent"],["done","On its way","onway"],["checking","Checking"],["back","Back in balance"]],
+settings:[["index","Settings"],["index","At Tier 2","t2"],["profile","Profile"],["banks","Bank accounts"],["auto","Cash out"],["notify","Notifications"],["security","Security"],["limits","Limits"],["limits","Asking for Tier 3","t3"],["verify","Tier 2: BVN or NIN"],["verify","Doesn't match","nomatch"],["verified","Verified"],["recovery","Recovery"],["privacy","Privacy"],["delete","Delete account"]],
 states:[["empty","Empty home"],["loading","Loading"],["offline","Offline"],["delayed","Cash outs delayed"],["hold","Recovery hold"],["field","Field error"],["confirm","Confirm"],["toast","Toast"],["expired","Signed out"]]
 });
-(function(){var k,s;for(k in SUBS)if(/^(signup|signin|request|receipt|settings|states)$/.test(k))SUBS[k].forEach(function(x){s=k+"."+x[0];
-URLS[s]=k==="signup"?"app.settleme.cash/start":k==="signin"?"app.settleme.cash/sign-in":k==="request"?"app.settleme.cash/request":k==="receipt"?"settleme.cash/r/STL-4Q7K-2291":k==="settings"?"app.settleme.cash/settings"+(x[0]==="index"?"":"/"+x[0]):x[0]==="expired"?"app.settleme.cash/sign-in":"app.settleme.cash"})})();
+(function(){var k,s;for(k in SUBS)if(/^(signup|signin|request|receipt|settings|states|crypto)$/.test(k))SUBS[k].forEach(function(x){s=k+"."+x[0];
+URLS[s]=k==="crypto"?"app.settleme.cash/settings/wallets":k==="signup"?"app.settleme.cash/start":k==="signin"?"app.settleme.cash/sign-in":k==="request"?"app.settleme.cash/request":k==="receipt"?"settleme.cash/r/STL-4Q7K-2291":k==="settings"?"app.settleme.cash/settings"+(x[0]==="index"?"":"/"+x[0]):x[0]==="expired"?"app.settleme.cash/sign-in":"app.settleme.cash"})})();
 SUBS.recover.forEach(function(x){URLS["recover."+x[0]]=x[0]==="notice"?"Mail":x[0]==="notme"?"settleme.cash/not-me":"app.settleme.cash/recover"});
 ["bank","waiting","expired"].forEach(function(k){URLS["pay."+k]=URLS["pay.page"]});URLS["cashout.slow"]=URLS["cashout.done"];
 
@@ -3263,7 +3521,16 @@ siCode.err();$("#siCodeH").style.color="var(--warn)";$("#siCodeH").textContent="
 $("#siFill").addEventListener("click",function(){siCode.fill("204817")});
 
 /* ---------- REQUEST ---------- */
-var REQ={exp:7,paid:false,made:false};
+var REQ={exp:7,paid:false,made:false,ask:false,to:null,nn:{}};
+/* who can pay: anyone with the link, or one person on Settle */
+function reqWho(ask){REQ.ask=ask;$$("[data-rw]").forEach(function(b){b.setAttribute("aria-checked",String((b.dataset.rw==="ask")===ask))});$("#reqAsk").hidden=!ask;reqUqCheck()}
+function reqUqCheck(){var q=$("#reqUq").value.toLowerCase().replace(/^@/,"").trim(),u=USERS[q],miss=REQ.ask&&unknownUser(q),h=$("#reqUqH");
+REQ.to=REQ.ask&&u?q:null;
+$("#reqUqF").classList.toggle("err",miss);h.classList.toggle("err",miss);$("#reqUq").setAttribute("aria-invalid",String(miss));
+h.innerHTML=!REQ.ask?"":miss?"No one on Settle has that username.":u?"<b>"+u[0]+"</b>, verified. It shows in their requests.":"";
+var b=$("#reqNext");b.textContent=REQ.ask?(u?"Ask "+u[2]:"Ask"):"Create link";b.dataset.go=REQ.ask?"request:status":"request:link";renderPad("req")}
+$$("[data-rw]").forEach(function(b){b.addEventListener("click",function(){reqWho(b.dataset.rw==="ask");if(REQ.ask)try{$("#reqUq").focus({preventScroll:true})}catch(e){}})});
+$("#reqUq").addEventListener("input",reqUqCheck);
 function reqVals(){return {a:parseFloat(pads.req.v)||0,note:($("#reqNote").value||"").trim()}}
 function reqURL(){var r=reqVals();return "settleme.cash/ada?amount="+String(r.a).replace(/\.0+$/,"")+(r.note?"&note="+encodeURIComponent(r.note):"")}
 function expDate(){if(!REQ.exp)return "";var d=new Date(2026,10,16+REQ.exp);return d.getDate()+" "+["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getMonth()]}
@@ -3277,19 +3544,36 @@ $("#reqPrev").innerHTML='<div class="og"><span class="og-img"><span class="og-to
 paintMarks($("#reqPrev"))}
 $$("[data-exp]").forEach(function(b){b.addEventListener("click",function(){REQ.exp=+b.dataset.exp;$$("[data-exp]").forEach(function(x){x.setAttribute("aria-pressed",String(x===b))});fillReqLink()})});
 $("#reqCopy").addEventListener("click",function(e){copy("https://"+reqURL(),e.currentTarget)});
-function reqRowHTML(home){var r=reqVals(),a=f2(r.a);
-if(REQ.paid)return '<summary class="row"><span class="pmk" data-mark="hans" data-size="34"></span><span class="who">Hans Becker</span><span class="val in">+'+a+'</span><span class="sub">'+esc(r.note||"Request")+', paid just now</span><span class="st"><span class="chip received">Paid</span></span></summary><p class="more">Your request was paid from Berlin. Receipt STL-8B1N-3306.</p>';
-return '<summary class="row"><span class="pmk cash" aria-hidden="true">$</span><span class="who">'+esc(r.note||"Request")+'</span><span class="val muted">'+a+'</span><span class="sub">Your link, sent today'+(REQ.exp?", until "+expDate():"")+'</span><span class="st"><span class="chip pending">Waiting</span></span></summary><p class="more">Anyone with the link can pay it. We\'ll tell you the moment it\'s paid.</p>'}
+/* Sent: who was asked (a person, or Anyone with the link), the amount, and Waiting, Paid or Expired */
+function reqRowHTML(home){var r=reqVals(),a=f2(r.a),u=REQ.to&&USERS[REQ.to],note=esc(r.note||"Request");
+var mk=u?'<span class="pmk" data-mark="'+REQ.to+'" data-size="34"></span>':'<span class="pmk cash" aria-hidden="true">$</span>';
+if(home&&!u){if(REQ.paid)return '<summary class="row"><span class="pmk" data-mark="hans" data-size="34"></span><span class="who">Hans Becker</span><span class="val in">+'+a+'</span><span class="sub">'+note+', paid just now</span><span class="st"><span class="chip received">Paid</span></span></summary><p class="more">Your request was paid from Berlin. Receipt STL-8B1N-3306.</p>';
+return '<summary class="row">'+mk+'<span class="who">'+note+'</span><span class="val muted">'+a+'</span><span class="sub">Your link, sent today'+(REQ.exp?", until "+expDate():"")+'</span><span class="st"><span class="chip pending">Waiting</span></span></summary><p class="more">Anyone with the link can pay it. We\'ll tell you the moment it\'s paid.</p>'}
+var who=u?u[0]:"Anyone";
+if(REQ.paid)return '<summary class="row">'+mk+'<span class="who">'+who+'</span><span class="val in">+'+a+'</span><span class="sub">'+note+', paid just now</span><span class="st"><span class="chip received">Paid</span></span></summary><p class="more">'+(u?u[2]+" paid from their Settle balance.":"Hans Becker paid from Berlin.")+' Receipt STL-8B1N-3306.</p>';
+return '<summary class="row">'+mk+'<span class="who">'+who+'</span><span class="val muted">'+a+'</span><span class="sub">'+note+', today'+(REQ.exp?", until "+expDate():"")+'</span><span class="st"><span class="chip pending">Waiting</span></span></summary><p class="more">'+(u?"You asked "+u[2]+" for "+usd(r.a)+". It's in their requests on Settle. We'll tell you when they pay.":"Anyone with the link can pay it. We'll tell you the moment it's paid.")+'</p>'}
+/* For you: people on Settle asking you. Pay, or Not now */
+var FORYOU=[{u:"tunde",a:35,n:"Prints",d:"15 Nov"},{u:"chioma",a:120,n:"Shoot deposit",d:"today 09:30"}];
+function forYouHTML(){return FORYOU.map(function(f,i){var p=USERS[f.u];
+if(REQ.nn[i])return '<div class="rowd"><p class="more" style="padding:14px 0">You said not now to '+p[2]+'\'s '+usd(f.a)+' request. Nothing was paid.</p></div>';
+return '<div class="rowd"><div class="row"><span class="pmk" data-mark="'+f.u+'" data-size="34"></span><span class="who">'+p[0]+'</span><span class="val">'+f2(f.a)+'</span><span class="sub">'+esc(f.n)+', '+f.d+'</span><span class="st"></span></div>'+
+'<div class="more"><div class="row2"><button class="btn btn-ink" data-fypay="'+i+'">Pay</button><button class="btn btn-quiet" data-fyno="'+i+'">Not now</button></div></div></div>'}).join("")}
+$("#reqFor").addEventListener("click",function(e){var b=e.target.closest("[data-fypay],[data-fyno]");if(!b)return;
+if(b.dataset.fypay!=null){var f=FORYOU[+b.dataset.fypay];rcp=USERS[f.u];SBAL=BAL;pads.send.v=String(f.a);$("#sendNote").value=f.n;fillSend();go("send","confirm");return}
+if(b.dataset.fyno!=null){REQ.nn[+b.dataset.fyno]=true;reqSync();dtoast("Set aside. Nothing was paid.")}});
 function reqSync(){
 var html='<details class="rowd" open>'+reqRowHTML()+'</details>'+
 '<details class="rowd"><summary class="row"><span class="pmk" data-mark="kofi" data-size="34"></span><span class="who">Kofi Owusu</span><span class="val muted">180.00</span><span class="sub">Website copy, 14 Nov</span><span class="st"><span class="chip pending">Waiting</span></span></summary><p class="more">You asked Kofi for $180. We\'ll tell you when he pays.</p></details>'+
-'<details class="rowd"><summary class="row"><span class="pmk" data-mark="grace" data-size="34"></span><span class="who">Grace Mensah</span><span class="val in">+250.00</span><span class="sub">Brand guide, 12 Nov</span><span class="st"><span class="chip received">Paid</span></span></summary><p class="more">Paid from Accra the same day.</p></details>';
+'<details class="rowd"><summary class="row"><span class="pmk" data-mark="grace" data-size="34"></span><span class="who">Grace Mensah</span><span class="val in">+250.00</span><span class="sub">Brand guide, 12 Nov</span><span class="st"><span class="chip received">Paid</span></span></summary><p class="more">Paid from Accra the same day.</p></details>'+
+'<details class="rowd"><summary class="row"><span class="pmk cash" aria-hidden="true">$</span><span class="who">Anyone</span><span class="val muted">60.00</span><span class="sub">Logo revisions, 2 Nov, ended 9 Nov</span><span class="st"><span class="chip expired">Expired</span></span></summary><p class="more">No one paid before the link ended, so nothing moved. Make a new request if you still need it.</p></details>';
 $("#reqList").innerHTML=html;paintMarks($("#reqList"));
+$("#reqFor").innerHTML=forYouHTML();paintMarks($("#reqFor"));
+var ru=REQ.to&&USERS[REQ.to];$("#reqPay").textContent=(ru?ru[2]:"Hans")+" pays this one";
 var hl=$('[data-view="home.home"] .list'),row=$("#homeReq");
 if(!row){row=document.createElement("details");row.className="rowd";row.id="homeReq";hl.insertBefore(row,hl.firstChild)}
-row.innerHTML=reqRowHTML();paintMarks(row)}
+row.innerHTML=reqRowHTML(true);paintMarks(row)}
 $("#reqNext").addEventListener("click",function(){REQ.made=true;REQ.paid=false});
-$("#reqPay").addEventListener("click",function(){if(REQ.paid)return;REQ.paid=true;reqSync();dtoast("Hans paid you "+usd(reqVals().a))});
+$("#reqPay").addEventListener("click",function(){if(REQ.paid)return;REQ.paid=true;reqSync();var ru=REQ.to&&USERS[REQ.to];dtoast((ru?ru[2]:"Hans")+" paid you "+usd(reqVals().a))});
 
 /* ---------- RECEIPT: check a serial ---------- */
 var RC="STL-4Q7K-2291";
@@ -3454,7 +3738,7 @@ function limPaint(){var t=TIERS[LIM.tier],left=limLeft(),h="",i;
 $("#limLeft").innerHTML=staticAmt("$",left);
 $("#limMeter i").style.setProperty("--w",(left/t.day*100).toFixed(2)+"%");
 $("#limUsed").textContent=usd(LIM.used)+" used of "+usd(t.day);
-$("#stLim").textContent="Tier "+LIM.tier+", "+usd0(t.day)+" a day";
+$("#stLim").textContent="Tier "+LIM.tier+", "+usd0(t.day)+" a day";$("#stCry").hidden=LIM.tier<2;
 for(i=1;i<=3;i++){var T=TIERS[i],here=i===LIM.tier,past=i<LIM.tier;
 h+='<div class="tier'+(past?' past':'')+'"><div class="tr"><b>Tier '+i+'</b><span class="tv">'+usd0(T.day)+' a day</span></div>'+
 '<p class="tw">'+T.what+(i===1?". Get paid, cash out and send.":i===2?". Takes about a minute.":". On request, reviewed by a person in 1 to 2 working days.")+'</p>';
@@ -3500,6 +3784,77 @@ var g=$("#ckGo");g.disabled=CK.done;g.textContent=CK.done?"Checked today. Next i
 $("#ckGo").addEventListener("click",function(){CK.done=true;recPaint();dtoast("Check-up done. We'll remind you in six months.")});
 limPaint();
 
+/* ---------- SETTINGS: "Sending to a crypto wallet?" Tier 2 only. Crypto words live behind it ---------- */
+function stCryOpen(on){var d=$("#stCry"),b=$("button",d);if(on==null)on=b.getAttribute("aria-expanded")!=="true";b.setAttribute("aria-expanded",String(on));d.classList.toggle("open",on);$(".disc-body>div",d).inert=!on}
+$("#stCry>button").addEventListener("click",function(){stCryOpen()});
+
+/* ---------- CRYPTO: addresses you own, checked, ready 24 hours after adding ---------- */
+var CA0=[{l:"Savings wallet",m:"0x12…ab34",ready:""},{l:"Hardware wallet",m:"0x9c…41e7",ready:"17 Nov, 09:12"}];
+var CA=CA0.map(function(c){return Object.assign({},c)}),CSEL=0,CAP=null;
+function cmask(a){return a.slice(0,4)+"…"+a.slice(-4)}
+function cryFirst(){for(var i=0;i<CA.length;i++)if(!CA[i].ready)return i;return 0}
+function cryPaint(){
+$("#cryList").innerHTML=CA.map(function(c,i){return '<div class="pf"><div class="bk-r"><b>'+esc(c.l)+'</b><span class="micro">'+(c.ready?'<span class="chip pending">Ready from '+c.ready+'</span>':'<span class="chip settled">Ready</span>')+'</span><span class="small addrm">'+c.m+'</span></div>'+
+(c.ready?'':'<div class="bk-a"><button class="btn btn-quiet" data-crysend="'+i+'">Send to it</button></div>')+'</div>'}).join("");
+var any=CA.some(function(c){return !c.ready});
+$("#cryList").hidden=!CA.length;$("#cryEmpty").hidden=!!CA.length;$("#crySendB").hidden=!any;$("#cryAddB").className="btn block "+(any?"btn-line":"btn-primary");
+$("#stCryN").textContent=CA.length?CA.length+" added":"None yet"}
+$("#cryList").addEventListener("click",function(e){var b=e.target.closest("[data-crysend]");if(!b)return;CSEL=+b.dataset.crysend;go("crypto","amount")});
+$("#crySendB").addEventListener("click",function(){CSEL=cryFirst()});
+$("#cryClear").addEventListener("click",function(){CA.splice(0,CA.length);cryPaint()});
+$("#cryReset").addEventListener("click",function(){CA.splice(0,CA.length);CA0.forEach(function(c){CA.push(Object.assign({},c))});cryPaint()});
+function fillCry(){var a=parseFloat(pads.cry.v)||0,c=CA[CSEL]||CA0[0],tot=r2(a+NETC);
+$$(".js-cl").forEach(function(e){e.textContent=c.l});$$(".js-cm").forEach(function(e){e.textContent=c.m});
+$$(".js-cnc").forEach(function(e){e.textContent=usd(NETC)});$$(".js-ctot").forEach(function(e){e.textContent=usd(tot)});
+$$(".js-cusdc").forEach(function(e){e.textContent=f2(a)});$$(".js-cleft").forEach(function(e){e.textContent=usd(r2(Math.max(0,BAL-tot)))});
+$$(".js-crylbl").forEach(function(e){e.textContent="Send "+usd(a)});
+$("#cryBig").innerHTML=staticAmt("$",a);$("#cryDoneBig").innerHTML=staticAmt("$",a);
+$$(".js-cyamt").forEach(function(e){e.innerHTML=staticAmt("$",a)});$$(".js-cytot").forEach(function(e){e.innerHTML=staticAmt("$",tot)});
+$("#cryOut").innerHTML="<b>You send "+usd(a)+" USDC on Base</b> to "+esc(c.l)+" "+c.m}
+$("#cryGo").addEventListener("click",function(){var b=$("#cryGo");if(b.classList.contains("busy")||b.disabled)return;b.classList.add("busy");later(function(){go("crypto","code")},RM.matches?150:600)});
+/* the address is screened again at every confirm: it can be blocked, or not checkable right now */
+function cryRefuse(k){var r=$("#cryRes");$("#cryGo").disabled=!!k;$("#cryGo").classList.remove("busy");
+r.innerHTML=!k?"":k==="blocked"?cfmHTML("We can't send to this address.","Nothing was sent, and your dollars are still in your balance.",[["Back to addresses","btn-line","list"]]):
+cfmHTML("We couldn't check this address right now.","Nothing was sent. Try again later. Your dollars are still in your balance.",[["Try again","btn-line","retry"],["Back to addresses","btn-quiet","list"]])}
+$("#cryRes").addEventListener("click",function(e){var b=e.target.closest("[data-cf]");if(!b)return;if(b.dataset.cf==="list")go("crypto","list");else cryRefuse(null)});
+$("#cryBlockSim").addEventListener("click",function(){cryRefuse("blocked")});
+$("#cryUncSim").addEventListener("click",function(){cryRefuse("unchecked")});
+/* code, then on its way, or checking, or back in balance */
+var cryCode=codeField($("#cryCodeF"),function(){go("crypto",$("#cryFailSim").checked?"back":$("#cryCheckSim").checked?"checking":"done")});
+$("#cryFill").addEventListener("click",function(){cryCode.fill("204817")});
+
+/* add: the form, the check, the code, then added */
+var CAS={ok:"0x5b3e9A1c7D2f04E8a6B1c9d3F7e20A4b18C6e2d9",refused:"0x000000000000000000000000000000000000dEaD",unchecked:"0x8f4C21b7aE90d36F1c5B8e2A7d40c9E13b6F5a72",onsettle:"0x4e1D7b92C3a8F05e6D2b1A9c7E34f80B5d6C2e17"};
+var CA_HELP="Copy it from the wallet you'll receive in. It starts with 0x.",CA_READY="17 Nov, 12:04";
+var caCode=codeField($("#caCodeF"),function(){caDone()});
+function caShow(ph){$("#caForm").hidden=ph!=="form";$("#caCode").hidden=ph!=="code";$("#caDone").hidden=ph!=="done"}
+function caHelp(){$("#caAF").classList.remove("err");$("#caAH").textContent=CA_HELP;$("#caA").removeAttribute("aria-invalid");var n=$("#caA").value.trim().length;$("#caCnt").textContent=n?n+" of 42":""}
+function caReset(){caShow("form");$("#caA").value="";$("#caN").value="";caHelp();$("#caRes").innerHTML="";$("#caGo").classList.remove("busy");CAP=null}
+function caKind(a){for(var k in CAS)if(CAS[k].toLowerCase()===a.toLowerCase())return k;return "ok"}
+function caErr(t){$("#caAF").classList.add("err");$("#caA").setAttribute("aria-invalid","true");$("#caAH").textContent=t}
+function caCheck(hold){var a=$("#caA").value.trim(),b=$("#caGo");caHelp();$("#caRes").innerHTML="";
+if(!/^0x[0-9a-fA-F]{40}$/.test(a)){caErr(a?"That doesn't look like an address on Base. It starts with 0x and has 42 characters.":"Paste the address first.");return}
+b.classList.remove("busy");b.offsetWidth;b.classList.add("busy");$("#caAH").textContent="Checking this address";
+if(!hold)later(function(){b.classList.remove("busy");caResult(caKind(a),a)},RM.matches?150:1400)}
+function caResult(k,a){caHelp();
+if(k==="refused"){caErr("We can't send to this address. Nothing was saved.");return}
+if(k==="unchecked"){$("#caRes").innerHTML=cfmHTML("We couldn't check this address right now.","Nothing was sent. Try again later. Nothing was saved.",[["Try again","btn-line","retry"],["Back to addresses","btn-quiet","back"]]);return}
+if(k==="onsettle"){$("#caRes").innerHTML=cfmHTML("That address belongs to someone on Settle.","Send to their username instead. Nothing was saved.",[["Send to a username","btn-ink","user"],["Use another address","btn-quiet","clear"]]);return}
+CAP={l:$("#caN").value.trim()||"New address",m:cmask(a),done:false};
+$$(".js-caname").forEach(function(e){e.textContent=CAP.l});$$(".js-camask").forEach(function(e){e.textContent=CAP.m});
+caShow("code");caCode.clear();caCode.lock(false);resendTimer($("#caResend"),function(){dtoast("Sent again.")});try{caCode.ins[0].focus({preventScroll:true})}catch(e){}}
+function caDone(){if(!CAP)return;if(!CAP.done){CAP.done=true;CA.push({l:CAP.l,m:CAP.m,ready:CA_READY});cryPaint()}
+$$(".js-caready").forEach(function(e){e.textContent=CA_READY});$$(".js-cachip").forEach(function(e){e.textContent="Ready from "+CA_READY});caShow("done")}
+$("#caA").addEventListener("input",function(){caHelp();$("#caRes").innerHTML=""});
+$("#caGo").addEventListener("click",function(){if(!$("#caGo").classList.contains("busy"))caCheck()});
+$("#caFill").addEventListener("click",function(){caCode.fill("204817")});
+$("#caRes").addEventListener("click",function(e){var b=e.target.closest("[data-cf]");if(!b)return;var c=b.dataset.cf;
+if(c==="retry")caCheck();else if(c==="back")go("crypto","list");else if(c==="user")go("send","pick");else{$("#caRes").innerHTML="";$("#caA").value="";caHelp();try{$("#caA").focus({preventScroll:true})}catch(err){}}});
+function caFill(k){$("#caA").value=CAS[k];$("#caN").value=k==="ok"?"Spending wallet":"";caHelp();$("#caRes").innerHTML=""}
+$$("[data-cafill]").forEach(function(b){b.addEventListener("click",function(){caFill(b.dataset.cafill)})});
+function cryTier(){if(LIM.tier<2){LIM.tier=2;limPaint()}}
+cryPaint();
+
 /* ---------- design language: every screen, every state ---------- */
 function buildIndex(){var names={},h="";$$(".screens button").forEach(function(b){names[b.dataset.screen]=b.textContent});
 Object.keys(names).forEach(function(k){if(!SUBS[k]||!SUBS[k].length)return;
@@ -3521,20 +3876,28 @@ resendTimer($("#suResend"),function(){dtoast("Sent again. Check your email.")})}
 "signup.done":sceneDone,
 "signin.who":function(){$("#siNF").innerHTML=""},
 "signin.code":function(){siCode.clear();$("#siCode").classList.remove("err");$("#siCodeH").textContent="";resendTimer($("#siResend"),function(){dtoast("Sent again. Check your email.")})},
-"request.amount":function(){renderPad("req")},
+"request.amount":function(){$("#reqUq").value="";reqWho(false)},
 "request.link":function(){fillReqLink();REQ.made=true;reqSync()},
-"request.status":function(){REQ.made=true;reqSync()},
+"request.status":function(){REQ.made=true;REQ.nn={};reqSync()},
 "settings.banks":function(){renderBanks($("#bkList"),BK)},
 "settings.delete":function(){$("#delMain").hidden=false;$("#delDone").hidden=true;$("#delIn").value="";delPaint()},
 "states.confirm":function(){BKD.splice(0,BKD.length);BK0.forEach(function(b){BKD.push(Object.assign({},b))});renderBanks($("#bkDemo"),BKD);var r=$('#bkDemo [data-i="1"] [data-bk="rm"]');if(r)r.click()},
 "states.toast":function(){later(function(){dtoast("Link copied. Paste it in any chat.",0)},RM.matches?0:400)},
 "states.offline":function(){var b=$("#offRetry");b.disabled=false;b.textContent="Try again"},
-"send.pick":function(){SBAL=BAL},
+"send.pick":function(){SBAL=BAL;$("#uq").value="";uqCheck()},
 "recover.id":function(){rcId.reset()},
 "recover.contact":function(){rcCPaint()},
 "recover.held":heldClock,
 "recover.notice":rcFillNew,
-"settings.index":limPaint,
+"settings.index":function(){limPaint();stCryOpen(false)},
+"crypto.list":function(){cryTier();cryPaint()},
+"crypto.add":function(){cryTier();caReset()},
+"crypto.amount":function(){cryTier();fillCry();renderPad("cry")},
+"crypto.confirm":function(){fillCry();cryRefuse(null)},
+"crypto.code":function(){cryCode.clear();cryCode.lock(false);resendTimer($("#cryResend"),function(){dtoast("Sent again.")})},
+"crypto.checking":function(){fillCry()},
+"crypto.back":function(){fillCry()},
+"crypto.done":function(){fillCry();sdRun($("#cryDoneView"))},
 "settings.limits":function(){var m=$("#limMeter");m.classList.add("fresh");$("i",m).style.setProperty("--w","100%");m.offsetWidth;m.classList.remove("fresh");later(limPaint,RM.matches?0:120)},
 "settings.verify":function(){tvId.reset()},
 "settings.verified":sceneVerified,
@@ -3572,6 +3935,23 @@ var STATE={
 "recover.bank.wrong":function(){$("#rcWrong").click()},
 "recover.id.nomatch":function(){rcId.bad()},
 "settings.verify.nomatch":function(){tvId.bad()},
+"send.pick.unknown":function(){$("#uq").value="tundee";uqCheck()},
+"send.done.onway":function(){clearTimers();sdPhase($("#sendDoneView"),true)},
+"pay.page.hidden":function(){$$(".js-tropt").forEach(function(e){e.hidden=true})},
+"request.amount.ask":function(){reqWho(true);$("#reqUq").value="kofi";reqUqCheck()},
+"request.amount.unknown":function(){reqWho(true);$("#reqUq").value="kofii";reqUqCheck()},
+"request.status.notnow":function(){REQ.nn[0]=true;reqSync()},
+"settings.index.t2":function(){LIM.tier=Math.max(2,LIM.tier);limPaint();stCryOpen(true)},
+"crypto.list.empty":function(){CA.splice(0,CA.length);cryPaint()},
+"crypto.add.check":function(){caFill("ok");caCheck(true)},
+"crypto.add.code":function(){caFill("ok");caResult("ok",CAS.ok)},
+"crypto.add.added":function(){caFill("ok");caResult("ok",CAS.ok);caDone()},
+"crypto.add.refused":function(){caFill("refused");caResult("refused",CAS.refused)},
+"crypto.add.unchecked":function(){caFill("unchecked");caResult("unchecked",CAS.unchecked)},
+"crypto.add.onsettle":function(){caFill("onsettle");caResult("onsettle",CAS.onsettle)},
+"crypto.done.onway":function(){clearTimers();sdPhase($("#cryDoneView"),true)},
+"crypto.confirm.blocked":function(){cryRefuse("blocked")},
+"crypto.confirm.unchecked":function(){cryRefuse("unchecked")},
 "settings.limits.t3":function(){LIM.tier=Math.max(2,LIM.tier);later(function(){limPaint();$("#t3Ask").click()},RM.matches?10:200)}
 };
 

@@ -46,6 +46,11 @@ export interface RequestOptions<T> {
    * not that envelope, and a 401/403 (our credentials, no verdict on the request) are all `unknown`.
    */
   strictRefusal?: boolean;
+  /**
+   * For a read where only specific HTTP statuses are a verdict: any other refusal (another 4xx, or a
+   * 2xx with `success: false`) is `unknown`.
+   */
+  rejectOnlyStatuses?: readonly number[];
 }
 
 export interface Http {
@@ -127,6 +132,8 @@ export function createHttp(cfg: HttpConfig): Http {
       }
       if (status >= 500 || status === 429 || status === 408) return unknown(`${o.method} ${o.path}: HTTP ${status}`);
       const strict = o.strictRefusal === true;
+      const only = o.rejectOnlyStatuses;
+      if (only && status >= 400 && !only.includes(status)) return unknown(`${o.method} ${o.path}: HTTP ${status}`);
       if (strict && (status === 401 || status === 403)) return unknown(`${o.method} ${o.path}: HTTP ${status}, credentials refused`);
 
       let parsed: unknown;
@@ -144,6 +151,7 @@ export function createHttp(cfg: HttpConfig): Http {
       if (strict && (status >= 400 ? env.data.success !== false : env.data.success === false)) {
         return unknown(`${o.method} ${o.path}: HTTP ${status} without a definitive refusal`);
       }
+      if (only && status < 400 && env.data.success === false) return unknown(`${o.method} ${o.path}: 2xx without a verdict`);
       if (status >= 400 || env.data.success === false) {
         return rejected(code, scrubMessage(env.data.message ?? `HTTP ${status}`));
       }

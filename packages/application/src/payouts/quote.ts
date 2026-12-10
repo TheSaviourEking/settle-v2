@@ -1,8 +1,8 @@
 import { formatUsd, newId, parseUsd, usd, type Ngn, type Outcome, type Usd } from "@settle/contracts";
-import { checkLimits, effectiveRate, feeFromBps, lagosDayStart, mulUsdRate, userAvailable, type LimitCheck } from "@settle/domain";
+import { checkLimits, effectiveRate, feeFromBps, mulUsdRate, userAvailable, type LimitCheck } from "@settle/domain";
 import { resolveConfig } from "../config/resolve.js";
 import { isId } from "../links/links.js";
-import { bankNames, corridorOf, minCashout, type CashoutDeps } from "./options.js";
+import { bankNames, corridorOf, minCashout, moneyOutToday, type CashoutDeps } from "./options.js";
 import { refuse } from "./refusal.js";
 
 export type Quote = {
@@ -32,7 +32,7 @@ export function limitRefusal<T>(check: Exclude<LimitCheck, { ok: true }>, minUsd
       return refuse(check.code, `The most you can cash out at once today is ${formatUsd(usd(perTxUsd < corridorMaxUsd ? perTxUsd : corridorMaxUsd))}.`);
     case "LIMIT_EXCEEDED": {
       const remaining = check.remaining ?? usd(0n);
-      return refuse(check.code, `That is over today's cash-out limit. You can cash out ${formatUsd(remaining)} more today.`, { remainingUsd: remaining.toString() });
+      return refuse(check.code, `That is over today's limit for money out. You can cash out ${formatUsd(remaining)} more today.`, { remainingUsd: remaining.toString() });
     }
     case "INSUFFICIENT_BALANCE":
       return refuse(check.code, "That is more than your balance.");
@@ -61,7 +61,7 @@ export async function createQuote(
     return {
       profile,
       bank: isId(i.bankAccountId) ? await r.accounts.bankAccountForQuote(userId, i.bankAccountId) : null,
-      used: await r.payouts.usedToday(userId, lagosDayStart(now)),
+      used: await moneyOutToday(r, userId, now),
       available: usd(await r.ledger.balance(userAvailable(userId))),
     };
   });

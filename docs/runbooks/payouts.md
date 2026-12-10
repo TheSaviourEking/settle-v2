@@ -85,23 +85,36 @@ Payouts already funded keep being tracked to the end.
 
 ```sh
 cat > flags.json <<'JSON'
-{ "payoutsPaused": true, "offrampFromAccount": false }
+{ "payoutsPaused": true, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false }
 JSON
 pnpm config:set feature_flags flags.json --actor "<your name>" --reason "<why>"
 ```
 
-Flags (both are required in the file; unknown keys are refused):
+Flags (all four are required in the file; unknown keys are refused):
 
 - `payoutsPaused`: the kill switch.
 - `offrampFromAccount`: fund from the provider account (`from_account`) instead of a deposit-address transfer. Off by
   default; leave it off.
+- `sendsPaused`: the kill switch for new sends and withdrawals (`SENDS_PAUSED`). Transfers already moving keep being resolved.
+- `withdrawalsEnabled`: withdrawals to an external wallet. Off by default; leave it off until a screening provider is configured.
 
 Resume by setting `payoutsPaused` to `false` the same way. Check the result with `pnpm config:show`. The CLI needs the
 owner `DATABASE_URL`. Optional: `--effective-from <ISO time>` schedules a change.
 
-Other kinds use the same command (`fee_schedule`, `limit_tiers`, `risk_settings`). Each write is a new version with
+Other kinds use the same command (`fee_schedule`, `limit_tiers`, `risk_settings`). Every key of the kind is required.
+`risk_settings` also holds the Phase 4 (People) settings, seeded by migration 0020:
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `sendFeeBufferBps` | 15000 | 10 000 to 50 000 | Network-cost buffer reserved on a send: estimate x this / 10 000 |
+| `sendFeeMinUsd` | "0.10" | > 0 | Smallest buffer, whatever the estimate |
+| `minSendUsd` | "1.00" | > 0, <= tier 1 `perTxUsd` | Smallest send |
+| `sendStaleSeconds` | 120 | 0 to 86 400 | A `sending` transfer older than this becomes `send_unknown` |
+| `sendResolveSeconds` | 86400 | 3 600 to 604 800 | How long an unknown transfer is searched for on chain before review |
+| `withdrawCoolingOffSeconds` | 86400 | 0 to 86 400 | Wait before a newly saved withdrawal address can be used |
+ Each write is a new version with
 your name and reason. A quote keeps the versions it was made under. `config:set` refuses a value that would break the
-cross-kind rule `minCashoutUsd <= tier 1 perTxUsd` (it prints which rule and writes nothing).
+cross-kind rules `minCashoutUsd <= tier 1 perTxUsd` and `minSendUsd <= tier 1 perTxUsd` (it prints which rule and writes nothing).
 
 ## 5. `needs_review`: what it asks of you
 
