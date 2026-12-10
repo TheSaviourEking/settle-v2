@@ -858,8 +858,10 @@ var FHIST={
 /* audit */
 var AUD=[
  ["14:24","ifeoma","Proposed adjustment","ADJ-0415, D-2293","","Record a fee wallet sweep $32.60","Founder moved $32.60 out of the fee wallet on 15 Nov. Record it.","REC"],
+ ["14:17","daniel","Approved adjustment","ADJ-0409, D-2268, @ibrahim","Proposed","Posted, $40.00","Matches the provider record.","REC"],
  ["14:10","lukas","Proposed adjustment","ADJ-0413, D-2287, @halima","","Hold the surplus $75.00","Deposit seen on the chain with no credit. Park it until the payer confirms who it is for.","REC"],
  ["14:09","sofia","Revealed personal data","@ada, email","","Shown for 60 s","Caller asked to confirm the email on file, ticket S-4480.","PII"],
+ ["14:09","lukas","Proposed adjustment","ADJ-0409, D-2268, @ibrahim","","Credit user $40.00","Missed credit from the provider, ref osw_4be19a20.","REC"],
  ["14:05","lukas","Proposed adjustment","ADJ-0414, D-2290, @kemi","","Settle covers the shortfall $250.00","Settle covers the shortfall while the provider investigates, ticket S-4478.","REC"],
  ["13:58","ifeoma","Escalated discrepancy","D-2290, @kemi","Open","Escalated to Daniel Mensah","Variance above $100 needs an Owner.","REC"],
  ["13:52","lukas","Started reconciliation run","All wallets","","REC-1116-1352","Checking after the 13:30 run came back partial.","REC"],
@@ -867,7 +869,7 @@ var AUD=[
  ["13:21","sofia","Unlocked code lockout","@yetunde","Locked, 5 failed codes","Unlocked","User confirmed identity on a call, ticket S-4471.","USR"],
  ["13:05","ifeoma","Added internal note","@chinedu","","“Chargeback dispute open with payer.”","Context for support.","USR"],
  ["12:47","daniel","Froze user","@segun","Active","Frozen","Negative balance after a reversed deposit. Hold until resolved.","USR"],
- ["12:10","sofia","Resent wallet provisioning","@amaka","Provisioning failed","Provisioning queued","Wallet creation timed out at sign-up.","USR"],
+ ["12:10","sofia","Sent wallet provisioning again","@amaka","Provisioning failed","Provisioning queued","Wallet creation timed out at sign-up.","USR"],
  ["11:42","ifeoma","Changed feature flag","offrampFromAccount","On","Off","Back to the old cash-out path while the quote bug is fixed, OPS-219.","FLG"],
  ["Yesterday 16:04","ifeoma","Changed feature flag","tier3Enabled","On","Off","Document check queue is over 40. Hold Tier 3.","FLG"],
  ["Yesterday 15:30","lukas","Scheduled fee change","Tier 2 daily limit","$2,000.00","$3,000.00 from 20 Nov","Raise Tier 2 after limits review LR-14.","FEE"],
@@ -880,11 +882,9 @@ var AUD=[
  ["13 Nov, 17:18","ifeoma","Rejected adjustment","ADJ-0407, D-2266","Proposed","Rejected","The ledger was already right. Resolve the case instead.","REC"],
  ["13 Nov, 14:05","sofia","Added internal note","@ada","","“Asked about invoice links, sent help article.”","Support context.","USR"],
  ["13 Nov, 10:48","ifeoma","Unfroze user","@chinedu","Frozen","Active","Dispute closed in our favour.","USR"],
- ["12 Nov, 12:00","daniel","Approved adjustment","ADJ-0409, D-2268, @ibrahim","Proposed","Posted, $40.00","Matches the provider record.","REC"],
- ["12 Nov, 09:14","lukas","Proposed adjustment","ADJ-0409, D-2268, @ibrahim","","Credit user $40.00","Missed credit from the provider, ref osw_4be19a20.","REC"],
  ["11 Nov, 18:30","daniel","Changed feature flag","withdrawalsEnabled","On","Off","Address screening is not on yet.","FLG"],
  ["10 Nov, 09:02","daniel","Changed feature flag","recoveryEnabled","Off","On","Recovery tested on staging.","FLG"],
- ["9 Nov, 15:44","amara","Resent wallet provisioning","@hassan","Provisioning failed","Provisioning queued","Stuck at sign-up for 2 hours.","USR"],
+ ["9 Nov, 15:44","amara","Sent wallet provisioning again","@hassan","Provisioning failed","Provisioning queued","Stuck at sign-up for 2 hours.","USR"],
  ["8 Nov, 12:00","sofia","Froze user","@chinedu","Active","Frozen","Payer opened a chargeback dispute.","USR"],
  ["1 Oct, 00:00","daniel","Fee change took effect","Cash-out fee","1.00%","0.80%","Match launch pricing after payout cost review PC-07.","FEE"],
  ["30 Sep, 17:12","daniel","Scheduled fee change","Cash-out fee","1.00%","0.80% from 1 Oct","Match launch pricing after payout cost review PC-07.","FEE"],
@@ -900,7 +900,7 @@ var PERMS=[
  ["Read the audit log",[1,1,1,1]],
  ["Add internal notes",[1,1,1,0]],
  ["Unlock code lockouts",[1,1,1,0]],
- ["Resend wallet provisioning",[1,1,1,0]],
+ ["Send wallet provisioning again",[1,1,1,0]],
  ["Escalate discrepancies",[1,1,1,0]],
  ["Freeze users",[1,1,0,0]],
  ["Resolve discrepancies",[1,1,0,0]],
@@ -1033,6 +1033,7 @@ function fillUsers(){var rows=filteredUsers();$("#ucount").textContent=rows.leng
   paintMarks($("#utable"))}
 
 /* user detail */
+var REVEAL_CAP="You've revealed 20 fields this hour. Nothing was shown. Try again after 15:09, or ask an Owner.";
 var FIELD_LABEL={email:"email",phone:"phone",account:"bank account number"};
 function pii(x,f){var r=rng(x.u+f);
   if(f==="email"){var d=x.cc==="NG"?"gmail.com":"outlook.com";return {full:x.u+"@"+d,masked:x.u[0]+"•••@"+d}}
@@ -1047,14 +1048,14 @@ function vUser(u,sub){var x=UBY[u];if(!x)return notFound("No user called @"+esc(
   var h='<div class="view"><a class="back" href="#users">← Users</a>'+
   '<div class="uhead">'+pm(u,64)+'<div><h1>'+esc(x.name)+'</h1><div class="meta"><span>@'+u+'</span><span>'+COUNTRY[x.cc]+'</span><span>Joined '+x.joined+'</span>'+chip(x.status,cap(x.status))+(x.lockout?'<span class="chip stuck">Code lockout</span>':'')+'</div></div></div>'+
   '<div class="uacts">'+
-   act("freeze",frz?"Unfreeze user":"Freeze user",frz?P.unfreeze:P.freeze)+act("lockout","Unlock code lockout",P.lockout,!x.lockout)+act("provision","Resend wallet provisioning",P.provision)+act("note","Add internal note",P.notes)+
+   act("freeze",frz?"Unfreeze user":"Freeze user",frz?P.unfreeze:P.freeze)+act("lockout","Unlock code lockout",P.lockout,!x.lockout)+act("provision","Send wallet provisioning again",P.provision)+act("note","Add internal note",P.notes)+
    (S.role==="Read-only"?'<span class="small" style="align-self:center">Read-only. Actions need Support or above.</span>':'')+
   '</div>'+
   confirmBlock("freeze",{title:frz?"Unfreeze "+esc(x.name)+"?":"Freeze "+esc(x.name)+"?",why:frz?"They can send and cash out again. If they were frozen after “It wasn't me”, decide it from Compliance cases: that checks their contacts first.":"They can still sign in, see their balance and get paid. Nothing can leave their account until it is unfrozen.",btn:frz?"Unfreeze user":"Freeze user",run:function(r){var b=x.status;x.status=frz?"active":"frozen";audit(frz?"Unfroze user":"Froze user","@"+u,cap(b),cap(x.status),r,"USR");return frz?"Unfrozen":"Frozen"}})+
   confirmBlock("lockout",{title:"Unlock code lockout for "+esc(x.name)+"?",why:"They were locked out after 5 wrong sign-in codes. Unlocking lets them request a new code now instead of in 30 minutes. Confirm who you spoke to.",btn:"Unlock",run:function(r){x.lockout=false;audit("Unlocked code lockout","@"+u,"Locked, 5 failed codes","Unlocked",r,"USR");return "Unlocked"}})+
-  confirmBlock("provision",{title:"Resend wallet provisioning?",why:"Asks the provider to create the deposit addresses again. Existing addresses keep working; nothing is moved.",btn:"Resend provisioning",run:function(r){audit("Resent wallet provisioning","@"+u,"Provisioned","Provisioning queued",r,"USR");return "Provisioning queued"}})+
+  confirmBlock("provision",{title:"Send wallet provisioning again?",why:"Asks the provider to create the deposit addresses again. Existing addresses keep working; nothing is moved.",btn:"Send provisioning again",run:function(r){audit("Sent wallet provisioning again","@"+u,"Provisioned","Provisioning queued",r,"USR");return "Provisioning queued"}})+
   confirmBlock("note",{title:"Add an internal note",why:"Only admins see notes. Users never do.",btn:"Add note",nosudo:true,ph:"The note, for example: Called about a missing payment, ticket S-4480",run:function(r){NOTES.unshift({u:u,by:"ifeoma",t:"Just now",text:r});audit("Added internal note","@"+u,"","“"+r+"”","Note","USR");return "Note added"}})+
-  ["email","phone","account"].map(function(f){return confirmBlock("rv-"+f,{title:"Reveal "+FIELD_LABEL[f]+"?",why:"Your name, the reason and the time are saved to the audit log.",btn:"Reveal",ph:"Why you need to see it, for example: Caller asked to confirm the email on file, ticket S-4480",run:function(r){var k=u+"|"+f;S.rev[k]=true;audit("Revealed personal data","@"+u+", "+FIELD_LABEL[f],"","Shown for 60 s",r,"PII");setTimeout(function(){delete S.rev[k];var q=parse();if(q.scr==="users"&&q.param.split("/")[0]===u)render()},60000);return cap(FIELD_LABEL[f])+" shown for 60 s"}})}).join("")+
+  ["email","phone","account"].map(function(f){return confirmBlock("rv-"+f,{title:"Reveal "+FIELD_LABEL[f]+"?",why:"Your name, the reason and the time are saved to the audit log.",btn:"Reveal",ph:"Why you need to see it, for example: Caller asked to confirm the email on file, ticket S-4480",run:function(r){if(S.revCap){var er=$("[data-cf-err='rv-"+f+"']");er.textContent=REVEAL_CAP;er.hidden=false;return false}var k=u+"|"+f;S.rev[k]=true;audit("Revealed personal data","@"+u+", "+FIELD_LABEL[f],"","Shown for 60 s",r,"PII");setTimeout(function(){delete S.rev[k];var q=parse();if(q.scr==="users"&&q.param.split("/")[0]===u)render()},60000);return cap(FIELD_LABEL[f])+" shown for 60 s"}})}).join("")+
   '<div class="ugrid"><div>'+
    '<div class="sect"><h2>Balance</h2><span class="small">Derived from '+(mine.length+41)+' ledger entries</span></div>'+
    '<p class="bigbal">'+bigAmt(rec)+'</p><p class="small">'+(Math.abs(rec-br.tot)<.005?"Matches the chain at 14:30.":"")+'</p>'+
@@ -1271,7 +1272,7 @@ function caseDrawer(id){var c=CBY[id];if(!c)return;var x=UBY[c.u],frz=x.status==
    (notme?(c.held||[]).map(function(h){return confirmBlock("rel-"+h.id,{title:"Release recovery "+h.id+"?",why:"Lets the held recovery go ahead. Only do this after you have called the owner on the contacts in the snapshot.",btn:"Release",ph:"Who you spoke to",run:function(r){c.held=c.held.filter(function(z){return z.id!==h.id});audit("Released held recovery",h.id+", @"+c.u,"Held","Released",r,"CASE");reopenCase(c.id);return "Recovery released"}})}).join(""):"")+
    (notme&&can(P.contacts)?c.snaps.map(function(s){return confirmBlock("cc-"+s.chg,{title:"Restore the contacts from before "+s.chg+"?",why:"This restores the contacts above, signs out every device, ends held recoveries and unfreezes the account.",extra:'<p class="small">'+esc(s.what)+'</p>',btn:"Restore these contacts",close:true,ph:"Who you called, and that they confirmed these contacts",run:function(r){c.st="closed";x.status="active";audit("Confirmed contacts","@"+c.u+", snapshot before "+s.chg,"Frozen","Contacts restored",r,"CASE");audit("Unfroze user","@"+c.u,"Frozen","Active",r,"USR");closeDrawer();return "Contacts restored and account unfrozen"}})}).join("")+
      confirmBlock("cc-cur",{title:"Keep the current contacts?",why:"This keeps the current contacts above, signs out every device, ends held recoveries and unfreezes the account.",extra:'<p class="small">'+esc(c.cur)+'</p>',btn:"Keep current contacts",close:true,ph:"Who you called, and that they confirmed these contacts",run:function(r){c.st="closed";x.status="active";audit("Confirmed contacts","@"+c.u+", current contacts","Frozen","Contacts kept",r,"CASE");audit("Unfroze user","@"+c.u,"Frozen","Active",r,"USR");closeDrawer();return "Contacts kept and account unfrozen"}}):"")+'</div>';
-  var f=(decide&&can(P.cases)?'':'')+(notme&&can(P.unfreeze)?'<button class="btn sm btn-ink" data-cf-open="unfreeze"'+(refused?' disabled title="The chain check is not clean"':'')+'>Unfreeze</button>':'')+(can(P.cases)?'<button class="btn sm btn-line" data-cf-open="close">Close</button>':'')||'<span class="small">Read-only. Ask Operations to act on this.</span>';
+  var f=(notme&&can(P.unfreeze)?'<button class="btn sm btn-ink" data-cf-open="unfreeze"'+(refused?' disabled title="The chain check is not clean"':'')+'>Unfreeze</button>':'')+(can(P.cases)?'<button class="btn sm btn-line" data-cf-open="close">Close</button>':'')||'<span class="small">Read-only. Ask Operations to act on this.</span>';
   openDrawer(c.id+", "+CKIND[c.kind],b,f,function(){if(/^#cases\//.test(location.hash))nav("#cases",true)});
 }
 function reopenCase(id){caseDrawer(id)}
@@ -1464,7 +1465,8 @@ function vStates(){return '<div class="view"><div class="ph"><div><h1>States and
  '<section><div class="sect"><h2>Error</h2></div>'+errBanner()+'<p class="small">Says what failed, what you are looking at instead, that nothing moved, and what happens next. The red dot and rule are the only colour.</p></section>'+
  '<section><div class="sect"><h2>No permission</h2></div><div class="ro" role="note"><b>You don’t have permission to change fees</b><p>Fees and limits need Owner or Operations. You’re viewing as Support. Ask Daniel Mensah (Owner) or Lukas Novák (Operations) to make a change.</p></div><a class="link" href="#fees/readonly">See Fees and limits as Support</a></section>'+
  '<section><div class="sect"><h2>Confirm it\'s you</h2><span class="small">Passkey check</span></div>'+sudoLine()+(S.sudoOk?'<p class="small" style="padding:12px 0">Checked a moment ago. The line is gone until 5 minutes have passed.</p><button class="btn sm btn-line" data-act="sudoreset">Show it again</button>':'<p class="small" style="padding-top:12px">Shown above any confirm when the last passkey check was more than 5 minutes ago. The confirm button stays off until you use your passkey.</p>')+'</section>'+
- '<section><div class="sect"><h2>Setting changed while editing</h2></div><div class="ro" role="note"><b>This setting changed while you were editing</b><p>This setting changed while you were editing. Check the new value and try again.</p></div></section>'+
+ '<section><div class="sect"><h2>Setting changed while editing</h2></div><div class="ro" role="note"><b>Your change wasn\'t saved</b><p>Cash-out fee changed while you were editing. The form now shows the current value, 0.90%. Nothing was changed. Check it, then make your change again.</p></div></section>'+
+ '<section><div class="sect"><h2>Reveal limit reached</h2><span class="small">20 per admin per hour</span></div><div class="ro" role="note"><p>'+REVEAL_CAP+'</p></div><p class="small" style="margin-top:8px">Shown in the Reveal confirm in place, and nothing is revealed or logged as shown.</p><button class="btn sm btn-line" data-act="revcap">'+(S.revCap?"Turn the limit off":"Try it on a user page")+'</button></section>'+
  '<section><div class="sect"><h2>Last passkey</h2></div><div class="ro" role="note"><p>You can\'t remove your last passkey.</p></div><a class="link" href="#passkeys">Your passkeys</a></section>'+
  '<section><div class="sect"><h2>Screens without the console</h2></div><p class="small" style="margin-bottom:8px">Sign in and join sit outside the console, with no menu.</p><p><a class="link" href="#signin">Sign in</a>, <a class="link" href="#signin/failed">passkey failed</a>, <a class="link" href="#signin/expired">signed out after 30 minutes</a></p><p style="margin-top:6px"><a class="link" href="#join">Join with an invite</a>, <a class="link" href="#join/expired">invite expired</a></p><p style="margin-top:6px"><a class="link" href="#team/sent">Invite sent</a>, <a class="link" href="#team/notsent">invite not sent</a></p></section>'+
  '</div>'+
@@ -1570,6 +1572,7 @@ document.addEventListener("click",function(e){var t=e.target;
     else if(a==="retry"){toast("Retrying. Balances refresh in a few seconds.");S.error=false;if(parse().param==="error")nav("#overview",true);else render()}
     else if(a==="poll")toast("Asked the provider for the latest status. Still processing.");
     else if(a==="sudo"){S.sudoOk=true;$$("[data-sudo]").forEach(function(x){x.remove()});$$("[data-cf-go]").forEach(function(x){x.disabled=false});var fc2=$("#feeConfirm"),fg2=$("#flagConfirm");fc2&&fc2.dispatchEvent(new Event("input"));fg2&&fg2.dispatchEvent(new Event("input"));if(parse().scr==="states")render();else toast("Checked. You can confirm now.")}
+    else if(a==="revcap"){S.revCap=!S.revCap;if(S.revCap){nav("#users/ada/rv-email")}else render()}
     else if(a==="sudoreset"){S.sudoOk=false;render()}
     else if(a==="signin"){nav("#overview")}
     else if(a==="join"){toast("Passkey created. Welcome to Settle Admin.");nav("#overview")}
