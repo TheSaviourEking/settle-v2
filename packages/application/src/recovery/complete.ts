@@ -229,18 +229,27 @@ export async function completeRecovery(deps: CompleteRecoveryDeps, attemptId: st
   return out.kind === "ok" ? ok({ step: out.value.step }) : out;
 }
 
+/** How long the sweep leaves out an attempt whose completion threw, before it tries it again. */
+export const RECOVERY_SWEEP_RETRY_MS = 15 * 60_000;
+
 /**
  * The worker's retry for completions that failed (Task 6 left this open): every pass, up to `limit` attempts at
  * `awaiting_review` whose identity is proved (`awaitingCompletion`) are completed. The poll reads only pending
- * checks, so a poll-approved document whose completion threw is finished here. One too old is moved to `dead`
- * (logged `expired`). One failure is logged at error level by attempt id and the sweep goes on; the answer is
- * false if any threw.
+ * checks, so a poll-approved document whose completion threw is finished here. Attempts held for a time
+ * (`recent_change`, `after_not_me`) are not read until their hold ends, so however many there are, they never
+ * keep the others out of a pass. One too old is moved to `dead` (logged `expired`). One failure is logged at error
+ * level by attempt id, left out for `RECOVERY_SWEEP_RETRY_MS` (`deferSweep`) so it never holds a slot for good, and
+ * the sweep goes on; the answer is false if any threw.
  */
 export async function completeAwaitingRecoveries(
-  deps: { uow: UnitOfWork; log: Logger; completeRecovery: (attemptId: string) => Promise<Outcome<unknown>> },
+  deps: { uow: UnitOfWork; clock: Clock; log: Logger; completeRecovery: (attemptId: string) => Promise<Outcome<unknown>> },
   limit = RECOVERY_SWEEP_BATCH,
 ): Promise<boolean> {
-  const ids = await deps.uow.run((r) => r.recovery.awaitingCompletion(limit));
+  const now = deps.clock.now();
+  const ids = await deps.uow.run(async (r) => {
+    const notMeTtlSeconds = (await r.config.effective("risk_settings", now)).value.notMeTokenTtlSeconds;
+    return r.recovery.awaitingCompletion(limit, { now, notMeTtlSeconds, maxAgeMs: RECOVERY_AWAITING_MAX_MS });
+  });
   let clean = true;
   for (const attemptId of ids) {
     try {
@@ -250,6 +259,11 @@ export async function completeAwaitingRecoveries(
     } catch (e) {
       deps.log.error("recovery.sweep", { attemptId, outcome: "error", errorName: e instanceof Error ? e.name : "Error" });
       clean = false;
+      try {
+        await deps.uow.run((r) => r.recovery.deferSweep(attemptId, new Date(deps.clock.now().getTime() + RECOVERY_SWEEP_RETRY_MS)));
+      } catch {
+        // Logged above; the next pass tries it again.
+      }
     }
   }
   return clean;

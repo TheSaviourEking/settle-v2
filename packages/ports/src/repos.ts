@@ -1123,8 +1123,13 @@ export interface RecoveryRepo {
    * Ids of attempts at `awaiting_review` that may complete now: identity passed, or their document check is
    * `approved`. Oldest first, at most `limit`, expired or not, with a frozen user's attempts (held for ops) after
    * all the others. No lock: the worker's retry sweep for completions that failed after the check was decided.
+   * Left out, so they never fill a pass: an attempt held for a time at `at.now` (another attempt's live change still
+   * in its hold, or a press of "It wasn't me" within `at.notMeTtlSeconds` on an attempt not released), unless it
+   * started more than `at.maxAgeMs` ago (the sweep ends it); and one whose `sweepAfter` (`deferSweep`) is later.
    */
-  awaitingCompletion(limit: number): Promise<string[]>;
+  awaitingCompletion(limit: number, at: { now: Date; notMeTtlSeconds: number; maxAgeMs: number }): Promise<string[]>;
+  /** The sweep leaves the attempt out until `until` (after its completion threw). Unknown ids change nothing. */
+  deferSweep(id: string, until: Date): Promise<void>;
   /** The user's attempts at one of `steps`, oldest first: ids, step, start and route only (nothing sealed is opened). */
   attemptSummariesOf(userId: string, steps: readonly RecoveryAttemptStep[]): Promise<RecoveryAttemptSummary[]>;
   /** Moves the user's attempts at one of `steps` to `dead` (they are never completed). Returns how many. */

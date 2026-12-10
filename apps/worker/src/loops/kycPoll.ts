@@ -24,7 +24,7 @@ export function createKycPoll(
   const cursor: DocumentPollCursor = {};
   return async () => {
     try {
-      await completeAwaitingRecoveries({ uow: deps.uow, log: deps.log, completeRecovery: complete });
+      await completeAwaitingRecoveries({ uow: deps.uow, clock: deps.clock, log: deps.log, completeRecovery: complete });
     } catch (e) {
       // The listing itself failed (each attempt's own failure is logged inside, by id).
       deps.log.error("recovery.sweep", { outcome: "error", errorName: e instanceof Error ? e.name : "Error" });

@@ -10,6 +10,8 @@ const t = useTestDb();
 const ADA = "0192f0a0-0000-7000-8000-000000000001";
 const BOB = "0192f0a0-0000-7000-8000-000000000002";
 const NOW = new Date("2026-12-08T10:00:00Z");
+/** The sweep's read at NOW, with the default not-me TTL and the 7-day bound. */
+const SWEEP_AT = { now: NOW, notMeTtlSeconds: 2_592_000, maxAgeMs: 7 * 86_400_000 };
 const MIN = 60_000;
 const at = (ms: number) => new Date(NOW.getTime() + ms);
 
@@ -188,8 +190,8 @@ describe("recovery attempts", () => {
     await make({ createdAt: NOW, step: "verify", passed: true });
     await make({ createdAt: NOW, step: "contact", doc: "approved" });
     await make({ createdAt: NOW, step: "done", passed: true });
-    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10))).toEqual([expired, approved, passed]);
-    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1))).toEqual([expired]);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10, SWEEP_AT))).toEqual([expired, approved, passed]);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1, SWEEP_AT))).toEqual([expired]);
   });
 
   it("awaitingCompletion lists a frozen user's attempts after every other, oldest first within each", async () => {
@@ -201,10 +203,10 @@ describe("recovery attempts", () => {
     const adaOld = await make(ADA, at(-2 * MIN));
     const adaNew = await make(ADA, at(2 * MIN));
     const bob = await make(BOB, NOW);
-    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10))).toEqual([adaOld, bob, adaNew]);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10, SWEEP_AT))).toEqual([adaOld, bob, adaNew]);
     await t.uow.run((r) => r.accounts.setFrozen(ADA, NOW));
-    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10))).toEqual([bob, adaOld, adaNew]);
-    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1))).toEqual([bob]);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10, SWEEP_AT))).toEqual([bob, adaOld, adaNew]);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1, SWEEP_AT))).toEqual([bob]);
   });
 
   it("attemptSummariesOf lists a user's attempts at the given steps with their route; endAttemptsOf moves them to dead", async () => {

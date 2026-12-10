@@ -181,7 +181,9 @@ Supporting rules:
   release an attempt itself.
 - `ops kyc:decide` only settles a check. The worker's sweep completes recoveries (every pass, oldest first, a frozen
   user's last), with the one validated not-me secret, so ops never holds that secret. An attempt waiting more than 7
-  days is moved to `dead`.
+  days is moved to `dead`. The sweep does not read an attempt held for a time (`recent_change`, `after_not_me`) until
+  its hold ends or it passes the 7 days, so held attempts never fill a pass; one whose completion threw is left out
+  for 15 minutes (`sweep_after`, migration 0032), so it never holds a slot for good.
 
 ### Unfreezing: the clean-account chain check
 

@@ -85,6 +85,8 @@ export const recoveryAttempts = pgTable("recovery_attempts", {
   identityPassedAt: timestamp("identity_passed_at", { withTimezone: true }),
   /** When ops released a held attempt (`ops recovery:release`, `ops unfreeze --release-recovery <id>`); owner-only (migration 0031). */
   releasedAt: timestamp("released_at", { withTimezone: true }),
+  /** When the recovery sweep may next try it: set after a completion threw (migration 0032). */
+  sweepAfter: timestamp("sweep_after", { withTimezone: true }),
   documentCheckId: uuid("document_check_id").references(() => identityChecks.id),
   newContactKind: text("new_contact_kind").$type<ContactKind>(),
   newContactValueSealed: text("new_contact_value_sealed"),

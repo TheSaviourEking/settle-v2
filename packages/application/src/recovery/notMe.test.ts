@@ -92,7 +92,7 @@ async function toVerify(contact: ContactRef): Promise<{ attempt: string; code: s
   return { attempt, code };
 }
 const attemptStep = async (attempt: string) => (await t.owner<{ step: string }[]>`select step from recovery_attempts where token_sha256 = ${sha(attempt)}`)[0]?.step;
-const sweep = () => completeAwaitingRecoveries({ uow: t.uow, log, completeRecovery: (id) => completeRecovery({ uow: t.uow, clock, log, notMeTokenSecret: SECRET }, id) });
+const sweep = () => completeAwaitingRecoveries({ uow: t.uow, clock, log, completeRecovery: (id) => completeRecovery({ uow: t.uow, clock, log, notMeTokenSecret: SECRET }, id) });
 
 /** A full BVN recovery of Ada's account onto `contact`: the change id, its not-me token and the new session. */
 async function recover(contact: ContactRef): Promise<{ changeId: string; token: string; session: string }> {

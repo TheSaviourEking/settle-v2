@@ -86,21 +86,48 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
       return row ? toAttempt(row) : null;
     },
 
-    async awaitingCompletion(limit) {
+    async awaitingCompletion(limit, at) {
       const approved = tx
         .select({ id: identityChecks.id })
         .from(identityChecks)
         .where(and(eq(identityChecks.id, recoveryAttempts.documentCheckId), eq(identityChecks.status, "approved")));
+      const now = at.now.toISOString();
+      // Held for a time (`finishRecovery`'s `recent_change` and `after_not_me`): such an attempt answers without
+      // changing anything until its hold ends, so it is left out until then and never fills a pass. One past the
+      // 7-day bound is kept: the sweep moves it to `dead`.
+      const recentChange = sql`exists (
+        select 1 from (
+          select cc.attempt_id, cc.hold_until from contact_changes cc
+          where cc.user_id = ${recoveryAttempts.userId} and cc.undone_at is null
+          order by cc.id desc limit 1
+        ) latest
+        where latest.attempt_id <> ${recoveryAttempts.id} and latest.hold_until > ${now}::timestamptz)`;
+      const afterNotMe = sql`(${recoveryAttempts.releasedAt} is null and exists (
+        select 1 from contact_changes cc
+        where cc.user_id = ${recoveryAttempts.userId} and cc.undone_at > ${now}::timestamptz - make_interval(secs => ${at.notMeTtlSeconds})))`;
+      const tooOld = sql`${recoveryAttempts.createdAt} < ${now}::timestamptz - make_interval(secs => ${at.maxAgeMs / 1000})`;
       // A frozen user's attempts are held for ops (they answer without changing anything), so they come last and
-      // never fill a pass ahead of the others.
+      // never fill a pass ahead of the others. One whose completion threw waits until `sweep_after`.
       const rows = await tx
         .select({ id: recoveryAttempts.id })
         .from(recoveryAttempts)
         .leftJoin(users, eq(users.id, recoveryAttempts.userId))
-        .where(and(eq(recoveryAttempts.step, "awaiting_review"), or(isNotNull(recoveryAttempts.identityPassedAt), exists(approved))))
+        .where(
+          and(
+            eq(recoveryAttempts.step, "awaiting_review"),
+            or(isNotNull(recoveryAttempts.identityPassedAt), exists(approved)),
+            sql`(${recoveryAttempts.sweepAfter} is null or ${recoveryAttempts.sweepAfter} <= ${now}::timestamptz)`,
+            sql`(${tooOld} or not (${recentChange} or ${afterNotMe}))`,
+          ),
+        )
         .orderBy(sql`${users.frozenAt} is not null`, asc(recoveryAttempts.createdAt), asc(recoveryAttempts.id))
         .limit(limit);
       return rows.map((r) => r.id);
+    },
+
+    async deferSweep(id, until) {
+      if (!UUID.test(id)) return;
+      await tx.update(recoveryAttempts).set({ sweepAfter: until }).where(eq(recoveryAttempts.id, id));
     },
 
     async attemptSummariesOf(userId, steps) {

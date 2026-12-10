@@ -12,7 +12,7 @@ import { issueSession } from "../identity/issue.js";
 import { detailOf } from "../payouts/refusal.js";
 import { NOTIFY_SECURITY } from "../transfers/withdrawAddresses.js";
 import { recoveryBank, recoveryBankBuckets, recoveryCheckup, recoveryContact, recoveryDocument, recoveryIdentity, recoveryStatus, recoveryVerify, startRecovery, type RecoveryDeps } from "./attempt.js";
-import { completeAwaitingRecoveries, completeRecovery } from "./complete.js";
+import { completeAwaitingRecoveries, completeRecovery, RECOVERY_AWAITING_MAX_MS } from "./complete.js";
 
 const t = useTestDb();
 const ADA = "0192f0a0-0000-7000-8000-0000000000a1";
@@ -925,8 +925,8 @@ describe("completing from verify", () => {
     const d = deps({
       uow: pausing(async () => {
         others.push(await completeRecovery(deps(), id));
-        others.push(await completeAwaitingRecoveries({ uow: t.uow, log: silent, completeRecovery: (x) => completeRecovery(deps(), x) }));
-        others.push(await t.uow.run((r) => r.recovery.awaitingCompletion(10)));
+        others.push(await completeAwaitingRecoveries({ uow: t.uow, clock, log: silent, completeRecovery: (x) => completeRecovery(deps(), x) }));
+        others.push(await t.uow.run((r) => r.recovery.awaitingCompletion(10, { now: clock.now(), notMeTtlSeconds: 2_592_000, maxAgeMs: RECOVERY_AWAITING_MAX_MS })));
       }),
     });
     const verified = await recoveryVerify(d, token, { code, userAgent: "x" });

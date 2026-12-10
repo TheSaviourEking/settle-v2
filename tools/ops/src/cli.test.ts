@@ -183,7 +183,7 @@ describe("ops unfreeze", () => {
     }
     const stepOf = async (id: string) => (await t.owner<{ step: string }[]>`select step from recovery_attempts where id = ${id}`)[0]?.step;
     const sweep = () =>
-      completeAwaitingRecoveries({ uow, log: quiet, completeRecovery: (id) => completeRecovery({ uow, clock: new FixedClock(NOW), log: quiet, notMeTokenSecret: SECRET }, id) });
+      completeAwaitingRecoveries({ uow, clock: new FixedClock(NOW), log: quiet, completeRecovery: (id) => completeRecovery({ uow, clock: new FixedClock(NOW), log: quiet, notMeTokenSecret: SECRET }, id) });
 
     it("before asking for --yes it lists the held recoveries, and changes nothing", async () => {
       const ident = await frozenWithHeld();
@@ -784,7 +784,7 @@ describe("ops kyc:decide", () => {
       expect(await t.owner`select 1 from contact_changes`).toHaveLength(0);
       // The worker's sweep, with its own secret, completes it.
       const deps = { uow, clock: new FixedClock(NOW), log: quiet, notMeTokenSecret: SECRET };
-      expect(await completeAwaitingRecoveries({ uow, log: quiet, completeRecovery: (id) => completeRecovery(deps, id) })).toBe(true);
+      expect(await completeAwaitingRecoveries({ uow, clock: new FixedClock(NOW), log: quiet, completeRecovery: (id) => completeRecovery(deps, id) })).toBe(true);
       expect(await attemptRow(h.attemptId)).toEqual({ step: "done", passed: true });
       expect(await t.owner`select kind, value from contacts where user_id = ${ADA} order by kind`).toEqual([
         { kind: "email", value: "ada@example.com" },
@@ -802,7 +802,7 @@ describe("ops recovery", () => {
   const stepOf = async (id: string) => (await t.owner<{ step: string }[]>`select step from recovery_attempts where id = ${id}`)[0]?.step;
   const releasedAt = async (id: string) => (await t.owner<{ released_at: Date | null }[]>`select released_at from recovery_attempts where id = ${id}`)[0]?.released_at;
   const sweep = () =>
-    completeAwaitingRecoveries({ uow, log: quiet, completeRecovery: (id) => completeRecovery({ uow, clock: new FixedClock(NOW), log: quiet, notMeTokenSecret: SECRET }, id) });
+    completeAwaitingRecoveries({ uow, clock: new FixedClock(NOW), log: quiet, completeRecovery: (id) => completeRecovery({ uow, clock: new FixedClock(NOW), log: quiet, notMeTokenSecret: SECRET }, id) });
 
   /** A recovery of `userId` waiting at `step` (`awaiting_review` by default): identity proved, new contact verified. */
   async function attempt(userId: string, step: "awaiting_review" | "dead" | "done" = "awaiting_review", createdAt = NOW): Promise<string> {

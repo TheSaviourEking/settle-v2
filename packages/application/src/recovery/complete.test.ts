@@ -1,6 +1,6 @@
 import { createFakeKyc, createFakeNotifier, createFakeScreening, FixedClock, memoryStore, type FakeKyc, type FakeNotifier } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
-import { ok, type Outcome } from "@settle/contracts";
+import { newId, ok, type Outcome } from "@settle/contracts";
 import type { BankDirectory, Logger } from "@settle/ports";
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -9,7 +9,7 @@ import { notMeToken } from "../compliance/notices.js";
 import { recoveryBank, recoveryContact, recoveryDocument, recoveryIdentity, recoveryVerify, startRecovery, type RecoveryDeps } from "./attempt.js";
 import { issueSession } from "../identity/issue.js";
 import { resolveSession } from "../identity/sessions.js";
-import { completeAwaitingRecoveries, completeRecovery, RECOVERY_AWAITING_MAX_MS, RECOVERY_SWEEP_BATCH } from "./complete.js";
+import { completeAwaitingRecoveries, completeRecovery, RECOVERY_AWAITING_MAX_MS, RECOVERY_SWEEP_BATCH, RECOVERY_SWEEP_RETRY_MS } from "./complete.js";
 
 const t = useTestDb();
 const ADA = "0192f0a0-0000-7000-8000-0000000000a1";
@@ -75,6 +75,8 @@ const codeOf = (o: Outcome<unknown>) => (o.kind === "rejected" ? o.code : o.kind
 const attemptOf = async (token: string) =>
   (await t.owner<{ id: string; step: string; document_check_id: string | null; identity_passed_at: Date | null }[]>`
     select id, step, document_check_id, identity_passed_at from recovery_attempts where token_sha256 = ${sha(token)}`)[0];
+/** The sweep's read now, with the seeded not-me TTL and the 7-day bound. */
+const sweepAt = () => ({ now: clock.now(), notMeTtlSeconds: RISK.notMeTokenTtlSeconds, maxAgeMs: RECOVERY_AWAITING_MAX_MS });
 const changes = () => t.owner<{ id: string; attempt_id: string }[]>`select id, attempt_id from contact_changes`;
 const contacts = (userId = ADA) => t.owner<{ kind: string; value: string }[]>`select kind, value from contacts where user_id = ${userId} order by kind`;
 
@@ -259,9 +261,9 @@ describe("a person's decision and the sweep", () => {
     expect((await attemptOf(a.token))?.step).toBe("awaiting_review");
     expect(await t.owner`select status from identity_checks where id = ${a.checkId}`).toEqual([{ status: "approved" }]);
     // The poll never reads it again; the sweep does.
-    expect(await completeAwaitingRecoveries({ uow: t.uow, log, completeRecovery: flaky })).toBe(true);
+    expect(await completeAwaitingRecoveries({ uow: t.uow, clock, log, completeRecovery: flaky })).toBe(true);
     expect((await attemptOf(a.token))?.step).toBe("done");
-    expect(await completeAwaitingRecoveries({ uow: t.uow, log, completeRecovery: flaky })).toBe(true);
+    expect(await completeAwaitingRecoveries({ uow: t.uow, clock, log, completeRecovery: flaky })).toBe(true);
     expect(await changes()).toHaveLength(1);
   });
 
@@ -275,7 +277,7 @@ describe("a person's decision and the sweep", () => {
       if (id === first.id) throw new TypeError(`boom ${NEW_PHONE.value}`);
       return completeRecovery(deps(), id);
     };
-    expect(await completeAwaitingRecoveries({ uow: t.uow, log, completeRecovery: boom })).toBe(false);
+    expect(await completeAwaitingRecoveries({ uow: t.uow, clock, log, completeRecovery: boom })).toBe(false);
     expect((await attemptOf(second.token))?.step).toBe("done");
     expect(logs).toContainEqual({ event: "recovery.sweep", attemptId: first.id, outcome: "error", errorName: "TypeError" });
     expect(JSON.stringify(logs)).not.toContain(NEW_PHONE.value);
@@ -288,18 +290,109 @@ describe("a person's decision and the sweep", () => {
     expect(RECOVERY_AWAITING_MAX_MS).toBe(7 * 86_400_000);
     clock.advance(RECOVERY_AWAITING_MAX_MS + 1_000);
     logs.length = 0;
-    expect(await completeAwaitingRecoveries({ uow: t.uow, log, completeRecovery: (id) => completeRecovery(deps(), id) })).toBe(true);
+    expect(await completeAwaitingRecoveries({ uow: t.uow, clock, log, completeRecovery: (id) => completeRecovery(deps(), id) })).toBe(true);
     expect((await attemptOf(a.token))?.step).toBe("dead");
     expect(logs).toContainEqual({ event: "recovery.sweep", attemptId: a.id, outcome: "expired" });
     expect(await changes()).toEqual([]);
     expect(await contacts()).toEqual([{ kind: "email", value: "ada@example.com" }]);
     // Never listed again.
-    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10))).toEqual([]);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10, sweepAt()))).toEqual([]);
+  });
+});
+
+describe("the sweep is never starved (M1)", () => {
+  const CAROL = "0192f0a0-0000-7000-8000-0000000000c3";
+  const sweep = (complete: (id: string) => Promise<Outcome<unknown>> = (id) => completeRecovery(deps(), id)) =>
+    completeAwaitingRecoveries({ uow: t.uow, clock, log, completeRecovery: complete });
+  /** An attempt of `userId` at awaiting_review, identity proved and its new contact verified, started `ago` ms before now. */
+  async function proved(userId: string, ago: number, phone = NEW_PHONE.value): Promise<string> {
+    const id = newId();
+    const createdAt = new Date(clock.now().getTime() - ago);
+    await t.uow.run(async (r) => {
+      await r.recovery.insertAttempt({ id, tokenSha256: id.replace(/-/g, "").padEnd(64, "0"), expiresAt: new Date(createdAt.getTime() + 1_800_000), createdAt });
+      await r.recovery.advanceAttempt(id, "bank", { userId, step: "awaiting_review", identityPassedAt: createdAt, newContact: { kind: "phone", value: phone } });
+    });
+    return id;
+  }
+  /** A change of `userId` made by another attempt, `undone` or live; a live one holds for `holdMs` more. */
+  async function change(userId: string, o: { undone: boolean; holdMs?: number }): Promise<void> {
+    const id = newId();
+    const now = clock.now();
+    await t.uow.run(async (r) => {
+      await r.recovery.insertContactChange({
+        id, userId, attemptId: newId(), oldContacts: [{ kind: "email", value: "old@example.com" }], newContact: { kind: "email", value: `x${id.slice(-6)}@new.example` },
+        notMeTokenSha256: `nm-${id}`, notMeExpiresAt: new Date(now.getTime() + 2_592_000_000), holdUntil: new Date(now.getTime() + (o.holdMs ?? -1)), createdAt: new Date(now.getTime() - 3_600_000),
+      });
+      if (o.undone) await r.recovery.markUndone(id, new Date(now.getTime() - 60_000));
+    });
+  }
+
+  beforeEach(async () => {
+    await t.owner`insert into users (id, username, display_name, wallet_status, tier) values (${CAROL}, 'carol', 'Carol', 'ready', 1)`;
+    await t.owner`insert into contacts (kind, value, user_id) values ('email', 'carol@example.com', ${CAROL})`;
+  });
+
+  it("25 attempts held for a time never fill a pass: a later approved attempt completes on the first pass", async () => {
+    // Ada: another attempt's live change still in its 24 h hold. Bob: "It wasn't me" pressed a minute ago.
+    await change(ADA, { undone: false, holdMs: 3_600_000 });
+    await change(BOB, { undone: true });
+    const held: string[] = [];
+    for (let i = 0; i < 25; i++) held.push(await proved(i % 2 === 0 ? ADA : BOB, 3_600_000 - i * 1_000));
+    // Carol's approved attempt started after all of them.
+    const carol = await proved(CAROL, 1_000, "+2348066666666");
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(RECOVERY_SWEEP_BATCH, sweepAt()))).toEqual([carol]);
+    expect(await sweep()).toBe(true);
+    expect((await t.owner<{ step: string }[]>`select step from recovery_attempts where id = ${carol}`)[0]?.step).toBe("done");
+    // The held ones are untouched, still waiting.
+    expect(await t.owner`select 1 from recovery_attempts where step = 'awaiting_review' and id in ${t.owner(held)}`).toHaveLength(25);
+  });
+
+  it("a held attempt is read again once its hold ends, and past 7 days so the sweep ends it", async () => {
+    await change(ADA, { undone: false, holdMs: 3_600_000 });
+    const a = await proved(ADA, 0);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10, sweepAt()))).toEqual([]);
+    clock.advance(3_600_001);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10, sweepAt()))).toEqual([a]);
+    // After "It wasn't me" (30 days), past the 7-day bound: listed, and the sweep moves it to dead.
+    await change(BOB, { undone: true });
+    const b = await proved(BOB, 0);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10, sweepAt()))).toEqual([a]);
+    clock.advance(RECOVERY_AWAITING_MAX_MS + 1_000);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10, sweepAt()))).toEqual([a, b]);
+    expect(await sweep()).toBe(true);
+    expect((await t.owner<{ step: string }[]>`select step from recovery_attempts where id = ${b}`)[0]?.step).toBe("dead");
+  });
+
+  it("a released attempt is not held after a press, so it is read", async () => {
+    await change(BOB, { undone: true });
+    const b = await proved(BOB, 0);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10, sweepAt()))).toEqual([]);
+    await t.owner`update recovery_attempts set released_at = ${clock.now().toISOString()} where id = ${b}`;
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(10, sweepAt()))).toEqual([b]);
+  });
+
+  it("an always-throwing completion holds no slot for good: it is left out for a while and the next attempt completes", async () => {
+    const throwing: string[] = [];
+    for (let i = 0; i < RECOVERY_SWEEP_BATCH; i++) throwing.push(await proved(ADA, 3_600_000 - i * 1_000));
+    const carol = await proved(CAROL, 1_000, "+2348066666666");
+    const boom = async (id: string) => {
+      if (throwing.includes(id)) throw new Error("always");
+      return completeRecovery(deps(), id);
+    };
+    // The first pass is all throwers, oldest first; each is left out afterwards.
+    expect(await sweep(boom)).toBe(false);
+    expect((await t.owner<{ step: string }[]>`select step from recovery_attempts where id = ${carol}`)[0]?.step).toBe("awaiting_review");
+    expect(await sweep(boom)).toBe(true);
+    expect((await t.owner<{ step: string }[]>`select step from recovery_attempts where id = ${carol}`)[0]?.step).toBe("done");
+    // The throwers come back after the retry wait.
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(50, sweepAt()))).toEqual([]);
+    clock.advance(RECOVERY_SWEEP_RETRY_MS);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(50, sweepAt()))).toEqual(throwing);
   });
 });
 
 describe("a frozen account's recovery is held for ops", () => {
-  const sweep = () => completeAwaitingRecoveries({ uow: t.uow, log, completeRecovery: (id) => completeRecovery(deps(), id) });
+  const sweep = () => completeAwaitingRecoveries({ uow: t.uow, clock, log, completeRecovery: (id) => completeRecovery(deps(), id) });
   const lockedUntil = async () => (await t.owner<{ money_out_locked_until: Date | null }[]>`select money_out_locked_until from users where id = ${ADA}`)[0]?.money_out_locked_until;
   const securityNotices = () => t.owner`select 1 from outbox where topic = 'notify.security'`;
   const freeze = () => t.uow.run((r) => r.accounts.setFrozen(ADA, NOW));
@@ -377,9 +470,9 @@ describe("a frozen account's recovery is held for ops", () => {
     const bob = await attemptOf(s.value.token);
     if (!bob?.document_check_id) throw new Error("no check");
     await t.uow.run((r) => r.compliance.decideCheck(bob.document_check_id ?? "", "approved", NOW));
-    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1))).toEqual([bob.id]);
-    expect(await completeAwaitingRecoveries({ uow: t.uow, log, completeRecovery: (id) => completeRecovery(deps(), id) }, 1)).toBe(true);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1, sweepAt()))).toEqual([bob.id]);
+    expect(await completeAwaitingRecoveries({ uow: t.uow, clock, log, completeRecovery: (id) => completeRecovery(deps(), id) }, 1)).toBe(true);
     expect((await attemptOf(s.value.token))?.step).toBe("done");
-    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1))).toEqual([held.id]);
+    expect(await t.uow.run((r) => r.recovery.awaitingCompletion(1, sweepAt()))).toEqual([held.id]);
   });
 });
