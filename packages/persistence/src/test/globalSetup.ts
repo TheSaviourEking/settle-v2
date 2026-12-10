@@ -1,8 +1,11 @@
 import postgres from "postgres";
 import { migrate } from "../migrate.js";
-import { ADMIN_URL, APP_PASSWORD, startRun, runStartedAt, TEMPLATE_LOCK_ID, testDbNames, urlFor } from "./config.js";
+import { ADMIN_URL, APP_PASSWORD, staleDatabases, startRun, TEMPLATE_LOCK_ID, testDbNames, urlFor } from "./config.js";
 
-/** A run's databases outlive it only when its process died before teardown; after this long they are dropped. */
+/**
+ * A run's databases outlive it only when its process died before teardown; once the run has neither started nor
+ * cloned (a live watch session clones on every re-run) for this long, they are dropped.
+ */
 const LEFTOVER_AGE_MS = 24 * 3600_000;
 
 /**
@@ -39,14 +42,15 @@ export async function teardown(): Promise<void> {
   }
 }
 
-/** Best effort: test databases of runs that started over a day ago (their process died before its teardown). */
+/**
+ * Best effort: test databases of runs not started or used for over a day (their process died before its teardown).
+ * A run is aged by its last use, so a watch session that cloned within the day keeps every database it may use.
+ */
 async function sweepLeftovers(admin: postgres.Sql): Promise<void> {
   try {
-    const rows = await admin<{ datname: string }[]>`select datname from pg_database where left(datname, 12) = 'settle_test_'`;
-    const cutoff = Date.now() - LEFTOVER_AGE_MS;
-    for (const { datname } of rows) {
-      const started = runStartedAt(datname);
-      if (started === null || started.getTime() >= cutoff) continue;
+    const rows = await admin<{ datname: string; note: string | null }[]>`
+      select datname, shobj_description(oid, 'pg_database') as note from pg_database where left(datname, 12) = 'settle_test_'`;
+    for (const datname of staleDatabases(rows, Date.now(), LEFTOVER_AGE_MS)) {
       await admin.unsafe(`drop database if exists ${quoteIdent(datname)} with (force)`).catch(() => {});
     }
   } catch {

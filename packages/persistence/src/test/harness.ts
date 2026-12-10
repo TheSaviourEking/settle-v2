@@ -5,7 +5,7 @@ import { createDb, type Db } from "../db.js";
 import { createUnitOfWork } from "../uow.js";
 import { testCipher } from "./cipher.js";
 import { migrate } from "../migrate.js";
-import { ADMIN_URL, APP_LOGIN, APP_PASSWORD, TEMPLATE_LOCK_ID, testDbNames, urlFor } from "./config.js";
+import { ADMIN_URL, APP_LOGIN, APP_PASSWORD, TEMPLATE_LOCK_ID, testDbNames, urlFor, usedComment } from "./config.js";
 
 /** Tests that assert on alerts build their own unit of work with a recording logger. */
 const silentLog: Logger = { info: () => {}, warn: () => {}, error: () => {}, child: () => silentLog };
@@ -40,6 +40,9 @@ export function useTestDb(): TestDb {
       await admin`select pg_advisory_lock(${TEMPLATE_LOCK_ID})`;
       await admin.unsafe(`drop database if exists ${name} with (force)`);
       await admin.unsafe(`create database ${name} template ${template}`);
+      // When this run last used its databases: the leftover sweep never drops a run used within the day.
+      const used = usedComment(Date.now());
+      for (const d of [template, name]) await admin.unsafe(`comment on database ${d} is '${used}'`);
     } finally {
       await admin.end(); // releases the lock
     }
