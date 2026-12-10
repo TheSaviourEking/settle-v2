@@ -21,6 +21,8 @@ import {
   memoryStore,
   createFakeFlagOverlay,
   createFakeSanctionsSource,
+  createFakePasskeys,
+  fakePasskey,
   type FakeChain,
 } from "./index.js";
 import {
@@ -30,6 +32,7 @@ import {
   describeOfframpConformance,
   describeWalletProviderConformance,
   kycConformance,
+  passkeysConformance,
   sanctionsSourceConformance,
   screenAddressConformance,
   screenPersonConformance,
@@ -87,6 +90,13 @@ describe("SecretHandoff", () => {
     watched: (chain) => watcher.watched(chain),
   });
 }
+
+// Passkeys are local crypto: the fake is for unit tests only and keeps no state, so it runs once.
+passkeysConformance(() => createFakePasskeys(), "FakePasskeys", {
+  registration: () => ({ response: fakePasskey("cred-1"), challenge: "any", origin: "https://admin.settle.test", rpId: "admin.settle.test" }),
+  assertion: () => ({ response: fakePasskey("cred-1", { counter: 3 }), challenge: "any", origin: "https://admin.settle.test", rpId: "admin.settle.test", signCount: 3 }),
+  assertionWithoutUv: () => ({ response: fakePasskey("cred-1", { counter: 4, uv: false }), challenge: "any", origin: "https://admin.settle.test", rpId: "admin.settle.test" }),
+});
 
 for (const mode of ["memory", "postgres"] as const) {
   describe(`fakes (${mode})`, () => {

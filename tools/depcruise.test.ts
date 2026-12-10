@@ -75,6 +75,18 @@ describe("dependency-cruiser", () => {
     expect(stdout).toMatch(/breakglass-stays-offline[^\n]*scripts\/__breakglass_violation__\.ts/);
   });
 
+  it("@simplewebauthn/server imported outside adapter-webauthn is refused", async () => {
+    const { stdout } = await cruiseFixtures();
+    expect(stdout).toMatch(/webauthn-in-adapter-only[^\n]*packages\/application\/src\/__webauthn_violation__\.ts → @simplewebauthn\/server/);
+    expect(stdout).not.toContain("__webauthn_allowed__.ts");
+  });
+
+  it("@simplewebauthn/browser imported outside apps/web is refused", async () => {
+    const { stdout } = await cruiseFixtures();
+    expect(stdout).toMatch(/webauthn-in-adapter-only[^\n]*packages\/application\/src\/__webauthn_violation__\.ts → @simplewebauthn\/browser/);
+    expect(stdout).not.toContain("__webauthn_browser_allowed__.ts");
+  });
+
   it("allows the offline break-glass tool (tools/escrow) to import the breakglass entry", async () => {
     const { stdout } = await cruiseFixtures();
     expect(stdout).not.toContain("__breakglass_allowed__.ts");

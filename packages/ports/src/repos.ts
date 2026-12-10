@@ -1532,6 +1532,11 @@ export type AdminNote = { id: string; userId: string; adminId: string; text: str
  */
 export interface AdminRepo {
   adminById(id: string): Promise<Admin | null>;
+  /**
+   * The admin, its row held `FOR UPDATE` for the rest of the transaction: a per-admin rule (the last live passkey)
+   * checked after this cannot be raced by a second transaction on the same admin. Null when unknown.
+   */
+  lockAdmin(id: string): Promise<Admin | null>;
   /** Case-insensitive: emails are stored lowercased. */
   adminByEmail(email: string): Promise<Admin | null>;
   /** The email is lowercased. False (nothing written) when an admin already has it. */
@@ -1593,6 +1598,12 @@ export interface AdminRepo {
    * `now`. Null otherwise (and for every later call).
    */
   takeChallenge(id: string, purpose: ChallengePurpose, now: Date): Promise<{ challenge: string; adminId: string | null } | null>;
+  /**
+   * Deletes up to `limit` rows each of what can never be used again: challenges used or expired at `now`, sessions
+   * revoked or past their absolute limit, and invites used or expired. Nothing else purges these tables (the worker
+   * has no admin-table access), so the application calls this when it creates a challenge or a session.
+   */
+  purgeExpired(now: Date, limit: number): Promise<{ challenges: number; sessions: number; invites: number }>;
   insertNote(n: { id: string; userId: string; adminId: string; text: string; createdAt: Date }): Promise<void>;
   /** Newest first. */
   notesOf(userId: string): Promise<AdminNote[]>;

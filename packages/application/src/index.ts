@@ -55,3 +55,4 @@ export {
   type UnfreezeDeps,
   type UnfreezeResult,
 } from "./recovery/unfreeze.js";
+export * from "./admin/index.js";

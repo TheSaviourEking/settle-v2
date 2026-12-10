@@ -69,6 +69,21 @@ module.exports = {
       to: { path: "(^|/)packages/adapter-escrow/src/breakglass\\.ts$" },
     },
     {
+      name: "webauthn-in-adapter-only",
+      severity: "error",
+      comment:
+        "the WebAuthn server library is reached only through PasskeyVerifier: only packages/adapter-webauthn imports it (resolved or not)",
+      from: { pathNot: ["(^|/)packages/adapter-webauthn/"] },
+      to: { path: "(^|/)@simplewebauthn/server($|/)" },
+    },
+    {
+      name: "webauthn-in-adapter-only",
+      severity: "error",
+      comment: "the WebAuthn browser library runs only in the console's pages: only apps/web imports it (resolved or not)",
+      from: { pathNot: ["(^|/)apps/web/"] },
+      to: { path: "(^|/)@simplewebauthn/browser($|/)" },
+    },
+    {
       name: "fake-schema-is-migrator-only",
       severity: "error",
       comment:

@@ -1,0 +1,66 @@
+{
+  "adminId": "0192f0a0-0000-7000-8000-0000000000a1",
+  "registration": {
+    "challenge": "VT0NKYQQgt0cHGP6ns9oOz2clDp4fnJye8ZdDi4qiEE",
+    "origin": "https://admin.settle.test",
+    "rpId": "admin.settle.test",
+    "response": {
+      "id": "aeGs96L9zHch1XNzdLs1L-W44bo",
+      "rawId": "aeGs96L9zHch1XNzdLs1L-W44bo",
+      "type": "public-key",
+      "authenticatorAttachment": "platform",
+      "clientExtensionResults": {
+        "credProps": {
+          "rk": true
+        }
+      },
+      "response": {
+        "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiVlQwTktZUVFndDBjSEdQNm5zOW9PejJjbERwNGZuSnllOFpkRGk0cWlFRSIsIm9yaWdpbiI6Imh0dHBzOi8vYWRtaW4uc2V0dGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+        "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YViYRffGLbely0YySAkGOkA-fxmMHBotu7qqNJ1XkuX4l4BdAAAAAAAAAAAAAAAAAAAAAAAAAAAAFGnhrPei_cx3IdVzc3S7NS_luOG6pQECAyYgASFYIGKB0Z1qkNvfKZBSMEM5sMaqLav3OSkX0aNvBc9IIy_KIlgg_eHpUCD-iY5i1RAUDGg6lvze6FSyFUA0XAIBvFsXVPM",
+        "transports": [
+          "hybrid",
+          "internal"
+        ],
+        "publicKeyAlgorithm": -7
+      }
+    }
+  },
+  "assertion": {
+    "challenge": "DaK_h92a5y9jLc8ewkCNfmiLm6_Od6I6u1W0bTJV6mE",
+    "origin": "https://admin.settle.test",
+    "rpId": "admin.settle.test",
+    "signCount": 5,
+    "response": {
+      "id": "aeGs96L9zHch1XNzdLs1L-W44bo",
+      "rawId": "aeGs96L9zHch1XNzdLs1L-W44bo",
+      "type": "public-key",
+      "authenticatorAttachment": "platform",
+      "clientExtensionResults": {},
+      "response": {
+        "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiRGFLX2g5MmE1eTlqTGM4ZXdrQ05mbWlMbTZfT2Q2STZ1MVcwYlRKVjZtRSIsIm9yaWdpbiI6Imh0dHBzOi8vYWRtaW4uc2V0dGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+        "authenticatorData": "RffGLbely0YySAkGOkA-fxmMHBotu7qqNJ1XkuX4l4AdAAAABQ",
+        "signature": "MEUCIQD2_PtJJxJOQ5Qi0pQxnWZEduQwdNE2nEkh4etVudTpRQIgTBbzpKovweQdpGvC3SBnYkj9R28dRpVTh2CPkGNdqVA",
+        "userHandle": "MDE5MmYwYTAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMGEx"
+      }
+    }
+  },
+  "assertionNoUv": {
+    "challenge": "xf7qzSvKTnXva_B3AXykKEKgfUevpLtd2PIPpTVNBu0",
+    "origin": "https://admin.settle.test",
+    "rpId": "admin.settle.test",
+    "signCount": 6,
+    "response": {
+      "id": "aeGs96L9zHch1XNzdLs1L-W44bo",
+      "rawId": "aeGs96L9zHch1XNzdLs1L-W44bo",
+      "type": "public-key",
+      "authenticatorAttachment": "platform",
+      "clientExtensionResults": {},
+      "response": {
+        "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoieGY3cXpTdktUblh2YV9CM0FYeWtLRUtnZlVldnBMdGQyUElQcFRWTkJ1MCIsIm9yaWdpbiI6Imh0dHBzOi8vYWRtaW4uc2V0dGxlLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+        "authenticatorData": "RffGLbely0YySAkGOkA-fxmMHBotu7qqNJ1XkuX4l4AZAAAABg",
+        "signature": "MEQCIBjMDMOtD-FjI_Pgn0ejQ86TRWvI3AD87jitf7gnu11sAiBW1b60mFCsO2p9wr0v3tNmpHycHa9q4mOoys2MCZIdqA",
+        "userHandle": "MDE5MmYwYTAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDAwMGEx"
+      }
+    }
+  }
+}
