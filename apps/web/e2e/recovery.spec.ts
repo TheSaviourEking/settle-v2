@@ -221,7 +221,8 @@ test("a wrong BVN three times ends the attempt", async ({ page }) => {
   expect(((await status.json()) as { error: { code: string } }).error.code).toBe("RECOVERY_EXPIRED");
   await page.getByRole("button", { name: "Start again" }).click();
   await expect(page.getByRole("heading", { name: "Your bank account" })).toBeVisible();
-  expect(await (await page.request.get("/api/v1/recovery")).json()).toEqual({});
+  // A new attempt has no step yet; the fake identity provider reads the name on a photo, so the photo route is offered.
+  expect(await (await page.request.get("/api/v1/recovery")).json()).toEqual({ photo: true });
 });
 
 test("photo recovery waits, then the user can sign in with the new email after kyc:decide approve", async ({ page }) => {
