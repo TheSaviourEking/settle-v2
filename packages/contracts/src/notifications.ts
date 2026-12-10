@@ -159,7 +159,11 @@ function renderVerificationReview(data: Record<string, string>): RenderedNotific
   });
 }
 
-/** The recovery hold notice, sent to each old contact. Copy from the `recover.held` design; `token` is derived by the handler. */
+/**
+ * The recovery hold notice, sent to each old contact. Copy from the `recover.held` design; `token` is derived by the handler.
+ * `token` goes into the URL as it is, unescaped: it is base64url by construction (D13, `notMeToken`), so it holds only
+ * `A-Z a-z 0-9 - _` and needs no encoding. Anything else passed here would have to be encoded first.
+ */
 function renderContactChanged(data: Record<string, string>): RenderedNotification {
   const d = (k: string): string => data[k] ?? "";
   const url = `${SITE}/not-me?t=${d("token")}`;

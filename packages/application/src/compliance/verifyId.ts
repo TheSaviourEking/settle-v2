@@ -22,8 +22,11 @@ export const ID_CALLS_PER_DAY = 10;
 const CALLS_WINDOW_MS = 86_400_000;
 
 /**
- * One try in flight per user: longer than a try's three 10 s deadlines (`lookupId`, `confirmId`, `screenPerson`)
- * plus database time, so the daily try count is never raced.
+ * The per-user try guard: longer than a try's three 10 s deadlines (`lookupId`, `confirmId`, `screenPerson`) plus
+ * database time, so the daily try count is never raced. It is more than an in-flight lock: it is spent by every try
+ * that reaches it, whether or not a lookup follows (the daily cap or a held-number mismatch makes none), and it
+ * lasts its whole 60 s even after the try has answered. So any second try within a minute of the last answers
+ * RATE_LIMITED ("Wait a minute").
  */
 export const LOOKUP_GUARD_MS = 60_000;
 
@@ -113,7 +116,7 @@ type Gate = { stop: Outcome<{ tier: Tier }> } | { accountNames: string[]; minCon
  *  3. A kind the provider cannot answer (`idKinds`, `confirmKinds`) is VERIFICATION_UNAVAILABLE promising no
  *     retry, before anything is spent.
  *  4. An open `IN_REVIEW_CASES` case is VERIFICATION_IN_REVIEW, with nothing spent.
- *  5. One try in flight per user (`LOOKUP_GUARD_MS`), then `ID_LOOKUPS_PER_DAY` tries per Lagos day (RATE_LIMITED).
+ *  5. One try per user per `LOOKUP_GUARD_MS` (spent even when no lookup follows), then `ID_LOOKUPS_PER_DAY` tries per Lagos day (RATE_LIMITED).
  *  6. A number the user already holds must be the one given, compared by blind index (R4): else a counted NIN
  *     `mismatch` row and ID_MISMATCH "held", with no call. With `bvn` null a held BVN is not compared.
  *  7. One `kyc:calls` event per call the try will make, all spent before the first (RATE_LIMITED, its own words).

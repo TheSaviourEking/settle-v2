@@ -106,8 +106,10 @@ export const RECOVERY_AWAITING_MAX_MS = 7 * 86_400_000;
  *      - while the user's last live change is still in its hold period (`recovery.held_recent_change`): the sweep
  *        completes it once the hold has ended;
  *      - within `notMeTokenTtlSeconds` of a press of "It wasn't me" (`recovery.held_after_not_me`), unless ops
- *        released it (`releasedAt`: `ops recovery:release` or `ops unfreeze --release-recovery`): it completes
- *        by itself only if the 30 days after the press end within its 7 days.
+ *        released it (`releasedAt`: `ops recovery:release` or `ops unfreeze --release-recovery`). The 7-day bound
+ *        does not always end it: an attempt started in the last 7 days of the 30 is held until they end, then
+ *        completes on the next sweep while it is still under 7 days old (one older moves to `dead`). Accepted
+ *        at that edge: the completion sends the old contacts a fresh "It wasn't me" link with its own 30 days.
  *     One already at `awaiting_review` stays there with nothing written or logged, so a document-route attempt
  *     (at `awaiting_review` since verify, its document approved later) is held without ever being logged as
  *     held; the sweep's own logs count its passes. The age bound still applies;
