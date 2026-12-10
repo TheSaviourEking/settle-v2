@@ -153,6 +153,7 @@ function chainOf(transfers: ObservedTransfer[], head: bigint, over: Partial<Chai
     },
     txReceipt: async () => ({ kind: "ok", value: "not_found" }),
     transfersInTx: async () => ({ kind: "ok", value: "not_found" }),
+    tokenBalances: async () => ({ kind: "ok", value: [] }),
     ...over,
   };
 }

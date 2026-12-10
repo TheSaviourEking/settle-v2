@@ -15,6 +15,8 @@ export interface ChainObserverControls {
   emitReverted?(): Promise<{ txHash: string }>;
   /** Arranges that the next lookup (either method) fails inconclusively, e.g. an RPC timeout. */
   failNextLookup?(): Promise<void>;
+  /** An address the system under test cannot read a balance for. */
+  unreadableAddress?(): Promise<string>;
 }
 
 /** A missing control must fail the case loudly, never skip it. */
@@ -175,6 +177,22 @@ export function describeChainObserverConformance(
       await need(controls, "failNextLookup")();
       const r = await (await makeObserver()).transfersTo("base", [randomAddress()], 0n);
       expect(r.kind).toBe("unknown");
+    });
+
+    it("tokenBalances returns an Outcome and never reports an unread address as zero", async () => {
+      const obs = await makeObserver();
+      const funded = randomAddress();
+      await controls.emitTransfer({ to: funded, amount: usd(2_500_000n) });
+      const head = await obs.head("base");
+      if (head.kind !== "ok") throw new Error("expected a head");
+      const dead = await need(controls, "unreadableAddress")();
+      const r = await obs.tokenBalances("base", [funded, dead], head.value);
+      expect(r.kind).toBe("ok");
+      if (r.kind !== "ok") return;
+      const mine = r.value.filter((b) => b.address === funded);
+      expect(mine).toEqual([{ address: funded, asset: "USDC", amount: 2_500_000n }]);
+      expect(r.value.some((b) => b.address === dead)).toBe(false);
+      for (const b of r.value) expect(b.address).toBe(b.address.toLowerCase());
     });
   });
 }

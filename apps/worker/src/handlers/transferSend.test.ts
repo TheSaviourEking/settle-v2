@@ -63,6 +63,7 @@ const observerWith = (over: Partial<ChainObserver>): ChainObserver => ({
   transfersInTx: (c, x) => fakes.chain.transfersInTx(c, x),
   txReceipt: (c, x) => fakes.chain.txReceipt(c, x),
   transfersTo: (c, a, f) => fakes.chain.transfersTo(c, a, f),
+  tokenBalances: (c, a, b) => fakes.chain.tokenBalances(c, a, b),
   ...over,
 });
 
