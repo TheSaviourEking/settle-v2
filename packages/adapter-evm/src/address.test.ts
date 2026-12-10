@@ -1,3 +1,5 @@
+import { parseEvmAddress, toChecksumAddress } from "@settle/domain";
+import { getAddress } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { deriveEvmAddress } from "./address.js";
@@ -31,9 +33,9 @@ describe("deriveEvmAddress", () => {
 });
 
 describe("domain's EIP-55 check agrees with viem", () => {
-  it("parseEvmAddress accepts exactly viem's checksum, and toChecksumAddress equals getAddress", async () => {
-    const { getAddress } = await import("viem");
-    const { parseEvmAddress, toChecksumAddress } = await import("@settle/domain");
+  // Imported at the top: loading viem inside the test body counted against the 5 s test timeout and took over 5 s on
+  // busy CI runners.
+  it("parseEvmAddress accepts exactly viem's checksum, and toChecksumAddress equals getAddress", () => {
     for (let n = 0; n < 200; n++) {
       const lower = privateKeyToAccount(generatePrivateKey()).address.toLowerCase();
       const checksummed = getAddress(lower);
