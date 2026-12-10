@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { photoParts, photoProblem, photosReady, photoTaker, PhotoTooLarge, shotRows, type Photos, type Shot } from "./photos";
+import { canSend, photoParts, photoProblem, photosReady, photoTaker, PhotoTooLarge, shotRows, type Photos, type Shot } from "./photos";
 
 /** A promise the test settles by hand. */
 function deferred<T>() {
@@ -131,5 +131,48 @@ describe("one owner for the photos", () => {
     expect(photosReady({ front: blob("f") })).toBe(false);
     expect(photosReady({ front: blob("f"), selfie: blob("s") })).toBe(true);
     expect(photoProblem(new PhotoTooLarge())).toContain("too large");
+  });
+});
+
+describe("sending the photos", () => {
+  it("stays off while any photo, a retake included, is still being prepared, so only the photos shown are sent", async () => {
+    const jobs: Array<ReturnType<typeof deferred<Blob>>> = [];
+    const { state, taker } = harness(() => {
+      const d = deferred<Blob>();
+      jobs.push(d);
+      return d.promise;
+    });
+    const front = blob("front");
+    const selfie = blob("selfie");
+    const retake = blob("front again");
+    expect(canSend(state.photos, state.busy)).toBe(false);
+    const a = taker.take("front", file("front.jpg"));
+    const b = taker.take("selfie", file("selfie.jpg"));
+    await Promise.resolve();
+    jobs[0]?.resolve(front);
+    await a;
+    await Promise.resolve();
+    jobs[1]?.resolve(selfie);
+    await b;
+    expect(canSend(state.photos, state.busy)).toBe(true);
+
+    // A retake of the front: the old front is still shown under "Getting it ready", and Send waits for the new one.
+    const c = taker.take("front", file("front2.jpg"));
+    expect(state.busy).toEqual(["front"]);
+    expect(photosReady(state.photos)).toBe(true);
+    expect(canSend(state.photos, state.busy)).toBe(false);
+    await Promise.resolve();
+    jobs[2]?.resolve(retake);
+    await c;
+    expect(state.photos.front).toBe(retake);
+    expect(canSend(state.photos, state.busy)).toBe(true);
+
+    // The back, optional, still holds Send while it is prepared.
+    const d = taker.take("back", file("back.jpg"));
+    expect(canSend(state.photos, state.busy)).toBe(false);
+    await Promise.resolve();
+    jobs[3]?.reject(new Error("decode"));
+    await d;
+    expect(canSend(state.photos, state.busy)).toBe(true);
   });
 });

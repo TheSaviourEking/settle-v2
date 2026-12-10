@@ -8,7 +8,7 @@ import { IdCapture } from "../../../../../components/IdCapture";
 import { TopBar } from "../../../../../components/TopBar";
 import { api, ApiError } from "../../../../../lib/api";
 import { DOCUMENT_NAME, VERIFY } from "../../../../../lib/copy";
-import { photoParts, photosReady, type Photos } from "../../../../../lib/photos";
+import { canSend, photoParts, type Photos, type Shot } from "../../../../../lib/photos";
 import { dailyText, loadFailure, returnPath, tier3Entry, verifyHref, type LimitsView, type VerificationView } from "../../../../../lib/verify";
 
 type Step = "address" | "photos" | "sent" | "review";
@@ -37,6 +37,7 @@ function Tier3Flow() {
   const [address, setAddress] = useState<Address>({ line1: "", line2: "", city: "", state: "" });
   const [addressError, setAddressError] = useState<string>();
   const [photos, setPhotos] = useState<Photos>({});
+  const [preparing, setPreparing] = useState<Shot[]>([]);
   const [message, setMessage] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string>();
@@ -73,7 +74,7 @@ function Tier3Flow() {
   }
 
   async function send() {
-    if (busy || !photosReady(photos)) return;
+    if (busy || !canSend(photos, preparing)) return;
     setBusy(true);
     setMessage(undefined);
     const form = new FormData();
@@ -197,9 +198,9 @@ function Tier3Flow() {
           <p className="small">2 of 2</p>
           <h2 className="title">A photo of your {DOCUMENT_NAME}</h2>
           <p className="lede">{VERIFY.tier3PhotoLede}</p>
-          <IdCapture photos={photos} onChange={setPhotos} {...(message ? { message } : {})} />
+          <IdCapture photos={photos} onChange={setPhotos} onPreparing={setPreparing} {...(message ? { message } : {})} />
           <div className="su-foot">
-            <Button block disabled={busy || !photosReady(photos)} onClick={() => void send()}>
+            <Button block disabled={busy || !canSend(photos, preparing)} onClick={() => void send()}>
               {busy ? "Sending" : "Send for checking"}
             </Button>
           </div>

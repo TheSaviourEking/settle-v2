@@ -100,6 +100,9 @@ export const COUNTRY_RULES = "Nigerian rules";
 export const joinIdNames = (kinds: readonly IdKind[]): string => kinds.map((k) => ID_NAMES[k]).join(" and ");
 export const isIdKind = (k: unknown): k is IdKind => k === "nin" || k === "bvn";
 
+/** Phone numbers as people in this market type them: 11 digits from 0, sent to the API as E.164. */
+export const PHONE_RULES = { dial: "+234", local: /^0\d{10}$/, example: "0803 000 0000" } as const;
+
 export const SUPPORT_EMAIL = "support@settleme.cash";
 
 /** A message cut where the support address appears, so a page can make each one a mailto link. */

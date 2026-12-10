@@ -27,9 +27,12 @@ export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
   readonly detail: Detail | undefined;
-  constructor(code: string, message: string, status: number, detail?: Detail) {
+  /** The API's own message, when it sent one: `message` may be the web's local copy instead (LOCAL_COPY). */
+  readonly apiMessage: string | undefined;
+  constructor(code: string, message: string, status: number, detail?: Detail, apiMessage?: string) {
     super(message);
     this.detail = detail;
+    this.apiMessage = apiMessage;
     this.name = "ApiError";
     this.code = code;
     this.status = status;
@@ -62,9 +65,9 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     const code = typeof e?.code === "string" ? e.code : "UNKNOWN";
     const detail = e?.detail && typeof e.detail === "object" ? (e.detail as Detail) : undefined;
     const local = LOCAL_COPY[code];
-    const message =
-      (typeof local === "function" ? local(detail) : local) ?? (typeof e?.message === "string" ? e.message : "Something went wrong. Try again.");
-    throw new ApiError(code, message, res.status, detail);
+    const said = typeof e?.message === "string" ? e.message : undefined;
+    const message = (typeof local === "function" ? local(detail) : local) ?? said ?? "Something went wrong. Try again.";
+    throw new ApiError(code, message, res.status, detail, said);
   }
   return data as T;
 }

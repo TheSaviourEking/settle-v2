@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PhotoTooLarge, photoTaker, shotRows, SHOTS, type Photos, type Shot } from "../lib/photos";
 import { fitWithin, PHOTO_MAX_BYTES } from "../lib/verify";
 
-export { photosReady, type Photos, type Shot } from "../lib/photos";
+export { canSend, photosReady, type Photos, type Shot } from "../lib/photos";
 
 /**
  * A photo as a JPEG at most 2000 px on its longer side, under the API's 5 MB. Lower quality is tried until it fits.
@@ -51,17 +51,34 @@ function usePreview(blob: Blob | undefined): string | undefined {
  * what is sent, after Back as well. Picks are prepared one at a time (`photoTaker`); leaving the step drops any still
  * being prepared. Each row is a file input that opens the camera on a phone: the back camera for the ID (`capture`),
  * the front one for the selfie (`capture="user"`). `message` (a refusal, in the API's words) shows under the photos.
+ * `onPreparing` hands the page the shots still being prepared, so its send waits for them (`canSend`): until a
+ * retake is ready, its row still shows the earlier photo.
  */
-export function IdCapture({ photos, onChange, message }: { photos: Photos; onChange: (update: (photos: Photos) => Photos) => void; message?: ReactNode }) {
+export function IdCapture({
+  photos,
+  onChange,
+  onPreparing,
+  message,
+}: {
+  photos: Photos;
+  onChange: (update: (photos: Photos) => Photos) => void;
+  onPreparing: (shots: Shot[]) => void;
+  message?: ReactNode;
+}) {
   const [busy, setBusy] = useState<Shot[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const inputs = useRef<Partial<Record<Shot, HTMLInputElement | null>>>({});
   const owner = useRef(onChange);
   owner.current = onChange;
+  const preparing = useRef(onPreparing);
+  preparing.current = onPreparing;
   const [taker] = useState(() =>
     photoTaker(downscale, {
       commit: (update) => owner.current(update),
-      busy: setBusy,
+      busy: (shots) => {
+        setBusy(shots);
+        preparing.current(shots);
+      },
       problem: setProblem,
     }),
   );

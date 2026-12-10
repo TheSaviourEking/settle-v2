@@ -327,3 +327,24 @@ h1,h2{margin:0}
 span.shot.on{background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,transparent 1px 5px)}
 .capl+.fmsg{margin-top:12px}
 .ck-act{margin-top:16px}
+
+/* account recovery and "It wasn't me" (the prototype's recover.* views) */
+.rc-top{display:flex;justify-content:space-between;align-items:center;min-height:32px;margin-top:8px}
+.rc-top .stl-btn-quiet{padding:4px 0}
+.rc-mode{margin:0 0 24px;align-self:flex-start}
+.rc-msg{margin-top:16px}
+.rc-again{align-self:flex-start;padding:4px 0;margin:-4px 0 12px}
+.rc-sent{margin-top:12px}
+.rc-h{font-size:26px;font-weight:300;letter-spacing:-.02em;line-height:1.28;margin:4px 0 4px;max-width:22ch}
+.rc-after{margin-top:12px}
+.rc-kv{margin-top:24px}
+.rc-kv dd{overflow-wrap:anywhere}
+.rc-told{margin-top:24px}
+.done-top{margin:8px 0 20px}
+.done-top .lede{margin-bottom:0}
+.check{width:44px;height:44px;margin-bottom:22px;display:block}
+.check circle{fill:none;stroke:var(--accent);stroke-width:1.2}
+.check path{fill:none;stroke:var(--accent);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:24;stroke-dashoffset:24;animation:rc-draw .6s .25s var(--ease-quiet) forwards}
+@keyframes rc-draw{to{stroke-dashoffset:0}}
+@media (prefers-reduced-motion:reduce){.check path{animation:none;stroke-dashoffset:0}}
+.nm-top{margin-top:32px}

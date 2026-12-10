@@ -27,6 +27,18 @@ describe("api", () => {
     expect(new Headers(upload?.headers).has("content-type")).toBe(false);
     expect(upload?.body).toBe(form);
   });
+  it("keeps the API's own words beside the local copy, for pages that show them as they come", async () => {
+    respond(400, { error: { code: "CODE_INVALID", message: "That code isn't right. Check it, or ask for a new one." } });
+    await expect(api("/recovery/verify")).rejects.toMatchObject({
+      code: "CODE_INVALID",
+      message: "That code isn't right. Try again.",
+      apiMessage: "That code isn't right. Check it, or ask for a new one.",
+    });
+    respond(503, { error: { code: "VERIFICATION_UNAVAILABLE", message: "We couldn't check that right now." } });
+    await expect(api("/recovery/identity")).rejects.toMatchObject({ message: "We couldn't check that right now.", apiMessage: "We couldn't check that right now." });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("not json", { status: 502 })));
+    await expect(api("/recovery")).rejects.toMatchObject({ code: "UNKNOWN", apiMessage: undefined });
+  });
   it("throws ApiError with code, message and status", async () => {
     respond(401, { error: { code: "CODE_INVALID", message: "That code isn't right" } });
     await expect(api("/auth/verify")).rejects.toMatchObject({ code: "CODE_INVALID", message: "That code isn't right. Try again.", status: 401 });

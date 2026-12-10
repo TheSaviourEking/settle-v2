@@ -33,6 +33,12 @@ export class PhotoTooLarge extends Error {
 /** Front and selfie are required; the back is optional. */
 export const photosReady = (p: Photos): boolean => p.front !== undefined && p.selfie !== undefined;
 
+/**
+ * Whether the photos can be sent: the required ones are taken and none, a retake included, is still being prepared.
+ * While one is, its row still shows the earlier photo, so sending then would send a photo the person has replaced.
+ */
+export const canSend = (p: Photos, preparing: readonly Shot[]): boolean => photosReady(p) && preparing.length === 0;
+
 /** A photo that could not be prepared, said on the screen. Nothing left the phone. */
 export const photoProblem = (e: unknown): string => (e instanceof PhotoTooLarge ? PHOTO_COPY.tooLarge : PHOTO_COPY.unreadable);
 
