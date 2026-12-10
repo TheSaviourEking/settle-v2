@@ -41,7 +41,9 @@ describe("send words", () => {
   });
   it("send refusals use send words, not cash-out words", () => {
     expect(sendErrorMessage("RECIPIENT_NOT_FOUND", undefined, "x")).toBe("No one on Settle has that username.");
-    expect(sendErrorMessage("LIMIT_EXCEEDED", { remainingUsd: "149900000" }, "x")).toBe("That's more than you can send today. You have $149.90 left.");
+    // A limit refusal keeps the API's words (getting paid is never paused by a limit); the verify line sits beside it.
+    expect(sendErrorMessage("LIMIT_EXCEEDED", { remainingUsd: "149900000" }, "server words")).toBe("server words");
+    expect(sendErrorMessage("ACCOUNT_FROZEN", undefined, "x")).toBe("Money can't leave your account while we check something. Your balance is safe, and getting paid still works.");
     expect(sendErrorMessage("SENDS_PAUSED", undefined, "x")).toBe("Sending is paused right now. Your dollars are safe.");
     expect(sendErrorMessage("OTHER", undefined, "fallback")).toBe("fallback");
   });

@@ -4,10 +4,12 @@ import { Button, Field, Mark, Screen } from "@settle/ui";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { MoneyOutNotice } from "../../../components/MoneyOutNotice";
 import { TopBar } from "../../../components/TopBar";
 import { StepUpCode } from "../../../components/StepUpCode";
+import { VerifyPrompt } from "../../../components/VerifyPrompt";
 import { api, ApiError, postJson, requestStepUpCode } from "../../../lib/api";
-import { unlockTime, usdText, type CashoutOptions } from "../../../lib/cashout";
+import { moneyOutBanner, usdText, type CashoutOptions } from "../../../lib/cashout";
 import { SEND } from "../../../lib/copy";
 import { centsToMicros } from "../../../lib/money";
 import {
@@ -15,13 +17,13 @@ import {
   moneyOutFailure,
   normalizeUsername,
   NOTE_MAX,
-  remainingMicros,
   sendErrorMessage,
   whenRecent,
   type Person,
   type RecentPerson,
   type SendQuote,
 } from "../../../lib/send";
+import { verifyPromptOf } from "../../../lib/verify";
 
 type Step = "pick" | "amount" | "confirm" | "code";
 
@@ -40,11 +42,13 @@ function SendFlow() {
   const [help, setHelp] = useState<string>();
   const [recent, setRecent] = useState<RecentPerson[]>();
   const [options, setOptions] = useState<CashoutOptions>();
+  const [sendsPaused, setSendsPaused] = useState(false);
   const [person, setPerson] = useState<Person>();
   const [amount, setAmount] = useState(prefill.current.amount);
   const [note, setNote] = useState(prefill.current.note);
   const [quote, setQuote] = useState<SendQuote>();
   const [error, setError] = useState<string>();
+  const [prompt, setPrompt] = useState<{ text: string; href: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const confirming = useRef(false);
   const lookupSeq = useRef(0);
@@ -53,7 +57,9 @@ function SendFlow() {
     (e: unknown) => {
       if (e instanceof ApiError && e.code === "UNAUTHENTICATED") return router.replace("/signin");
       // A quote or a code request: nothing is set aside before confirm, so every failure says the dollars are still here.
+      // A limit refusal keeps the API's words; the verify line (D20) sits beside it when the API offers one.
       setError(moneyOutFailure(e, "before"));
+      setPrompt(verifyPromptOf(e, "/send"));
     },
     [router],
   );
@@ -67,6 +73,9 @@ function SendFlow() {
       });
     api<CashoutOptions>("/cashout/options")
       .then(setOptions)
+      .catch(() => {});
+    api<{ paused: { sends: boolean } }>("/me")
+      .then((m) => setSendsPaused(m.paused.sends))
       .catch(() => {});
   }, [router]);
 
@@ -126,16 +135,17 @@ function SendFlow() {
   };
 
   const micros = centsToMicros(amount);
-  const locked = options?.moneyOutLockedUntil ? unlockTime(options.moneyOutLockedUntil) : undefined;
+  // Frozen, held (`locked`, with or without an end time) or sends paused: one banner, and Continue stays off.
+  const banner = options ? moneyOutBanner(options, { sends: sendsPaused, payouts: false }) : null;
+  const blocked = banner !== null && !banner.send;
 
   async function toConfirm(e: FormEvent) {
     e.preventDefault();
     if (busy || !person) return;
     setError(undefined);
+    setPrompt(null);
     if (micros === undefined || BigInt(micros) === 0n) return setError("Enter the amount like 50 or 50.25.");
-    if (options && BigInt(micros) > BigInt(remainingMicros(options.dailyUsd, options.usedTodayUsd))) {
-      return setError(sendErrorMessage("LIMIT_EXCEEDED", { remainingUsd: remainingMicros(options.dailyUsd, options.usedTodayUsd) }, ""));
-    }
+    // Over the day's limit is the API's to say: its refusal carries the words and the verify hint.
     setBusy(true);
     try {
       const q = await postJson<SendQuote>("/sends/quotes", {
@@ -255,6 +265,7 @@ function SendFlow() {
               {error}
             </p>
           ) : null}
+          <VerifyPrompt prompt={prompt} />
           <div className="su-foot">
             <Button block disabled={busy} onClick={() => void toCode()}>
               {sendLabel}
@@ -277,13 +288,7 @@ function SendFlow() {
               Back
             </button>
           </div>
-          {locked ? (
-            <div className="banner" role="status" data-testid="locked-banner">
-              <span className="bd" />
-              <b>Your money is safe.</b>
-              <p>Cash-outs and sends unlock at {locked}.</p>
-            </div>
-          ) : null}
+          <MoneyOutNotice banner={banner} />
           <p className="recip sendto">
             <Mark seed={person.username} size={44} framed />
             <span>
@@ -304,10 +309,12 @@ function SendFlow() {
             onChange={(e) => {
               setAmount(e.target.value);
               setError(undefined);
+              setPrompt(null);
             }}
             hint="In dollars."
             {...(error ? { error } : {})}
           />
+          <VerifyPrompt prompt={prompt} />
           <Field
             label="What's it for?"
             name="note"
@@ -323,7 +330,7 @@ function SendFlow() {
             </p>
           ) : null}
           <div className="su-foot">
-            <Button type="submit" block disabled={busy || locked !== undefined}>
+            <Button type="submit" block disabled={busy || blocked}>
               Continue
             </Button>
           </div>

@@ -1,20 +1,22 @@
 import { unlockTime, usdText } from "./cashout";
+import { MONEY_OUT } from "./copy";
 
 type Detail = Record<string, string>;
 
 /** A fact the API sent with the error, when it is a whole number of micro-units. */
 const micros = (d: Detail | undefined, key: string): string | undefined => (d?.[key] !== undefined && /^\d{1,30}$/.test(d[key]) ? d[key] : undefined);
 
-/** Copy the web words itself, whatever the API's message says. A function builds it from the error's `detail`. */
+/**
+ * Copy the web words itself, whatever the API's message says. A function builds it from the error's `detail`.
+ * LIMIT_EXCEEDED is not here: its refusal keeps the API's words, which say that getting paid is never paused by a
+ * limit, and the pages put the D20 verify line (`verifyPromptOf`) beside it.
+ */
 export const LOCAL_COPY: Record<string, string | ((detail?: Detail) => string | undefined)> = {
   CODE_INVALID: "That code isn't right. Try again.",
   PAYOUTS_PAUSED: "Cash outs are paused right now. Your dollars are safe.",
   INSUFFICIENT_BALANCE: "That's more than your balance.",
   MONEY_OUT_LOCKED: (d) => (d?.["unlockAt"] ? `Cash-outs and sends unlock at ${unlockTime(d["unlockAt"])}.` : undefined),
-  LIMIT_EXCEEDED: (d) => {
-    const left = micros(d, "remainingUsd");
-    return left === undefined ? undefined : `That's more than you can cash out today. You have ${usdText(left)} left.`;
-  },
+  ACCOUNT_FROZEN: MONEY_OUT.frozenRefusal,
   AMOUNT_TOO_SMALL: (d) => {
     const min = micros(d, "minUsd");
     return min === undefined ? undefined : `The smallest cash out is ${usdText(min)}.`;

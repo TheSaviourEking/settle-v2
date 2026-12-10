@@ -7,6 +7,8 @@ export interface PublicProfile {
   username: string;
   displayName: string;
   verifiedBank: boolean;
+  /** Tier 2 or above. Only this yes or no: the tier itself is never public. */
+  identityVerified: boolean;
   /** `YYYY-MM`, or null when the person hides it. */
   memberSince: string | null;
   /** Receipts counted, or null when hidden. */

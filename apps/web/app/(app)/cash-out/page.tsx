@@ -4,11 +4,14 @@ import { Button, Field, Screen } from "@settle/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { MoneyOutNotice } from "../../../components/MoneyOutNotice";
 import { TopBar } from "../../../components/TopBar";
 import { StepUpCode } from "../../../components/StepUpCode";
-import { api, ApiError, LOCAL_COPY, postJson, requestStepUpCode } from "../../../lib/api";
-import { feeLabel, holdClock, holdExpired, ngnText, rateText, unlockTime, usdText, type CashoutOptions, type CashoutQuote } from "../../../lib/cashout";
+import { VerifyPrompt } from "../../../components/VerifyPrompt";
+import { api, ApiError, postJson, requestStepUpCode } from "../../../lib/api";
+import { feeLabel, holdClock, holdExpired, moneyOutBanner, ngnText, rateText, usdText, type CashoutOptions, type CashoutQuote } from "../../../lib/cashout";
 import { centsToMicros } from "../../../lib/money";
+import { verifyPromptOf } from "../../../lib/verify";
 
 type Step = "amount" | "review" | "code";
 
@@ -26,6 +29,7 @@ export default function CashOut() {
   const [amount, setAmount] = useState("");
   const [quote, setQuote] = useState<CashoutQuote>();
   const [error, setError] = useState<string>();
+  const [prompt, setPrompt] = useState<{ text: string; href: string } | null>(null);
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -53,7 +57,11 @@ export default function CashOut() {
   const fail = useCallback(
     (e: unknown) => {
       if (e instanceof ApiError && e.code === "UNAUTHENTICATED") router.replace("/signin");
-      else setError(fallback(e));
+      else {
+        // A limit refusal keeps the API's words; the verify line (D20) sits beside it when the API offers one.
+        setError(fallback(e));
+        setPrompt(verifyPromptOf(e, "/cash-out"));
+      }
     },
     [router],
   );
@@ -75,13 +83,11 @@ export default function CashOut() {
     e.preventDefault();
     if (busy || !options || !bankId) return;
     setError(undefined);
+    setPrompt(null);
     setNotice(undefined);
     if (micros === undefined || BigInt(micros) === 0n) return setError("Enter the amount like 50 or 50.25.");
     if (BigInt(micros) < BigInt(options.minUsd)) return setError(`The smallest cash out is ${usdText(options.minUsd)}.`);
-    if (BigInt(micros) > BigInt(options.remainingUsd)) {
-      const limit = LOCAL_COPY["LIMIT_EXCEEDED"];
-      return setError(typeof limit === "function" ? (limit({ remainingUsd: options.remainingUsd }) ?? "") : "");
-    }
+    // Over the day's limit is the API's to say: its refusal carries the words and the verify hint.
     setBusy(true);
     const q = await getQuote(micros, bankId);
     setBusy(false);
@@ -105,6 +111,7 @@ export default function CashOut() {
     requoting.current = true;
     setBusy(true);
     setError(undefined);
+    setPrompt(null);
     const q = await getQuote(quote.amountUsd, bankId);
     requoting.current = false;
     setBusy(false);
@@ -164,7 +171,9 @@ export default function CashOut() {
     return message;
   }
 
-  const locked = options?.moneyOutLockedUntil ? unlockTime(options.moneyOutLockedUntil) : undefined;
+  // Frozen, held (`locked`, with or without an end time) or paused: one banner, and Review stays off.
+  const banner = options ? moneyOutBanner(options, { sends: false, payouts: options.paused }) : null;
+  const blocked = banner !== null && !banner.cashOut;
 
   if (loadError) {
     return (
@@ -292,20 +301,7 @@ export default function CashOut() {
             Cancel
           </Link>
         </div>
-        {options.paused ? (
-          <div className="banner" role="status" data-testid="paused-banner">
-            <span className="bd wait" />
-            <b>Cash outs are delayed. Your dollars are safe.</b>
-            <p>Getting paid works as normal.</p>
-          </div>
-        ) : null}
-        {locked ? (
-          <div className="banner" role="status" data-testid="locked-banner">
-            <span className="bd" />
-            <b>Your money is safe.</b>
-            <p>Cash-outs and sends unlock at {locked}.</p>
-          </div>
-        ) : null}
+        <MoneyOutNotice banner={banner} />
         <p className="recip">
           To <b>{bankLabel}</b>, {bank.accountName}
         </p>
@@ -333,15 +329,17 @@ export default function CashOut() {
           onChange={(e) => {
             setAmount(e.target.value);
             setError(undefined);
+            setPrompt(null);
           }}
           hint="In dollars."
           {...(error ? { error } : {})}
         />
+        <VerifyPrompt prompt={prompt} />
         <p className="small" data-testid="limit-line">
           Left to cash out or send today: {usdText(options.usedTodayUsd)} used of {usdText(options.dailyUsd)}
         </p>
         <div className="su-foot">
-          <Button type="submit" block disabled={busy || options.paused || locked !== undefined}>
+          <Button type="submit" block disabled={busy || blocked}>
             Review
           </Button>
         </div>

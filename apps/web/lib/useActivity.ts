@@ -11,6 +11,8 @@ export interface Me {
   displayName: string;
   balance: string;
   walletStatus: WalletStatus;
+  /** The admin switches, for Home's paused banner. */
+  paused?: { sends: boolean; payouts: boolean };
 }
 
 export interface ActivityItem {

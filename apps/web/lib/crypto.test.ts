@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addedLine, cryptoRefusal, maskAddress, readyLabel } from "./crypto";
+import { addedLine, cryptoErrorMessage, cryptoRefusal, maskAddress, readyLabel } from "./crypto";
 
 describe("maskAddress", () => {
   it("shows the first four and last four characters", () => {
@@ -45,5 +45,12 @@ describe("cryptoRefusal", () => {
   });
   it("is undefined for any other code", () => {
     expect(cryptoRefusal("CODE_INVALID", "add")).toBeUndefined();
+  });
+});
+
+describe("cryptoErrorMessage", () => {
+  it("a frozen account says where the money is; a limit refusal keeps the API's words", () => {
+    expect(cryptoErrorMessage("ACCOUNT_FROZEN", undefined, "x")).toBe("Money can't leave your account while we check something. Your balance is safe, and getting paid still works.");
+    expect(cryptoErrorMessage("LIMIT_EXCEEDED", { remainingUsd: "1000000", verifyTier: "2", verifyDailyUsd: "2000000000" }, "server words")).toBe("server words");
   });
 });

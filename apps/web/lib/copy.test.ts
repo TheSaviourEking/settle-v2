@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PAYER_NOT_STATED, PAYER_SOMEONE, SEND, REQUESTS, WITHDRAW, CRYPTO, payerField, payerInSentence, walletNotice } from "./copy";
+import { PAYER_NOT_STATED, PAYER_SOMEONE, SEND, REQUESTS, WITHDRAW, CRYPTO, DOCUMENT_NAME, ID_NAMES, joinIdNames, linkSupport, payerField, payerInSentence, walletNotice } from "./copy";
 
 describe("a payer who gave no name", () => {
   it("is 'Someone' in a sentence and 'Not stated' in the receipt's From field", () => {
@@ -67,5 +67,19 @@ describe("requests and crypto copy", () => {
       const text = typeof v === "string" ? v : v("Savings", "$1.00");
       expect(text).not.toMatch(/USDC|wallet|\bBase\b|0x/i);
     }
+  });
+});
+
+describe("the country config", () => {
+  it("names the IDs, one table for the market", () => {
+    expect(ID_NAMES).toEqual({ nin: "NIN", bvn: "BVN" });
+    expect(joinIdNames(["nin", "bvn"])).toBe("NIN and BVN");
+    expect(joinIdNames(["bvn"])).toBe("BVN");
+    expect(joinIdNames([])).toBe("");
+    expect(DOCUMENT_NAME).toBe("ID document");
+  });
+  it("splits the support address out of a message so it can be a link", () => {
+    expect(linkSupport("If it's yours, email support@settleme.cash.")).toEqual(["If it's yours, email ", { email: "support@settleme.cash" }, "."]);
+    expect(linkSupport("No address here.")).toEqual(["No address here."]);
   });
 });

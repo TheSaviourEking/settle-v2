@@ -7,21 +7,38 @@ import { useEffect, useState } from "react";
 import { TopBar } from "../../../components/TopBar";
 import { api, ApiError } from "../../../lib/api";
 import { CRYPTO } from "../../../lib/copy";
+import { dailyText, type LimitsView } from "../../../lib/verify";
 
 interface SettingsMe {
   username: string;
   displayName: string;
+  tier: number;
   canWithdraw: boolean;
+}
+
+/** A settings row that opens a page. */
+function Row({ href, label, meta }: { href: string; label: string; meta: string }) {
+  return (
+    <Link href={href} className="nrow">
+      <b>{label}</b>
+      <span className="m">{meta}</span>
+      <span className="cv" aria-hidden="true">
+        ›
+      </span>
+    </Link>
+  );
 }
 
 /**
  * Settings. "Sending to a crypto wallet?" is there only for someone who can withdraw (Tier 2, withdrawals on):
- * everyone else never sees a crypto word.
+ * everyone else never sees a crypto word. The Verify row says only the tier, never which ID is missing: D20 names a
+ * missing ID on Settings › Verify and the recovery check-up alone.
  */
 export default function Settings() {
   const router = useRouter();
   const [me, setMe] = useState<SettingsMe>();
   const [saved, setSaved] = useState<number>();
+  const [daily, setDaily] = useState<string>();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -29,6 +46,9 @@ export default function Settings() {
     api<SettingsMe>("/me")
       .then((m) => {
         setMe(m);
+        api<LimitsView>("/limits")
+          .then((l) => setDaily(l.out.dailyUsd))
+          .catch(() => {});
         if (m.canWithdraw) {
           api<{ addresses: unknown[] }>("/withdraw-addresses")
             .then((r) => setSaved(r.addresses.length))
@@ -67,13 +87,10 @@ export default function Settings() {
               </div>
             </div>
             <div className="nrows">
-              <Link href="/settings/privacy" className="nrow">
-                <b>Privacy</b>
-                <span className="m">What payers see</span>
-                <span className="cv" aria-hidden="true">
-                  ›
-                </span>
-              </Link>
+              <Row href="/settings/limits" label="Limits" meta={daily === undefined ? `Tier ${me.tier}` : `Tier ${me.tier}, ${dailyText(daily)} a day`} />
+              <Row href="/settings/verify" label="Verify" meta={me.tier >= 2 ? `Verified, Tier ${me.tier}` : "Raise your limit"} />
+              <Row href="/settings/recovery" label="Recovery" meta="Ways back in" />
+              <Row href="/settings/privacy" label="Privacy" meta="What payers see" />
             </div>
             {me.canWithdraw ? (
               <div className={`disc st-disc${open ? " open" : ""}`}>

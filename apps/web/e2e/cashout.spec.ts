@@ -83,13 +83,13 @@ test("a failed cash-out comes back", async ({ page }) => {
   await expect(row).not.toContainText("−");
 });
 
-test("over the daily limit shows the remaining amount", async ({ page }) => {
+test("over the limit keeps the API's words, which say getting paid is never paused", async ({ page }) => {
   await funded(page);
   await page.goto("/cash-out");
   await expect(page.getByTestId("limit-line")).toHaveText("Left to cash out or send today: $0.00 used of $200.00");
   await page.getByLabel("Amount").fill("250");
   await page.getByRole("button", { name: "Review" }).click();
-  await expect(alertOf(page)).toHaveText("That's more than you can cash out today. You have $200.00 left.");
+  await expect(alertOf(page)).toHaveText("The most you can cash out at once today is $200.00. Your balance is unchanged. Getting paid is never paused by a limit.");
   await page.getByLabel("Amount").fill("0.5");
   await page.getByRole("button", { name: "Review" }).click();
   await expect(alertOf(page)).toHaveText("The smallest cash out is $1.00.");
@@ -109,7 +109,7 @@ test("paused shows the banner and blocks confirm", async ({ page }) => {
 
     // Home says so, and a new cash out cannot be started.
     await page.goto("/home");
-    await expect(page.getByTestId("paused-banner")).toContainText("Cash outs are delayed. Your dollars are safe.");
+    await expect(page.getByTestId("paused-banner")).toContainText("Cash-outs are paused right now. Your dollars are safe.");
     await expect(page.getByTestId("paused-banner")).toContainText("Getting paid works as normal.");
     await expect(page.getByTestId("balance").getByRole("img", { name: "$100.00" })).toBeVisible();
     await page.goto("/cash-out");

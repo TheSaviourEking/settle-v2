@@ -44,7 +44,9 @@ describe("api", () => {
     };
     expect((await fail("PAYOUTS_PAUSED")).message).toBe("Cash outs are paused right now. Your dollars are safe.");
     expect((await fail("INSUFFICIENT_BALANCE")).message).toBe("That's more than your balance.");
-    expect((await fail("LIMIT_EXCEEDED", { remainingUsd: "150000000" })).message).toBe("That's more than you can cash out today. You have $150.00 left.");
+    // A limit refusal keeps the API's words: they say getting paid is never paused by a limit.
+    expect((await fail("LIMIT_EXCEEDED", { remainingUsd: "150000000" })).message).toBe("server words");
+    expect((await fail("ACCOUNT_FROZEN")).message).toBe("Money can't leave your account while we check something. Your balance is safe, and getting paid still works.");
     expect((await fail("AMOUNT_TOO_SMALL", { minUsd: "1000000" })).message).toBe("The smallest cash out is $1.00.");
     expect((await fail("MONEY_OUT_LOCKED", { unlockAt: new Date(Date.now() + 3_600_000).toISOString() })).message).toMatch(/^Cash-outs and sends unlock at \d{2}:\d{2} (today|tomorrow)\.$/);
     const e = await fail("LIMIT_EXCEEDED", { remainingUsd: "150000000" });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrivedLine, cashoutLine, feeLabel, holdClock, ngnText, rateText, statusNote, unlockTime } from "./cashout";
+import { arrivedLine, cashoutLine, feeLabel, holdClock, moneyOutBanner, ngnText, rateText, statusNote, unlockTime } from "./cashout";
 
 describe("ngnText and rateText", () => {
   it("formats kobo and rates exactly, with grouping", () => {
@@ -54,5 +54,65 @@ describe("cashoutLine", () => {
   });
   it("one that is coming back still holds the money, so it keeps the minus", () => {
     expect(cashoutLine("Cash out to GTBank ···6789", "coming_back")).toEqual({ who: "Cash out to GTBank ···6789", sign: "\u2212", chip: "Coming back" });
+  });
+});
+
+describe("moneyOutBanner", () => {
+  const free = { frozen: false, locked: false, moneyOutLockedUntil: null };
+  const none = { sends: false, payouts: false };
+  const now = new Date(2026, 10, 19, 12, 0);
+
+  it("is nothing when money can leave", () => {
+    expect(moneyOutBanner(free, none, now)).toBeNull();
+    expect(moneyOutBanner(free, undefined, now)).toBeNull();
+  });
+  it("a freeze turns off Cash out and Send, and says the balance is safe", () => {
+    expect(moneyOutBanner({ ...free, frozen: true }, none, now)).toEqual({
+      kind: "frozen",
+      title: "Money can't leave your account while we check something.",
+      body: "Your balance is safe. We'll email you. Getting paid works as normal.",
+      note: "Cash out and Send are off while we check. Your link still works.",
+      cashOut: false,
+      send: false,
+    });
+  });
+  it("a lock names its end", () => {
+    const b = moneyOutBanner({ frozen: false, locked: true, moneyOutLockedUntil: new Date(2026, 10, 20, 14, 32).toISOString() }, none, now);
+    expect(b).toMatchObject({ kind: "held", title: "Your money is safe.", cashOut: false, send: false });
+    expect(b?.body).toMatch(/^Cash-outs and sends unlock at 14:32 tomorrow, a day after your sign-in details changed\.$/);
+    expect(b?.note).toMatch(/^Cash out and Send open at 14:32 tomorrow\. Getting paid works as normal\.$/);
+  });
+  it("a lock with no valid end still shows the held banner", () => {
+    expect(moneyOutBanner({ frozen: false, locked: true, moneyOutLockedUntil: null }, none, now)).toEqual({
+      kind: "held",
+      title: "Money can't leave your account right now.",
+      body: "Your balance is safe.",
+      note: "Cash out and Send are off for now. Getting paid works as normal.",
+      cashOut: false,
+      send: false,
+    });
+  });
+  it("a time alone is not a lock: only locked and frozen decide", () => {
+    expect(moneyOutBanner({ frozen: false, locked: false, moneyOutLockedUntil: new Date(2026, 10, 20, 14, 32).toISOString() }, none, now)).toBeNull();
+  });
+  it("pauses turn off only what they pause", () => {
+    expect(moneyOutBanner(free, { sends: true, payouts: false }, now)).toMatchObject({
+      kind: "paused",
+      title: "Sending is paused right now. Your dollars are safe.",
+      body: "Getting paid works as normal.",
+      cashOut: true,
+      send: false,
+    });
+    expect(moneyOutBanner(free, { sends: false, payouts: true }, now)).toMatchObject({ title: "Cash-outs are paused right now. Your dollars are safe.", cashOut: false, send: true });
+    expect(moneyOutBanner(free, { sends: true, payouts: true }, now)).toMatchObject({
+      title: "Sending and cash-outs are paused right now. Your dollars are safe.",
+      cashOut: false,
+      send: false,
+    });
+  });
+  it("frozen wins over held, and held over paused", () => {
+    const both = { sends: true, payouts: true };
+    expect(moneyOutBanner({ frozen: true, locked: true, moneyOutLockedUntil: null }, both, now)?.kind).toBe("frozen");
+    expect(moneyOutBanner({ frozen: false, locked: true, moneyOutLockedUntil: null }, both, now)?.kind).toBe("held");
   });
 });
