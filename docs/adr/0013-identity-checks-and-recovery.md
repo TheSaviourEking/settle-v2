@@ -215,6 +215,8 @@ passes, never the account's current contacts.
   refuses to start on a mismatch, naming only the variable (final fix wave M4). A rotation is an owner step.
 - A frozen account still receives, signs in and reads. Only the ops CLI, connecting as the table owner, clears
   `frozen_at` or shortens a money-out lock: a trigger (`users_money_out_guard`) refuses the app role.
+  Migration 0034 extends this: `ops_audit` refuses an `unfreeze%` row from any role but the owner, and
+  `recovery_attempts.released_at` is set once, by the owner only (an app insert that carries it is refused too).
 
 ### Cookie and proxy
 
