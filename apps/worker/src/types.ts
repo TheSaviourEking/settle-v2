@@ -63,6 +63,10 @@ export type WorkerDeps = {
   /** How often the ops monitors run (the BVN not-found spike check). */
   monitorsIntervalMs?: number;
   retentionIntervalMs?: number;
+  /** How often the recon loop looks for a requested run or a due scheduled one (D5). */
+  reconTickMs?: number;
+  /** Scheduled recon runs start every this many minutes of the Lagos day (:00, :15, :30, :45). */
+  reconSlotMinutes?: number;
   /** Least time between two heartbeat-row writes of one loop (readyz allows 2 min). */
   heartbeatWriteMs?: number;
 };
@@ -80,6 +84,8 @@ export const DEFAULTS = {
   sanctionsIntervalMs: 3_600_000,
   monitorsIntervalMs: 900_000,
   retentionIntervalMs: 3_600_000,
+  reconTickMs: 30_000,
+  reconSlotMinutes: 15,
   heartbeatWriteMs: 15_000,
 } as const;
 

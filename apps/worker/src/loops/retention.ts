@@ -1,4 +1,4 @@
-import type { RetentionKind } from "@settle/ports";
+import { RECON_OBSERVATION_RETENTION_MS, type RetentionKind } from "@settle/ports";
 import { errorName } from "../log.js";
 import type { WorkerDeps } from "../types.js";
 
@@ -13,6 +13,8 @@ export const RETENTION: ReadonlyArray<{ kind: RetentionKind; ageMs: number }> = 
   { kind: "step_up_codes", ageMs: 7 * DAY },
   { kind: "sessions", ageMs: 30 * DAY },
   { kind: "recovery_attempts", ageMs: 30 * DAY },
+  // The same constant bounds how far back `previousReading` looks: a purged run's silence must never read as "none".
+  { kind: "recon_observations", ageMs: RECON_OBSERVATION_RETENTION_MS },
 ];
 
 /** One purge pass: batches of 1,000 per table until a batch comes back short. Never throws. */

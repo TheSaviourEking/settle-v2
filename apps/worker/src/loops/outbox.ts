@@ -9,6 +9,7 @@ import { notifySecurity, notifySecurityDead, securityMaxAttempts } from "../hand
 import { payoutFund, payoutFundDead, PAYOUT_FUND_MAX_ATTEMPTS } from "../handlers/payoutFund.js";
 import { payoutInitiate, payoutInitiateDead, PAYOUT_INITIATE_MAX_ATTEMPTS } from "../handlers/payoutInitiate.js";
 import { payoutTrack, PAYOUT_TRACK_MAX_ATTEMPTS } from "../handlers/payoutTrack.js";
+import { reconRun, RECON_RUN_MAX_ATTEMPTS } from "../handlers/reconRun.js";
 import { transferSend, transferSendDead, TRANSFER_SEND_MAX_ATTEMPTS } from "../handlers/transferSend.js";
 import { walletProvision, walletProvisionDead, WALLET_PROVISION_MAX_ATTEMPTS } from "../handlers/walletProvision.js";
 import { errorName } from "../log.js";
@@ -44,6 +45,8 @@ const ROUTES: Record<string, Route> = {
   "notify.compliance": { handle: notifyCompliance, maxAttempts: NOTIFY_MAX_ATTEMPTS },
   // Never retried (P4 D4): a dead send still `reserved` alerts a person once; `sending` is left to the stale sweep.
   "transfer.send": { handle: transferSend, maxAttempts: TRANSFER_SEND_MAX_ATTEMPTS, onDead: transferSendDead },
+  // "Run now" (D5): only records a requested run; the recon loop starts it within one tick (30 s).
+  "recon.run": { handle: reconRun, maxAttempts: RECON_RUN_MAX_ATTEMPTS },
 };
 
 /**
