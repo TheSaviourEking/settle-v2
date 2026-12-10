@@ -286,6 +286,14 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
       return rows.length === 1;
     },
 
+    async lastAuditAt(action, subjectId) {
+      const [row] = await tx
+        .select({ at: sql<Date | string | null>`max(${opsAudit.at})` })
+        .from(opsAudit)
+        .where(and(eq(opsAudit.action, action), eq(opsAudit.subjectId, subjectId)));
+      return row?.at ? new Date(row.at) : null;
+    },
+
     async markLimitNotice(userId, day, kind) {
       const rows = await tx
         .insert(limitNotices)

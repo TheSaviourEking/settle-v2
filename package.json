@@ -25,6 +25,7 @@
     "ops:case:close": "turbo build --filter=@settle/tool-ops --output-logs=errors-only && node tools/ops/dist/case-close-cli.js",
     "ops:kyc:decide": "turbo build --filter=@settle/tool-ops --output-logs=errors-only && node tools/ops/dist/kyc-decide-cli.js",
     "ops:unfreeze": "turbo build --filter=@settle/tool-ops --output-logs=errors-only && node tools/ops/dist/unfreeze-cli.js",
+    "ops:confirm-contacts": "turbo build --filter=@settle/tool-ops --output-logs=errors-only && node tools/ops/dist/confirm-contacts-cli.js",
     "ops:id:release": "turbo build --filter=@settle/tool-ops --output-logs=errors-only && node tools/ops/dist/id-release-cli.js",
     "ops:recovery:held": "turbo build --filter=@settle/tool-ops --output-logs=errors-only && node tools/ops/dist/recovery-held-cli.js",
     "ops:recovery:release": "turbo build --filter=@settle/tool-ops --output-logs=errors-only && node tools/ops/dist/recovery-release-cli.js",

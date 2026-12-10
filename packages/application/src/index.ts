@@ -40,3 +40,18 @@ export {
 } from "./recovery/complete.js";
 export { notMe, notMeStatus, type NotMeDeps, type NotMeStatus } from "./recovery/notMe.js";
 export { notMeChain, type NotMeChain } from "./recovery/chain.js";
+export {
+  chainLines,
+  chainRefusal,
+  confirmContacts,
+  confirmContactsRead,
+  contactsLine,
+  dryRunUnfreeze,
+  releaseRecovery,
+  unfreezeUser,
+  userChain,
+  type AuditActor,
+  type ConfirmContactsResult,
+  type UnfreezeDeps,
+  type UnfreezeResult,
+} from "./recovery/unfreeze.js";

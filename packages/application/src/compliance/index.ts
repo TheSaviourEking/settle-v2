@@ -8,6 +8,7 @@ export { DOCUMENT_GUARD_MS, DOCUMENTS_PER_DAY, isUploadImage, MAX_UPLOAD_BYTES, 
 export { screenPerson } from "./screenPerson.js";
 export { applyTier2, ID_CALLS_PER_DAY, ID_LOOKUPS_PER_DAY, IN_REVIEW_CASES, LOOKUP_GUARD_MS, verifyTier2, type ApplyTier2Deps, type VerifyIdDeps } from "./verifyId.js";
 export {
+  checkNote,
   complianceNotice,
   CONTACT_CHANGE_TEMPLATES,
   contactChangeNotice,
@@ -19,4 +20,5 @@ export {
   type CompliancePayload,
   type ContactChangeNotice,
   type ContactChangeTemplate,
+  type NoteRefusal,
 } from "./notices.js";

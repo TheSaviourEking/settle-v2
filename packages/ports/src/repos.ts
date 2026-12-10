@@ -1024,6 +1024,11 @@ export interface ComplianceRepo {
    * an ops command re-run after a crash audits once, whatever its outcome was.
    */
   audited(action: string, subjectId: string): Promise<boolean>;
+  /**
+   * When `ops_audit` last recorded exactly `action` on `subjectId` (`action = $1`, never `audited`'s prefix match, so
+   * an `unfreeze:read-contacts` row never counts as an `unfreeze`), or null if never.
+   */
+  lastAuditAt(action: string, subjectId: string): Promise<Date | null>;
   /** `day` is a Lagos day, `YYYY-MM-DD`. False if the notice was already marked for that user and day. */
   markLimitNotice(userId: string, day: string, kind: "reached"): Promise<boolean>;
   /** `day` is a Lagos day, `YYYY-MM-DD`. False if already marked. */
