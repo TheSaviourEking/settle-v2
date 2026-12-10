@@ -8,7 +8,7 @@ import { TopBar } from "../../../../components/TopBar";
 import { api, ApiError, postJson } from "../../../../lib/api";
 import type { CashoutOptions } from "../../../../lib/cashout";
 import { joinIdNames } from "../../../../lib/copy";
-import { loadFailure, missingIdLine, type VerificationView } from "../../../../lib/verify";
+import { loadFailure, missingIdLine, missingLede, type VerificationView } from "../../../../lib/verify";
 
 type Bank = CashoutOptions["bankAccounts"][number];
 
@@ -109,7 +109,7 @@ export default function Recovery() {
             <Way key={b.id} k="Bank account" v={`${b.bankName} ···${b.last4}`} sub="Name verified with the bank. Always a way back in." />
           ))}
           {missing.length > 0 ? (
-            <Way k={ids} v={missingIdLine(missing)} sub="Your limits stay the same. Nigerian rules ask for both." add />
+            <Way k={ids} v={missingIdLine(missing)} sub={missingLede(view)} add />
           ) : verified ? (
             <Way k={ids} v="Verified" sub="Gets you back in within minutes." />
           ) : (
@@ -120,7 +120,7 @@ export default function Recovery() {
         <p className="small">Twice a year, check these are still yours. It takes ten seconds.</p>
         {checked ? (
           <p className="small" role="status">
-            Check-up done. We&apos;ll remind you in six months.
+            Check-up done.
           </p>
         ) : null}
         {checkError ? (
@@ -130,7 +130,7 @@ export default function Recovery() {
         ) : null}
         <div className="btns ck-act">
           <button type="button" className="stl-btn stl-btn-line" disabled={busy || checked} onClick={() => void checkUp()}>
-            {checked ? "Checked today. Next in six months" : "They're all still mine"}
+            {checked ? "Checked today" : "They're all still mine"}
           </button>
         </div>
         <h2 className="st-h why-h">If you lose access</h2>

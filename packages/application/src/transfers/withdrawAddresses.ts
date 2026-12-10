@@ -209,6 +209,22 @@ export async function listWithdrawAddresses(deps: { uow: UnitOfWork; clock: Cloc
   return (await deps.uow.run((r) => r.withdrawAddresses.listActive(userId))).map((a) => viewOf(a, now));
 }
 
+/**
+ * `GET /v1/withdraw-addresses`: the owner's saved addresses, behind the same gate as adding one or sending to one
+ * (`withdrawalsAllowed`). Below Tier 2, TIER_REQUIRED carries the verify hint Settings shows under "Sending to a
+ * crypto wallet?" (Task 11 B7); with withdrawals off, WITHDRAWALS_OFF, and Settings shows no crypto word.
+ */
+export async function withdrawAddressesFor(deps: { uow: UnitOfWork; clock: Clock }, userId: string): Promise<Outcome<WithdrawAddressView[]>> {
+  const now = deps.clock.now();
+  const gate = await deps.uow.run(async (r) => {
+    const profile = await r.accounts.getCashoutProfile(userId);
+    if (!profile) return refuse("NOT_FOUND", "Not found");
+    return withdrawalsAllowedAt(r, profile, now);
+  });
+  if (gate) return gate;
+  return ok(await listWithdrawAddresses(deps, userId));
+}
+
 /** Removes one of the user's own addresses (pending or active). Another user's id is NOT_FOUND. */
 export async function removeWithdrawAddress(deps: { uow: UnitOfWork; clock: Clock }, userId: string, id: string): Promise<Outcome<{ removed: true }>> {
   if (!isId(id)) return refuse("NOT_FOUND", "That address was not found.");

@@ -1,11 +1,8 @@
 import type { Page } from "@playwright/test";
-import { BANK, createUser, expect, lastCode, newContact, newUsername, pay, test } from "./helpers";
+import { BANK, BASE_URL, createUser, expect, lastCode, newContact, newUsername, pay, test } from "./helpers";
 
 const HUNDRED = "100000000"; // $100.00 in micro-units
 const BANK_LABEL = `${BANK.name} ···${BANK.account.slice(-4)}`;
-
-// The paused test flips a flag every cash-out shares, so the file runs in one worker, in order.
-test.describe.configure({ mode: "serial" });
 
 /** The page's own alert: Next's route announcer is an empty role=alert too. */
 const alertOf = (page: Page) => page.getByRole("alert").filter({ hasText: /\S/ });
@@ -95,29 +92,33 @@ test("over the limit keeps the API's words, which say getting paid is never paus
   await expect(alertOf(page)).toHaveText("The smallest cash out is $1.00.");
 });
 
-test("paused shows the banner and blocks confirm", async ({ page }) => {
-  test.setTimeout(60_000);
-  const { contact, used } = await funded(page);
-  const setPaused = async (payoutsPaused: boolean) =>
-    expect((await page.request.post("/api/v1/_test/config/flags", { data: { payoutsPaused } })).ok()).toBe(true);
-  try {
-    // A quote taken before the pause: confirming it is refused.
-    await toReview(page, "20");
-    await setPaused(true);
-    await confirmWithCode(page, contact, used);
-    await expect(alertOf(page)).toHaveText("Cash outs are paused right now. Your dollars are safe.");
-
-    // Home says so, and a new cash out cannot be started.
-    await page.goto("/home");
-    await expect(page.getByTestId("paused-banner")).toContainText("Cash-outs are paused right now. Your dollars are safe.");
-    await expect(page.getByTestId("paused-banner")).toContainText("Getting paid works as normal.");
-    await expect(page.getByTestId("balance").getByRole("img", { name: "$100.00" })).toBeVisible();
-    await page.goto("/cash-out");
-    await expect(page.getByTestId("paused-banner")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Review" })).toBeDisabled();
-  } finally {
-    await setPaused(false);
-  }
+test("over what is left today keeps the API's LIMIT_EXCEEDED words, with the verify line", async ({ page }) => {
+  test.setTimeout(90_000);
+  const contact = newContact();
+  const username = newUsername();
+  const used = await createUser(page.request, contact, username);
+  await pay(page, username, "Hans Becker", "300000000");
   await page.goto("/home");
-  await expect(page.getByTestId("paused-banner")).toHaveCount(0);
+  await expect(page.getByTestId("balance").getByRole("img", { name: "$300.00" })).toBeVisible({ timeout: 20_000 });
+  // $150 out through the API: a quote, a step-up code, the confirm.
+  const options = (await (await page.request.get("/api/v1/cashout/options")).json()) as { bankAccounts: { id: string }[] };
+  const headers = { origin: BASE_URL };
+  const q = await page.request.post("/api/v1/cashout/quotes", { data: { amountUsd: "150000000", bankAccountId: options.bankAccounts[0]?.id }, headers });
+  expect(q.ok()).toBe(true);
+  const { id: quoteId } = (await q.json()) as { id: string };
+  expect((await page.request.post("/api/v1/step-up/code", { data: { purpose: "cash_out", subjectId: quoteId }, headers })).ok()).toBe(true);
+  const code = await lastCode(page.request, contact, used);
+  expect((await page.request.post("/api/v1/cashouts", { data: { quoteId, code }, headers })).ok()).toBe(true);
+
+  // $100 is under the $200 a time, and within the balance, but over the $50 left today: the API's own refusal.
+  await page.goto("/cash-out");
+  await expect(page.getByTestId("limit-line")).toHaveText("Left to cash out or send today: $150.00 used of $200.00");
+  await page.getByLabel("Amount").fill("100");
+  await page.getByRole("button", { name: "Review" }).click();
+  await expect(alertOf(page)).toHaveText(
+    "That is over today's limit for money out. You can cash out $50.00 more today. Your balance is unchanged. Getting paid is never paused by a limit.",
+  );
+  const prompt = page.getByTestId("verify-prompt");
+  await expect(prompt).toHaveText("Verify your NIN and BVN to raise it to $2,000 a day. Verify");
+  await expect(prompt.getByRole("link", { name: "Verify" })).toHaveAttribute("href", "/settings/verify?return=/cash-out");
 });

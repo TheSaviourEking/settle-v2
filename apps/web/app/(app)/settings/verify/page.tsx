@@ -12,8 +12,10 @@ import {
   dailyText,
   loadFailure,
   missingIdLine,
+  missingLede,
   returnPath,
   RETURN_LABEL,
+  verifiedDaily,
   verifiedLine,
   verifyBody,
   verifyEntry,
@@ -24,7 +26,8 @@ import {
   type VerifyRefusal,
 } from "../../../../lib/verify";
 
-type Stage = { at: "form"; missing: IdKind[] } | { at: "review" } | { at: "off" } | { at: "verified"; tier: number };
+/** `fresh`: the limits held were read after the tier was raised (false when that re-read failed). */
+type Stage = { at: "form"; missing: IdKind[] } | { at: "review" } | { at: "off" } | { at: "verified"; tier: number; fresh: boolean };
 
 interface Loaded {
   view: VerificationView;
@@ -111,7 +114,15 @@ function VerifyFlow() {
         const entry = verifyEntry(d.view);
         if (entry.at === "tier3") return router.replace(`/settings/verify/tier3${ret ? `?return=${ret}` : ""}`);
         setData(d);
-        setStage(entry.at === "missing" ? { at: "form", missing: entry.missing } : entry.at === "form" ? { at: "form", missing: [] } : entry);
+        setStage(
+          entry.at === "missing"
+            ? { at: "form", missing: entry.missing }
+            : entry.at === "form"
+              ? { at: "form", missing: [] }
+              : entry.at === "verified"
+                ? { ...entry, fresh: true }
+                : entry,
+        );
       })
       .catch((e: unknown) => {
         if (!signedOut(e)) setLoadError(loadFailure(e));
@@ -129,10 +140,10 @@ function VerifyFlow() {
       if ("review" in r) {
         setStage({ at: "review" });
       } else if (r.tier >= 2) {
-        // The new limit as the API now says it.
-        const fresh = await read().catch(() => data);
-        setData(fresh);
-        setStage({ at: "verified", tier: r.tier });
+        // The new limit as the API now says it. If that read fails, the Stage never shows the old figure.
+        const fresh = await read().catch(() => null);
+        if (fresh) setData(fresh);
+        setStage({ at: "verified", tier: r.tier, fresh: fresh !== null });
       } else {
         // `{ tier: 1 }`: kept, but nothing was raised. The form asks for what the rules now want.
         const tier1 = data.limits.tiers.find((t) => t.tier === 1)?.dailyUsd ?? data.limits.out.dailyUsd;
@@ -173,7 +184,7 @@ function VerifyFlow() {
   }
 
   if (stage.at === "verified") {
-    const daily = data.limits.out.dailyUsd;
+    const daily = verifiedDaily(data.limits, stage.tier, stage.fresh);
     const kinds: IdKind[] = data.view.idKinds.length > 0 ? data.view.idKinds : ["nin", "bvn"];
     return (
       <Screen className="app-col">
@@ -182,10 +193,14 @@ function VerifyFlow() {
             <Coin seed={data.me.username} size={200} />
           </div>
           <h1 className="dn-h">Verified</h1>
-          <p className="wl-sub">Your daily limit is now</p>
-          <div className="dn-fig" data-testid="verified-daily">
-            <Amount value={toUsd(daily)} size="hero" />
-          </div>
+          {daily !== null ? (
+            <>
+              <p className="wl-sub">Your daily limit is now</p>
+              <div className="dn-fig" data-testid="verified-daily">
+                <Amount value={toUsd(daily)} size="hero" />
+              </div>
+            </>
+          ) : null}
           <p className="small">{verifiedLine(stage.tier, kinds, data.me.displayName, daily)}</p>
           <div className="wl-actions">
             {ret ? (
@@ -208,7 +223,7 @@ function VerifyFlow() {
       <TopBar back="/settings" />
       <div className="app-viewin" key={stage.at}>
         <div className="flowhead">
-          <h1>Tier 2</h1>
+          <h1>{stage.at === "review" ? "Verify" : "Tier 2"}</h1>
           <Link href={back} className="stl-btn stl-btn-quiet">
             Back
           </Link>
@@ -250,7 +265,7 @@ function VerifyFlow() {
         <h2 className="title" data-testid="verify-state">
           {missing.length > 0 ? missingIdLine(missing) : `Raise your limit to ${tier2 ? dailyText(tier2.dailyUsd) : ""} a day`}
         </h2>
-        <p className="lede">{missing.length > 0 ? VERIFY.missingLede : VERIFY.formLede(kinds)}</p>
+        <p className="lede">{missing.length > 0 ? missingLede(data.view) : VERIFY.formLede(kinds)}</p>
         {kinds.map((k) => (
           <IdField
             key={k}
@@ -298,8 +313,9 @@ function VerifyFlow() {
 }
 
 /**
- * Settings › Verify: the one way in to a higher limit (D20), routed by tier. Tier 1 gets the Tier 2 form; Tier 2
- * missing an ID is asked for it; Tier 2 with nothing missing goes on to Tier 3; Tier 3 is done. `?return=` (one of
+ * Settings › Verify: the one way in to a higher limit (D20). An open check shows the in-review state at any tier;
+ * otherwise it routes by tier. Tier 1 gets the Tier 2 form; Tier 2 missing an ID is asked for it; Tier 2 with nothing
+ * missing goes on to Tier 3; Tier 3 is done. `?return=` (one of
  * the three money flows) becomes "Back to {flow}" once verified.
  */
 export default function Verify() {

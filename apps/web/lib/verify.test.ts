@@ -5,9 +5,13 @@ import {
   limitsCopy,
   loadFailure,
   missingIdLine,
+  missingLede,
   returnPath,
   RETURN_LABEL,
+  tier3Entry,
+  tierRequiredLine,
   tierRows,
+  verifiedDaily,
   verifiedLine,
   verifyBody,
   verifyEntry,
@@ -73,6 +77,10 @@ describe("limits", () => {
     expect(tierRows(t2, view({ tier: 2, inReview: true }))[2]?.state).toBe("checking");
     expect(tierRows(t2, view({ tier: 2, pending: { checkId: "c", since: "2026-12-10T10:00:00Z" } }))[2]?.state).toBe("checking");
     expect(tierRows(t2, view({ tier: 2, tier3Enabled: false }))[2]?.state).toBe("not-open");
+    // An open case comes first at every tier: Tier 1 sees its Tier 2 row being checked, not a Verify button.
+    expect(tierRows(limits(), view({ inReview: true })).map((r) => r.state)).toEqual(["here", "checking", "after-tier-2"]);
+    expect(tierRows(limits(), view({ pending: { checkId: "c", since: "2026-12-10T10:00:00Z" } }))[1]?.state).toBe("checking");
+    expect(tierRows(t2, view({ tier: 2, missing: ["bvn"], inReview: true }))[2]?.state).toBe("checking");
     expect(tierRows(limits({ tier: 3 }), view({ tier: 3 })).map((r) => r.state)).toEqual(["done", "done", "here"]);
     expect(tierRows(limits(), view())[1]?.what).toBe("Your NIN and BVN. Takes about two minutes.");
   });
@@ -87,6 +95,12 @@ describe("verify routing", () => {
     expect(verifyEntry(view({ tier: 2 }))).toEqual({ at: "tier3" });
     expect(verifyEntry(view({ tier: 2, tier3Enabled: false }))).toEqual({ at: "verified", tier: 2 });
     expect(verifyEntry(view({ tier: 1 }))).toEqual({ at: "form" });
+    // An open case comes first at every tier: never the empty form while a person is checking.
+    expect(verifyEntry(view({ tier: 1, inReview: true }))).toEqual({ at: "review" });
+    expect(verifyEntry(view({ tier: 1, pending: { checkId: "c", since: "2026-12-10T10:00:00Z" } }))).toEqual({ at: "review" });
+    expect(verifyEntry(view({ tier: 1, inReview: true, idKinds: [] }))).toEqual({ at: "review" });
+    expect(verifyEntry(view({ tier: 2, inReview: true, missing: ["bvn"] }))).toEqual({ at: "review" });
+    expect(verifyEntry(view({ tier: 3, inReview: true }))).toEqual({ at: "review" });
     // Nothing the provider can answer: the "can't check" panel, without a call.
     expect(verifyEntry(view({ tier: 1, idKinds: [] }))).toEqual({ at: "off" });
     expect(verifyEntry(view({ tier: 2, missing: ["bvn"], idKinds: [] }))).toEqual({ at: "off" });
@@ -129,6 +143,8 @@ describe("the verify form", () => {
   it("the verified line names the IDs, or the document, and the new limit", () => {
     expect(verifiedLine(2, ["nin", "bvn"], "Ada Okonkwo", "2000000000")).toBe("Your NIN and BVN matched your bank name, Ada Okonkwo. Cash out and send up to $2,000 a day.");
     expect(verifiedLine(2, ["nin"], "Ada Okonkwo", "2000000000")).toBe("Your NIN matched your bank name, Ada Okonkwo. Cash out and send up to $2,000 a day.");
+    // The new limit is not known (the re-read failed): no figure, never the old one.
+    expect(verifiedLine(2, ["nin"], "Ada Okonkwo", null)).toBe("Your NIN matched your bank name, Ada Okonkwo.");
     expect(verifiedLine(3, ["nin", "bvn"], "Ada Okonkwo", "10000000000")).toBe(
       "A person checked your ID document and selfie against your bank name, Ada Okonkwo. Cash out and send up to $10,000 a day.",
     );
@@ -195,9 +211,9 @@ describe("the verify form", () => {
 describe("the in-flow verify prompt", () => {
   const over = (code: string, detail: Record<string, string>) => refusal(code, "server words", detail);
 
-  it("asks for the Tier 2 IDs, after the amount left today on LIMIT_EXCEEDED", () => {
+  it("asks for the Tier 2 IDs; the API's words already say what is left today", () => {
     expect(verifyPromptOf(over("LIMIT_EXCEEDED", { remainingUsd: "150000000", verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" }), "/cash-out")).toEqual({
-      text: "You can move $150.00 more today. Verify your NIN and BVN to raise it to $2,000 a day.",
+      text: "Verify your NIN and BVN to raise it to $2,000 a day.",
       href: "/settings/verify?return=/cash-out",
     });
     expect(verifyPromptOf(over("AMOUNT_TOO_LARGE", { verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin" }), "/send")).toEqual({
@@ -211,7 +227,7 @@ describe("the in-flow verify prompt", () => {
       "Verify your NIN and BVN, then add an ID document, to raise it to $10,000 a day.",
     );
     expect(verifyPromptOf(over("LIMIT_EXCEEDED", { remainingUsd: "0", verifyTier: "3", verifyDailyUsd: "10000000000" }), "/settings/crypto")).toEqual({
-      text: "You can move $0.00 more today. Add an ID document to raise it to $10,000 a day.",
+      text: "Add an ID document to raise it to $10,000 a day.",
       href: "/settings/verify?return=/settings/crypto",
     });
   });
@@ -240,9 +256,62 @@ describe("photos", () => {
 describe("loadFailure", () => {
   it("keeps the API's words, ended, and says nothing changed", () => {
     expect(loadFailure(new ApiError("NOT_FOUND", "Not found", 404))).toBe("Not found. Your balance and limits are unchanged.");
-    expect(loadFailure(new ApiError("RATE_LIMITED", "Too many requests. Nothing was changed. Try again later.", 429))).toBe(
-      "Too many requests. Nothing was changed. Try again later. Your balance and limits are unchanged.",
-    );
     expect(loadFailure(new ApiError("NETWORK", "x", 0))).toBe(`We couldn't check your details just now. ${SAFE} Try again.`);
+  });
+
+  it("shows the shared 429, and a message that already says where the money is, as it comes", () => {
+    const tooMany = "Too many requests. Nothing was changed. Try again later.";
+    expect(loadFailure(new ApiError("RATE_LIMITED", tooMany, 429))).toBe(tooMany);
+    expect(loadFailure(new ApiError("ACCOUNT_FROZEN", "Your account is on hold. Your balance is safe.", 403))).toBe("Your account is on hold. Your balance is safe.");
+    expect(loadFailure(new ApiError("WITHDRAWALS_OFF", "Sending to a crypto wallet is not available yet. Your balance is unchanged.", 409))).toBe(
+      "Sending to a crypto wallet is not available yet. Your balance is unchanged.",
+    );
+  });
+});
+
+describe("after a verify", () => {
+  it("the verified figure is the new tier's, never the old one when the re-read fails", () => {
+    const fresh = limits({ tier: 2, out: { ...limits().out, dailyUsd: "2000000000" } });
+    expect(verifiedDaily(fresh, 2, true)).toBe("2000000000");
+    // The re-read failed: the tier table the page already holds says what Tier 2 allows.
+    expect(verifiedDaily(limits(), 2, false)).toBe("2000000000");
+    // No row for the new tier: no number at all, rather than the old one.
+    expect(verifiedDaily(limits({ tiers: [{ tier: 1, dailyUsd: "200000000", label: "Bank name verified" }] }), 2, false)).toBeNull();
+  });
+
+  it("says why a missing ID is asked for, from the IDs today's rules ask for", () => {
+    expect(missingLede(view({ tier: 2, missing: ["bvn"] }))).toBe("Your limits stay the same. Nigerian rules ask for both your NIN and your BVN.");
+    expect(missingLede(view({ tier: 2, missing: ["nin"], idKinds: ["nin"] }))).toBe("Your limits stay the same. Nigerian rules ask for your NIN.");
+    // The provider can answer nothing right now, but the rules still ask for the BVN that is missing.
+    expect(missingLede(view({ tier: 2, missing: ["bvn"], idKinds: [] }))).toBe("Your limits stay the same. Nigerian rules ask for both your NIN and your BVN.");
+  });
+});
+
+describe("the Tier 3 step", () => {
+  const pending = { checkId: "c", since: "2026-12-10T10:00:00Z" };
+  it("opens only for Tier 2 with nothing missing; a document with the provider is 'sent', any other open case the review copy", () => {
+    expect(tier3Entry(view({ tier: 2 }))).toBe("address");
+    expect(tier3Entry(view({ tier: 2, pending }))).toBe("sent");
+    // inReview does not say which kind of case is open (id_review, person_screen, document_review): the generic copy.
+    expect(tier3Entry(view({ tier: 2, inReview: true }))).toBe("review");
+    expect(tier3Entry(view({ tier: 2, inReview: true, pending }))).toBe("review");
+    expect(tier3Entry(view({ tier: 1 }))).toBe("away");
+    expect(tier3Entry(view({ tier: 1, inReview: true }))).toBe("away");
+    expect(tier3Entry(view({ tier: 2, missing: ["bvn"] }))).toBe("away");
+    expect(tier3Entry(view({ tier: 2, tier3Enabled: false }))).toBe("away");
+    expect(tier3Entry(view({ tier: 3 }))).toBe("away");
+  });
+});
+
+describe("the Tier 1 crypto disclosure", () => {
+  it("TIER_REQUIRED says which IDs reach which tier, from the refusal's detail", () => {
+    const tierRequired = (detail?: Record<string, string>) =>
+      new ApiError("TIER_REQUIRED", "Sending to a crypto wallet needs Tier 2. Your balance is unchanged. Getting paid is never paused by a limit.", 403, detail);
+    expect(tierRequiredLine(tierRequired({ verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin,bvn" }))).toBe("Verify your NIN and BVN to reach Tier 2, $2,000 a day.");
+    expect(tierRequiredLine(tierRequired({ verifyTier: "2", verifyDailyUsd: "2000000000", verifyIds: "nin" }))).toBe("Verify your NIN to reach Tier 2, $2,000 a day.");
+    // No hint (no tier above is open): the API's words stand alone.
+    expect(tierRequiredLine(tierRequired())).toBeNull();
+    expect(tierRequiredLine(tierRequired({ verifyTier: "2", verifyDailyUsd: "lots", verifyIds: "nin" }))).toBeNull();
+    expect(tierRequiredLine(new ApiError("WITHDRAWALS_OFF", "Sending to a crypto wallet is not available yet. Your balance is unchanged.", 409))).toBeNull();
   });
 });

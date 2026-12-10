@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { TopBar } from "../../../components/TopBar";
 import { api, ApiError } from "../../../lib/api";
 import { CRYPTO } from "../../../lib/copy";
-import { dailyText, type LimitsView } from "../../../lib/verify";
+import { dailyText, tierRequiredLine, verifyHref, type LimitsView } from "../../../lib/verify";
 
 interface SettingsMe {
   username: string;
@@ -29,9 +29,16 @@ function Row({ href, label, meta }: { href: string; label: string; meta: string 
   );
 }
 
+/** Below Tier 2 with withdrawals on: the API's TIER_REQUIRED words, and the hint that opens it. */
+interface TierRequired {
+  message: string;
+  hint: string | null;
+}
+
 /**
- * Settings. "Sending to a crypto wallet?" is there only for someone who can withdraw (Tier 2, withdrawals on):
- * everyone else never sees a crypto word. The Verify row says only the tier, never which ID is missing: D20 names a
+ * Settings. "Sending to a crypto wallet?" is there for someone who can withdraw (Tier 2, withdrawals on), and below
+ * Tier 2 while withdrawals are on (Task 11 B7), where it says what opens it: `GET /v1/withdraw-addresses` answers
+ * TIER_REQUIRED with the verify hint. WITHDRAWALS_OFF, or anything else, shows no disclosure and no crypto word. The Verify row says only the tier, never which ID is missing: D20 names a
  * missing ID on Settings › Verify and the recovery check-up alone.
  */
 export default function Settings() {
@@ -40,6 +47,7 @@ export default function Settings() {
   const [saved, setSaved] = useState<number>();
   const [daily, setDaily] = useState<string>();
   const [open, setOpen] = useState(false);
+  const [tierRequired, setTierRequired] = useState<TierRequired>();
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -49,11 +57,14 @@ export default function Settings() {
         api<LimitsView>("/limits")
           .then((l) => setDaily(l.out.dailyUsd))
           .catch(() => {});
-        if (m.canWithdraw) {
-          api<{ addresses: unknown[] }>("/withdraw-addresses")
-            .then((r) => setSaved(r.addresses.length))
-            .catch(() => {});
-        }
+        // Asked of everyone: the answer says whether the disclosure shows, and what it says.
+        api<{ addresses: unknown[] }>("/withdraw-addresses")
+          .then((r) => {
+            if (m.canWithdraw) setSaved(r.addresses.length);
+          })
+          .catch((e: unknown) => {
+            if (e instanceof ApiError && e.code === "TIER_REQUIRED") setTierRequired({ message: e.message, hint: tierRequiredLine(e) });
+          });
       })
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.code === "UNAUTHENTICATED") router.replace("/signin");
@@ -92,7 +103,7 @@ export default function Settings() {
               <Row href="/settings/recovery" label="Recovery" meta="Ways back in" />
               <Row href="/settings/privacy" label="Privacy" meta="What payers see" />
             </div>
-            {me.canWithdraw ? (
+            {me.canWithdraw || tierRequired ? (
               <div className={`disc st-disc${open ? " open" : ""}`}>
                 <button type="button" aria-expanded={open} aria-controls="st-crypto" onClick={() => setOpen((o) => !o)}>
                   <span>{CRYPTO.disclosure}</span>
@@ -100,16 +111,32 @@ export default function Settings() {
                 </button>
                 <div className="disc-body" id="st-crypto">
                   <div inert={!open}>
-                    <p className="small st-disc-p">{CRYPTO.disclosureBody}</p>
-                    <div className="nrows">
-                      <Link href="/settings/crypto" className="nrow">
-                        <b>Wallet addresses</b>
-                        <span className="m">{saved === undefined ? "" : saved === 0 ? "None yet" : `${saved} added`}</span>
-                        <span className="cv" aria-hidden="true">
-                          ›
-                        </span>
-                      </Link>
-                    </div>
+                    {!me.canWithdraw && tierRequired ? (
+                      <div data-testid="crypto-tier">
+                        <p className="small st-disc-p">{tierRequired.message}</p>
+                        {tierRequired.hint ? (
+                          <p className="small st-disc-p">
+                            {tierRequired.hint}{" "}
+                            <Link href={verifyHref("/settings/crypto")} className="linkish">
+                              Verify
+                            </Link>
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <>
+                        <p className="small st-disc-p">{CRYPTO.disclosureBody}</p>
+                        <div className="nrows">
+                          <Link href="/settings/crypto" className="nrow">
+                            <b>Wallet addresses</b>
+                            <span className="m">{saved === undefined ? "" : saved === 0 ? "None yet" : `${saved} added`}</span>
+                            <span className="cv" aria-hidden="true">
+                              ›
+                            </span>
+                          </Link>
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>

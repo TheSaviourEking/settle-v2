@@ -94,6 +94,8 @@ export type IdKind = "nin" | "bvn";
 export const ID_NAMES: Readonly<Record<IdKind, string>> = { nin: "NIN", bvn: "BVN" };
 /** What a Tier 3 check verifies, as copy names it. */
 export const DOCUMENT_NAME = "ID document";
+/** Whose rules ask for the Tier 2 IDs. */
+export const COUNTRY_RULES = "Nigerian rules";
 /** Some IDs by name, in the order given: "NIN", "NIN and BVN". */
 export const joinIdNames = (kinds: readonly IdKind[]): string => kinds.map((k) => ID_NAMES[k]).join(" and ");
 export const isIdKind = (k: unknown): k is IdKind => k === "nin" || k === "bvn";
@@ -143,7 +145,9 @@ export const VERIFY = {
     kinds.includes("bvn")
       ? `Your ${ID_NAMES.nin} gives us your name and date of birth. Your ${ID_NAMES.bvn} must belong to the same person.`
       : `Your ${ID_NAMES.nin} gives us your name and date of birth.`,
-  missingLede: `Your limits stay the same. Nigerian rules ask for both your ${ID_NAMES.nin} and your ${ID_NAMES.bvn}.`,
+  /** Why a missing ID is asked for: both IDs while the rules ask for the BVN too, else the NIN alone. */
+  missingLede: (bothAsked: boolean): string =>
+    `Your limits stay the same. ${COUNTRY_RULES} ask for ${bothAsked ? `both your ${ID_NAMES.nin} and your ${ID_NAMES.bvn}` : `your ${ID_NAMES.nin}`}.`,
   formLede: (kinds: readonly IdKind[]): string => `Add your ${joinIdNames(kinds)}. It takes about two minutes.`,
   reviewTitle: "We need a little longer to check.",
   reviewLede: "We'll email you within a day. Your balance and limits are unchanged, and getting paid works as normal.",

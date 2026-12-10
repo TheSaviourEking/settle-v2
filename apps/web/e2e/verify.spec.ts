@@ -248,11 +248,19 @@ test("a verify retry while in review shows the review state", async ({ page }) =
   await submitIds(page, n);
   await expect(page.getByTestId("verify-state")).toHaveText("We need a little longer to check.");
 
-  // Coming back to the form and trying again: the API says a person is already checking, in its words.
-  await page.goto("/settings/verify");
-  await submitIds(page, n);
-  await expect(alertOf(page)).toHaveText(`We're already checking your details and will email you when it's done. ${SAFE}`);
-  await expect(page.getByRole("button", { name: "Verify" })).toBeEnabled();
+  // Coming back, still Tier 1: the open review comes first, never the empty form (I-1).
+  await page.reload();
+  await expect(page.getByTestId("verify-state")).toHaveText("We need a little longer to check.");
+  await expect(page.getByText("We'll email you within a day. Your balance and limits are unchanged, and getting paid works as normal.")).toBeVisible();
+  await expect(page.getByLabel("NIN")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Verify" })).toHaveCount(0);
+  // A retry the API still gets (another tab, an old form) is refused in its words.
+  const retry = await page.request.post("/api/v1/verify/id", { data: n, headers: { origin: BASE_URL } });
+  expect(((await retry.json()) as { error: { message: string } }).error.message).toBe(`We're already checking your details and will email you when it's done. ${SAFE}`);
+  // Limits says the same: Tier 2 is being checked, not offered.
+  await page.goto("/settings/limits");
+  await expect(page.getByTestId("tier-2")).toContainText("Checking. We'll email you.");
+  await expect(page.getByTestId("tier-2").getByRole("link")).toHaveCount(0);
 });
 
 test("a tier 2 user with no ID on file keeps tier 2 and is asked for the missing IDs on the check-up", async ({ page }) => {

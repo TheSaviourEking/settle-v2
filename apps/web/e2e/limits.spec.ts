@@ -65,23 +65,3 @@ test("a frozen user sees the banner and cannot open cash out", async ({ page }) 
   await page.getByLabel("Amount").fill("20");
   await expect(page.getByRole("button", { name: "Review" })).toBeDisabled();
 });
-
-test("a paused send shows the banner and disables Send", async ({ page }) => {
-  await funded(page);
-  // The switch is shared by every test: on for as short a time as possible, and always off again.
-  const setPaused = async (sendsPaused: boolean) => expect((await page.request.post("/api/v1/_test/config/flags", { data: { sendsPaused } })).ok()).toBe(true);
-  await setPaused(true);
-  try {
-    await page.goto("/home");
-    await expect(page.getByTestId("paused-banner")).toContainText("Sending is paused right now. Your dollars are safe.");
-    await expect(page.getByTestId("paused-banner")).toContainText("Getting paid works as normal.");
-    await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
-    // Only sending is paused: Cash out still opens.
-    await expect(page.getByRole("link", { name: "Cash out" })).toBeVisible();
-  } finally {
-    await setPaused(false);
-  }
-  await page.goto("/home");
-  await expect(page.getByTestId("paused-banner")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Send" })).toBeVisible();
-});

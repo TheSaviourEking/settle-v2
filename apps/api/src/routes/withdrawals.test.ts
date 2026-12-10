@@ -74,12 +74,26 @@ describe("withdrawal routes", () => {
     expect([a.status, await errorCode(a)]).toEqual([403, "WITHDRAWALS_OFF"]);
     const q = await api.call("POST", "/v1/withdrawals/quotes", { cookie: ada.token, json: { addressId: "0192f0a0-0000-7000-8000-000000000009", amount: "10000000" } });
     expect([q.status, await errorCode(q)]).toEqual([403, "WITHDRAWALS_OFF"]);
+    // The list answers the same, so Settings shows no crypto word while withdrawals are off.
+    const l = await api.call("GET", "/v1/withdraw-addresses", { cookie: ada.token });
+    expect([l.status, await errorCode(l)]).toEqual([403, "WITHDRAWALS_OFF"]);
   });
 
   it("is TIER_REQUIRED below Tier 2", async () => {
     await fakes().flags.set({ withdrawalsEnabled: true });
     const a = await api.call("POST", "/v1/withdraw-addresses/check", { cookie: ada.token, json: { address: ADDR } });
     expect([a.status, await errorCode(a)]).toEqual([403, "TIER_REQUIRED"]);
+  });
+
+  it("the address list is TIER_REQUIRED below Tier 2, with the verify hint Settings draws (Task 11 B7)", async () => {
+    await fakes().flags.set({ withdrawalsEnabled: true });
+    const l = await api.call("GET", "/v1/withdraw-addresses", { cookie: ada.token });
+    const body = (await json(l))["error"] as { code: string; message: string; detail?: Record<string, string> };
+    expect(l.status).toBe(403);
+    expect(body.code).toBe("TIER_REQUIRED");
+    expect(body.message).toBe("Sending to a crypto wallet needs Tier 2. Your balance is unchanged. Getting paid is never paused by a limit.");
+    expect(body.detail).toMatchObject({ verifyTier: "2", verifyIds: "nin,bvn" });
+    expect(body.detail?.["verifyDailyUsd"]).toMatch(/^\d+$/);
   });
 
   it("a confirm after the flag goes off is refused with WITHDRAWALS_OFF and reserves nothing", async () => {
@@ -103,6 +117,7 @@ describe("withdrawal routes", () => {
     expect(addresses).toEqual([expect.objectContaining({ id: addressId, label: "Cold", address: ADDR, coolingOff: false })]);
     // Another user sees none of it.
     const bob = await signUpUser(api, "bob");
+    await fakes().users.setTier("bob", 2);
     expect(await json(await api.call("GET", "/v1/withdraw-addresses", { cookie: bob.token }))).toEqual({ addresses: [] });
 
     const qRes = await api.call("POST", "/v1/withdrawals/quotes", { cookie: ada.token, json: { addressId, amount: "20000000" } });

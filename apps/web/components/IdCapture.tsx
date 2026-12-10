@@ -1,23 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { PhotoTooLarge, photoTaker, shotRows, SHOTS, type Photos, type Shot } from "../lib/photos";
 import { fitWithin, PHOTO_MAX_BYTES } from "../lib/verify";
 
-export type Shot = "front" | "back" | "selfie";
-/** The photos taken so far, downscaled JPEGs held in memory only. */
-export type Photos = Partial<Record<Shot, Blob>>;
-
-const SHOTS: ReadonlyArray<{ key: Shot; title: string; hint: string; selfie?: true }> = [
-  { key: "front", title: "Front of your ID", hint: "Passport, driver's licence, national ID card or voter's card, every corner in view." },
-  { key: "back", title: "Back of your ID", hint: "Optional. Only if your ID has details on the back." },
-  { key: "selfie", title: "A selfie", hint: "Your face in good light, so we can match it to the photo on your ID.", selfie: true },
-];
-
-const TAKEN = "Taken. Check it's sharp, with nothing covering it.";
-const UNREADABLE = "We couldn't read that photo. Take it again as a JPEG or PNG.";
-
-/** Front and selfie are required; the back is optional. */
-export const photosReady = (p: Photos): boolean => p.front !== undefined && p.selfie !== undefined;
+export { photosReady, type Photos, type Shot } from "../lib/photos";
 
 /**
  * A photo as a JPEG at most 2000 px on its longer side, under the API's 5 MB. Lower quality is tried until it fits.
@@ -37,70 +24,78 @@ async function downscale(file: File): Promise<Blob> {
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
       if (blob && blob.size <= PHOTO_MAX_BYTES) return blob;
     }
-    throw new Error("too large");
+    throw new PhotoTooLarge();
   } finally {
     bitmap.close();
   }
 }
 
-/**
- * Photo capture for an ID document and a selfie (Settings › Tier 3, and the recovery photo step). Each row is a
- * file input that opens the camera on a phone: the back camera for the ID (`capture`), the front one for the selfie
- * (`capture="user"`). Photos are downscaled before they are handed on, and are never kept in storage. `message`
- * (a refusal, in the API's words) shows under the photos.
- */
-export function IdCapture({ onChange, message }: { onChange: (photos: Photos) => void; message?: ReactNode }) {
-  const [photos, setPhotos] = useState<Photos>({});
-  const [previews, setPreviews] = useState<Partial<Record<Shot, string>>>({});
-  const [busy, setBusy] = useState<Shot>();
-  const [problem, setProblem] = useState<string>();
-  const inputs = useRef<Partial<Record<Shot, HTMLInputElement | null>>>({});
-  const urls = useRef(previews);
-  urls.current = previews;
-
-  // Object URLs are memory only; let them go with the page.
-  useEffect(() => () => Object.values(urls.current).forEach((u) => u && URL.revokeObjectURL(u)), []);
-
-  async function take(shot: Shot, file: File | undefined) {
-    if (!file) return;
-    setBusy(shot);
-    setProblem(undefined);
-    try {
-      const blob = await downscale(file);
-      const next = { ...photos, [shot]: blob };
-      setPhotos(next);
-      setPreviews((p) => {
-        const old = p[shot];
-        if (old) URL.revokeObjectURL(old);
-        return { ...p, [shot]: URL.createObjectURL(blob) };
-      });
-      onChange(next);
-    } catch {
-      setProblem(UNREADABLE);
-    } finally {
-      setBusy(undefined);
-      const input = inputs.current[shot];
-      if (input) input.value = ""; // the same file can be chosen again, and the picked file is not held by the input
+/** An object URL for a photo, made when the photo changes and let go with it. */
+function usePreview(blob: Blob | undefined): string | undefined {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!blob) {
+      setUrl(undefined);
+      return;
     }
+    const u = URL.createObjectURL(blob);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [blob]);
+  return url;
+}
+
+/**
+ * Photo capture for an ID document and a selfie (Settings › Tier 3, and the recovery photo step). The page owns the
+ * photos: this draws `photos` and hands each change back through `onChange` as an update, so what the rows show is
+ * what is sent, after Back as well. Picks are prepared one at a time (`photoTaker`); leaving the step drops any still
+ * being prepared. Each row is a file input that opens the camera on a phone: the back camera for the ID (`capture`),
+ * the front one for the selfie (`capture="user"`). `message` (a refusal, in the API's words) shows under the photos.
+ */
+export function IdCapture({ photos, onChange, message }: { photos: Photos; onChange: (update: (photos: Photos) => Photos) => void; message?: ReactNode }) {
+  const [busy, setBusy] = useState<Shot[]>([]);
+  const [problem, setProblem] = useState<string | null>(null);
+  const inputs = useRef<Partial<Record<Shot, HTMLInputElement | null>>>({});
+  const owner = useRef(onChange);
+  owner.current = onChange;
+  const [taker] = useState(() =>
+    photoTaker(downscale, {
+      commit: (update) => owner.current(update),
+      busy: setBusy,
+      problem: setProblem,
+    }),
+  );
+  // Leaving the step: a photo still being prepared is not added behind the person's back.
+  useEffect(() => () => taker.cancel(), [taker]);
+
+  const previews: Record<Shot, string | undefined> = { front: usePreview(photos.front), back: usePreview(photos.back), selfie: usePreview(photos.selfie) };
+  const rows = shotRows(photos, busy);
+
+  function pick(shot: Shot, file: File | undefined) {
+    const input = inputs.current[shot];
+    if (input) input.value = ""; // the same file can be chosen again, and the picked file is not held by the input
+    if (file) void taker.take(shot, file);
   }
 
   return (
     <div className="idcap">
       <div className="capl" role="list">
-        {SHOTS.map((s) => {
-          const taken = photos[s.key] !== undefined;
+        {SHOTS.map((s, i) => {
+          const row = rows[i];
+          if (!row) return null;
           const id = `cap-${s.key}`;
+          const preview = row.taken ? previews[s.key] : undefined;
           return (
             <div className="cap-r" role="listitem" key={s.key}>
-              {previews[s.key] ? (
-                <img className={`shot on${s.selfie ? " sf" : ""}`} src={previews[s.key]} alt={`${s.title}, taken`} />
+              {preview ? (
+                <img className={`shot on${s.selfie ? " sf" : ""}`} src={preview} alt={`${s.title}, taken`} />
               ) : (
-                <span className={`shot${s.selfie ? " sf" : ""}`} role="img" aria-label={`${s.title}, not taken yet`} />
+                <span className={`shot${s.selfie ? " sf" : ""}`} role="img" aria-label={`${s.title}, ${row.taken ? "taken" : "not taken yet"}`} />
               )}
               <b>{s.title}</b>
-              <span className="s">{busy === s.key ? "Getting it ready" : taken ? TAKEN : s.hint}</span>
+              <span className="s">{row.status}</span>
               <label htmlFor={id} className="stl-btn stl-btn-quiet cap-take">
-                {taken ? "Retake" : "Take photo"}
+                {row.action}
                 <span className="sr"> {s.title.toLowerCase()}</span>
               </label>
               <input
@@ -112,14 +107,14 @@ export function IdCapture({ onChange, message }: { onChange: (photos: Photos) =>
                 type="file"
                 accept="image/jpeg,image/png"
                 {...(s.selfie ? { capture: "user" as const } : { capture: true })}
-                onChange={(e) => void take(s.key, e.target.files?.[0])}
+                onChange={(e) => pick(s.key, e.target.files?.[0])}
               />
             </div>
           );
         })}
       </div>
       {problem || message ? (
-        <p className="fmsg" role="status">
+        <p className="fmsg" role="alert">
           {problem ?? message}
         </p>
       ) : null}

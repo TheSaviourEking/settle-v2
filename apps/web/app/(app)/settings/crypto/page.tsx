@@ -113,9 +113,10 @@ export default function CryptoSettings() {
 
   const load = useCallback(async () => {
     try {
-      const [me, r] = await Promise.all([api<{ canWithdraw: boolean; balance: string }>("/me"), api<{ addresses: SavedAddress[] }>("/withdraw-addresses")]);
-      // Someone who can't withdraw never sees this screen.
+      const me = await api<{ canWithdraw: boolean; balance: string }>("/me");
+      // Someone who can't withdraw never sees this screen (the list would refuse them anyway).
       if (!me.canWithdraw) return router.replace("/settings");
+      const r = await api<{ addresses: SavedAddress[] }>("/withdraw-addresses");
       setAllowed(true);
       setBalance(me.balance);
       setAddresses(r.addresses);

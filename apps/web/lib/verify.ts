@@ -56,14 +56,18 @@ export type VerifyEntry =
   | { at: "form" }
   | { at: "off" };
 
+/** A check is open: a person is looking at the account, or a tier check is still with the provider. */
+export const checkOpen = (v: Pick<VerificationView, "inReview" | "pending">): boolean => v.inReview || v.pending !== null;
+
 /**
- * `/settings/verify` routes by tier. Tier 3 is done. Tier 2 with a Tier 3 check open waits for it; Tier 2 missing an
- * ID is asked for it; Tier 2 with nothing missing goes on to Tier 3, or (Tier 3 switched off) is done. Tier 1 gets
- * the Tier 2 form. A form with no field the provider can answer (`idKinds` []) is the "can't check" panel instead.
+ * `/settings/verify` routes by tier, after one rule that comes first at every tier: an open check shows the in-review
+ * state, never a form that can only be refused. Then Tier 3 is done. Tier 2 missing an ID is asked for it; Tier 2
+ * with nothing missing goes on to Tier 3, or (Tier 3 switched off) is done. Tier 1 gets the Tier 2 form. A form with
+ * no field the provider can answer (`idKinds` []) is the "can't check" panel instead.
  */
 export function verifyEntry(v: VerificationView): VerifyEntry {
+  if (checkOpen(v)) return { at: "review" };
   if (v.tier >= 3) return { at: "verified", tier: v.tier };
-  if (v.tier === 2 && (v.inReview || v.pending !== null)) return { at: "review" };
   if (v.tier === 2 && v.missing.length > 0) return v.idKinds.length > 0 ? { at: "missing", missing: v.missing } : { at: "off" };
   if (v.tier === 2) return v.tier3Enabled ? { at: "tier3" } : { at: "verified", tier: 2 };
   return v.idKinds.length > 0 ? { at: "form" } : { at: "off" };
@@ -80,14 +84,35 @@ export function verifyBody(idKinds: readonly IdKind[], typed: { nin: string; bvn
 /** D20: the one place a missing ID is named (Settings › Verify and the recovery check-up). */
 export const missingIdLine = (missing: readonly IdKind[]): string => `Add your ${joinIdNames(missing)}.`;
 
+/** Why a missing ID is asked for: both IDs while today's rules ask for the BVN (it is a field, or it is missing), else the NIN. */
+export const missingLede = (v: Pick<VerificationView, "idKinds" | "missing">): string => VERIFY.missingLede(v.idKinds.includes("bvn") || v.missing.includes("bvn"));
+
 /** `{ tier: 1 }`: the NIN was kept, but the rules now also ask for the BVN. Nothing was raised. */
 export const verifyMoreLine = (tier1DailyMicros: string): string =>
   `We saved your ${ID_NAMES.nin}. Your limit stays at ${dailyText(tier1DailyMicros)} a day until your ${ID_NAMES.bvn} is checked too.`;
 
-/** The verified Stage's line: what matched, and the new daily limit. */
-export function verifiedLine(tier: number, kinds: readonly IdKind[], name: string, dailyMicros: string): string {
+/** The verified Stage's line: what matched, and the new daily limit (left out when it is not known). */
+export function verifiedLine(tier: number, kinds: readonly IdKind[], name: string, dailyMicros: string | null): string {
   const what = tier >= 3 ? `A person checked your ${DOCUMENT_NAME} and selfie against your bank name, ${name}.` : `Your ${joinIdNames(kinds)} matched your bank name, ${name}.`;
-  return `${what} Cash out and send up to ${dailyText(dailyMicros)} a day.`;
+  return dailyMicros === null ? what : `${what} Cash out and send up to ${dailyText(dailyMicros)} a day.`;
+}
+
+/**
+ * The daily limit the verified Stage shows: the fresh read's, or (that read failed) the new tier's from the tier table
+ * already loaded. Null when neither is known, so the Stage shows no number rather than the old one.
+ */
+export function verifiedDaily(limits: LimitsView, tier: number, fresh: boolean): string | null {
+  if (fresh && limits.tier === tier) return limits.out.dailyUsd;
+  return limits.tiers.find((t) => t.tier === tier)?.dailyUsd ?? null;
+}
+
+/** `/settings/verify/tier3`: the form, "Sent for checking" (a document with the provider), the in-review copy (any other open case), or away to `/settings/verify`. */
+export function tier3Entry(v: VerificationView): "address" | "sent" | "review" | "away" {
+  if (v.tier !== 2) return "away";
+  // `inReview` does not say which kind of case is open, so it gets the generic in-review copy, never the Tier 3 one.
+  if (v.inReview) return "review";
+  if (v.pending !== null) return "sent";
+  return verifyEntry(v).at === "tier3" ? "address" : "away";
 }
 
 /** Codes that mean no answer from the server. */
@@ -112,10 +137,18 @@ export function verifyRefusal(e: unknown): VerifyRefusal {
   return { field, text: nameMismatch ? `${e.message} ${VERIFY.nameMismatchSupport}` : e.message };
 }
 
-/** A page that could not load: the API's words, ended, and that nothing changed. No answer at all says the same. */
+/** Words that already say where the money is, or that nothing changed. */
+const SAYS_SAFE = /\b(balance|money|dollars|unchanged|nothing was (changed|sent))\b/i;
+
+/**
+ * A page that could not load: the API's words, ended, and that nothing changed. The shared 429, and a message that
+ * already says where the money is, are shown as they come. No answer at all says nothing changed.
+ */
 export function loadFailure(e: unknown): string {
   if (!(e instanceof ApiError) || e.status === 0 || NO_ANSWER.has(e.code)) return VERIFY.noAnswer;
+  if (e.code === "RATE_LIMITED" || e.status === 429) return e.message;
   const m = e.message.trim();
+  if (SAYS_SAFE.test(m)) return m;
   return `${/[.!?]$/.test(m) ? m : `${m}.`} ${VERIFY.safe}`;
 }
 
@@ -124,8 +157,8 @@ export function loadFailure(e: unknown): string {
 /**
  * The quiet "verify to raise it" line beside a money-out refusal that carries `detail.verifyDailyUsd`
  * (LIMIT_EXCEEDED, AMOUNT_TOO_LARGE, TIER_REQUIRED). The IDs come from `detail.verifyIds` named by the country
- * config; a Tier 3 hint adds the document. On LIMIT_EXCEEDED it starts with what is left today. Null for anything
- * else: the refusal's own words stand alone.
+ * config; a Tier 3 hint adds the document. What is left today is in the API's own words above it, so it is not said
+ * again. Null for anything else: the refusal's own words stand alone.
  */
 export function verifyPromptOf(e: unknown, flow: ReturnPath | null = null): { text: string; href: string } | null {
   if (!(e instanceof ApiError)) return null;
@@ -140,9 +173,21 @@ export function verifyPromptOf(e: unknown, flow: ReturnPath | null = null): { te
         ? `Verify your ${joinIdNames(ids)}, then add an ${DOCUMENT_NAME}, to raise it to ${amount} a day.`
         : `Add an ${DOCUMENT_NAME} to raise it to ${amount} a day.`
       : `Verify your ${joinIdNames(ids.length > 0 ? ids : ["nin", "bvn"])} to raise it to ${amount} a day.`;
-  const left = d["remainingUsd"];
-  const before = e.code === "LIMIT_EXCEEDED" && left !== undefined && MICROS.test(left) ? `You can move ${usdText(left)} more today. ` : "";
-  return { text: `${before}${line}`, href: verifyHref(flow) };
+  return { text: line, href: verifyHref(flow) };
+}
+
+/**
+ * Settings at Tier 1, "Sending to a crypto wallet?": TIER_REQUIRED's hint, "Verify your NIN and BVN to reach Tier 2,
+ * $2,000 a day.", from `detail.verifyTier`, `verifyDailyUsd` and `verifyIds`. Null without a usable hint.
+ */
+export function tierRequiredLine(e: unknown): string | null {
+  if (!(e instanceof ApiError) || e.code !== "TIER_REQUIRED") return null;
+  const d = e.detail;
+  const daily = d?.["verifyDailyUsd"];
+  const tier = d?.["verifyTier"];
+  if (!d || daily === undefined || !MICROS.test(daily) || tier === undefined || !/^\d$/.test(tier)) return null;
+  const ids = (d["verifyIds"] ?? "").split(",").filter(isIdKind);
+  return `Verify your ${joinIdNames(ids.length > 0 ? ids : ["nin", "bvn"])} to reach Tier ${tier}, ${dailyText(daily)} a day.`;
 }
 
 // ---- Settings › Limits -----------------------------------------------------------------------------------------
@@ -184,13 +229,14 @@ export function tierRows(l: LimitsView, v: VerificationView): TierRow[] {
         : t.tier === 2
           ? `Your ${v.idKinds.length > 0 ? joinIdNames(v.idKinds) : t.label}. Takes about two minutes.`
           : `An ${DOCUMENT_NAME} and your address. A person checks it. Most are done within an hour, always within a day.`;
+    // An open check comes first, as on /settings/verify: the next tier up is being checked, not offered.
     let state: TierState;
     if (t.tier === l.tier) state = "here";
     else if (t.tier < l.tier) state = "done";
+    else if (t.tier === l.tier + 1 && checkOpen(v)) state = "checking";
     else if (t.tier === 2) state = "verify";
     else if (l.tier < 2) state = "after-tier-2";
     else if (v.missing.length > 0) state = "needs-ids";
-    else if (v.inReview || v.pending !== null) state = "checking";
     else if (!v.tier3Enabled) state = "not-open";
     else state = "add-document";
     return { tier: t.tier, daily: dailyText(t.dailyUsd), what, state };

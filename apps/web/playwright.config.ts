@@ -4,6 +4,8 @@ import { localTlsOnly } from "./e2e/smokeGuard";
 const E2E_DB = "settle_e2e";
 const BASE = "postgres://settle:settle@localhost:54329";
 const WEB = "http://localhost:3000";
+/** The specs that flip a feature flag every test shares (the `_test/config/flags` overlay): the "flags" project. */
+const FLAG_SPECS = /(withdraw|flags)\.spec\.ts/;
 /** Against a stack that is already running (Caddy, the images): no servers are started. */
 const EXTERNAL = process.env["E2E_BASE_URL"];
 
@@ -53,7 +55,10 @@ export default defineConfig({
     reducedMotion: "reduce",
   },
   projects: [
-    { name: "chromium", testIgnore: /smoke\.staging\.spec\.ts/, use: { ...devices["Desktop Chrome"] } },
+    { name: "chromium", testIgnore: [/smoke\.staging\.spec\.ts/, FLAG_SPECS], use: { ...devices["Desktop Chrome"] } },
+    // The specs that switch a shared feature flag: after every other test, one at a time, so no other test ever runs
+    // while a flag is flipped. (If a chromium test fails, Playwright skips this project: fix that first.)
+    { name: "flags", testMatch: FLAG_SPECS, dependencies: ["chromium"], fullyParallel: false, workers: 1, use: { ...devices["Desktop Chrome"] } },
     // `pnpm e2e:smoke`: only against a running stack (E2E_BASE_URL), and the spec refuses any host but staging or localhost.
     ...(EXTERNAL ? [{ name: "staging-smoke", testMatch: /smoke\.staging\.spec\.ts/, use: { ...devices["Desktop Chrome"] } }] : []),
   ],

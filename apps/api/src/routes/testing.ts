@@ -35,6 +35,9 @@ export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env" | "uow" | "cl
       ...(body.offrampFromAccount !== undefined ? { offrampFromAccount: body.offrampFromAccount } : {}),
       ...(body.sendsPaused !== undefined ? { sendsPaused: body.sendsPaused } : {}),
       ...(body.withdrawalsEnabled !== undefined ? { withdrawalsEnabled: body.withdrawalsEnabled } : {}),
+      ...(body.tier2Enabled !== undefined ? { tier2Enabled: body.tier2Enabled } : {}),
+      ...(body.tier3Enabled !== undefined ? { tier3Enabled: body.tier3Enabled } : {}),
+      ...(body.recoveryEnabled !== undefined ? { recoveryEnabled: body.recoveryEnabled } : {}),
     };
     return c.json({ overlay: await fakes.flags.set(patch) });
   });

@@ -80,6 +80,17 @@ describe("POST /v1/_test/config/flags", () => {
     expect(await json(res)).toMatchObject({ overlay: { sendsPaused: true, withdrawalsEnabled: true } });
     await post({ sendsPaused: false, withdrawalsEnabled: false });
   });
+
+  it("sets the phase 5 flags in the overlay, and the effective flags follow", async () => {
+    await seedMoneyConfig(api);
+    const effective = async () => (await api.composed.services.uow.run((r) => r.config.effective("feature_flags", new Date()))).value;
+    const res = await post({ tier3Enabled: true, tier2Enabled: false, recoveryEnabled: false });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ overlay: { tier3Enabled: true, tier2Enabled: false, recoveryEnabled: false } });
+    expect(await effective()).toMatchObject({ tier3Enabled: true, tier2Enabled: false, recoveryEnabled: false });
+    await post({ tier3Enabled: false, tier2Enabled: true, recoveryEnabled: true });
+    expect(await effective()).toMatchObject({ tier3Enabled: false, tier2Enabled: true, recoveryEnabled: true });
+  });
 });
 
 describe("POST /v1/_test/screening/block and /v1/_test/users/tier", () => {

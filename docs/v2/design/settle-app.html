@@ -4219,8 +4219,8 @@ $("#ckState").textContent=ready+" of 4 ready";
 $("#ckWhen").textContent=CK.done?"Checked today":"Last checked: never";
 $("#ckMeter i").style.setProperty("--w",(ready/4*100)+"%");
 $("#stRec").textContent=ready===4?"Ready":ready+" of 4 ready";
-var g=$("#ckGo");g.disabled=CK.done;g.textContent=CK.done?"Checked today. Next in six months":"They're all still mine"}
-$("#ckGo").addEventListener("click",function(){CK.done=true;recPaint();dtoast("Check-up done. We'll remind you in six months.")});
+var g=$("#ckGo");g.disabled=CK.done;g.textContent=CK.done?"Checked today":"They're all still mine"}
+$("#ckGo").addEventListener("click",function(){CK.done=true;recPaint();dtoast("Check-up done.")});
 limPaint();
 
 /* ---------- SETTINGS: "Sending to a crypto wallet?" Tier 2 only. Crypto words live behind it ---------- */

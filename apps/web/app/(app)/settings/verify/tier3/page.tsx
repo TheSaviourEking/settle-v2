@@ -4,13 +4,14 @@ import { Button, Field, Screen } from "@settle/ui";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
-import { IdCapture, photosReady, type Photos } from "../../../../../components/IdCapture";
+import { IdCapture } from "../../../../../components/IdCapture";
 import { TopBar } from "../../../../../components/TopBar";
 import { api, ApiError } from "../../../../../lib/api";
 import { DOCUMENT_NAME, VERIFY } from "../../../../../lib/copy";
-import { dailyText, loadFailure, returnPath, verifyEntry, verifyHref, type LimitsView, type VerificationView } from "../../../../../lib/verify";
+import { photoParts, photosReady, type Photos } from "../../../../../lib/photos";
+import { dailyText, loadFailure, returnPath, tier3Entry, verifyHref, type LimitsView, type VerificationView } from "../../../../../lib/verify";
 
-type Step = "address" | "photos" | "sent";
+type Step = "address" | "photos" | "sent" | "review";
 
 interface Address {
   line1: string;
@@ -23,7 +24,10 @@ interface Address {
  * Settings › Verify, Tier 3: the address (declared, no proof), then a photo of an ID document and a selfie, sent
  * together as one multipart upload; then "Sent for checking". Only a Tier 2 account with every Tier 2 ID on file
  * and Tier 3 switched on gets here: anyone else goes back to `/settings/verify`, which routes them. Every refusal is
- * the API's message as it comes, under the photos; Send for checking is never disabled by one.
+ * the API's message as it comes, under the photos; Send for checking is never disabled by one. The page owns the
+ * photos: IdCapture draws them, so after Back the rows show exactly what Send for checking would send. A Tier 2
+ * account with a document already with the provider sees "Sent for checking"; with any other open case, the
+ * in-review copy (`inReview` does not say which kind).
  */
 function Tier3Flow() {
   const router = useRouter();
@@ -51,14 +55,10 @@ function Tier3Flow() {
   useEffect(() => {
     Promise.all([api<VerificationView>("/verify"), api<LimitsView>("/limits")])
       .then(([v, l]) => {
-        const entry = verifyEntry(v);
-        if (v.tier === 2 && entry.at === "review") {
-          setLimits(l);
-          return setStep("sent");
-        }
-        if (entry.at !== "tier3") return router.replace(verifyHref(ret));
+        const entry = tier3Entry(v);
+        if (entry === "away") return router.replace(verifyHref(ret));
         setLimits(l);
-        setStep("address");
+        setStep(entry);
       })
       .catch((e: unknown) => {
         if (!signedOut(e)) setLoadError(loadFailure(e));
@@ -77,9 +77,7 @@ function Tier3Flow() {
     setBusy(true);
     setMessage(undefined);
     const form = new FormData();
-    if (photos.front) form.set("front", photos.front, "front.jpg");
-    if (photos.back) form.set("back", photos.back, "back.jpg");
-    if (photos.selfie) form.set("selfie", photos.selfie, "selfie.jpg");
+    for (const p of photoParts(photos)) form.set(p.name, p.blob, p.filename);
     const line2 = address.line2.trim();
     form.set("address", JSON.stringify({ line1: address.line1.trim(), ...(line2 ? { line2 } : {}), city: address.city.trim(), state: address.state.trim(), country: "NG" }));
     try {
@@ -115,6 +113,34 @@ function Tier3Flow() {
   const tier3 = limits.tiers.find((t) => t.tier === 3);
   const tier3Daily = tier3 ? dailyText(tier3.dailyUsd) : "";
 
+  if (step === "review") {
+    return (
+      <Screen className="app-col">
+        <TopBar back="/settings" />
+        <div className="app-viewin" key="review">
+          <div className="flowhead">
+            <h1>Verify</h1>
+            <Link href="/settings/limits" className="stl-btn stl-btn-quiet">
+              Done
+            </Link>
+          </div>
+          <p className="small">
+            <span className="chip pending">Checking</span>
+          </p>
+          <h2 className="title" data-testid="verify-state">
+            {VERIFY.reviewTitle}
+          </h2>
+          <p className="lede">{VERIFY.reviewLede}</p>
+          <div className="su-foot">
+            <Link href="/settings/limits" className="stl-btn stl-btn-line">
+              Back to limits
+            </Link>
+          </div>
+        </div>
+      </Screen>
+    );
+  }
+
   if (step === "sent") {
     return (
       <Screen className="app-col">
@@ -129,7 +155,9 @@ function Tier3Flow() {
           <p className="small">
             <span className="chip pending">Checking</span>
           </p>
-          <h2 className="title">{VERIFY.tier3SentTitle}</h2>
+          <h2 className="title" data-testid="verify-state">
+            {VERIFY.tier3SentTitle}
+          </h2>
           <p className="lede">{VERIFY.tier3SentLede}</p>
           <dl className="kv">
             <div>
@@ -169,7 +197,7 @@ function Tier3Flow() {
           <p className="small">2 of 2</p>
           <h2 className="title">A photo of your {DOCUMENT_NAME}</h2>
           <p className="lede">{VERIFY.tier3PhotoLede}</p>
-          <IdCapture onChange={setPhotos} {...(message ? { message } : {})} />
+          <IdCapture photos={photos} onChange={setPhotos} {...(message ? { message } : {})} />
           <div className="su-foot">
             <Button block disabled={busy || !photosReady(photos)} onClick={() => void send()}>
               {busy ? "Sending" : "Send for checking"}
