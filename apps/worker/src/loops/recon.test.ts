@@ -87,6 +87,48 @@ describe("recon loop", () => {
     expect(degraded()).toHaveLength(1);
   });
 
+  it("a scheduled run that took 6 minutes does not skip the next slot", async () => {
+    // The run reads the chain head six minutes after it started.
+    const slow: ChainObserver = { ...chainMethods(chain), head: async (c) => (clock.advance(6 * MIN), chain.head(c)) };
+    const tick = createReconTick(h.deps({ clock, observer: slow }));
+    await tick(); // 10:00 to 10:06
+    clock.advance(9 * MIN); // 10:15
+    await tick();
+    expect((await runs()).map((r) => r.trigger)).toEqual(["scheduled", "scheduled"]);
+  });
+
+  it("stopped runs are left out of the degraded count", async () => {
+    const tick = createReconTick(h.deps({ clock, observer: { ...chainMethods(chain), ...headless } }));
+    await tick(); // 10:00, partial
+    const stopped = newId();
+    clock.advance(4 * MIN);
+    await h.deps().uow.run(async (r) => {
+      await r.recon.startRun({ id: stopped, label: "REC-stop", trigger: "scheduled", requestedBy: null, startedAt: clock.now(), staleBefore: T0 });
+      await r.recon.finishRun(stopped, { status: "failed", finishedAt: clock.now(), blockNumber: null, walletsChecked: 0, walletsUnchecked: 0, found: 0, opened: 0, errorCode: "stopped", ledgerTotal: null, chainTotal: null });
+    });
+    expect(degraded()).toEqual([]);
+    clock.advance(11 * MIN); // 10:15, partial: with the 10:00 one, two in a row
+    await tick();
+    expect(degraded()).toHaveLength(1);
+  });
+
+  it("a stopped run then one partial run is not degraded", async () => {
+    const stopped = newId();
+    await h.deps().uow.run(async (r) => {
+      await r.recon.startRun({ id: stopped, label: "REC-stop", trigger: "scheduled", requestedBy: null, startedAt: new Date(T0.getTime() - 20 * MIN), staleBefore: T0 });
+      await r.recon.finishRun(stopped, { status: "failed", finishedAt: new Date(T0.getTime() - 19 * MIN), blockNumber: null, walletsChecked: 0, walletsUnchecked: 0, found: 0, opened: 0, errorCode: "stopped", ledgerTotal: null, chainTotal: null });
+    });
+    await createReconTick(h.deps({ clock, observer: { ...chainMethods(chain), ...headless } }))();
+    expect(degraded()).toEqual([]);
+  });
+
+  it("warns once at start when the fee wallet's chain is not reconciled", () => {
+    createReconTick(h.deps({ clock, observer: chain, chains: ["ethereum"] }));
+    expect(h.logs.filter((l) => l.event === "recon.fee_wallet_unread")).toHaveLength(1);
+    createReconTick(h.deps({ clock, observer: chain }));
+    expect(h.logs.filter((l) => l.event === "recon.fee_wallet_unread")).toHaveLength(1);
+  });
+
   it("an idle tick and a busy one beat too", async () => {
     const tick = createReconTick(h.deps({ clock, observer: chain }));
     await tick();

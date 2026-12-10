@@ -169,12 +169,12 @@ export function createReconRepo(tx: Tx): ReconRepo {
 
     async lastFinished(n) {
       const rows = await tx
-        .select({ id: reconRuns.id, status: reconRuns.status, finishedAt: reconRuns.finishedAt })
+        .select({ id: reconRuns.id, status: reconRuns.status, finishedAt: reconRuns.finishedAt, errorCode: reconRuns.errorCode })
         .from(reconRuns)
         .where(inArray(reconRuns.status, ["completed", "partial", "failed"]))
         .orderBy(desc(reconRuns.finishedAt), desc(reconRuns.id))
         .limit(n);
-      return rows.map((r) => ({ id: r.id, status: r.status as "completed" | "partial" | "failed", finishedAt: r.finishedAt as Date }));
+      return rows.map((r) => ({ id: r.id, status: r.status as "completed" | "partial" | "failed", finishedAt: r.finishedAt as Date, errorCode: r.errorCode }));
     },
 
     async lastHeld() {
@@ -231,12 +231,24 @@ export function createReconRepo(tx: Tx): ReconRepo {
       return new Map(rows.map((r) => [r.key, usd(big(r.sum))]));
     },
 
+    async feeWalletBalance() {
+      // settle_fee_wallet is debit-normal: the display balance is the raw sum.
+      const rows = await tx.execute<{ sum: string }>(sql`
+        select coalesce((select b.sum from account_balances b where b.account_key = 'settle:fee_wallet'), 0)::text as sum`);
+      return usd(big(rows[0]?.sum ?? "0"));
+    },
+
     async inFlightByHolder(feeAllowance) {
       const rows = await tx.execute<{ holder: string; total: string }>(sql`
         with items as (
           select p.user_id, p.amount_usd + ${feeAllowance.toString()}::numeric as amount
           from payouts p
-          where p.state in ('funding', 'funding_unknown', 'funded', 'processing', 'returning', 'needs_review')
+          where (p.state in ('funding', 'funding_unknown', 'funded', 'processing', 'returning')
+                 -- needs_review is reached before funding too (rates drifted at initiate): count it only when money
+                 -- may have left: it was funded, funding started, a transfer was recorded, or the provider pulls it.
+                 or (p.state = 'needs_review' and (p.funded_at is not null or p.funding_from_block is not null
+                                                   or p.transfer_ref is not null or p.transfer_tx_hash is not null
+                                                   or p.funding_mode = 'from_account')))
             and not exists (select 1 from journal_entries e
                             where e.idempotency_key in ('payout:' || p.id || ':complete', 'payout:' || p.id || ':sent', 'payout:' || p.id || ':late_sent'))
           union all
@@ -249,8 +261,13 @@ export function createReconRepo(tx: Tx): ReconRepo {
           where t.state = 'sent'
             and not exists (select 1 from journal_entries e where e.idempotency_key = 'transfer:' || t.id || ':complete')
         )
+        -- The holder the money leaves from: the account of the user's Base address, as payoutHolder posts it. One
+        -- address per user (the lowest, should there ever be two), so no item is counted twice.
         select 'holder:' || w.provider || ':' || w.provider_account_id || ':USDC' as holder, sum(i.amount)::text as total
-        from items i join wallet_accounts w on w.user_id = i.user_id
+        from items i
+        join lateral (select a.provider_account_id from wallet_addresses a
+                      where a.user_id = i.user_id and a.chain = 'base' order by a.address limit 1) src on true
+        join wallet_accounts w on w.user_id = i.user_id and w.provider_account_id = src.provider_account_id
         group by 1`);
       return new Map(rows.filter((r) => big(r.total) > 0n).map((r) => [r.holder, usd(big(r.total))]));
     },
@@ -306,13 +323,17 @@ export function createReconRepo(tx: Tx): ReconRepo {
             sql`${payouts.updatedAt} <= ${iso(terminalBefore)}::timestamptz`,
           ),
         )
-        .orderBy(asc(payouts.updatedAt), asc(payouts.id))
+        .orderBy(sql`coalesce(${payouts.reconTriedAt}, ${payouts.updatedAt})`, asc(payouts.id))
         .limit(limit);
       return rows.map((r) => ({ id: r.id, state: r.state as PayoutState }));
     },
 
     async markPayoutReconciled(id, at) {
       await tx.update(payouts).set({ reconCheckedAt: at }).where(and(eq(payouts.id, id), isNull(payouts.reconCheckedAt)));
+    },
+
+    async markPayoutTried(id, at) {
+      await tx.update(payouts).set({ reconTriedAt: at }).where(and(eq(payouts.id, id), isNull(payouts.reconCheckedAt)));
     },
 
     async stuck(before) {

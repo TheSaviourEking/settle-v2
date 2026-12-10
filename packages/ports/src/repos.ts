@@ -1338,7 +1338,7 @@ export interface ReconRepo {
   /** Newest first (by start, or request for a run not started yet). */
   recentRuns(limit: number): Promise<ReconRun[]>;
   /** The last `n` finished runs (completed, partial or failed), newest first. */
-  lastFinished(n: number): Promise<Array<{ id: string; status: "completed" | "partial" | "failed"; finishedAt: Date }>>;
+  lastFinished(n: number): Promise<Array<{ id: string; status: "completed" | "partial" | "failed"; finishedAt: Date; errorCode: string | null }>>;
   /** The Overview's "Money held": from the latest `completed` or `partial` run. */
   lastHeld(): Promise<{ ledgerTotal: Usd | null; chainTotal: Usd | null; walletsUnchecked: number; finishedAt: Date; label: string | null } | null>;
   /**
@@ -1353,11 +1353,16 @@ export interface ReconRepo {
   reconWallets(chain: Chain): Promise<Array<{ userId: string; provider: string; providerAccountId: string; address: string }>>;
   /** Every holder account's balance, by account key. */
   holderBalances(): Promise<Map<string, Usd>>;
+  /** `settle:fee_wallet`'s balance: 0 while the account does not exist (no fee booked yet). */
+  feeWalletBalance(): Promise<Usd>;
   /**
-   * D3, by holder key: what may have left each wallet with its holder not yet credited. Payouts in `funding`,
-   * `funding_unknown`, `funded`, `processing`, `returning` or `needs_review` with no complete, sent or late_sent entry:
-   * amount plus `feeAllowance`. Transfers in `sending`, `send_unknown` or `send_unseen`: amount plus buffer. Transfers
-   * `sent` with no complete entry: the buffer.
+   * D3, by holder key: what may have left each wallet with its holder not yet credited, each item counted once against
+   * the holder its money leaves from (the account of the user's Base address, as the payout and send entries post).
+   * Payouts with no complete, sent or late_sent entry, amount plus `feeAllowance`: in `funding`, `funding_unknown`,
+   * `funded`, `processing` or `returning`; in `needs_review` only when money may have left (funded at some point,
+   * funding started, a transfer recorded, or funded from the account, where the provider pulls the money itself).
+   * Transfers in `sending`, `send_unknown` or `send_unseen`: amount plus buffer. Transfers `sent` with no complete
+   * entry: the buffer.
    */
   inFlightByHolder(feeAllowance: Usd): Promise<Map<string, Usd>>;
   /** User accounts (available or reserved) below zero; `amount` is how far below, as a positive number. */
@@ -1369,10 +1374,13 @@ export interface ReconRepo {
   reserveMismatches(): Promise<Array<{ userId: string; reserved: Usd; open: Usd }>>;
   /**
    * Payouts that are `completed`, `failed` or `returned` (not `needs_review`), last changed at or before
-   * `terminalBefore`, not yet checked against the provider. Oldest first. The payout id is the offramp reference.
+   * `terminalBefore`, not yet checked against the provider. Oldest first by their last try, else their last change,
+   * so a payout the provider could not answer for rotates behind fresh ones. The payout id is the offramp reference.
    */
   payoutsToReconcile(terminalBefore: Date, limit: number): Promise<Array<{ id: string; state: PayoutState }>>;
   markPayoutReconciled(id: string, at: Date): Promise<void>;
+  /** The provider gave no usable answer: the payout stays a candidate, ordered by this time instead of its last change. */
+  markPayoutTried(id: string, at: Date): Promise<void>;
   /** Payouts and transfers in a non-terminal state last changed before `before`; `since` is that change. */
   stuck(before: Date): Promise<Array<{ kind: "stuck_payout" | "stuck_transfer"; id: string; userId: string; amount: Usd; since: Date }>>;
   unsupportedDeposits(): Promise<Array<{ id: string; userId: string; rawAmount: bigint; tokenContract: string }>>;

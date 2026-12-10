@@ -1,3 +1,4 @@
+import { RECON_RUN_TOPIC } from "@settle/application";
 import { claimBatch, complete, defer, fail, type OutboxMessage } from "@settle/persistence";
 import { addressWatch, ADDRESS_WATCH_MAX_ATTEMPTS } from "../handlers/addressWatch.js";
 import { depositHint, DEPOSIT_HINT_MAX_ATTEMPTS } from "../handlers/depositHint.js";
@@ -46,7 +47,7 @@ const ROUTES: Record<string, Route> = {
   // Never retried (P4 D4): a dead send still `reserved` alerts a person once; `sending` is left to the stale sweep.
   "transfer.send": { handle: transferSend, maxAttempts: TRANSFER_SEND_MAX_ATTEMPTS, onDead: transferSendDead },
   // "Run now" (D5): only records a requested run; the recon loop starts it within one tick (30 s).
-  "recon.run": { handle: reconRun, maxAttempts: RECON_RUN_MAX_ATTEMPTS },
+  [RECON_RUN_TOPIC]: { handle: reconRun, maxAttempts: RECON_RUN_MAX_ATTEMPTS },
 };
 
 /**

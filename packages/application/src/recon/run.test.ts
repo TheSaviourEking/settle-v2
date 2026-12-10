@@ -26,7 +26,8 @@ let chain: FakeChain;
 let clock: FixedClock;
 let logs: Array<{ level: string; event: string } & Record<string, unknown>>;
 /** What the provider says about each payout (the offramp reference is the payout id). */
-let providerStatus: Map<string, ProviderPayoutStatus | "unknown">;
+/** `rejected` stands for any refusal but not-found (an expired key answers PROVIDER_REJECTED); unset is not-found. */
+let providerStatus: Map<string, ProviderPayoutStatus | "unknown" | "rejected">;
 /** The wallet provider's answer for any account, and how often it was asked. */
 let providerBalance: Usd | "unknown";
 let balanceCalls: string[];
@@ -49,6 +50,7 @@ const offramp: OfframpProvider = {
     const s = providerStatus.get(payoutId);
     if (s === undefined) return rejected<OfframpView>("PAYOUT_NOT_FOUND", "no such payout");
     if (s === "unknown") return unknown<OfframpView>("timeout");
+    if (s === "rejected") return rejected<OfframpView>("PROVIDER_REJECTED", "credentials refused");
     return ok({ status: s, providerRate: "1416.74", ngnOut: ngn(0n), deposit: null, feeUsd: null, depositTxHash: null });
   },
 };
@@ -413,6 +415,31 @@ describe("ledger and payout checks", () => {
     expect(await cases()).toEqual([]);
   });
 
+  it("a PROVIDER_REJECTED answer leaves the payout unmarked and opens no case", async () => {
+    const p = await payout(ADA, "completed", $(20), new Date(T0.getTime() - 20 * 60_000));
+    providerStatus.set(p, "rejected");
+    expect(await run()).toMatchObject({ status: "completed", found: 0, opened: 0 });
+    expect(await cases()).toEqual([]);
+    const [row] = await t.owner<{ checked: Date | null; tried: Date | null }[]>`select recon_checked_at as checked, recon_tried_at as tried from payouts where id = ${p}`;
+    expect(row).toEqual({ checked: null, tried: T0 });
+    expect(logs).toContainEqual({ level: "warn", event: "recon.payout_unread", payoutId: p, outcome: "rejected", code: "PROVIDER_REJECTED" });
+  });
+
+  it("a payout the provider does not know opens a payout_mismatch (not_found)", async () => {
+    const p = await payout(ADA, "completed", $(20), new Date(T0.getTime() - 20 * 60_000));
+    expect(await run()).toMatchObject({ found: 1, opened: 1 });
+    const [c] = await cases();
+    expect(c).toMatchObject({ kind: "payout_mismatch", subjectKey: p });
+    expect((await events(c?.id ?? ""))[0]?.detail).toMatchObject({ ours: "completed", provider: "not_found" });
+  });
+
+  it("an unknown status records the try, so the payout rotates behind fresh ones", async () => {
+    const p = await payout(ADA, "completed", $(20), new Date(T0.getTime() - 20 * 60_000));
+    providerStatus.set(p, "unknown");
+    await run();
+    expect((await t.owner<{ tried: Date | null }[]>`select recon_tried_at as tried from payouts where id = ${p}`)[0]?.tried).toEqual(T0);
+  });
+
   it("a payout that turned terminal less than 10 minutes ago waits", async () => {
     const p = await payout(ADA, "completed", $(20), new Date(T0.getTime() - 5 * 60_000));
     providerStatus.set(p, "failed");
@@ -461,6 +488,33 @@ describe("run lifecycle", () => {
     const r = await runReconciliation(deps(), { runId: id, trigger: "manual", requestedBy: ADMIN });
     expect(r.status).toBe("completed");
     expect(await runRow(id)).toMatchObject({ status: "completed", trigger: "manual", requestedBy: ADMIN });
+  });
+
+  it("a run past its deadline fails as deadline, not stopped", async () => {
+    const r = await run({ signal: AbortSignal.abort(new DOMException("deadline", "TimeoutError")) });
+    expect(r.status).toBe("failed");
+    expect(await runRow(r.runId)).toMatchObject({ status: "failed", errorCode: "deadline" });
+  });
+
+  it("a run abandoned mid-pass stops and writes nothing more", async () => {
+    await credit(ADA, "acct-ada", $(100));
+    await chain.setBalance("base", ADA_ADDR, "USDC", $(90));
+    const p = await payout(ADA, "completed", $(20), new Date(T0.getTime() - 20 * 60_000));
+    providerStatus.set(p, "failed");
+    const runId = newId();
+    // While it reads the chain, a later start marks it abandoned.
+    const abandoning = observerWith({
+      tokenBalances: async (c, a, b) => {
+        await t.owner`update recon_runs set status = 'failed', error_code = 'abandoned', finished_at = ${T0} where id = ${runId}`;
+        return chain.tokenBalances(c, a, b);
+      },
+    });
+    const r = await run({ observer: abandoning }, runId);
+    expect(r.status).toBe("failed");
+    expect(await runRow(runId)).toMatchObject({ status: "failed", errorCode: "abandoned", found: 0 });
+    expect(await count("recon_observations")).toBe(0);
+    expect(await count("recon_cases")).toBe(0);
+    expect(logs).toContainEqual({ level: "warn", event: "recon.run_abandoned", runId });
   });
 
   it("a run cut short by its signal fails and writes no more", async () => {

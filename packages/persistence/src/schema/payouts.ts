@@ -75,6 +75,8 @@ export const payouts = pgTable(
     lateScanFromBlock: amount("late_scan_from_block"),
     // 0036: when the reconciliation compared this terminal payout with the provider (once).
     reconCheckedAt: timestamp("recon_checked_at", { withTimezone: true }),
+    // 0036: when the reconciliation last asked the provider and got no usable answer (the payout goes to the back).
+    reconTriedAt: timestamp("recon_tried_at", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("payouts_user_idx").on(t.userId, t.createdAt)],

@@ -277,10 +277,13 @@ CREATE TRIGGER recon_case_events_no_truncate
   FOR EACH STATEMENT EXECUTE FUNCTION ops_audit_append_only();
 
 -- ---- payouts ---------------------------------------------------------------------------------------
--- When the reconciliation compared a terminal payout with the provider's status (D7: checked once).
+-- When the reconciliation compared a terminal payout with the provider's status (D7: checked once), and when it
+-- last asked and got no usable answer (unknown, or a refusal other than not-found): a payout it could not read goes
+-- behind the ones never tried, so a provider outage cannot starve the queue.
 ALTER TABLE payouts ADD COLUMN recon_checked_at timestamptz;
-GRANT UPDATE (recon_checked_at) ON payouts TO settle_app;
-CREATE INDEX payouts_recon_idx ON payouts (updated_at, id)
+ALTER TABLE payouts ADD COLUMN recon_tried_at timestamptz;
+GRANT UPDATE (recon_checked_at, recon_tried_at) ON payouts TO settle_app;
+CREATE INDEX payouts_recon_idx ON payouts ((coalesce(recon_tried_at, updated_at)), id)
   WHERE recon_checked_at IS NULL AND state IN ('completed', 'failed', 'returned');
 
 -- ---- journal guard ---------------------------------------------------------------------------------

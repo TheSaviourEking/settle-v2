@@ -1,5 +1,5 @@
 import { newId, usd } from "@settle/contracts";
-import { depositEntry, holder, payoutReserveEntry, userReserved } from "@settle/domain";
+import { depositEntry, holder, payoutCompleteEntry, payoutReserveEntry, settleFees, settleFeeWallet, userReserved } from "@settle/domain";
 import { ReconRunNotRunningError, type Repos } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createDb } from "../db.js";
@@ -121,7 +121,7 @@ describe("recon runs", () => {
     expect(await t.uow.run((r) => r.recon.finishRun(a, { status: "failed", finishedAt: min(2), blockNumber: null, walletsChecked: 0, walletsUnchecked: 0, found: 0, opened: 0, errorCode: "x", ledgerTotal: null, chainTotal: null }))).toBe(false);
     expect(await dbError(t.owner`update recon_runs set status = 'failed' where id = ${a}`)).toMatch(/final/);
     expect(await t.uow.run((r) => r.recon.lastHeld())).toEqual({ ledgerTotal: 10n, chainTotal: 9n, walletsUnchecked: 0, finishedAt: min(1), label: `REC-${T0.getTime()}` });
-    expect(await t.uow.run((r) => r.recon.lastFinished(2))).toEqual([{ id: a, status: "completed", finishedAt: min(1) }]);
+    expect(await t.uow.run((r) => r.recon.lastFinished(2))).toEqual([{ id: a, status: "completed", finishedAt: min(1), errorCode: null }]);
   });
 
   it("previousReading skips runs that left the subject unchecked and reads none for a run that explained it", async () => {
@@ -342,13 +342,14 @@ describe("recon reads", () => {
     return id;
   }
 
-  async function transfer(state: string, amountUsd: bigint, bufferUsd: bigint): Promise<string> {
+  async function transfer(state: string, amountUsd: bigint, bufferUsd: bigint, from = ADA): Promise<string> {
     const id = newId();
     const q = newId();
+    const to = from === ADA ? BOB : ADA;
     await t.owner`insert into transfer_quotes (id, user_id, kind, recipient_user_id, to_address, amount_usd, buffer_usd, estimate_usd, risk_version, limits_version, flags_version, expires_at)
-      values (${q}, ${ADA}, 'send', ${BOB}, '0xb0b', ${String(amountUsd)}, ${String(bufferUsd)}, 0, 1, 1, 1, ${T0})`;
+      values (${q}, ${from}, 'send', ${to}, '0xb0b', ${String(amountUsd)}, ${String(bufferUsd)}, 0, 1, 1, 1, ${T0})`;
     await t.owner`insert into transfers (id, user_id, serial, quote_id, kind, recipient_user_id, to_address, amount_usd, buffer_usd, state, updated_at)
-      values (${id}, ${ADA}, ${`T-${id}`}, ${q}, 'send', ${BOB}, '0xb0b', ${String(amountUsd)}, ${String(bufferUsd)}, ${state}, ${T0})`;
+      values (${id}, ${from}, ${`T-${id}`}, ${q}, 'send', ${to}, '0xb0b', ${String(amountUsd)}, ${String(bufferUsd)}, ${state}, ${T0})`;
     return id;
   }
 
@@ -383,6 +384,57 @@ describe("recon reads", () => {
     });
     expect(await t.uow.run((r) => r.recon.reserveMismatches())).toEqual([{ userId: ADA, reserved: 11_000_000n, open: 6_000_000n }]);
     expect(await t.uow.run((r) => r.recon.negativeUserBalances())).toEqual([{ accountKey: `user:${ADA}:available`, userId: ADA, amount: 11_000_000n }]);
+  });
+
+  it("inFlightByHolder counts a needs_review payout only when money may have left", async () => {
+    await wallet();
+    // Flagged before funding (a deposit-address payout whose rates drifted): no money left.
+    await payout("needs_review", 9_000_000n);
+    const funded = await payout("needs_review", 4_000_000n);
+    await t.owner`update payouts set funded_at = ${T0} where id = ${funded}`;
+    const started = await payout("needs_review", 2_000_000n);
+    await t.owner`update payouts set funding_from_block = 10 where id = ${started}`;
+    const pulled = await payout("needs_review", 1_000_000n);
+    await t.owner`update payouts set funding_mode = 'from_account' where id = ${pulled}`;
+    expect(await t.uow.run((r) => r.recon.inFlightByHolder(usd(0n)))).toEqual(new Map([[holder("fake", "acc1", "USDC"), 7_000_000n]]));
+  });
+
+  it("inFlightByHolder counts each item once, against the account its Base address belongs to", async () => {
+    await wallet();
+    // A second address on another chain and a second Base address: still one holder, each item once.
+    await t.owner`insert into wallet_addresses (chain, address, user_id, provider_account_id) values ('ethereum', '0xada', ${ADA}, 'acc1'), ('base', '0xada2', ${ADA}, 'acc1')`;
+    await payout("funded", 5_000_000n);
+    expect(await t.uow.run((r) => r.recon.inFlightByHolder(usd(0n)))).toEqual(new Map([[holder("fake", "acc1", "USDC"), 5_000_000n]]));
+    // A user with no Base address has nothing a payout could leave from.
+    await t.owner`insert into wallet_accounts (id, user_id, provider, provider_account_id) values (${newId()}, ${BOB}, 'fake', 'acc2')`;
+    await t.owner`insert into wallet_addresses (chain, address, user_id, provider_account_id) values ('ethereum', '0xb0b', ${BOB}, 'acc2')`;
+    await transfer("sending", 3_000_000n, 0n, BOB);
+    expect(await t.uow.run((r) => r.recon.inFlightByHolder(usd(0n)))).toEqual(new Map([[holder("fake", "acc1", "USDC"), 5_000_000n]]));
+  });
+
+  it("a payout whose status could not be read goes behind fresh ones", async () => {
+    const old = await payout("completed", 5_000_000n, T0);
+    const fresh = await payout("completed", 5_000_000n, min(1));
+    expect(await t.uow.run((r) => r.recon.payoutsToReconcile(min(10), 1))).toEqual([{ id: old, state: "completed" }]);
+    await t.uow.run((r) => r.recon.markPayoutTried(old, min(20)));
+    expect(await t.uow.run((r) => r.recon.payoutsToReconcile(min(10), 1))).toEqual([{ id: fresh, state: "completed" }]);
+    expect(await t.uow.run((r) => r.recon.payoutsToReconcile(min(10), 5))).toEqual([{ id: fresh, state: "completed" }, { id: old, state: "completed" }]);
+    // Trying never marks it checked: it stays a candidate.
+    const [row] = await t.owner<{ checked: Date | null; tried: Date | null }[]>`select recon_checked_at as checked, recon_tried_at as tried from payouts where id = ${old}`;
+    expect(row).toEqual({ checked: null, tried: min(20) });
+  });
+
+  it("feeWalletBalance is zero before the account exists, then its balance", async () => {
+    expect(await t.uow.run((r) => r.recon.feeWalletBalance())).toBe(0n);
+    const p = await payout("completed", 5_000_000n);
+    await t.uow.run(async (r) => {
+      await r.ledger.ensureAccount(userReserved(ADA), "user_reserved");
+      await r.ledger.ensureAccount(holder("fake", "acc1", "USDC"), "holder");
+      await r.ledger.ensureAccount(settleFeeWallet(), "settle_fee_wallet");
+      await r.ledger.ensureAccount(settleFees(), "settle_fees");
+      await r.ledger.post(payoutCompleteEntry({ payoutId: p, userId: ADA, holderKey: holder("fake", "acc1", "USDC"), amount: usd(5_000_000n), feeUsd: usd(40_000n) }));
+    });
+    expect(await t.uow.run((r) => r.recon.feeWalletBalance())).toBe(40_000n);
   });
 
   it("payoutsToReconcile lists settled terminal payouts once, and stuck lists open ones past the cut-off", async () => {

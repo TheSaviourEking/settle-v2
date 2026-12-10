@@ -13,6 +13,11 @@ import {
   type WalletProvider,
 } from "@settle/ports";
 
+/** The outbox topic of "Run now": its handler only records a requested run (D5). */
+export const RECON_RUN_TOPIC = "recon.run";
+/** The `recon.run` payload: both uuids. */
+export type ReconRunPayload = { runId: string; requestedBy: string };
+
 /** A run's deadline (D5). A run still `running` 5 minutes past it is marked abandoned by the next start. */
 export const RECON_PASS_TIMEOUT_MS = 600_000;
 /** How long past its deadline a run is left alone before the next start marks it abandoned. */
@@ -37,7 +42,10 @@ export type ReconDeps = {
   feeRecipient: string;
   chains: readonly Chain[];
   log: Logger;
-  /** Aborted by a stopping worker or the pass deadline: the run ends `failed` (`stopped`) and writes no more. */
+  /**
+   * Aborted by a stopping worker or the pass deadline: the run ends `failed` and writes no more, with `error_code`
+   * `deadline` when the reason is a `TimeoutError` (AbortSignal.timeout), else `stopped`.
+   */
   signal?: AbortSignal;
 };
 
@@ -69,6 +77,8 @@ type Finding = {
 type Reading = { ledger: Usd; chain: Usd | null; inFlight: Usd };
 
 const errorName = (e: unknown): string => (e instanceof Error ? e.name : typeof e);
+/** AbortSignal.timeout aborts with a DOMException named TimeoutError (AbortSignal.any passes the reason on). */
+const isTimeout = (reason: unknown): boolean => typeof reason === "object" && reason !== null && (reason as { name?: unknown }).name === "TimeoutError";
 
 /**
  * One reconciliation run (D1 to D7): it compares the ledger with the chain and with the provider, records what it
@@ -98,7 +108,7 @@ export async function runReconciliation(deps: ReconDeps, i: ReconRunInput): Prom
       deps.log.warn("recon.run_abandoned", { runId: i.runId });
       return { status: "failed", found: run.found, opened: run.opened };
     }
-    const errorCode = e instanceof ReconStopped ? "stopped" : "error";
+    const errorCode = e instanceof ReconStopped ? (isTimeout(deps.signal?.reason) ? "deadline" : "stopped") : "error";
     if (errorCode === "error") deps.log.error("recon.run", { runId: i.runId, outcome: "error", errorName: errorName(e) }, e);
     await run.finish("failed", errorCode);
     return { status: "failed", found: run.found, opened: run.opened };
@@ -209,7 +219,7 @@ class Run {
           wallet_surplus: new Set(await r.recon.unresolvedSubjects("wallet_surplus")),
           fee_wallet: new Set(await r.recon.unresolvedSubjects("fee_wallet")),
         },
-        feeLedger: await feeWalletBalance(r),
+        feeLedger: await r.recon.feeWalletBalance(),
       };
     });
 
@@ -420,13 +430,19 @@ class Run {
       this.checkpoint();
       // The payout id is the offramp reference.
       const got = await this.deps.offramp.status(p.id);
-      if (got.kind === "unknown") continue; // left for the next run
-      const provider = got.kind === "ok" ? got.value.status : `rejected:${got.code.slice(0, 60)}`;
-      const matches =
-        got.kind === "ok" &&
-        ((p.state === "completed" && provider === "completed") ||
-          ((p.state === "failed" || p.state === "returned") && (provider === "failed" || provider === "reversed" || provider === "blocked")));
       const at = this.now;
+      if (got.kind === "unknown" || (got.kind === "rejected" && got.code !== "PAYOUT_NOT_FOUND")) {
+        // No usable answer (an outage, or refused credentials): never a finding. Left for the next run, behind the
+        // payouts not yet tried.
+        this.deps.log.warn("recon.payout_unread", { payoutId: p.id, outcome: got.kind, ...(got.kind === "rejected" ? { code: got.code.slice(0, 60) } : {}) });
+        await this.tx((r) => r.recon.markPayoutTried(p.id, at));
+        continue;
+      }
+      // PAYOUT_NOT_FOUND: the provider does not know a payout we hold as terminal, which is itself a mismatch.
+      const provider = got.kind === "ok" ? got.value.status : "not_found";
+      const matches =
+        (p.state === "completed" && provider === "completed") ||
+        ((p.state === "failed" || p.state === "returned") && (provider === "failed" || provider === "reversed" || provider === "blocked"));
       if (matches) {
         await this.tx((r) => r.recon.markPayoutReconciled(p.id, at));
         continue;
@@ -451,15 +467,5 @@ class Run {
 
   private observation(kind: ReconCaseKind, subjectKey: string, direction: ReconDirection, amount: bigint, ledger: bigint | null, chain: bigint | null, inFlight: bigint | null) {
     return { runId: this.runId, kind, subjectKey, direction, amount, ledger, chain, inFlight, at: this.now };
-  }
-}
-
-/** `settle:fee_wallet`'s balance: zero before the first fee is booked (the account does not exist yet). */
-async function feeWalletBalance(r: Repos): Promise<Usd> {
-  try {
-    return usd(await r.ledger.balance(FEE_SUBJECT));
-  } catch (e) {
-    if (e instanceof Error && e.message.startsWith("Unknown ledger account")) return usd(0n);
-    throw e;
   }
 }
