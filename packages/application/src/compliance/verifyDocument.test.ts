@@ -19,7 +19,10 @@ const ADDRESS = { line1: "12 Admiralty Way", city: "Lekki", state: "Lagos", coun
 
 const JPEG_HEAD = [0xff, 0xd8, 0xff, 0xe0];
 const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-const image = (head: number[], body: Uint8Array = randomBytes(48)) => new Uint8Array([...head, ...body]);
+const image = (head: number[], body: Uint8Array = randomBytes(48)) => new Uint8Array(Buffer.concat([Buffer.from(head), body]));
+/** Byte equality for ~1 MB photos: vitest's toEqual walks typed arrays element by element, seconds per photo on CI. */
+const sameBytes = (a: Uint8Array | undefined, b: Uint8Array | undefined): boolean =>
+  a !== undefined && b !== undefined && Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(Buffer.from(b.buffer, b.byteOffset, b.byteLength));
 
 let clock: FixedClock;
 let kyc: FakeKyc;
@@ -185,9 +188,9 @@ describe("submitTier3", () => {
     expect(codeOf(await submitTier3(deps(), ADA, input(accepted)))).toBe("ok");
     // The provider received them, once.
     expect(submitted).toHaveLength(1);
-    expect(submitted[0]?.front).toEqual(accepted.front);
-    expect(submitted[0]?.back).toEqual(accepted.back);
-    expect(submitted[0]?.selfie).toEqual(accepted.selfie);
+    expect(sameBytes(submitted[0]?.front, accepted.front)).toBe(true);
+    expect(sameBytes(submitted[0]?.back, accepted.back)).toBe(true);
+    expect(sameBytes(submitted[0]?.selfie, accepted.selfie)).toBe(true);
     await scan([...refused.marks, ...unknown.marks, ...accepted.marks]);
 
     // Nine photos of ~1 MB went in; the tables that hold a submission grew by far less than one.
