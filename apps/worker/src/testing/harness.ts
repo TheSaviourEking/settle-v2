@@ -92,6 +92,16 @@ export async function outboxRows(h: Harness, topic?: string): Promise<OutboxRow[
     from outbox ${topic ? h.t.owner`where topic = ${topic}` : h.t.owner``} order by created_at, id`;
 }
 
+/**
+ * The database's clock. The outbox claim compares `available_at` with database time, so a test clock that dates
+ * due-now messages starts from this, never from the host's clock (the Docker VM's can lag the host's by a minute).
+ */
+export async function dbNow(h: Harness): Promise<Date> {
+  const [r] = await h.t.owner<{ now: Date }[]>`select clock_timestamp() as now`;
+  if (!r) throw new Error("no database time");
+  return r.now;
+}
+
 export async function enqueue(h: Harness, topic: string, key: string, payload: unknown): Promise<void> {
   await h.deps().uow.run((r) => r.outbox.enqueue({ topic, key, payload }));
 }

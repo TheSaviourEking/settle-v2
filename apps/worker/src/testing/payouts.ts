@@ -137,7 +137,8 @@ export async function seedPayout(
     if (!inserted) throw new Error("serial collision");
     await r.ledger.ensureAccount(userReserved(userId), "user_reserved");
     await r.ledger.post(payoutReserveEntry({ payoutId, userId, amount }));
-    await r.outbox.enqueue({ topic: "payout.initiate", key: payoutId, payload: { payoutId }, availableAt: now });
+    // Due now by the database's clock (the claim's), whatever the test clock says.
+    await r.outbox.enqueue({ topic: "payout.initiate", key: payoutId, payload: { payoutId } });
   });
   return { payoutId, userId, address: address.toLowerCase(), providerAccountId, serial, amount, email };
 }

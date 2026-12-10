@@ -2,7 +2,7 @@ import { unknown } from "@settle/contracts";
 import { FixedClock } from "@settle/fakes";
 import type { OfframpProvider, UnitOfWork } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
-import { outboxRows, useWorker } from "../testing/harness.js";
+import { dbNow, outboxRows, useWorker } from "../testing/harness.js";
 import {
   ACCOUNT_NAME,
   ACCOUNT_NUMBER,
@@ -22,8 +22,9 @@ import { payoutInitiate, payoutInitiateDead, PAYOUT_INITIATE_MAX_ATTEMPTS } from
 const h = useWorker();
 let clock: FixedClock;
 
-beforeEach(() => {
-  clock = new FixedClock(new Date());
+beforeEach(async () => {
+  // Database time: messages the clock dates are due to the outbox claim, which uses database time.
+  clock = new FixedClock(await dbNow(h));
 });
 
 type InitiateInput = Parameters<OfframpProvider["initiate"]>[0];

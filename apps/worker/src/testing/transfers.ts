@@ -71,7 +71,8 @@ export async function seedSend(h: Harness, clock: FixedClock, fakes: PayoutFakes
     await r.transfers.insertQuote({ ...common, id: quoteId, estimateUsd: usd(50_000n), riskVersion: 1, limitsVersion: 1, flagsVersion: 1, expiresAt: new Date(now.getTime() + 60_000), createdAt: now });
     if (!(await r.transfers.insert({ ...common, id: transferId, serial, quoteId, createdAt: now }))) throw new Error("serial collision");
     await r.ledger.post(transferReserveEntry({ transferId, userId: sender.userId, amount, buffer: SEND_BUFFER }));
-    await r.outbox.enqueue({ topic: "transfer.send", key: transferId, payload: { transferId }, availableAt: now });
+    // Due now by the database's clock (the claim's), whatever the test clock says.
+    await r.outbox.enqueue({ topic: "transfer.send", key: transferId, payload: { transferId } });
   });
   return {
     transferId,
