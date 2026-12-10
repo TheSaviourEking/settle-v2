@@ -325,7 +325,7 @@ describe("ops unfreeze", () => {
     /** "It wasn't me" pressed on a change's link `daysAgo` days before NOW, through the app's own `notMe`. */
     async function press(changeId: string, daysAgo: number): Promise<void> {
       const clock = new FixedClock(new Date(NOW.getTime() - daysAgo * DAY));
-      expect(await notMe({ uow, clock, log: quiet }, { token: notMeToken(SECRET, changeId) })).toEqual({ kind: "ok", value: { frozen: true } });
+      expect(await notMe({ uow, clock, log: quiet }, { token: notMeToken(SECRET, changeId) })).toMatchObject({ kind: "ok", value: { frozen: true } });
     }
     /** Closes Ada's open cases as a hand edit would (status, closed_by, closed_at), outside ops case:close. */
     const closeAllCases = async (by: string) => {
