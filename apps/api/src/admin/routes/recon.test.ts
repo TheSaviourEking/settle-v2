@@ -24,11 +24,12 @@ async function seedAda(): Promise<void> {
 }
 
 /** A case a scheduled run opened on Ada's holder: its serial. */
-async function openCase(kind: "wallet_shortfall" | "wallet_surplus", severity: "critical" | "warn"): Promise<string> {
+/** A case on `subjectKey` (by default a key unique to the run, so two cases never merge). */
+async function openCase(kind: "wallet_shortfall" | "wallet_surplus", severity: "critical" | "warn", subjectKey?: string): Promise<string> {
   const runId = newId();
   return api.t.uow.run(async (r) => {
     await r.recon.startRun({ id: runId, label: "REC-1210-1000", trigger: "scheduled", requestedBy: null, startedAt: NOW, staleBefore: new Date(NOW.getTime() - DAY) });
-    const c = await r.recon.openOrUpdateCase({ kind, subjectKey: `${HOLDER}:${runId}`, userId: ADA, severity, amount: 5_000_000n, ledger: 0n, chain: 5_000_000n, runId, at: NOW });
+    const c = await r.recon.openOrUpdateCase({ kind, subjectKey: subjectKey ?? `${HOLDER}:${runId}`, userId: ADA, severity, amount: 5_000_000n, ledger: 0n, chain: 5_000_000n, runId, at: NOW });
     await r.recon.finishRun(runId, { status: "completed", finishedAt: NOW, blockNumber: 1n, walletsChecked: 1, walletsUnchecked: 0, found: 1, opened: 1, errorCode: null, ledgerTotal: null, chainTotal: null });
     return c.serial;
   });
@@ -102,7 +103,8 @@ describe("console adjustments", () => {
 
   it("suspense_to_user is proposed from a wallet_surplus case and approving it resolves the case", async () => {
     await seedAda();
-    const serial = await openCase("wallet_surplus", "warn");
+    // A wallet case is about its holder: a Hold the surplus names that holder.
+    const serial = await openCase("wallet_surplus", "warn", HOLDER);
     const maker = await k.signedIn("operations");
     const checker = await k.signedIn("owner");
     // The surplus is parked in suspense first: approved, it leaves the case open.
