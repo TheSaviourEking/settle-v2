@@ -109,6 +109,20 @@ const suspenseDebit = (d: JournalDraft): bigint => d.postings.reduce((n, p) => (
 export const suspenseChange = (postings: ReadonlyArray<{ accountKey: string; amount: bigint }>): bigint =>
   postings.reduce((n, p) => (p.accountKey === settleSuspense() ? n - p.amount : n), 0n);
 
+/**
+ * What the entry takes out of `settle:fee_wallet` and each `holder:{key}` (debit-normal: a net credit), in lock order:
+ * the fee wallet first, then holders by key.
+ */
+function assetDebits(d: JournalDraft): Array<{ key: string; amount: bigint }> {
+  const net = new Map<string, bigint>();
+  for (const p of d.postings) {
+    if (p.accountKey === settleFeeWallet() || p.accountKey.startsWith("holder:")) net.set(p.accountKey, (net.get(p.accountKey) ?? 0n) + p.amount);
+  }
+  const out = [...net].filter(([, sum]) => sum < 0n).map(([key, sum]) => ({ key, amount: -sum }));
+  const rank = (k: string): number => (k === settleFeeWallet() ? 0 : 1);
+  return out.sort((a, b) => rank(a.key) - rank(b.key) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+
 /** What `settle:suspense` holds now: 0 before the first surplus creates it. */
 const suspenseHeld = async (r: Repos): Promise<bigint> => ((await r.ledger.exists(settleSuspense())) ? r.ledger.balance(settleSuspense()) : 0n);
 
@@ -299,7 +313,8 @@ export async function proposeAdjustment(
  *    (`VALIDATION`); nothing changes what a resolved case holds (`CONFLICT`), and a template on a case resolved since is
  *    `RECON_CASE_RESOLVED`; a second held surplus is `CONFLICT`; nothing takes more out of suspense than the case holds
  *    (`heldRefusal`); a wallet case's holder and amount are checked again (`walletCaseRefusal`). Refuses `ADJUSTMENT_INSUFFICIENT` when it would take any user's available balance below zero,
- *    read under the user-row lock (D10: no debt model), or `settle:suspense` below zero, read under its debit lock;
+ *    read under the user-row lock (D10: no debt model), or `settle:suspense`, `settle:fee_wallet` or a holder below
+ *    zero, each read under its debit lock (suspense, then the fee wallet, then holders by key);
  *    creates the settle-side counterparts; then approves, posts and records the entry (`setEntry`), appends
  *    `adjustment_posted` to a linked case and resolves it: a `wallet_surplus` case only once it holds nothing in
  *    suspense after the post, any other open case always. Reject: marks it `rejected` and appends `adjustment_rejected`.
@@ -399,6 +414,15 @@ export async function decideAdjustment(
     if (fromSuspense > 0n) {
       await r.ledger.lockForDebit(settleSuspense());
       if ((await suspenseHeld(r)) < fromSuspense) return suspenseShort(fromSuspense);
+    }
+    // And for the fee wallet and the holders: never below zero, each read under its debit lock. Locked after
+    // suspense, the fee wallet first, then holders by key, so two approvals always lock in the same order.
+    for (const { key, amount } of assetDebits(draft)) {
+      await r.ledger.lockForDebit(key);
+      const has = (await r.ledger.exists(key)) ? await r.ledger.balance(key) : 0n;
+      if (has < amount) {
+        return rejected("ADJUSTMENT_INSUFFICIENT", `${key} holds less than ${formatUsd(usd(amount))} in the ledger: an adjustment never takes it below zero.`);
+      }
     }
     for (const p of draft.postings) {
       const kind = COUNTERPARTS.get(p.accountKey);

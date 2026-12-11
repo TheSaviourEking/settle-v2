@@ -765,3 +765,33 @@ describe("adjustments: wallet cases name their own holder and amount", () => {
     expect(await entries()).toEqual([]);
   });
 });
+
+describe("adjustments: never take the fee wallet or a holder below zero", () => {
+  it("a holder_loss larger than the holder's ledger balance is refused on approval", async () => {
+    const shortfall = await openCaseOn(HOLDER, "wallet_shortfall"); // $10, the holder holds nothing yet
+    const loss = await propose({ template: "holder_loss", holderKey: HOLDER, amount: $(5) }, { reconCaseSerial: shortfall });
+    expect(code(await approve(loss))).toBe("ADJUSTMENT_INSUFFICIENT");
+    expect(await row(loss)).toMatchObject({ status: "proposed", entry_id: null });
+    expect(await entries()).toEqual([]);
+    // Once the holder holds enough, the same proposal posts.
+    await posted(credit($(5)));
+    value(await approve(loss));
+    expect(await t.uow.run((r) => r.ledger.balance(HOLDER))).toBe(0n);
+  });
+
+  it("a debit_user larger than the holder's ledger balance is refused on approval", async () => {
+    await posted(credit($(5)));
+    // Ada holds $5 on this holder; another holder of hers is empty.
+    const empty = holder("fake", "acct-ada-2", "USDC");
+    await t.uow.run((r) => r.ledger.ensureAccount(empty, "holder"));
+    const serial = await propose({ template: "debit_user", userId: ADA, holderKey: empty, amount: $(1) });
+    expect(code(await approve(serial))).toBe("ADJUSTMENT_INSUFFICIENT");
+    expect(await available()).toBe($(5));
+  });
+
+  it("a fee_wallet_sweep larger than the fee wallet is refused on approval", async () => {
+    const serial = await propose({ template: "fee_wallet_sweep", amount: $(1) });
+    expect(code(await approve(serial))).toBe("ADJUSTMENT_INSUFFICIENT");
+    expect(await entries()).toEqual([]);
+  });
+});
