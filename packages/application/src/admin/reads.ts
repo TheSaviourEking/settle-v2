@@ -36,6 +36,7 @@ import {
   type Adjustment,
   type AdjustmentStatus,
   type AuditCategory,
+  type CaseKind,
   type Clock,
   type ConsoleCursor,
   type ConsoleJournalLine,
@@ -87,7 +88,7 @@ const VIEW_ACTIONS = {
   runs: ["recon.escalate", "recon.resolve"],
   reconCases: ["recon.escalate", "recon.resolve", "adjustments.propose"],
   adjustments: ["adjustments.propose", "adjustments.approve"],
-  cases: ["cases.decide", "users.unfreeze", "contacts.confirm", "pii.reveal"],
+  cases: ["cases.decide"],
   audit: [],
   team: ["team.manage"],
   passkeys: ["passkeys.own"],
@@ -95,6 +96,30 @@ const VIEW_ACTIONS = {
 } as const satisfies Record<string, readonly AdminPermission[]>;
 
 const actionsOf = (role: AdminRole, perms: readonly AdminPermission[]): AdminPermission[] => perms.filter((p) => can(role, p));
+
+/**
+ * What a user's page offers in their state (D21): freeze or unfreeze (and the Owner's confirm contacts) by whether
+ * they are frozen, unlock only during a lockout, and resend provisioning only while the wallet is not ready.
+ */
+function userActions(s: { frozen: boolean; lockedOut: boolean; walletReady: boolean }): AdminPermission[] {
+  const out: AdminPermission[] = ["notes.add", "pii.reveal"];
+  if (s.lockedOut) out.push("codes.unlock");
+  if (!s.walletReady) out.push("wallet.reprovision");
+  out.push(...(s.frozen ? (["users.unfreeze", "contacts.confirm"] as const) : (["users.freeze"] as const)));
+  return out;
+}
+
+/**
+ * What an open case offers by its kind: every one can be decided; a `not_me` case is cleared by unfreezing (or the
+ * Owner's confirm contacts) and a person calls the old contacts; a document check is decided after calling them.
+ */
+const CASE_ACTIONS: Record<CaseKind, readonly AdminPermission[]> = {
+  not_me: ["cases.decide", "users.unfreeze", "contacts.confirm", "pii.reveal"],
+  document_review: ["cases.decide", "pii.reveal"],
+  id_review: ["cases.decide"],
+  person_screen: ["cases.decide"],
+  receive_over_threshold: ["cases.decide"],
+};
 
 const forbidden = <T>(): Outcome<T> => rejected("ADMIN_FORBIDDEN", "Your role can't do that.");
 const notFound = <T>(what: string): Outcome<T> => rejected("NOT_FOUND", `No such ${what}.`);
@@ -222,12 +247,23 @@ export async function readOverview(deps: ReadDeps, a: AdminCaller): Promise<Outc
 
 const emptySearch = (actions: AdminPermission[]): SearchView => ({ actions, users: [], receipts: [], payouts: [], transfers: [], deposits: [] });
 
-/** An exact email or phone as typed, normalised; null when `q` is neither. */
+/**
+ * A phone as staff type it, in E.164: `+234…` as is, a Nigerian local number (`0801 111 2222`) or one without its
+ * plus (`2348011112222`) with the country code. Null when it is no phone number.
+ */
+function phoneOf(q: string): string | null {
+  const p = q.replace(/[\s().-]/g, "");
+  if (/^\+\d{8,15}$/.test(p)) return p;
+  if (/^0[789]\d{9}$/.test(p)) return `+234${p.slice(1)}`;
+  if (/^234[789]\d{9}$/.test(p)) return `+${p}`;
+  return null;
+}
+
+/** An exact email or phone as typed, normalised (`normalizeContact`); null when `q` is neither. */
 function contactOf(q: string): { kind: "email" | "phone"; value: string } | null {
-  const phone = q.replace(/[\s-]/g, "");
-  const kind = q.includes("@") ? "email" : /^\+\d{8,15}$/.test(phone) ? "phone" : null;
-  if (kind === null) return null;
-  const n = normalizeContact({ kind, value: kind === "phone" ? phone : q });
+  const phone = q.includes("@") ? null : phoneOf(q);
+  if (!q.includes("@") && phone === null) return null;
+  const n = normalizeContact(phone === null ? { kind: "email", value: q } : { kind: "phone", value: phone });
   return n.kind === "ok" ? n.value : null;
 }
 
@@ -295,16 +331,18 @@ export async function readUser(deps: ReadDeps, a: AdminCaller, username: string)
     const u = await r.console.userByUsername(username);
     if (!u) return notFound("user");
     const contacts = await r.accounts.contactsOf(u.id);
-    const buckets = [...contacts.map((c) => `code:contact:${c.kind}:${c.value}`), `stepup:user:${u.id}`];
+    // The sign-in and step-up code buckets, and each live recovery's (recovery/attempt.ts: 3 per 15 minutes).
+    const buckets = [...contacts.map((c) => `code:contact:${c.kind}:${c.value}`), `stepup:user:${u.id}`, ...(await r.console.recoveryCodeBuckets(u.id, now))];
     const counts = await r.console.rateCounts(buckets, new Date(now.getTime() - CODE_LIMIT.windowMs));
     const b = await r.console.userBalance(u.id);
     const activity = await r.console.journal({ userId: u.id, limit: READ_LIMITS.activity });
     const admins = await adminNames(r);
     const kyc = await r.compliance.kycStatus(u.id);
     const ids = await r.console.verifiedIds(u.id);
-    const cases = await r.compliance.listCases("open");
+    const cases = await r.console.complianceCases({ status: "open", userId: u.id, limit: READ_LIMITS.page });
+    const lockedOut = Object.values(counts).some((n) => n >= CODE_LIMIT.count);
     return ok({
-      actions: actionsOf(a.role, VIEW_ACTIONS.user),
+      actions: actionsOf(a.role, userActions({ frozen: u.frozenAt !== null, lockedOut, walletReady: u.walletStatus === "ready" })),
       profile: {
         username: u.username,
         name: u.displayName,
@@ -336,10 +374,10 @@ export async function readUser(deps: ReadDeps, a: AdminCaller, username: string)
         expiresAt: iso(s.expiresAt),
         revoked: s.revokedAt !== null,
       })),
-      codeLockout: Object.values(counts).some((n) => n >= CODE_LIMIT.count),
+      codeLockout: lockedOut,
       notes: (await r.admin.notesOf(u.id)).map((n) => ({ id: n.id, at: iso(n.createdAt), admin: admins.get(n.adminId)?.name ?? n.adminId, text: n.text })),
       identity: { tier: u.tier, ninVerified: ids.nin, bvnVerified: ids.bvn, addressOnFile: kyc.hasAddress },
-      openCases: cases.filter((c) => c.userId === u.id).map((c) => ({ id: c.id, kind: c.kind, openedAt: iso(c.openedAt) })),
+      openCases: cases.map((c) => ({ id: c.id, kind: c.kind, openedAt: iso(c.openedAt) })),
       openDiscrepancies: (await r.console.openReconCasesOf(u.id)).map((c) => ({ serial: c.serial, kind: c.kind, severity: c.severity, status: c.status, amount: c.amount.toString() })),
     });
   });
@@ -436,16 +474,20 @@ export async function readReconRuns(deps: ReadDeps, a: AdminCaller): Promise<Out
   });
 }
 
-/** `GET /v1/recon/cases?status=&severity=`: newest first. */
-export async function readReconCases(deps: ReadDeps, a: AdminCaller, f: { status?: string; severity?: string }): Promise<Outcome<AdminPage<ReconCaseRow>>> {
+/** `GET /v1/recon/cases?status=&severity=&cursor=`: newest first, 50 a page. */
+export async function readReconCases(deps: ReadDeps, a: AdminCaller, f: { status?: string; severity?: string; cursor?: string }): Promise<Outcome<AdminPage<ReconCaseRow>>> {
   const g = gate(a);
   if (g) return g;
-  if (f.status && !(RECON_STATUSES as readonly string[]).includes(f.status)) return invalid("Status is open, escalated or resolved.");
-  if (f.severity && !(SEVERITIES as readonly string[]).includes(f.severity)) return invalid("Severity is critical, warn or info.");
+  const status = RECON_STATUSES.find((s) => s === f.status);
+  const severity = SEVERITIES.find((s) => s === f.severity);
+  if (f.status && !status) return invalid("Status is open, escalated or resolved.");
+  if (f.severity && !severity) return invalid("Severity is critical, warn or info.");
+  const before = decodeCursor(f.cursor);
+  if (before === null) return invalid("That page link is not valid.");
   return deps.uow.run(async (r) => {
-    const cases = await r.recon.listCases({ ...(f.status ? { status: f.status as ReconCaseStatus } : {}), ...(f.severity ? { severity: f.severity as ReconCaseSeverity } : {}) });
+    const cases = await r.console.reconCases({ ...(status ? { status } : {}), ...(severity ? { severity } : {}), ...(before ? { before } : {}), limit: READ_LIMITS.page });
     const names = await r.console.userNames(cases.flatMap((c) => (c.userId ? [c.userId] : [])));
-    return ok({ actions: actionsOf(a.role, VIEW_ACTIONS.reconCases), nextCursor: null, items: cases.map((c) => reconRow(c, names)) });
+    return ok(page(actionsOf(a.role, VIEW_ACTIONS.reconCases), cases, READ_LIMITS.page, (c) => reconRow(c, names), (c) => ({ at: c.openedAt, id: c.id })));
   });
 }
 
@@ -480,40 +522,46 @@ export async function readReconCase(deps: ReadDeps, a: AdminCaller, serial: stri
 
 const ADJUSTMENT_STATUSES: readonly AdjustmentStatus[] = ["proposed", "approved", "rejected", "cancelled"];
 
-/** What the adjustment posts (or would post): a template's entry, or the negation of the entry it reverses. */
-async function adjustmentLegs(r: Repos, adj: Adjustment): Promise<JournalLegs> {
+/** What the adjustment posts (or would post): a template's entry, or the negation of the entry it reverses (from `originals`). */
+function adjustmentLegs(adj: Adjustment, originals: Map<string, Adjustment>): JournalLegs {
   if (adj.spec.template !== "reverse") return legsOf(adjustmentEntry(adj.spec as AdjustmentSpec, adj.id).postings);
-  const original = await r.adjustments.get(adj.spec.of);
+  const original = originals.get(adj.spec.of);
   if (!original || original.spec.template === "reverse") return { debits: [], credits: [] };
   return legsOf(reverseEntry(adjustmentEntry(original.spec as AdjustmentSpec, original.id), adj.id).postings);
 }
 
-/** `GET /v1/adjustments?status=`: newest first. `actions` per row: approve (another maker's, an Owner's when it needs one), or cancel (your own). */
-export async function readAdjustments(deps: ReadDeps, a: AdminCaller, f: { status?: string }): Promise<Outcome<AdminPage<AdjustmentView>>> {
+/**
+ * `GET /v1/adjustments?status=&cursor=`: newest first, 50 a page. `actions` per row: approve (another maker's, an
+ * Owner's when it needs one), or cancel (your own).
+ */
+export async function readAdjustments(deps: ReadDeps, a: AdminCaller, f: { status?: string; cursor?: string }): Promise<Outcome<AdminPage<AdjustmentView>>> {
   const g = gate(a);
   if (g) return g;
-  if (f.status && !(ADJUSTMENT_STATUSES as readonly string[]).includes(f.status)) return invalid("Status is proposed, approved, rejected or cancelled.");
+  const status = ADJUSTMENT_STATUSES.find((s) => s === f.status);
+  if (f.status && !status) return invalid("Status is proposed, approved, rejected or cancelled.");
+  const before = decodeCursor(f.cursor);
+  if (before === null) return invalid("That page link is not valid.");
   const now = deps.clock.now();
   return deps.uow.run(async (r) => {
     const ownerAbove = parseUsd((await r.config.effective("risk_settings", now)).value.adjustmentOwnerAboveUsd);
-    const list = await r.adjustments.list(f.status ? { status: f.status as AdjustmentStatus } : {});
+    const list = await r.console.adjustments({ ...(status ? { status } : {}), ...(before ? { before } : {}), limit: READ_LIMITS.page });
     const names = await r.console.userNames(list.flatMap((x) => (x.userId ? [x.userId] : [])));
     const cases = await r.console.reconCaseSerials(list.flatMap((x) => (x.reconCaseId ? [x.reconCaseId] : [])));
+    const originals = await r.console.adjustmentsById(list.flatMap((x) => (x.spec.template === "reverse" ? [x.spec.of] : [])));
     const admins = await adminNames(r);
-    const items: AdjustmentView[] = [];
-    for (const x of list) {
+    const view = (x: Adjustment): AdjustmentView => {
       const mine = x.proposedBy === a.adminId;
       const big = needsOwner(x.amount, ownerAbove);
       const pending = x.status === "proposed";
       const offered: AdminPermission[] = [];
       if (pending && !mine && (!big || a.role === "owner")) offered.push("adjustments.approve");
       if (pending && mine) offered.push("adjustments.propose");
-      items.push({
+      return {
         actions: actionsOf(a.role, offered),
         serial: x.serial,
         template: x.template,
         amount: x.amount.toString(),
-        legs: await adjustmentLegs(r, x),
+        legs: adjustmentLegs(x, originals),
         userName: x.userId ? (names.get(x.userId) ?? null) : null,
         caseSerial: x.reconCaseId ? (cases.get(x.reconCaseId) ?? null) : null,
         reason: x.reason,
@@ -526,9 +574,9 @@ export async function readAdjustments(deps: ReadDeps, a: AdminCaller, f: { statu
         note: x.decisionNote,
         needsOwner: big,
         mine,
-      });
-    }
-    return ok({ actions: actionsOf(a.role, VIEW_ACTIONS.adjustments), nextCursor: null, items });
+      };
+    };
+    return ok(page(actionsOf(a.role, VIEW_ACTIONS.adjustments), list, READ_LIMITS.page, view, (x) => ({ at: x.proposedAt, id: x.id })));
   });
 }
 
@@ -537,20 +585,26 @@ export async function readAdjustments(deps: ReadDeps, a: AdminCaller, f: { statu
 /** The steps a recovery is held at while its account is frozen (as `ops unfreeze` lists them). */
 const HELD = ["awaiting_review"] as const;
 
-/** `GET /v1/cases?status=`: oldest first, every case when `status` is omitted. */
-export async function readCases(deps: ReadDeps, a: AdminCaller, f: { status?: string }): Promise<Outcome<AdminPage<ComplianceCaseRow>>> {
+/** `GET /v1/cases?status=&cursor=`: oldest first (a queue), 50 a page; every status when `status` is omitted. */
+export async function readCases(deps: ReadDeps, a: AdminCaller, f: { status?: string; cursor?: string }): Promise<Outcome<AdminPage<ComplianceCaseRow>>> {
   const g = gate(a);
   if (g) return g;
   if (f.status && f.status !== "open" && f.status !== "closed") return invalid("Status is open or closed.");
   const status = f.status === "open" || f.status === "closed" ? f.status : undefined;
+  const after = decodeCursor(f.cursor);
+  if (after === null) return invalid("That page link is not valid.");
   return deps.uow.run(async (r) => {
-    const cases = await r.compliance.listCases(status);
+    const cases = await r.console.complianceCases({ ...(status ? { status } : {}), ...(after ? { after } : {}), limit: READ_LIMITS.page });
     const names = await r.console.userNames(cases.map((c) => c.userId));
-    return ok({
-      actions: actionsOf(a.role, VIEW_ACTIONS.cases),
-      nextCursor: null,
-      items: cases.map((c) => ({ id: c.id, kind: c.kind, status: c.status, userName: names.get(c.userId) ?? c.userId, subjectId: c.subjectId, openedAt: iso(c.openedAt), closedAt: isoOrNull(c.closedAt) })),
-    });
+    return ok(
+      page(
+        actionsOf(a.role, VIEW_ACTIONS.cases),
+        cases,
+        READ_LIMITS.page,
+        (c): ComplianceCaseRow => ({ id: c.id, kind: c.kind, status: c.status, userName: names.get(c.userId) ?? c.userId, subjectId: c.subjectId, openedAt: iso(c.openedAt), closedAt: isoOrNull(c.closedAt) }),
+        (c) => ({ at: c.openedAt, id: c.id }),
+      ),
+    );
   });
 }
 
@@ -569,7 +623,7 @@ export async function readCase(deps: ReadDeps, a: AdminCaller, id: string): Prom
     if (!c) return notFound("case");
     const names = await r.console.userNames([c.userId]);
     const view: ComplianceCaseView = {
-      actions: actionsOf(a.role, c.status === "open" ? VIEW_ACTIONS.cases : []),
+      actions: actionsOf(a.role, c.status === "open" ? CASE_ACTIONS[c.kind] : []),
       id: c.id,
       kind: c.kind,
       status: c.status,
@@ -622,7 +676,7 @@ const CATEGORIES: readonly AuditCategory[] = ["USR", "REC", "FEE", "FLG", "TEAM"
  * the system.
  */
 export async function readAudit(deps: ReadDeps, a: AdminCaller, f: { q?: string; by?: string; category?: string; cursor?: string }): Promise<Outcome<AdminPage<AuditRowView>>> {
-  const g = gate(a, "audit.read");
+  const g = gate(a) ?? gate(a, "audit.read");
   if (g) return g;
   if (f.category && !(CATEGORIES as readonly string[]).includes(f.category)) return invalid(`Category is one of ${CATEGORIES.join(", ")}.`);
   const before = decodeCursor(f.cursor);
@@ -669,7 +723,7 @@ export async function readTeam(deps: ReadDeps, a: AdminCaller): Promise<Outcome<
 
 /** `GET /v1/passkeys`: the caller's own live passkeys, oldest first. */
 export async function readPasskeys(deps: ReadDeps, a: AdminCaller): Promise<Outcome<AdminPage<PasskeyView>>> {
-  const g = gate(a, "passkeys.own");
+  const g = gate(a) ?? gate(a, "passkeys.own");
   if (g) return g;
   const keys = await deps.uow.run((r) => r.admin.passkeysOf(a.adminId));
   return ok({

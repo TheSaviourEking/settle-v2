@@ -1,8 +1,10 @@
 import { usd, type JournalDraft, type Usd } from "@settle/contracts";
 import type { AuditCategory, ConsoleAttention, ConsoleJournalLine, ConsoleRepo, ConsoleUserHit, JournalTab, ReconCaseSeverity } from "@settle/ports";
-import { and, asc, desc, eq, inArray, isNotNull, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, ne, sql, type SQL } from "drizzle-orm";
 import type { Tx } from "../db.js";
-import { adjustments, adminPasskeys, bankAccounts, complianceCases, configVersions, reconCases, sessions, users, verifiedIds, walletAddresses } from "../schema/index.js";
+import { adjustments, adminPasskeys, bankAccounts, complianceCases, configVersions, reconCases, recoveryAttempts, sessions, users, verifiedIds, walletAddresses } from "../schema/index.js";
+import { toAdjustment } from "./adjustmentRepo.js";
+import { toCase } from "./reconRepo.js";
 import { UUID } from "./uuid.js";
 
 const iso = (d: Date) => d.toISOString();
@@ -86,8 +88,8 @@ export function createConsoleRepo(tx: Tx): ConsoleRepo {
         select
           (select count(*)::int from users) as users_total,
           (select count(*)::int from users where created_at >= ${s}::timestamptz) as users_today,
-          (select coalesce(sum(amount), 0)::text from deposits
-            where status = 'credited' and not from_settle and transfer_id is null and payout_id is null and created_at >= ${s}::timestamptz) as money_in,
+          (select coalesce(sum(d.amount), 0)::text from deposits d join journal_entries de on de.idempotency_key = d.entry_key
+            where d.status = 'credited' and not d.from_settle and d.transfer_id is null and d.payout_id is null and de.created_at >= ${s}::timestamptz) as money_in,
           (select coalesce(sum(amount_usd), 0)::text from payouts where state = 'completed' and completed_at >= ${s}::timestamptz) as cashed_out,
           (select coalesce(-sum(p.amount), 0)::text from postings p join journal_entries e on e.id = p.entry_id
             where p.account_key = 'settle:fees' and e.created_at >= ${s}::timestamptz) as fees,
@@ -352,6 +354,69 @@ export function createConsoleRepo(tx: Tx): ConsoleRepo {
       return rows.map((r) => ({ ...r }));
     },
 
+    async reconCases(f) {
+      const rows = await tx
+        .select()
+        .from(reconCases)
+        .where(
+          and(
+            f.status ? eq(reconCases.status, f.status) : undefined,
+            f.severity ? eq(reconCases.severity, f.severity) : undefined,
+            f.before ? sql`(date_trunc('milliseconds', ${reconCases.openedAt}), ${reconCases.id}) < (${iso(f.before.at)}::timestamptz, ${f.before.id}::uuid)` : undefined,
+          ),
+        )
+        .orderBy(sql`date_trunc('milliseconds', ${reconCases.openedAt}) desc`, desc(reconCases.id))
+        .limit(f.limit);
+      return rows.map(toCase);
+    },
+
+    async adjustments(f) {
+      const rows = await tx
+        .select()
+        .from(adjustments)
+        .where(
+          and(
+            f.status ? eq(adjustments.status, f.status) : undefined,
+            f.before ? sql`(date_trunc('milliseconds', ${adjustments.proposedAt}), ${adjustments.id}) < (${iso(f.before.at)}::timestamptz, ${f.before.id}::uuid)` : undefined,
+          ),
+        )
+        .orderBy(sql`date_trunc('milliseconds', ${adjustments.proposedAt}) desc`, desc(adjustments.id))
+        .limit(f.limit);
+      return rows.map(toAdjustment);
+    },
+
+    async adjustmentsById(ids) {
+      const unique = [...new Set(ids)].filter((i) => UUID.test(i));
+      if (unique.length === 0) return new Map();
+      const rows = await tx.select().from(adjustments).where(inArray(adjustments.id, unique));
+      return new Map(rows.map((r) => [r.id, toAdjustment(r)]));
+    },
+
+    async complianceCases(f) {
+      const rows = await tx
+        .select()
+        .from(complianceCases)
+        .where(
+          and(
+            f.status ? eq(complianceCases.status, f.status) : undefined,
+            f.userId ? eq(complianceCases.userId, f.userId) : undefined,
+            f.after ? sql`(date_trunc('milliseconds', ${complianceCases.openedAt}), ${complianceCases.id}) > (${iso(f.after.at)}::timestamptz, ${f.after.id}::uuid)` : undefined,
+          ),
+        )
+        .orderBy(sql`date_trunc('milliseconds', ${complianceCases.openedAt})`, asc(complianceCases.id))
+        .limit(f.limit);
+      return rows.map((r) => ({ ...r }));
+    },
+
+    async recoveryCodeBuckets(userId, at) {
+      const rows = await tx
+        .select({ id: recoveryAttempts.id })
+        .from(recoveryAttempts)
+        .where(and(eq(recoveryAttempts.userId, userId), gt(recoveryAttempts.expiresAt, at)))
+        .orderBy(asc(recoveryAttempts.createdAt), asc(recoveryAttempts.id));
+      return rows.map((r) => `recovery:code:${r.id}`);
+    },
+
     async complianceCase(id) {
       if (!UUID.test(id)) return null;
       const [r] = await tx.select().from(complianceCases).where(eq(complianceCases.id, id));
@@ -374,7 +439,8 @@ export function createConsoleRepo(tx: Tx): ConsoleRepo {
         const p = prefixPattern(f.q);
         conds.push(sql`(lower(a.action) like ${p} or lower(a.subject_id) like ${p} or lower(coalesce(a.target, '')) like ${p})`);
       }
-      if (f.by === "cli") conds.push(sql`a.admin_id is null`);
+      // The ops CLI's rows: no console admin, and not an expiry's (the system's).
+      if (f.by === "cli") conds.push(sql`a.admin_id is null and a.actor <> 'system'`);
       else if (f.by !== undefined) {
         if (!UUID.test(f.by)) return [];
         conds.push(sql`a.admin_id = ${f.by}::uuid`);

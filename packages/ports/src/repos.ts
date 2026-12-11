@@ -1749,6 +1749,16 @@ export interface ConsoleRepo {
   verifiedIds(userId: string): Promise<{ nin: boolean; bvn: boolean }>;
   /** The user's unresolved discrepancies, newest first. */
   openReconCasesOf(userId: string): Promise<ReconCase[]>;
+  /** Discrepancies, newest first (`openedAt`), a page at a time. */
+  reconCases(f: { status?: ReconCaseStatus; severity?: ReconCaseSeverity; before?: ConsoleCursor; limit: number }): Promise<ReconCase[]>;
+  /** Adjustments, newest first (`proposedAt`), a page at a time. */
+  adjustments(f: { status?: AdjustmentStatus; before?: ConsoleCursor; limit: number }): Promise<Adjustment[]>;
+  /** Adjustments by id, in one query (unknown ids are left out). */
+  adjustmentsById(ids: string[]): Promise<Map<string, Adjustment>>;
+  /** Compliance cases, oldest first (`openedAt`), a page at a time: `after` is the last row of the page before. */
+  complianceCases(f: { status?: "open" | "closed"; userId?: string; after?: ConsoleCursor; limit: number }): Promise<ComplianceCase[]>;
+  /** The code bucket (`recovery:code:{attemptId}`) of each of the user's recovery attempts not yet expired at `at`. */
+  recoveryCodeBuckets(userId: string, at: Date): Promise<string[]>;
   complianceCase(id: string): Promise<ComplianceCase | null>;
   /** Usernames by user id (unknown ids are left out). */
   userNames(ids: string[]): Promise<Map<string, string>>;
@@ -1758,7 +1768,7 @@ export interface ConsoleRepo {
   reconCaseSerials(ids: string[]): Promise<Map<string, string>>;
   /**
    * Newest first. `q`: the action, subject or target starts with it (case-insensitive). `by`: an admin id, or `cli` for
-   * the rows no console admin wrote.
+   * the rows the ops CLI wrote (no console admin, and not the system's: an expiry's actor is `system`).
    */
   audit(f: { q?: string; by?: string; category?: AuditCategory; before?: ConsoleCursor; limit: number }): Promise<ConsoleAuditRow[]>;
   /** Every stored version of `kind`, oldest first, without its value (read it with `ConfigRepo.atVersion`). */

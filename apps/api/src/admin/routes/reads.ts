@@ -40,7 +40,7 @@ const params = <K extends string>(c: Context<AdminAppEnv>, names: readonly K[]):
 };
 
 /**
- * The console's reads (Task 14). Every route needs a session and `view`; the audit log `audit.read`. They answer with
+ * The console's reads (Task 14). Every route needs a session and `view`; the audit log `audit.read` as well, and the passkeys `passkeys.own`. They answer with
  * the view types of `@settle/contracts` (amounts as micro-USD strings, each view with the viewer's `actions`), and
  * never a full contact, account number or ID number. A compliance case read that opens sealed data writes its
  * `case:read` audit row in the read's transaction.
@@ -63,14 +63,14 @@ export function readRoutes(deps: AdminDeps): Hono<AdminAppEnv> {
   });
   app.get("/journal/:entryId", ...view, async (c) => c.json(unwrap(await readJournalEntry(d, c.get("admin"), c.req.param("entryId")))));
   app.get("/recon/runs", ...view, async (c) => c.json(unwrap(await readReconRuns(d, c.get("admin")))));
-  app.get("/recon/cases", ...view, async (c) => c.json(unwrap(await readReconCases(d, c.get("admin"), params(c, ["status", "severity"])))));
+  app.get("/recon/cases", ...view, async (c) => c.json(unwrap(await readReconCases(d, c.get("admin"), params(c, ["status", "severity", "cursor"])))));
   app.get("/recon/cases/:serial", ...view, async (c) => c.json(unwrap(await readReconCase(d, c.get("admin"), c.req.param("serial")))));
-  app.get("/adjustments", ...view, async (c) => c.json(unwrap(await readAdjustments(d, c.get("admin"), params(c, ["status"])))));
-  app.get("/cases", ...view, async (c) => c.json(unwrap(await readCases(d, c.get("admin"), params(c, ["status"])))));
+  app.get("/adjustments", ...view, async (c) => c.json(unwrap(await readAdjustments(d, c.get("admin"), params(c, ["status", "cursor"])))));
+  app.get("/cases", ...view, async (c) => c.json(unwrap(await readCases(d, c.get("admin"), params(c, ["status", "cursor"])))));
   app.get("/cases/:id", ...view, async (c) => c.json(unwrap(await readCase(d, c.get("admin"), c.req.param("id")))));
-  app.get("/audit", signedIn, requirePerm("audit.read"), async (c) => c.json(unwrap(await readAudit(d, c.get("admin"), params(c, ["q", "by", "category", "cursor"])))));
+  app.get("/audit", ...view, requirePerm("audit.read"), async (c) => c.json(unwrap(await readAudit(d, c.get("admin"), params(c, ["q", "by", "category", "cursor"])))));
   app.get("/team", ...view, async (c) => c.json(unwrap(await readTeam(d, c.get("admin")))));
-  app.get("/passkeys", signedIn, requirePerm("passkeys.own"), async (c) => c.json(unwrap(await readPasskeys(d, c.get("admin")))));
+  app.get("/passkeys", ...view, requirePerm("passkeys.own"), async (c) => c.json(unwrap(await readPasskeys(d, c.get("admin")))));
   app.get("/config", ...view, async (c) => c.json(unwrap(await readConfig(d, c.get("admin")))));
   app.get("/config/:kind/history", ...view, async (c) => c.json(unwrap(await readConfigHistory(d, c.get("admin"), c.req.param("kind")))));
 

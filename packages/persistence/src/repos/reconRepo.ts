@@ -41,7 +41,7 @@ const toRun = (r: typeof reconRuns.$inferSelect): ReconRun => ({
   chainTotal: r.chainTotal === null ? null : usd(r.chainTotal),
 });
 
-const toCase = (r: typeof reconCases.$inferSelect): ReconCase => ({
+export const toCase = (r: typeof reconCases.$inferSelect): ReconCase => ({
   id: r.id,
   serial: r.serial,
   kind: r.kind,
