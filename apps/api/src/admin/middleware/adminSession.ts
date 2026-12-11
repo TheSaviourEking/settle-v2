@@ -1,5 +1,5 @@
 import { resolveAdmin } from "@settle/application";
-import { can, type AdminPermission } from "@settle/contracts";
+import { can, NEEDS_SUDO, type AdminPermission } from "@settle/contracts";
 import { randomUUID } from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -73,3 +73,21 @@ export const requireSudo =
     }
     await next();
   };
+
+/**
+ * Every console write's gate, in order: a session (CSRF first), the role holding `p` (D16), and a passkey check in
+ * the last 5 minutes when `p` needs one (`NEEDS_SUDO`, D15: every write but a note and an escalation).
+ */
+export const requireWrite = (deps: Pick<AdminDeps, "env" | "uow" | "clock">, p: AdminPermission): MiddlewareHandler<AdminAppEnv> => {
+  const signedIn = requireAdmin(deps);
+  const perm = requirePerm(p);
+  const sudo = requireSudo(deps);
+  return async (c, next) => {
+    await signedIn(c, async () => {
+      await perm(c, async () => {
+        if (NEEDS_SUDO.has(p)) await sudo(c, next);
+        else await next();
+      });
+    });
+  };
+};

@@ -4,8 +4,12 @@ import { handleError, handleNotFound } from "../middleware/errors.js";
 import { API_BODY_LIMIT, limitBody } from "../middleware/rawBody.js";
 import { requestLog } from "../middleware/requestLog.js";
 import { authRoutes } from "./routes/auth.js";
+import { caseRoutes } from "./routes/cases.js";
 import { configRoutes } from "./routes/config.js";
 import { readRoutes } from "./routes/reads.js";
+import { reconRoutes } from "./routes/recon.js";
+import { teamRoutes } from "./routes/team.js";
+import { userRoutes } from "./routes/users.js";
 import type { AdminAppEnv, AdminDeps } from "./types.js";
 
 /** Real errors go to `logger.error`; a rejection's detail text is only a warning. */
@@ -39,6 +43,10 @@ export function createAdminApp(deps: AdminDeps): Hono<AdminAppEnv> {
   v1.route("/", authRoutes(deps));
   v1.route("/", configRoutes(deps));
   v1.route("/", readRoutes(deps));
+  v1.route("/", userRoutes(deps));
+  v1.route("/", reconRoutes(deps));
+  v1.route("/", caseRoutes(deps));
+  v1.route("/", teamRoutes(deps));
 
   app.route("/v1", v1);
   return app;

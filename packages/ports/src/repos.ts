@@ -1639,6 +1639,12 @@ export interface AdminRepo {
    * has no admin-table access), so the application calls this when it creates a challenge or a session.
    */
   purgeExpired(now: Date, limit: number): Promise<{ challenges: number; sessions: number; invites: number }>;
+  /**
+   * Ends a user's code lockouts: deletes every `rate_events` row of their sign-in code buckets
+   * (`code:contact:{kind}:{value}`, one per contact they hold), their step-up bucket (`stepup:user:{id}`) and each of
+   * their recovery attempts' code buckets (`recovery:code:{attemptId}`). Returns how many events it deleted.
+   */
+  unlockCodes(userId: string): Promise<number>;
   insertNote(n: { id: string; userId: string; adminId: string; text: string; createdAt: Date }): Promise<void>;
   /** Newest first. */
   notesOf(userId: string): Promise<AdminNote[]>;

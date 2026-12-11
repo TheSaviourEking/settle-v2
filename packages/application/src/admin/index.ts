@@ -44,3 +44,20 @@ export {
   readUsers,
   type ReadDeps,
 } from "./reads.js";
+export {
+  addUserNote,
+  closeComplianceCase,
+  confirmContactsFromConsole,
+  decideComplianceCase,
+  escalateReconCase,
+  freezeUser,
+  releaseHeldRecovery,
+  reprovisionUserWallet,
+  requestReconRun,
+  resolveReconCase,
+  REVEAL_LIMIT,
+  revealUserField,
+  unfreezeFromConsole,
+  unlockUserCodes,
+  type UserActionDeps,
+} from "./userActions.js";

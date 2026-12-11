@@ -257,3 +257,24 @@ describe("AdminRepo: notes", () => {
     await expect(t.uow.run((r) => r.admin.notesOf(ADA))).rejects.toThrow();
   });
 });
+
+describe("AdminRepo: unlockCodes", () => {
+  it("deletes the user's contact, step-up and recovery code buckets, and nobody else's", async () => {
+    const BOB = newId();
+    const attempt = newId();
+    await t.owner`insert into users (id, username, display_name) values (${BOB}, 'bob', 'Bob')`;
+    await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@example.com', ${ADA}), ('phone', '+2348011112222', ${ADA}), ('email', 'bob@example.com', ${BOB})`;
+    await t.adminUow.run(async (r) => {
+      await r.recovery.insertAttempt({ id: attempt, tokenSha256: "e".repeat(64), expiresAt: min(30), createdAt: NOW });
+      await r.recovery.advanceAttempt(attempt, "bank", { step: "identity", userId: ADA });
+    });
+    const mine = ["code:contact:email:ada@example.com", "code:contact:phone:+2348011112222", `stepup:user:${ADA}`, `recovery:code:${attempt}`];
+    const theirs = ["code:contact:email:bob@example.com", `stepup:user:${BOB}`, "route:cashout:user:x"];
+    for (const bucket of [...mine, ...theirs]) await t.owner`insert into rate_events (bucket, at) values (${bucket}, ${NOW}), (${bucket}, ${NOW})`;
+    expect(await t.adminUow.run((r) => r.admin.unlockCodes(ADA))).toBe(8);
+    const left = await t.owner<{ bucket: string }[]>`select distinct bucket from rate_events order by bucket`;
+    expect(left.map((x) => x.bucket)).toEqual([...theirs].sort());
+    expect(await t.adminUow.run((r) => r.admin.unlockCodes(ADA))).toBe(0);
+    expect(await t.adminUow.run((r) => r.admin.unlockCodes("nope"))).toBe(0);
+  });
+});

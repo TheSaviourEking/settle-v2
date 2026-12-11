@@ -1,7 +1,7 @@
 import type { Admin, AdminNote, AdminPasskey, AdminRepo, AdminSession } from "@settle/ports";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
-import { adminInvites, adminNotes, adminPasskeys, admins, adminSessions, webauthnChallenges } from "../schema/index.js";
+import { adminInvites, adminNotes, adminPasskeys, admins, adminSessions, contacts, rateEvents, recoveryAttempts, webauthnChallenges } from "../schema/index.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -281,6 +281,15 @@ export function createAdminRepo(tx: Tx): AdminRepo {
         )
         .returning({ adminId: adminInvites.adminId });
       return { challenges: challenges.length, sessions: sessions.length, invites: invites.length };
+    },
+
+    async unlockCodes(userId) {
+      if (!UUID.test(userId)) return 0;
+      const held = await tx.select({ kind: contacts.kind, value: contacts.value }).from(contacts).where(eq(contacts.userId, userId));
+      const attempts = await tx.select({ id: recoveryAttempts.id }).from(recoveryAttempts).where(eq(recoveryAttempts.userId, userId));
+      const buckets = [...held.map((c) => `code:contact:${c.kind}:${c.value}`), `stepup:user:${userId}`, ...attempts.map((a) => `recovery:code:${a.id}`)];
+      const gone = await tx.delete(rateEvents).where(inArray(rateEvents.bucket, buckets)).returning({ bucket: rateEvents.bucket });
+      return gone.length;
     },
 
     async insertNote(n) {
