@@ -21,6 +21,9 @@ jobs:
       - run: pnpm db:up
       - run: pnpm turbo build typecheck lint test
       - run: pnpm depcruise
+      # tools/deploy.test.ts runs `caddy adapt` on deploy/Caddyfile in this image; with CI=true a missing image fails it.
+      - run: docker pull caddy:2.10.2
+      - run: pnpm test:tools
       - run: pnpm --filter @settle/web exec playwright install --with-deps chromium
       # The harness creates its database and runs the migrator (--with-fakes, the only step given the
       # owner URL), then starts the api, worker and web, all on fakes.

@@ -61,7 +61,14 @@ cd "/srv/settle/$ENVIRONMENT/repo"
 
 # Preflight, before anything is fetched or built: what the admin console (admin-api and Caddy's admin hosts)
 # needs on the host. Compose would otherwise fail late, at `run migrate`, on the missing env file.
-admin_host() { sed -n "s/^$1=//p" deploy/.env 2>/dev/null | head -1 | sed 's/[[:space:]]#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//'; }
+# A value as Compose reads it, for this check: CR dropped (a CRLF file), an inline comment and the surrounding blanks
+# cut, then one pair of matching quotes removed, so KEY="" and KEY='' count as empty.
+admin_host() {
+  local v
+  v="$(sed -n "s/^$1=//p" deploy/.env 2>/dev/null | head -1 | tr -d '\r' | sed 's/[[:space:]]#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
+  case "$v" in \"*\") v="${v#\"}"; v="${v%\"}" ;; \'*\') v="${v#\'}"; v="${v%\'}" ;; esac
+  printf '%s' "$v"
+}
 missing=()
 [ -f "deploy/env/$ENVIRONMENT.admin.env" ] || missing+=("deploy/env/$ENVIRONMENT.admin.env (copy deploy/env/$ENVIRONMENT.admin.env.example and fill it in)")
 for key in PROD_ADMIN_HOST STAGING_ADMIN_HOST; do

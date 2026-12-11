@@ -28,6 +28,13 @@ function run(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; input
   });
 }
 
+/**
+ * Probed once, at collection time: can this machine run `caddy adapt` in caddy:2.10.2 without pulling? On CI (CI=true)
+ * the workflow pulls it first, so a missing image there fails the test instead of skipping it.
+ */
+const CADDY_IMAGE_HERE =
+  process.env["CI"] === "true" || (await run("docker", ["image", "inspect", "caddy:2.10.2"]).catch(() => ({ status: 1 }))).status === 0;
+
 type Service = Record<string, any>;
 const merge = (a: any, b: any): any => {
   if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b];
@@ -307,10 +314,9 @@ describe("Caddy: the admin console", () => {
     }
   });
 
-  it("caddy:2.10.2 loads the Caddyfile and routes each host in the intended order, when docker and that image are here", async () => {
-    // Never pulls: without docker or the image locally, the structural checks above still hold.
-    const probe = await run("docker", ["image", "inspect", "caddy:2.10.2"]).catch(() => ({ status: 1, stdout: "", stderr: "" }));
-    if (probe.status !== 0) return;
+  // CI pulls the image (.github/workflows/ci.yml), so there the test always runs; locally, without docker or the image,
+  // it shows as skipped with the reason in its name, never as a silent pass.
+  it.skipIf(!CADDY_IMAGE_HERE)(`caddy:2.10.2 loads the Caddyfile and routes each host in the intended order${CADDY_IMAGE_HERE ? "" : " (SKIPPED: docker or the caddy:2.10.2 image is not here; run docker pull caddy:2.10.2)"}`, async () => {
     const hosts = { PROD_HOST: "v2.example.test", STAGING_HOST: "v2-staging.example.test", PROD_ADMIN_HOST: "admin.example.test", STAGING_ADMIN_HOST: "v2-staging-admin.example.test" };
     const r = await run(
       "docker",
@@ -805,6 +811,22 @@ describe("deploy.sh preflight: the admin console's host prerequisites", () => {
     expect(commented.err).toMatch(/STAGING_ADMIN_HOST/);
   });
 
+  it("a quoted empty admin host counts as missing, and a CRLF deploy/.env is read like an LF one", async () => {
+    for (const v of ['""', "''", '"" # later']) {
+      const r = await remoteRun("staging", { dotenv: `STAGING_ADMIN_HOST=${v}\nPROD_ADMIN_HOST=pa.example.test\n`, omit: ["STAGING_ADMIN_HOST", "PROD_ADMIN_HOST"] });
+      expect(r.status, v).toBe(2);
+      expect(r.err, v).toMatch(/STAGING_ADMIN_HOST in deploy\/\.env/);
+      expect(r.err, v).not.toMatch(/PROD_ADMIN_HOST in deploy\/\.env/);
+    }
+    // A bare CR (an editor on Windows) is not a host.
+    const cr = await remoteRun("staging", { dotenv: "STAGING_ADMIN_HOST=\r\nPROD_ADMIN_HOST=pa.example.test\r\n", omit: ["STAGING_ADMIN_HOST", "PROD_ADMIN_HOST"] });
+    expect(cr.status).toBe(2);
+    expect(cr.err).toMatch(/STAGING_ADMIN_HOST in deploy\/\.env/);
+    // Real hosts, quoted or with CRLF endings, pass.
+    const ok = await remoteRun("staging", { dotenv: 'STAGING_ADMIN_HOST="sa.example.test"\r\nPROD_ADMIN_HOST=pa.example.test\r\n', omit: ["STAGING_ADMIN_HOST", "PROD_ADMIN_HOST"] });
+    expect(ok.status, ok.err).toBe(0);
+  });
+
   it("names every missing prerequisite at once, with the environment's own admin env file", async () => {
     const r = await remoteRun("production", { omit: ["admin.env", "PROD_ADMIN_HOST", "STAGING_ADMIN_HOST"] });
     expect(r.status).toBe(2);
@@ -852,6 +874,16 @@ describe("deploy.sh reports the host's failure stage", () => {
     expect(r.status).toBe(4);
     expect(r.err).toMatch(/after `up -d` had started/);
     expect(r.err).not.toMatch(/still running/);
+  });
+});
+
+describe(".github/workflows/ci.yml", () => {
+  it("runs the tools tests with the caddy:2.10.2 image pulled first, so the caddy adapt check runs in CI", async () => {
+    const steps = (yaml(".github/workflows/ci.yml").jobs.verify.steps as Array<{ run?: string }>).map((x) => x.run ?? "");
+    const pull = steps.findIndex((r) => /^docker pull caddy:2\.10\.2$/.test(r.trim()));
+    const tools = steps.findIndex((r) => /pnpm test:tools/.test(r));
+    expect(pull).toBeGreaterThanOrEqual(0);
+    expect(tools).toBeGreaterThan(pull);
   });
 });
 
@@ -1040,6 +1072,13 @@ describe("docs", () => {
     for (const n of ["ops:admin:invite", "alert:true", "v2-staging-admin.settleme.cash", "admin.settleme.cash", "#t=", "DATABASE_ADMIN_PASSWORD", "redir * /admin", "new email"]) {
       expect(admin, n).toContain(n);
     }
+    // The hand-added Dallas admin block carries what V2's (site) snippet sets on every host.
+    const site = /\(site\) \{\n([\s\S]*?)\n\}/.exec(read("deploy/Caddyfile"))?.[1] ?? "";
+    for (const line of ["encode zstd gzip", 'Strict-Transport-Security "max-age=31536000; includeSubDomains"', 'X-Content-Type-Options "nosniff"', 'Referrer-Policy "strict-origin-when-cross-origin"', `Content-Security-Policy "frame-ancestors 'none'"`, "-Server", "max_size 1MB"]) {
+      expect(site, line).toContain(line);
+      expect(admin, line).toContain(line);
+    }
+    expect(admin).not.toMatch(/trusted_proxies\s+\S/);
     const server = read("docs/runbooks/server.md");
     const deploy = read("docs/runbooks/deploy.md");
     for (const n of ["STAGING_ADMIN_HOST", "PROD_ADMIN_HOST", "admin-api", "192m", "DATABASE_ADMIN_URL", "ADMIN_ORIGIN", "ADMIN_RP_ID", "Dallas"]) {
