@@ -95,7 +95,10 @@ maker may cancel their own proposal. Approval posts the entry and records it on 
   its case.
 - One live adjustment per case: a case with a proposal waiting refuses another.
 - Anything that would take a user's available balance below zero is refused (`debit_user`, or reversing a credit
-  they have spent). There is no debt; escalate to the founder.
+  they have spent). There is no debt; escalate to the founder. The same holds for `settle:fee_wallet` and each
+  `holder:` account in the ledger: an approval that would take one below zero is refused.
+- **Hold the surplus** (`holder_surplus`) and **Settle covers the shortfall** (`holder_loss`) linked to a wallet case must name that case's holder and move at
+  most the case's amount (its latest run's difference).
 - Users are not told about corrections.
 - **Reverse** (on an approved adjustment's detail, Ledger screen) proposes the exact negation of what it posted; it
   needs a checker like any other. A reversal cannot itself be reversed, and an adjustment can be reversed once.
