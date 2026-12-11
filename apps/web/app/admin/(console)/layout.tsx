@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AdminContext, type AdminSession } from "../../../components/admin/AdminContext";
 import { ErrorBanner } from "../../../components/admin/ErrorBanner";
+import { KillBanner } from "../../../components/admin/KillBanner";
 import { ThemeSeg } from "../../../components/admin/ThemeSeg";
 import { Toast } from "../../../components/admin/Toast";
 import { ApiError } from "../../../lib/api";
@@ -225,6 +226,7 @@ export default function ConsoleLayout({ children }: { children: ReactNode }) {
   const [meFailed, setMeFailed] = useState(false);
   const [menu, setMenu] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [killTick, setKillTick] = useState(0);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const loadMe = useCallback(() => {
@@ -243,7 +245,7 @@ export default function ConsoleLayout({ children }: { children: ReactNode }) {
     toastTimer.current = setTimeout(() => setToastMsg(null), 3600);
   }, []);
   const session = useMemo<AdminSession | null>(
-    () => (me ? { me, toast, setSudoUntil: (sudoUntil: string) => setMe((m) => (m ? { ...m, sudoUntil } : m)) } : null),
+    () => (me ? { me, toast, setSudoUntil: (sudoUntil: string) => setMe((m) => (m ? { ...m, sudoUntil } : m)), killChanged: () => setKillTick((n) => n + 1) } : null),
     [me, toast],
   );
 
@@ -282,6 +284,7 @@ export default function ConsoleLayout({ children }: { children: ReactNode }) {
           </div>
         </header>
         <main className="main" id="main" tabIndex={-1}>
+          {me ? <KillBanner tick={`${path}:${killTick}`} /> : null}
           {meFailed ? <ErrorBanner title="Couldn’t load your session" body="Nothing has changed. Check your connection and try again." onRetry={loadMe} /> : null}
           {session ? <AdminContext.Provider value={session}>{children}</AdminContext.Provider> : null}
         </main>

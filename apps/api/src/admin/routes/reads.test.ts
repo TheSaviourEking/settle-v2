@@ -46,7 +46,8 @@ beforeAll(async () => {
 beforeEach(async () => {
   clock = new FixedClock(NOW);
   lines = [];
-  for (const [kind, value] of [["fee_schedule", { cashoutFeeBps: 80 }], ["limit_tiers", LIMITS], ["risk_settings", RISK]] as const) {
+  const flags = { payoutsPaused: false, offrampFromAccount: false, sendsPaused: false, withdrawalsEnabled: false, tier2Enabled: true, tier3Enabled: false, recoveryEnabled: true, tier2RequiresBvn: true };
+  for (const [kind, value] of [["fee_schedule", { cashoutFeeBps: 80 }], ["limit_tiers", LIMITS], ["risk_settings", RISK], ["feature_flags", flags]] as const) {
     await api.t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values (${kind}, 1, ${api.t.owner.json(value as never)}, '1970-01-01', 'seed', 'test')`;
   }
   await api.t.owner`insert into users (id, username, display_name, wallet_status, tier) values (${ADA}, 'ada', 'Ada Obi', 'ready', 2)`;
