@@ -93,7 +93,7 @@ export const riskSettingsShape = z
     reconStuckSeconds: z.number().int().min(300).max(86_400).default(1_800),
     /** Reconciliation: the most a payout's actual network cost may differ from its quoted cost before it is a difference. */
     reconPayoutFeeAllowanceUsd: usdString.default("0.50"),
-    /** An adjustment above this needs an Owner to approve it. */
+    /** An adjustment of this amount or more needs an Owner to approve it. */
     adjustmentOwnerAboveUsd: usdString.default("100.00"),
     /** The largest adjustment that can be proposed; a proposal above it is refused. */
     adjustmentMaxUsd: usdString.default("10000.00"),

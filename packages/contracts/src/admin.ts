@@ -81,7 +81,7 @@ export const CONFIG_EDITABLE: readonly ConfigEditable[] = [
   row("risk_settings", ["reconInfoBelowUsd"], "Ignore differences below", "A reconciliation difference below this is noted and opens no case.", "usd", 0.01, USD_MAX),
   row("risk_settings", ["reconStuckSeconds"], "Report as stuck after", "A payout or send still in flight after this long is reported as stuck.", "seconds", 300, 86_400),
   row("risk_settings", ["reconPayoutFeeAllowanceUsd"], "Payout cost allowance", "The most a payout's real cost may differ from its quoted cost before it is a difference.", "usd", 0.01, USD_MAX),
-  row("risk_settings", ["adjustmentOwnerAboveUsd"], "Owner approval above", "An adjustment above this needs an Owner to approve it.", "usd", 0.01, USD_MAX, "team.manage"),
+  row("risk_settings", ["adjustmentOwnerAboveUsd"], "Owner approval above", "An adjustment of this amount or more needs an Owner to approve it.", "usd", 0.01, USD_MAX, "team.manage"),
   row("risk_settings", ["adjustmentMaxUsd"], "Largest adjustment", "A proposed adjustment above this is refused.", "usd", 0.01, USD_MAX, "team.manage"),
 ];
 
