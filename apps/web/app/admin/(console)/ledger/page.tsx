@@ -229,7 +229,11 @@ function AdjustmentDrawer({ a, onClose, onChanged, onOpen }: { a: AdjustmentView
           <p>{ADJ.mine}</p>
         </div>
       ) : null}
-      {a.status === "approved" && a.reverseBlocked ? (
+      {a.status === "approved" && a.liveReversal ? (
+        <div className="ro" role="note">
+          <p>{ADJ.reversedBy(a.liveReversal)}</p>
+        </div>
+      ) : a.status === "approved" && a.reverseBlocked ? (
         <div className="ro" role="note">
           <p>{a.reverseBlocked}</p>
         </div>

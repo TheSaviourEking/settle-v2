@@ -255,10 +255,14 @@ describe("contactsConfirm", () => {
 
 describe("reverseOffered", () => {
   it("offers Reverse on an approved adjustment unless its case's suspense refuses it", () => {
-    expect(reverseOffered({ status: "approved", template: "holder_surplus", reverseBlocked: null })).toBe(true);
-    expect(reverseOffered({ status: "approved", template: "holder_surplus", reverseBlocked: "D-1001 holds only $6.00 there" })).toBe(false);
-    expect(reverseOffered({ status: "approved", template: "reverse", reverseBlocked: null })).toBe(false);
-    expect(reverseOffered({ status: "proposed", template: "credit_user", reverseBlocked: null })).toBe(false);
+    expect(reverseOffered({ status: "approved", template: "holder_surplus", reverseBlocked: null, liveReversal: null })).toBe(true);
+    expect(reverseOffered({ status: "approved", template: "holder_surplus", reverseBlocked: "D-1001 holds only $6.00 there", liveReversal: null })).toBe(false);
+    expect(reverseOffered({ status: "approved", template: "reverse", reverseBlocked: null, liveReversal: null })).toBe(false);
+    expect(reverseOffered({ status: "proposed", template: "credit_user", reverseBlocked: null, liveReversal: null })).toBe(false);
+  });
+
+  it("offers no Reverse while a reversal is proposed or approved", () => {
+    expect(reverseOffered({ status: "approved", template: "credit_user", reverseBlocked: null, liveReversal: "ADJ-1002" })).toBe(false);
   });
 });
 

@@ -407,6 +407,44 @@ describe("a surplus case's suspense", () => {
   });
 });
 
+describe("an adjustment's live reversal", () => {
+  it("names a proposed or approved reversal, and none once it is rejected", async () => {
+    const sudo = (a: AdminCaller): AdminCaller => ({ ...a, sudoUntil: new Date(NOW.getTime() + 300_000) });
+    const maker = sudo(await caller("operations"));
+    const checker = sudo(await caller("owner"));
+    await t.uow.run(async (r) => {
+      await r.ledger.ensureAccount(HOLDER, "holder");
+      await r.ledger.ensureAccount(userAvailable(ADA), "user_available");
+    });
+    const adeps = { uow: t.adminUow, clock: new FixedClock(NOW) };
+    const propose = async (spec: AdjustmentSpec | { template: "reverse"; of: string }) => {
+      const p = await proposeAdjustment(adeps, maker, { spec, reason: "missed deposit" });
+      if (p.kind !== "ok") throw new Error(JSON.stringify(p));
+      return p.value.serial;
+    };
+    const decide = async (serial: string, decision: "approve" | "reject") => {
+      const d = await decideAdjustment(adeps, checker, { serial, decision, note: "checked" });
+      if (d.kind !== "ok") throw new Error(JSON.stringify(d));
+    };
+    const liveOf = async (serial: string) => {
+      const l = await readAdjustments(deps(), maker, {});
+      if (l.kind !== "ok") throw new Error("adjustments");
+      return l.value.items.find((x) => x.serial === serial)?.liveReversal;
+    };
+    const original = await propose({ template: "credit_user", userId: ADA, holderKey: HOLDER, amount: usd(5n * M) });
+    await decide(original, "approve");
+    expect(await liveOf(original)).toBeNull();
+    const first = await propose({ template: "reverse", of: original });
+    expect(await liveOf(original)).toBe(first);
+    expect(await liveOf(first)).toBeNull();
+    await decide(first, "reject");
+    expect(await liveOf(original)).toBeNull();
+    const second = await propose({ template: "reverse", of: original });
+    await decide(second, "approve");
+    expect(await liveOf(original)).toBe(second);
+  });
+});
+
 describe("actions follow state", () => {
   it("a user's actions follow freeze, lockout and wallet state", async () => {
     const owner = await caller("owner");

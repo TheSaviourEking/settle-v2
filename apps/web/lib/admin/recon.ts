@@ -59,11 +59,12 @@ export const templatesFor = (kind: string): Template[] => [...(TEMPLATES_FOR[kin
 export const caseTemplates = (c: { kind: string; heldSurplus: string | null }): Template[] => templatesFor(c.kind).filter((t) => !(t === "holder_surplus" && c.heldSurplus));
 
 /**
- * Whether an adjustment's drawer offers "Reverse": an approved one that is not itself a reversal and whose case's
- * suspense allows it (`reverseBlocked` says why not; the drawer shows that instead).
+ * Whether an adjustment's drawer offers "Reverse": an approved one that is not itself a reversal, has no live
+ * reversal already (`liveReversal`), and whose case's suspense allows it (`reverseBlocked` says why not; the drawer
+ * shows that instead).
  */
-export const reverseOffered = (a: { status: string; template: string; reverseBlocked: string | null }): boolean =>
-  a.status === "approved" && a.template !== "reverse" && a.reverseBlocked === null;
+export const reverseOffered = (a: { status: string; template: string; reverseBlocked: string | null; liveReversal: string | null }): boolean =>
+  a.status === "approved" && a.template !== "reverse" && a.liveReversal === null && a.reverseBlocked === null;
 
 /** What the form knows about the case: the user (by username), the wallet's holder account, and the amount. */
 export type Subject = { username: string | null; holderKey: string; amount: string | undefined };
@@ -167,6 +168,7 @@ export const ADJ = {
   untold: "Nothing posts until then, and the user is not told.",
   unknownApprover: "Approver unknown: the settings didn't load. Nothing posts until an admin approves it, and the user is not told.",
   onlyHeld: (held: string) => `Only ${usd(held)} is in suspense for this case.`,
+  reversedBy: (serial: string) => `Already reversed by ${serial}. An adjustment is reversed once.`,
   caseCap: (caseAmount: string) => `Hold or write off at most this case's ${usd(caseAmount)}.`,
   mine: "You proposed this. Another admin approves it.",
   notTold: "The user is not told about adjustments.",

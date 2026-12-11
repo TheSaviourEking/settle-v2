@@ -570,6 +570,13 @@ export async function readAdjustments(deps: ReadDeps, a: AdminCaller, f: { statu
       const refusal = heldRefusal(c, await r.adjustments.suspenseHeldForCase(c.id), change, x.serial);
       if (refusal?.kind === "rejected") blocked.set(x.id, refusal.message);
     }
+    // The live (proposed or approved) reversal of each approved one: Reverse is not offered while there is one.
+    const reversals = new Map<string, string>();
+    for (const x of list) {
+      if (x.status !== "approved" || x.template === "reverse") continue;
+      const live = await r.adjustments.liveReversalOf(x.id);
+      if (live) reversals.set(x.id, live.serial);
+    }
     const view = (x: Adjustment): AdjustmentView => {
       const mine = x.proposedBy === a.adminId;
       const big = needsOwner(x.amount, ownerAbove);
@@ -595,6 +602,7 @@ export async function readAdjustments(deps: ReadDeps, a: AdminCaller, f: { statu
         decidedBy: x.decidedBy !== null ? whoOf(x.decidedBy, admins) : x.decidedAt !== null ? "System" : null,
         decidedAt: isoOrNull(x.decidedAt),
         reverseBlocked: blocked.get(x.id) ?? null,
+        liveReversal: reversals.get(x.id) ?? null,
         note: x.decisionNote,
         needsOwner: big,
         mine,

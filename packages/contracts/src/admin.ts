@@ -267,6 +267,8 @@ export type AdjustmentView = {
   decidedBy: string | null;
   /** Why proposing its reversal would be refused for its case (what the case holds in suspense), or null. */
   reverseBlocked: string | null;
+  /** The serial of its live (proposed or approved) reversal, or null: an adjustment is reversed at most once. */
+  liveReversal: string | null;
   decidedAt: string | null;
   note: string | null;
   needsOwner: boolean;
