@@ -8,6 +8,8 @@ export type AdminSession = {
   /** After a passkey check: changes need no new one until this time. */
   setSudoUntil: (iso: string) => void;
   toast: (message: string) => void;
+  /** After a kill switch is used: the console reads the banner again. */
+  killChanged?: () => void;
 };
 
 export const AdminContext = createContext<AdminSession | null>(null);

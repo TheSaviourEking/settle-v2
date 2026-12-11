@@ -101,6 +101,28 @@ describe("config routes", () => {
     expect(await body(cancel)).toEqual({ version: 3, cancelled: { version: 2, effectiveFrom: at } });
   });
 
+  it("GET /v1/config answers each kind's whole value, and a cancelled or killed schedule is no longer scheduled", async () => {
+    const { token } = await signedIn("operations");
+    const get = async () => body(await admin.app.request("/v1/config", { headers: { cookie: `__Host-settle_admin=${token}` } }));
+    const first = await get();
+    expect(first["kinds"]["risk_settings"]).toEqual({ version: 1, effectiveFrom: "1970-01-01T00:00:00.000Z", value: RISK, scheduled: null });
+    expect(first["kinds"]["feature_flags"]["value"]).toEqual(FLAGS);
+    const at = new Date(NOW.getTime() + 2 * DAY).toISOString();
+    expect((await post("/v1/config/fee_schedule", { value: { cashoutFeeBps: 120 }, baseVersion: 1, effectiveFrom: at, reason: "Planned rise", confirm: "CONFIRM" }, token)).status).toBe(200);
+    const scheduled = await get();
+    expect(scheduled["kinds"]["fee_schedule"]["scheduled"]).toEqual({ version: 2, at, value: { cashoutFeeBps: 120 } });
+    expect(scheduled["rows"].find((r: { label: string }) => r.label === "Cash-out fee")["scheduled"]).toEqual({ value: "120", at, version: 2 });
+    expect((await post("/v1/config/fee_schedule/cancel-scheduled", { reason: "Rise postponed" }, token)).status).toBe(200);
+    const cancelled = await get();
+    expect(cancelled["kinds"]["fee_schedule"]).toMatchObject({ version: 3, value: FEE, scheduled: null });
+    expect(cancelled["rows"].find((r: { label: string }) => r.label === "Cash-out fee")["scheduled"]).toBeNull();
+    // A kill switch supersedes a scheduled flag change the same way.
+    expect((await post("/v1/config/feature_flags", { value: { ...FLAGS, tier3Enabled: true }, baseVersion: 1, effectiveFrom: at, reason: "Tier three launch", confirm: "CONFIRM" }, token)).status).toBe(200);
+    expect((await get())["kinds"]["feature_flags"]["scheduled"]).toMatchObject({ version: 2, at });
+    expect((await post("/v1/flags/sendsPaused/kill", { on: true, reason: "Chain incident" }, token)).status).toBe(200);
+    expect((await get())["kinds"]["feature_flags"]).toMatchObject({ version: 3, value: { ...FLAGS, sendsPaused: true }, scheduled: null });
+  });
+
   it("operations cannot change adjustmentMaxUsd; an owner can", async () => {
     const ops = await signedIn("operations");
     const json = { value: { ...RISK, adjustmentMaxUsd: "20000.00" }, baseVersion: 1, effectiveFrom: "now", reason: "Thresholds", confirm: "CONFIRM" };

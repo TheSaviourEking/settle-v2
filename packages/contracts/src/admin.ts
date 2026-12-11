@@ -1,4 +1,4 @@
-import type { ConfigKind } from "./config.js";
+import type { ConfigKind, ConfigValueMap } from "./config.js";
 
 export const ADMIN_ROLES = ["owner", "operations", "support", "read_only"] as const;
 export type AdminRole = (typeof ADMIN_ROLES)[number];
@@ -323,7 +323,13 @@ export type ConfigRowView = {
   scheduled: { value: string; at: string; version: number } | null;
 };
 
-export type ConfigView = { actions: AdminPermission[]; rows: ConfigRowView[] };
+/**
+ * One kind as a whole: the version in effect, its whole value (a console change sends the whole value back, with the
+ * key it changed), and the version still to take effect, if one is pending.
+ */
+export type ConfigKindView<V> = { version: number; effectiveFrom: string; value: V; scheduled: { version: number; at: string; value: V } | null };
+
+export type ConfigView = { actions: AdminPermission[]; rows: ConfigRowView[]; kinds: { [K in ConfigKind]: ConfigKindView<ConfigValueMap[K]> } };
 
 export type ConfigHistoryRow = {
   version: number;

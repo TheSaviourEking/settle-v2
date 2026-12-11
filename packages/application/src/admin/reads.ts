@@ -1,5 +1,6 @@
 import {
   CONFIG_EDITABLE,
+  CONFIG_KINDS,
   can,
   isConfigKind,
   ok,
@@ -758,7 +759,9 @@ function leaves(value: unknown, prefix = ""): Map<string, string> {
 
 /**
  * `GET /v1/config`: for each key the console may change (`CONFIG_EDITABLE`), the value in effect, its version and
- * since when, and the version scheduled to take over (the newest one not yet in effect), if any.
+ * since when, and the version scheduled to take over, if any; and each kind's whole value (flags included), which a
+ * console change sends back. A version is scheduled only while it is the newest: a cancel or a kill switch writes a
+ * newer version effective now, and the older future one never takes effect (`ConfigRepo.pendingScheduled`).
  */
 export async function readConfig(deps: ReadDeps, a: AdminCaller): Promise<Outcome<ConfigView>> {
   const g = gate(a);
@@ -767,14 +770,20 @@ export async function readConfig(deps: ReadDeps, a: AdminCaller): Promise<Outcom
   return deps.uow.run(async (r) => {
     type KindState = { value: unknown; version: number; effectiveFrom: Date; scheduled: { value: unknown; at: Date; version: number } | null };
     const byKind = new Map<ConfigKind, KindState>();
-    for (const kind of new Set(CONFIG_EDITABLE.map((e) => e.kind))) {
+    for (const kind of CONFIG_KINDS) {
       const current = await r.config.effective(kind, now);
       const versions = await r.console.configVersions(kind);
       const since = versions.find((v) => v.version === current.version)?.effectiveFrom ?? now;
-      const next = versions.filter((v) => v.effectiveFrom.getTime() > now.getTime()).at(-1);
+      const next = await r.config.pendingScheduled(kind, now);
       const scheduled = next ? { value: (await r.config.atVersion(kind, next.version)).value, at: next.effectiveFrom, version: next.version } : null;
       byKind.set(kind, { value: current.value, version: current.version, effectiveFrom: since, scheduled });
     }
+    const kindView = (kind: ConfigKind) => {
+      const k = byKind.get(kind);
+      if (!k) throw new Error(`config ${kind} was not read`);
+      return { version: k.version, effectiveFrom: iso(k.effectiveFrom), value: k.value, scheduled: k.scheduled ? { version: k.scheduled.version, at: iso(k.scheduled.at), value: k.scheduled.value } : null };
+    };
+    const kinds = Object.fromEntries(CONFIG_KINDS.map((kind) => [kind, kindView(kind)])) as ConfigView["kinds"];
     const rows = CONFIG_EDITABLE.map((e) => {
       const k = byKind.get(e.kind);
       if (!k) throw new Error(`config ${e.kind} was not read`);
@@ -791,7 +800,7 @@ export async function readConfig(deps: ReadDeps, a: AdminCaller): Promise<Outcom
         scheduled: k.scheduled ? { value: valueAt(k.scheduled.value, e.path) ?? "", at: iso(k.scheduled.at), version: k.scheduled.version } : null,
       };
     });
-    return ok({ actions: actionsOf(a.role, VIEW_ACTIONS.config), rows });
+    return ok({ actions: actionsOf(a.role, VIEW_ACTIONS.config), rows, kinds });
   });
 }
 

@@ -5,8 +5,11 @@ import { localTlsOnly } from "./e2e/smokeGuard";
 const E2E_DB = "settle_e2e";
 const BASE = "postgres://settle:settle@localhost:54329";
 const WEB = "http://localhost:3000";
-/** The specs that flip a feature flag every test shares (the `_test/config/flags` overlay): the "flags" project. */
-const FLAG_SPECS = /(withdraw|flags)\.spec\.ts/;
+/**
+ * The specs that flip a feature flag every test shares (the `_test/config/flags` overlay), or change fees, limits and
+ * kill switches from the console (admin/settings): the "flags" project.
+ */
+const FLAG_SPECS = /(withdraw|flags|admin\/settings)\.spec\.ts/;
 /** Against a stack that is already running (Caddy, the images): no servers are started. */
 const EXTERNAL = process.env["E2E_BASE_URL"];
 
