@@ -11,7 +11,7 @@ import {
   userAvailable,
   type AdjustmentSpec,
 } from "@settle/domain";
-import type { Adjustment, AdjustmentTemplate, AuditRow, Clock, ReconCaseEventKind, Repos, StoredAdjustmentSpec, UnitOfWork } from "@settle/ports";
+import type { Adjustment, AdjustmentTemplate, AuditRow, Clock, ReconCase, ReconCaseEventKind, Repos, StoredAdjustmentSpec, UnitOfWork } from "@settle/ports";
 import { checkNote } from "../compliance/notices.js";
 
 /** A proposal this old or older can no longer be decided: the next decision marks it cancelled (`expired`). */
@@ -105,37 +105,65 @@ async function reversalOf(r: Repos, orig: Adjustment, reversalId: string): Promi
 /** What the entry takes out of `settle:suspense` (its debit there), 0 when none. */
 const suspenseDebit = (d: JournalDraft): bigint => d.postings.reduce((n, p) => (p.accountKey === settleSuspense() && p.amount > 0n ? n + p.amount : n), 0n);
 
+/** What the entry changes in `settle:suspense`: positive puts money in (a credit there), negative takes it out. */
+export const suspenseChange = (postings: ReadonlyArray<{ accountKey: string; amount: bigint }>): bigint =>
+  postings.reduce((n, p) => (p.accountKey === settleSuspense() ? n - p.amount : n), 0n);
+
 /** What `settle:suspense` holds now: 0 before the first surplus creates it. */
 const suspenseHeld = async (r: Repos): Promise<bigint> => ((await r.ledger.exists(settleSuspense())) ? r.ledger.balance(settleSuspense()) : 0n);
 
 const suspenseShort = (amount: bigint): Outcome<never> =>
   rejected("ADJUSTMENT_INSUFFICIENT", `Suspense holds less than ${formatUsd(usd(amount))}: an adjustment never takes it below zero.`);
 
+/** The templates that move money into or out of suspense: each belongs to one `wallet_surplus` case. */
+const SUSPENSE_TEMPLATES: ReadonlySet<string> = new Set(["holder_surplus", "suspense_to_user"]);
+
+const notOnSurplusCase = (template: string): Outcome<never> =>
+  rejected("VALIDATION", `A ${template} adjustment is proposed from a wallet surplus case, linked to it.`);
+
 /**
- * A surplus case's "in suspense for this wallet": what the approved adjustments put into suspense for its subject and
- * have not taken out, never more than suspense holds. Null for any other kind of case.
+ * A surplus case's "in suspense for this case" (held): the sum of the suspense postings of the approved adjustments
+ * linked to it, reversals included. Null for any other kind of case.
  */
-export async function caseSuspenseHeld(r: Repos, c: { kind: string; subjectKey: string }): Promise<bigint | null> {
+export async function caseSuspenseHeld(r: Repos, c: { id: string; kind: string }): Promise<bigint | null> {
   if (c.kind !== "wallet_surplus") return null;
-  const put = await r.console.suspensePutBy(c.subjectKey);
-  const total = await suspenseHeld(r);
-  const held = put < total ? put : total;
-  return held > 0n ? held : 0n;
+  return r.adjustments.suspenseHeldForCase(c.id);
+}
+
+/**
+ * The case's held surplus when reversing it is the way out: only while the case holds exactly what it parked (after a
+ * partial move, the reversal would take other cases' money out of suspense and is refused).
+ */
+export async function reversibleSurplus(r: Repos, caseId: string, held: bigint): Promise<Adjustment | null> {
+  const surplus = await r.adjustments.heldSurplusForCase(caseId);
+  return surplus && surplus.amount === held ? surplus : null;
 }
 
 /** Why a second surplus may not be held for the case: it already holds `held` (CONFLICT). */
-const secondSurplus = (caseSerial: string, held: Adjustment): Outcome<never> =>
-  rejected("CONFLICT", `${caseSerial} already holds a surplus in suspense, ${held.serial}. Move it to the user, or reverse ${held.serial}, first.`);
+async function secondSurplus(r: Repos, c: ReconCase, held: Adjustment): Promise<Outcome<never>> {
+  const reversible = await reversibleSurplus(r, c.id, await r.adjustments.suspenseHeldForCase(c.id));
+  return rejected("CONFLICT", `${c.serial} already holds a surplus in suspense, ${held.serial}. Move it to the user${reversible ? `, or reverse ${held.serial},` : ""} first.`);
+}
 
 /**
- * Why `orig` may not be reversed for its case: reversing a move out of suspense puts the money back in suspense for
- * the case it was linked to, and a resolved case cannot reopen (the database refuses it).
+ * Why an adjustment that changes what case `c` holds in suspense by `change` (and, for a reversal, reverses `of`) is
+ * refused, or null:
+ * - a resolved case holds what it held when it resolved, and cannot reopen (the database refuses it): CONFLICT;
+ * - a case never gives out more than it holds: a reversal is CONFLICT (it would take other cases' money out of
+ *   suspense), a move `ADJUSTMENT_INSUFFICIENT`.
+ * Call it with `c` held `FOR UPDATE`.
  */
-async function reopenRefusal(r: Repos, orig: Adjustment): Promise<Outcome<never> | null> {
-  if (orig.template !== "suspense_to_user" || orig.reconCaseId === null) return null;
-  const c = await r.recon.caseForUpdate(orig.reconCaseId);
-  if (c?.status !== "resolved") return null;
-  return rejected("CONFLICT", `Reversing ${orig.serial} would put money back in suspense for ${c.serial}, which is resolved and cannot reopen. Nothing was changed.`);
+export function heldRefusal(c: { serial: string; status: string }, held: bigint, change: bigint, of: string | null): Outcome<never> | null {
+  if (change === 0n) return null;
+  const what = of === null ? "This adjustment" : `Reversing ${of}`;
+  if (c.status === "resolved") {
+    return rejected("CONFLICT", `${what} would ${change > 0n ? "put money back in" : "take money out of"} suspense for ${c.serial}, which is resolved and cannot reopen. Nothing was changed.`);
+  }
+  if (held + change >= 0n) return null;
+  if (of !== null) {
+    return rejected("CONFLICT", `${what} would take ${formatUsd(usd(-change))} out of suspense, but ${c.serial} holds only ${formatUsd(usd(held))} there: the rest is other cases' money. Nothing was changed.`);
+  }
+  return rejected("ADJUSTMENT_INSUFFICIENT", `${c.serial} holds only ${formatUsd(usd(held))} in suspense: an adjustment never takes more than its case holds.`);
 }
 
 /** The original of a reversal, held `FOR UPDATE`. */
@@ -148,9 +176,11 @@ async function lockedOriginal(r: Repos, idOrSerial: string): Promise<Adjustment 
  * The maker's step (D9): records a `proposed` adjustment. Needs `adjustments.propose` (the session's role), a reason
  * that passes `checkNote`, an amount within `adjustmentMaxUsd`, and every account the spec names (a user's available
  * balance, a holder) existing. A `reverse` names an approved, posted adjustment that is not a reversal and has no live
- * reversal (refused `ADJUSTMENT_NOT_PENDING`). A linked case (`reconCaseSerial`), held `FOR UPDATE`, must be
- * unresolved (`RECON_CASE_RESOLVED`) with no other proposed adjustment (`CONFLICT`). A move out of suspense larger
- * than suspense holds is refused (`ADJUSTMENT_INSUFFICIENT`), and gets `adjustment_proposed`. Audits `adjustment:propose` (REC) in the same transaction. Nothing posts until another admin
+ * reversal (refused `ADJUSTMENT_NOT_PENDING`), and is linked to its original's case. `holder_surplus` and
+ * `suspense_to_user` must name a `wallet_surplus` case (`VALIDATION`). A linked case, held `FOR UPDATE`, has no other
+ * proposed adjustment (`CONFLICT`); a resolved one takes nothing that changes what it holds in suspense (`CONFLICT`)
+ * and no template (`RECON_CASE_RESOLVED`). A case gives out no more than it holds (`heldRefusal`), and a move out of
+ * suspense larger than suspense holds is refused (`ADJUSTMENT_INSUFFICIENT`). The case gets `adjustment_proposed`. Audits `adjustment:propose` (REC) in the same transaction. Nothing posts until another admin
  * approves.
  */
 export async function proposeAdjustment(
@@ -165,17 +195,20 @@ export async function proposeAdjustment(
   const id = newId();
   return deps.uow.run(async (r): Promise<Outcome<{ serial: string }>> => {
     let spec: StoredAdjustmentSpec;
+    let draft: JournalDraft;
     // A template's user comes from its spec (the repo's default); a reversal's from its original.
     let userId: { userId: string | null } | Record<string, never> = {};
+    let orig: Adjustment | null = null;
     if (i.spec.template === "reverse") {
-      const orig = await lockedOriginal(r, i.spec.of);
+      orig = await lockedOriginal(r, i.spec.of);
       if (!orig) return rejected("NOT_FOUND", `There is no adjustment ${i.spec.of}.`);
-      const refusal = (await reversalRefusal(r, orig, null)) ?? (await reopenRefusal(r, orig));
+      const refusal = await reversalRefusal(r, orig, null);
       if (refusal) return refusal;
       spec = { template: "reverse", of: orig.id, amount: orig.amount };
       userId = { userId: orig.userId };
+      draft = await reversalOf(r, orig, id);
     } else {
-      let draft: JournalDraft;
+      if (SUSPENSE_TEMPLATES.has(i.spec.template) && i.reconCaseSerial === undefined) return notOnSurplusCase(i.spec.template);
       try {
         draft = adjustmentEntry(i.spec, id);
       } catch (e) {
@@ -185,26 +218,45 @@ export async function proposeAdjustment(
       for (const p of draft.postings) {
         if (!COUNTERPARTS.has(p.accountKey) && !(await r.ledger.exists(p.accountKey))) return rejected("NOT_FOUND", `There is no account ${p.accountKey}.`);
       }
-      // A first look, so a move from an empty suspense is never proposed; approval checks again under the lock.
-      const fromSuspense = suspenseDebit(draft);
-      if (fromSuspense > 0n && (await suspenseHeld(r)) < fromSuspense) return suspenseShort(fromSuspense);
       spec = i.spec;
     }
     const risk = (await r.config.effective("risk_settings", at)).value;
     if (spec.amount > parseUsd(risk.adjustmentMaxUsd)) return rejected("ADJUSTMENT_TOO_LARGE", `An adjustment can be at most $${risk.adjustmentMaxUsd}.`);
-    let reconCaseId: string | null = null;
-    if (i.reconCaseSerial !== undefined) {
+    // The case: a reversal's is its original's; a template's is the one named. Held FOR UPDATE, so two proposals on
+    // one case cannot both pass the checks below.
+    let c: ReconCase | null = null;
+    if (orig) {
+      c = orig.reconCaseId === null ? null : await r.recon.caseForUpdate(orig.reconCaseId);
+      if (orig.reconCaseId !== null && !c) throw new Error(`adjustment ${orig.id} links a missing case`);
+      if (i.reconCaseSerial !== undefined && i.reconCaseSerial !== c?.serial) {
+        return rejected("VALIDATION", `A reversal is linked to its original's case${c ? `, ${c.serial}` : ", and it has none"}.`);
+      }
+    } else if (i.reconCaseSerial !== undefined) {
       const seen = await r.recon.caseBySerial(i.reconCaseSerial);
-      // Held FOR UPDATE, so two proposals on one case cannot both pass the check below.
-      const c = seen ? await r.recon.caseForUpdate(seen.id) : null;
+      c = seen ? await r.recon.caseForUpdate(seen.id) : null;
       if (!c) return rejected("NOT_FOUND", `There is no case ${i.reconCaseSerial}.`);
-      if (c.status === "resolved") return rejected("RECON_CASE_RESOLVED", `Case ${c.serial} is already resolved.`);
+    }
+    if (c) {
+      const change = suspenseChange(draft.postings);
+      if (SUSPENSE_TEMPLATES.has(spec.template) && c.kind !== "wallet_surplus") return notOnSurplusCase(spec.template);
+      if (c.status === "resolved") {
+        const refusal = heldRefusal(c, 0n, change, orig?.serial ?? null);
+        if (refusal) return refusal;
+        if (!orig) return rejected("RECON_CASE_RESOLVED", `Case ${c.serial} is already resolved.`);
+      }
       const pending = await r.adjustments.proposedForCase(c.id);
       if (pending) return rejected("CONFLICT", `Case ${c.serial} already has a pending adjustment, ${pending.serial}. Decide or cancel it first.`);
-      const held = spec.template === "holder_surplus" && c.kind === "wallet_surplus" ? await r.adjustments.heldSurplusForCase(c.id) : null;
-      if (held) return secondSurplus(c.serial, held);
-      reconCaseId = c.id;
+      const held = spec.template === "holder_surplus" ? await r.adjustments.heldSurplusForCase(c.id) : null;
+      if (held) return secondSurplus(r, c, held);
+      if (change < 0n) {
+        const refusal = heldRefusal(c, await r.adjustments.suspenseHeldForCase(c.id), change, orig?.serial ?? null);
+        if (refusal) return refusal;
+      }
     }
+    // A first look, so a move from an empty suspense is never proposed; approval checks again under the lock.
+    const fromSuspense = suspenseDebit(draft);
+    if (fromSuspense > 0n && (await suspenseHeld(r)) < fromSuspense) return suspenseShort(fromSuspense);
+    const reconCaseId = c?.id ?? null;
     const { serial } = await r.adjustments.propose({ id, spec, ...userId, reconCaseId, reason: reason.note, proposedBy: a.adminId, proposedAt: at });
     if (reconCaseId !== null) await r.recon.appendCaseEvent(reconCaseId, { at, actor: a.adminId, event: "adjustment_proposed", detail: { adjustmentId: id, serial } });
     await r.compliance.audit(auditRow(a, at, "adjustment:propose", { serial, template: spec.template, amount: spec.amount }, reason.note));
@@ -223,12 +275,14 @@ export async function proposeAdjustment(
  * 4. The checker's role and status are read from the database here, not from the session: an active admin who may
  *    `adjustments.approve` (`ADMIN_FORBIDDEN`), an owner when `needsOwner` applies (`ADJUSTMENT_NEEDS_OWNER`).
  * 5. Approve: builds the entry (a reversal re-checks its original, held `FOR UPDATE`, and negates the postings stored
- *    under its entry); refuses `RECON_CASE_RESOLVED` when the linked case, held `FOR UPDATE`, was resolved since; refuses
- *    `ADJUSTMENT_INSUFFICIENT` when it would take any user's available balance below zero, read under the user-row
- *    lock (D10: no debt model), or `settle:suspense` below zero, read under its debit lock; creates the settle-side counterparts; then approves, posts and records the entry
- *    (`setEntry`), and resolves a linked case with `adjustment_posted`, except a `holder_surplus` on a
- *    `wallet_surplus` case: that parks the money in suspense and leaves the case open for the move to the user. Reject: marks it `rejected` and appends
- *    `adjustment_rejected`.
+ *    under its entry). The linked case, held `FOR UPDATE`: a suspense template needs a `wallet_surplus` one
+ *    (`VALIDATION`); nothing changes what a resolved case holds (`CONFLICT`), and a template on a case resolved since is
+ *    `RECON_CASE_RESOLVED`; a second held surplus is `CONFLICT`; nothing takes more out of suspense than the case holds
+ *    (`heldRefusal`). Refuses `ADJUSTMENT_INSUFFICIENT` when it would take any user's available balance below zero,
+ *    read under the user-row lock (D10: no debt model), or `settle:suspense` below zero, read under its debit lock;
+ *    creates the settle-side counterparts; then approves, posts and records the entry (`setEntry`), appends
+ *    `adjustment_posted` to a linked case and resolves it: a `wallet_surplus` case only once it holds nothing in
+ *    suspense after the post, any other open case always. Reject: marks it `rejected` and appends `adjustment_rejected`.
  * 6. Audits `adjustment:approve` or `adjustment:reject` (REC).
  * Every refusal but the expiry changes nothing; any failure after the first write rolls everything back.
  */
@@ -281,10 +335,11 @@ export async function decideAdjustment(
     }
 
     let draft: JournalDraft;
+    let orig: Adjustment | null = null;
     if (adj.spec.template === "reverse") {
-      const orig = await lockedOriginal(r, adj.spec.of);
+      orig = await lockedOriginal(r, adj.spec.of);
       if (!orig) throw new Error(`adjustment ${adj.id} reverses a missing adjustment`);
-      const refusal = (await reversalRefusal(r, orig, adj.id)) ?? (await reopenRefusal(r, orig));
+      const refusal = await reversalRefusal(r, orig, adj.id);
       if (refusal) return refusal;
       draft = await reversalOf(r, orig, adj.id);
     } else {
@@ -293,13 +348,23 @@ export async function decideAdjustment(
     // The linked case, held FOR UPDATE: one resolved since the proposal is never corrected twice.
     const linked = adj.reconCaseId === null ? null : await r.recon.caseForUpdate(adj.reconCaseId);
     if (adj.reconCaseId !== null && !linked) throw new Error(`adjustment ${adj.id} links a missing case`);
+    if (SUSPENSE_TEMPLATES.has(adj.template) && linked?.kind !== "wallet_surplus") return notOnSurplusCase(adj.template);
+    const change = suspenseChange(draft.postings);
     if (linked?.status === "resolved") {
-      return rejected("RECON_CASE_RESOLVED", `Case ${linked.serial} was resolved after ${adj.serial} was proposed. Reject or cancel it instead.`);
+      const refusal = heldRefusal(linked, 0n, change, orig?.serial ?? null);
+      if (refusal) return refusal;
+      // A reversal that leaves suspense alone may still post against a resolved case; a template may not.
+      if (!orig) return rejected("RECON_CASE_RESOLVED", `Case ${linked.serial} was resolved after ${adj.serial} was proposed. Reject or cancel it instead.`);
     }
-    // A surplus case holds one surplus at a time: a second would count the same money twice.
-    const parks = adj.template === "holder_surplus" && linked?.kind === "wallet_surplus";
-    const alreadyHeld = parks && linked ? await r.adjustments.heldSurplusForCase(linked.id) : null;
-    if (alreadyHeld && linked) return secondSurplus(linked.serial, alreadyHeld);
+    if (linked) {
+      // A surplus case holds one surplus at a time: a second would count the same money twice.
+      const alreadyHeld = adj.template === "holder_surplus" ? await r.adjustments.heldSurplusForCase(linked.id) : null;
+      if (alreadyHeld) return secondSurplus(r, linked, alreadyHeld);
+      if (change < 0n) {
+        const refusal = heldRefusal(linked, await r.adjustments.suspenseHeldForCase(linked.id), change, orig?.serial ?? null);
+        if (refusal) return refusal;
+      }
+    }
     for (const d of debitedUsers(draft)) {
       await r.accounts.lockCashoutProfile(d.userId);
       if ((await r.ledger.balance(userAvailable(d.userId))) < d.amount) {
@@ -322,9 +387,10 @@ export async function decideAdjustment(
     if (!(await r.adjustments.setEntry(adj.id, entryId))) throw new Error(`adjustment ${adj.id} did not record entry ${entryId}`);
     if (linked) {
       await caseEvent(r, adj, at, a.adminId, "adjustment_posted", { entryId });
-      // A surplus parked in suspense is not yet anyone's: its case stays open until moves to the user empty it.
-      const stillHeld = adj.template === "suspense_to_user" ? ((await caseSuspenseHeld(r, linked)) ?? 0n) : 0n;
-      if (!parks && stillHeld === 0n && !(await r.recon.resolve(linked.serial, { by: a.adminId, note, at, adjustmentId: adj.id }))) throw new Error(`case ${linked.serial} was not resolved under its row lock`);
+      // Money held in suspense is not yet anyone's: a surplus case resolves only once it holds nothing, after any
+      // adjustment. Every other case resolves with its adjustment. A resolved case stays as it is.
+      const resolves = linked.status !== "resolved" && (linked.kind !== "wallet_surplus" || (await r.adjustments.suspenseHeldForCase(linked.id)) === 0n);
+      if (resolves && !(await r.recon.resolve(linked.serial, { by: a.adminId, note, at, adjustmentId: adj.id }))) throw new Error(`case ${linked.serial} was not resolved under its row lock`);
     }
     await r.compliance.audit(auditRow(a, at, "adjustment:approve", audited, note));
     return ok({ status: "approved", entryId });

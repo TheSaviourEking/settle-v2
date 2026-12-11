@@ -433,16 +433,6 @@ export function createConsoleRepo(tx: Tx): ConsoleRepo {
     adjustmentSerials: (ids) => serialsOf(tx, adjustments, ids),
     reconCaseSerials: (ids) => serialsOf(tx, reconCases, ids),
 
-    async suspensePutBy(holderKey) {
-      const [r] = await tx.execute<{ held: string }>(sql`
-        select coalesce(sum(case when a.template = 'holder_surplus' then a.amount else -a.amount end), 0)::text as held
-        from adjustments a left join recon_cases c on c.id = a.recon_case_id
-        where a.status = 'approved'
-          and ((a.template = 'holder_surplus' and (a.spec ->> 'holderKey' = ${holderKey} or c.subject_key = ${holderKey})) or (a.template = 'suspense_to_user' and c.subject_key = ${holderKey}))
-          and not exists (select 1 from adjustments r where r.reverses_id = a.id and r.status = 'approved')`);
-      return BigInt(r?.held ?? "0");
-    },
-
     async audit(f) {
       const conds: SQL[] = [];
       if (f.q) {

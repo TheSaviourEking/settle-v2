@@ -83,11 +83,11 @@ function CaseDrawer({ serial, limits, onClose, onChanged }: { serial: string; li
   const pending = c ? pendingAdjustment(c.events) : null;
   const canPropose = can("adjustments.propose") && templates.length > 0 && !pending;
   // Ruling #4: money in suspense is moved to the user from a surplus case, once someone knows whose it is, and
-  // never more than suspense holds for the wallet.
+  // never more than the case holds in suspense.
   const held = c ? moveLimit(c) : null;
   const canMove = can("adjustments.propose") && held !== null && !pending;
   // Money held in suspense leaves by an adjustment, never by resolving with a note (the api refuses it).
-  const heldNote = c?.suspenseHeld && BigInt(c.suspenseHeld) > 0n ? heldOnResolve(c.serial, formatUsd(asUsd(BigInt(c.suspenseHeld))), c.heldSurplus) : null;
+  const heldNote = c?.suspenseHeld && BigInt(c.suspenseHeld) > 0n ? heldOnResolve(c.serial, formatUsd(asUsd(BigInt(c.suspenseHeld))), c.reversibleSurplus) : null;
   const canResolve = can("recon.resolve") && !pending && heldNote === null;
   const openForm = (which: "propose" | "move") => {
     if (!c) return;
@@ -201,7 +201,7 @@ function CaseDrawer({ serial, limits, onClose, onChanged }: { serial: string; li
               {money(c.chain, "Not compared")}
             </Kv>
             {c.suspenseHeld !== null && BigInt(c.suspenseHeld) > 0n ? (
-              <Kv k="In suspense for this wallet" num>
+              <Kv k="In suspense for this case" num>
                 {usd(c.suspenseHeld)}
               </Kv>
             ) : null}

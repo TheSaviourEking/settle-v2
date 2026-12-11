@@ -51,7 +51,7 @@ import {
 import { documentEvidence } from "../compliance/evidence.js";
 import { maskContact } from "../compliance/notices.js";
 import { normalizeContact } from "../identity/contact.js";
-import { caseSuspenseHeld } from "../recon/adjustments.js";
+import { caseSuspenseHeld, heldRefusal, reversibleSurplus, suspenseChange } from "../recon/adjustments.js";
 import { chainLines, userChain } from "../recovery/unfreeze.js";
 import { actorOf, type AdminCaller } from "./auth.js";
 
@@ -504,10 +504,11 @@ export async function readReconCase(deps: ReadDeps, a: AdminCaller, serial: stri
     const admins = await adminNames(r);
     const events = await r.recon.caseEvents(c.id);
     const adj = c.adjustmentId ? await r.console.adjustmentSerials([c.adjustmentId]) : new Map<string, string>();
-    // What this wallet put into suspense and is still there, never more than suspense holds; and the surplus holding it.
+    // What the case holds in suspense, the surplus holding it, and whether reversing that surplus is a way out.
     const held = await caseSuspenseHeld(r, c);
     const suspenseHeld = held === null ? null : held.toString();
     const heldSurplus = c.kind === "wallet_surplus" ? ((await r.adjustments.heldSurplusForCase(c.id))?.serial ?? null) : null;
+    const reversible = held === null ? null : ((await reversibleSurplus(r, c.id, held))?.serial ?? null);
     const open = c.status !== "resolved";
     const offered = VIEW_ACTIONS.reconCases.filter((p) => (p === "recon.escalate" ? c.status === "open" : open));
     return ok({
@@ -521,6 +522,7 @@ export async function readReconCase(deps: ReadDeps, a: AdminCaller, serial: stri
       adjustmentSerial: c.adjustmentId ? (adj.get(c.adjustmentId) ?? null) : null,
       suspenseHeld,
       heldSurplus,
+      reversibleSurplus: reversible,
       events: events.map((e) => ({ id: e.id, at: iso(e.at), who: whoOf(e.actor, admins) ?? e.actor, event: e.event, detail: e.detail })),
     });
   });
@@ -557,6 +559,17 @@ export async function readAdjustments(deps: ReadDeps, a: AdminCaller, f: { statu
     const cases = await r.console.reconCaseSerials(list.flatMap((x) => (x.reconCaseId ? [x.reconCaseId] : [])));
     const originals = await r.console.adjustmentsById(list.flatMap((x) => (x.spec.template === "reverse" ? [x.spec.of] : [])));
     const admins = await adminNames(r);
+    // Why reversing an approved one would be refused by what its case holds in suspense (none for any other).
+    const blocked = new Map<string, string>();
+    for (const x of list) {
+      if (x.status !== "approved" || x.template === "reverse" || x.reconCaseId === null) continue;
+      const change = -suspenseChange(adjustmentPostings(x, originals));
+      if (change === 0n) continue;
+      const c = await r.recon.caseBySerial(cases.get(x.reconCaseId) ?? "");
+      if (!c) continue;
+      const refusal = heldRefusal(c, await r.adjustments.suspenseHeldForCase(c.id), change, x.serial);
+      if (refusal?.kind === "rejected") blocked.set(x.id, refusal.message);
+    }
     const view = (x: Adjustment): AdjustmentView => {
       const mine = x.proposedBy === a.adminId;
       const big = needsOwner(x.amount, ownerAbove);
@@ -581,6 +594,7 @@ export async function readAdjustments(deps: ReadDeps, a: AdminCaller, f: { statu
         // An expiry is decided by no one: it shows as the system.
         decidedBy: x.decidedBy !== null ? whoOf(x.decidedBy, admins) : x.decidedAt !== null ? "System" : null,
         decidedAt: isoOrNull(x.decidedAt),
+        reverseBlocked: blocked.get(x.id) ?? null,
         note: x.decisionNote,
         needsOwner: big,
         mine,

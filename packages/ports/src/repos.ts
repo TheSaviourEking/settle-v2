@@ -1518,6 +1518,11 @@ export interface AdjustmentRepo {
   proposedForCase(caseId: string): Promise<Adjustment | null>;
   /** The approved `holder_surplus` linked to the case with no approved reversal: the surplus it holds in suspense. */
   heldSurplusForCase(caseId: string): Promise<Adjustment | null>;
+  /**
+   * What the case holds in `settle:suspense`: the sum of the suspense postings of the approved, posted adjustments
+   * linked to it (reversals included, as a reversal is linked to its original's case), as a balance (credits in).
+   */
+  suspenseHeldForCase(caseId: string): Promise<bigint>;
   /** Only from `proposed` (false otherwise). `by` is null for an expiry. */
   decide(id: string, d: { status: "approved" | "rejected" | "cancelled"; by: string | null; at: Date; note: string }): Promise<boolean>;
   /** Records the posted entry, once, on an approved row (false otherwise). Called after `ledger.post`. */
@@ -1795,12 +1800,6 @@ export interface ConsoleRepo {
   adjustmentSerials(ids: string[]): Promise<Map<string, string>>;
   /** Recon case serials by id. */
   reconCaseSerials(ids: string[]): Promise<Map<string, string>>;
-  /**
-   * What the approved adjustments put into `settle:suspense` for one wallet and have not taken out: each
-   * `holder_surplus` on the holder or linked to a case on it, less each `suspense_to_user` linked to a case on that holder, leaving out any with
-   * an approved reversal. Not capped: the caller caps it at what suspense holds.
-   */
-  suspensePutBy(holderKey: string): Promise<bigint>;
   /**
    * Newest first. `q`: the action, subject or target starts with it (case-insensitive). `by`: an admin id, or `cli` for
    * the rows the ops CLI wrote (no console admin, and not the system's: an expiry's actor is `system`).

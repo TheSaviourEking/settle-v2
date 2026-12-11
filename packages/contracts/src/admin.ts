@@ -237,10 +237,15 @@ export type ReconCaseView = ReconCaseRow & {
   resolvedAt: string | null;
   resolutionNote: string | null;
   adjustmentSerial: string | null;
-  /** A surplus case's "In suspense for this wallet": what can be moved to the user (micro-USD); null for other kinds. */
+  /**
+   * A surplus case's "In suspense for this case": the suspense postings of the approved adjustments linked to it,
+   * reversals included; what can be moved to the user (micro-USD). Null for other kinds.
+   */
   suspenseHeld: string | null;
   /** The approved, unreversed holder_surplus holding it: while set, no second one is proposed. */
   heldSurplus: string | null;
+  /** `heldSurplus` while reversing it is a way out: the case holds exactly what it parked (no partial move). */
+  reversibleSurplus: string | null;
   events: ReconCaseEvent[];
 };
 
@@ -260,6 +265,8 @@ export type AdjustmentView = {
   status: "proposed" | "approved" | "rejected" | "cancelled";
   /** The admin's name, "System" for an expiry, null while undecided. */
   decidedBy: string | null;
+  /** Why proposing its reversal would be refused for its case (what the case holds in suspense), or null. */
+  reverseBlocked: string | null;
   decidedAt: string | null;
   note: string | null;
   needsOwner: boolean;
@@ -349,7 +356,8 @@ export type ConfigHistoryRow = {
 
 /**
  * Why a surplus case with money held in suspense cannot be resolved by hand, and the way out: the api's CONFLICT
- * message and the console's note. `amount` is formatted ("$75.00"); `surplus` the holder_surplus that holds it.
+ * message and the console's note. `amount` is formatted ("$75.00"); `surplus` the holder_surplus that holds it, given
+ * only while reversing it is a way out (the case holds exactly what it parked).
  */
 export const heldOnResolve = (caseSerial: string, amount: string, surplus: string | null): string =>
-  `${caseSerial} still holds ${amount} in suspense for this wallet. Move it to the user, or reverse ${surplus ?? "the surplus adjustment that put it there"}, before resolving.`;
+  `${caseSerial} still holds ${amount} in suspense for this case. Move it to the user${surplus ? `, or reverse ${surplus},` : ""} before resolving.`;

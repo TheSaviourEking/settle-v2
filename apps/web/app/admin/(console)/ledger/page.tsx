@@ -16,7 +16,7 @@ import { Kv, Timeline } from "../../../../components/admin/Kv";
 import { Table, Th } from "../../../../components/admin/Table";
 import { adminApi, adminPost, query } from "../../../../lib/admin/api";
 import { usd, watDateTime, watTime } from "../../../../lib/admin/format";
-import { ADJ, legLines, namedLegs, templateLabel } from "../../../../lib/admin/recon";
+import { ADJ, legLines, namedLegs, reverseOffered, templateLabel } from "../../../../lib/admin/recon";
 
 const TABS = ["all", "deposit", "cashout", "transfer", "refund", "fee", "adjustment"] as const;
 type Tab = (typeof TABS)[number];
@@ -155,7 +155,8 @@ function AdjustmentDrawer({ a, onClose, onChanged, onOpen }: { a: AdjustmentView
   const canApprove = proposed && a.actions.includes("adjustments.approve");
   const canCancel = proposed && a.mine && a.actions.includes("adjustments.propose");
   // Ruling #4: an approved adjustment has no row action for it; anyone who may propose may propose its reversal.
-  const canReverse = a.status === "approved" && a.template !== "reverse" && mayDo(me, "adjustments.propose");
+  // A reversal its case would refuse (what the case holds in suspense) is not offered: the drawer says why.
+  const canReverse = reverseOffered(a) && mayDo(me, "adjustments.propose");
   const toggle = (o: AdjOpen) => setOpen(open === o ? null : o);
   const decide = (path: "approve" | "reject" | "cancel", done: string) => async (reason: string) => {
     await adminPost(`/adjustments/${encodeURIComponent(a.serial)}/${path}`, { reason });
@@ -226,6 +227,11 @@ function AdjustmentDrawer({ a, onClose, onChanged, onOpen }: { a: AdjustmentView
       {proposed && a.mine ? (
         <div className="ro" role="note">
           <p>{ADJ.mine}</p>
+        </div>
+      ) : null}
+      {a.status === "approved" && a.reverseBlocked ? (
+        <div className="ro" role="note">
+          <p>{a.reverseBlocked}</p>
         </div>
       ) : null}
       {proposed && a.needsOwner ? (

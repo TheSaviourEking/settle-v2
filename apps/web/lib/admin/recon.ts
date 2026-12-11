@@ -58,6 +58,13 @@ export const templatesFor = (kind: string): Template[] => [...(TEMPLATES_FOR[kin
 /** A case's templates: no second "Hold the surplus" while the case already holds one (the api refuses it). */
 export const caseTemplates = (c: { kind: string; heldSurplus: string | null }): Template[] => templatesFor(c.kind).filter((t) => !(t === "holder_surplus" && c.heldSurplus));
 
+/**
+ * Whether an adjustment's drawer offers "Reverse": an approved one that is not itself a reversal and whose case's
+ * suspense allows it (`reverseBlocked` says why not; the drawer shows that instead).
+ */
+export const reverseOffered = (a: { status: string; template: string; reverseBlocked: string | null }): boolean =>
+  a.status === "approved" && a.template !== "reverse" && a.reverseBlocked === null;
+
 /** What the form knows about the case: the user (by username), the wallet's holder account, and the amount. */
 export type Subject = { username: string | null; holderKey: string; amount: string | undefined };
 
@@ -159,7 +166,7 @@ export const ADJ = {
   another: "A different admin approves it.",
   untold: "Nothing posts until then, and the user is not told.",
   unknownApprover: "Approver unknown: the settings didn't load. Nothing posts until an admin approves it, and the user is not told.",
-  onlyHeld: (held: string) => `Only ${usd(held)} is in suspense for this wallet.`,
+  onlyHeld: (held: string) => `Only ${usd(held)} is in suspense for this case.`,
   mine: "You proposed this. Another admin approves it.",
   notTold: "The user is not told about adjustments.",
 } as const;

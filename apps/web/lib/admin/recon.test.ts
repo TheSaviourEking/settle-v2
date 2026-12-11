@@ -1,6 +1,7 @@
 import type { ReconCaseEvent, ReconRunView } from "@settle/contracts";
 import { describe, expect, it } from "vitest";
 import {
+  reverseOffered,
   adjustmentCheck,
   adjustmentsOf,
   caseEventLine,
@@ -109,8 +110,8 @@ describe("adjustment amounts", () => {
   it("never lets a move take more than suspense holds, CONFIRM or not", () => {
     const move = { caseAmount: "3000000", maxUsd: "1000", typed: "", held: "3000000" };
     expect(adjustmentCheck({ ...move, text: "3" })).toEqual({ amount: "3000000", over: false });
-    expect(adjustmentCheck({ ...move, text: "3.01" })).toEqual({ error: "Only $3.00 is in suspense for this wallet." });
-    expect(adjustmentCheck({ ...move, text: "3.01", typed: "CONFIRM" })).toEqual({ error: "Only $3.00 is in suspense for this wallet." });
+    expect(adjustmentCheck({ ...move, text: "3.01" })).toEqual({ error: "Only $3.00 is in suspense for this case." });
+    expect(adjustmentCheck({ ...move, text: "3.01", typed: "CONFIRM" })).toEqual({ error: "Only $3.00 is in suspense for this case." });
   });
 });
 
@@ -242,6 +243,15 @@ describe("contactsConfirm", () => {
     expect(keep.title).toBe("Keep the contacts as they are now?");
     expect(keep.why).toBe("The account keeps the contacts it has now. Every device is signed out, held recoveries end and the account is unfrozen.");
     for (const c of [restore, keep]) expect(c.why).not.toMatch(/above/);
+  });
+});
+
+describe("reverseOffered", () => {
+  it("offers Reverse on an approved adjustment unless its case's suspense refuses it", () => {
+    expect(reverseOffered({ status: "approved", template: "holder_surplus", reverseBlocked: null })).toBe(true);
+    expect(reverseOffered({ status: "approved", template: "holder_surplus", reverseBlocked: "D-1001 holds only $6.00 there" })).toBe(false);
+    expect(reverseOffered({ status: "approved", template: "reverse", reverseBlocked: null })).toBe(false);
+    expect(reverseOffered({ status: "proposed", template: "credit_user", reverseBlocked: null })).toBe(false);
   });
 });
 

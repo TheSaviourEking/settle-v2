@@ -3,7 +3,7 @@ import type { AuditCategory, AuditRow, Clock, ConsoleUser, Logger, ReconCase, Re
 import { REVIEW_KINDS, settleCheck } from "../compliance/documentPoll.js";
 import { isId } from "../links/links.js";
 import { refuse } from "../payouts/refusal.js";
-import { caseSuspenseHeld } from "../recon/adjustments.js";
+import { caseSuspenseHeld, reversibleSurplus } from "../recon/adjustments.js";
 import { RECON_RUN_TOPIC, type ReconRunPayload } from "../recon/run.js";
 import { confirmContacts, releaseRecovery, unfreezeUser, type AuditActor, type ReleaseRefusal } from "../recovery/unfreeze.js";
 import { actorOf, checkReason, sudoLapsed, type AdminCaller } from "./auth.js";
@@ -263,7 +263,7 @@ export async function resolveReconCase(deps: UserActionDeps, a: AdminCaller, i: 
     // Money held in suspense for the case must leave by an adjustment, or it would sit there with no open case.
     const held = await caseSuspenseHeld(r, c);
     if (held !== null && held > 0n) {
-      const surplus = await r.adjustments.heldSurplusForCase(c.id);
+      const surplus = await reversibleSurplus(r, c.id, held);
       return rejected("CONFLICT", heldOnResolve(c.serial, formatUsd(usd(held)), surplus?.serial ?? null));
     }
     if (!(await r.recon.resolve(c.serial, { by: a.adminId, note: g.note, at }))) throw new Error(`case ${c.serial} was not resolved under its row lock`);

@@ -350,7 +350,7 @@ describe("pages", () => {
 });
 
 describe("a surplus case's suspense", () => {
-  it("shows what this wallet put into suspense and is still there, capped at what suspense holds", async () => {
+  it("shows what the case holds in suspense, from its own adjustments, and when its surplus may be reversed", async () => {
     const maker = await caller("operations");
     const checker = await caller("owner");
     const other = holder("fake", "acc2", "USDC");
@@ -362,27 +362,29 @@ describe("a surplus case's suspense", () => {
     const opened = await t.uow.run(async (r) => {
       await r.recon.startRun({ id: runId, label: "REC-1210-0900", trigger: "scheduled", requestedBy: null, startedAt: NOW, staleBefore: new Date(NOW.getTime() - 900_000) });
       const surplus = await r.recon.openOrUpdateCase({ kind: "wallet_surplus", subjectKey: HOLDER, userId: ADA, severity: "warn", amount: 5n * M, ledger: 0n, chain: 5n * M, runId, at: NOW });
+      const surplus2 = await r.recon.openOrUpdateCase({ kind: "wallet_surplus", subjectKey: other, userId: ADA, severity: "warn", amount: 7n * M, ledger: 0n, chain: 7n * M, runId, at: NOW });
       const short = await r.recon.openOrUpdateCase({ kind: "wallet_shortfall", subjectKey: other, userId: ADA, severity: "critical", amount: M, ledger: 2n * M, chain: M, runId, at: NOW });
-      return { surplus: surplus.serial, short: short.serial };
+      return { surplus: surplus.serial, surplus2: surplus2.serial, short: short.serial };
     });
     const adeps = { uow: t.adminUow, clock: new FixedClock(NOW) };
-    const posted = async (spec: AdjustmentSpec, reconCaseSerial?: string) => {
-      const p = await proposeAdjustment(adeps, maker, { spec, reason: "missed deposit", ...(reconCaseSerial ? { reconCaseSerial } : {}) });
+    const posted = async (spec: AdjustmentSpec, reconCaseSerial: string) => {
+      const p = await proposeAdjustment(adeps, maker, { spec, reason: "missed deposit", reconCaseSerial });
       if (p.kind !== "ok") throw new Error(JSON.stringify(p));
       const d = await decideAdjustment(adeps, checker, { serial: p.value.serial, decision: "approve", note: "checked" });
       if (d.kind !== "ok") throw new Error(JSON.stringify(d));
+      return p.value.serial;
     };
-    const held = async (serial: string) => {
+    const view = async (serial: string) => {
       const v = await readReconCase(deps(), maker, serial);
       if (v.kind !== "ok") throw new Error("case");
-      return v.value.suspenseHeld;
+      return v.value;
     };
 
-    expect(await held(opened.surplus)).toBe("0");
-    expect(await held(opened.short)).toBeNull();
-    await posted({ template: "holder_surplus", holderKey: HOLDER, amount: usd(5n * M) });
-    await posted({ template: "holder_surplus", holderKey: other, amount: usd(7n * M) });
-    expect(await held(opened.surplus)).toBe(String(5n * M));
+    expect((await view(opened.surplus)).suspenseHeld).toBe("0");
+    expect((await view(opened.short)).suspenseHeld).toBeNull();
+    const parked = await posted({ template: "holder_surplus", holderKey: HOLDER, amount: usd(5n * M) }, opened.surplus);
+    const parked2 = await posted({ template: "holder_surplus", holderKey: other, amount: usd(7n * M) }, opened.surplus2);
+    expect(await view(opened.surplus)).toMatchObject({ suspenseHeld: String(5n * M), heldSurplus: parked, reversibleSurplus: parked });
     // Each posting with its own amount, as the drawer's journal shows it.
     const list = await readAdjustments(deps(), maker, {});
     if (list.kind !== "ok") throw new Error("adjustments");
@@ -390,12 +392,16 @@ describe("a surplus case's suspense", () => {
       { account: other, amount: String(7n * M) },
       { account: "settle:suspense", amount: String(-7n * M) },
     ]);
-    // A move linked to the case takes it out (and, approved, resolves the case).
+    // A move linked to the case takes its money out; the other case's is untouched.
     await posted({ template: "suspense_to_user", userId: ADA, amount: usd(2n * M) }, opened.surplus);
-    expect(await held(opened.surplus)).toBe(String(3n * M));
-    // Never more than suspense holds, whoever took it out.
-    await posted({ template: "suspense_to_user", userId: ADA, amount: usd(9n * M) });
-    expect(await held(opened.surplus)).toBe(String(M));
+    expect(await view(opened.surplus)).toMatchObject({ suspenseHeld: String(3n * M), heldSurplus: parked, reversibleSurplus: null });
+    expect((await view(opened.surplus2)).suspenseHeld).toBe(String(7n * M));
+    // After a partial move the surplus can no longer be reversed: the drawer says why.
+    const after = await readAdjustments(deps(), maker, {});
+    if (after.kind !== "ok") throw new Error("adjustments");
+    const blocked = (serial: string) => after.value.items.find((x) => x.serial === serial)?.reverseBlocked;
+    expect(blocked(parked)).toContain(`${opened.surplus} holds only $3.00 there`);
+    expect(blocked(parked2)).toBeNull();
   });
 });
 

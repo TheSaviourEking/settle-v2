@@ -107,6 +107,16 @@ export function createAdjustmentRepo(tx: Tx): AdjustmentRepo {
       return r ? toAdjustment(r) : null;
     },
 
+    async suspenseHeldForCase(caseId) {
+      if (!UUID.test(caseId)) return 0n;
+      // Suspense is credit-normal: a credit (negative posting) puts money in.
+      const [r] = await tx.execute<{ held: string }>(sql`
+        select coalesce(-sum(p.amount), 0)::text as held
+        from adjustments a join postings p on p.entry_id = a.entry_id
+        where a.recon_case_id = ${caseId}::uuid and a.status = 'approved' and p.account_key = 'settle:suspense'`);
+      return BigInt(r?.held ?? "0");
+    },
+
     async decide(id, d) {
       const rows = await tx
         .update(adjustments)
