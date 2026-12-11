@@ -1644,7 +1644,150 @@ export interface AdminRepo {
   notesOf(userId: string): Promise<AdminNote[]>;
 }
 
+// ---- the console's reads (Phase 6, admin-api only) ---------------------------------------------------------
+
+/** Where a newest-first page continues: strictly before this row. */
+export type ConsoleCursor = { at: Date; id: string };
+/** The journal's type tabs (D20 of the design): each maps to one or more journal kinds. */
+export const JOURNAL_TABS = ["deposit", "cashout", "transfer", "refund", "fee", "adjustment"] as const;
+export type JournalTab = (typeof JOURNAL_TABS)[number];
+
+/** One journal entry with every posting, and what it names: a serial, the person, a send's provider reference. */
+export type ConsoleJournalLine = {
+  entryId: string;
+  at: Date;
+  kind: JournalDraft["kind"];
+  cause: Record<string, string>;
+  /** Positive is a debit, negative a credit; in posting order. */
+  postings: Array<{ accountKey: string; amount: bigint }>;
+  serial: string | null;
+  userName: string | null;
+  providerRef: string | null;
+};
+
+export type ConsoleUserHit = { id: string; username: string; displayName: string; frozen: boolean };
+export type ConsoleUserRow = { id: string; username: string; displayName: string; tier: number; frozen: boolean; balance: Usd; createdAt: Date };
+export type ConsoleUser = {
+  id: string;
+  username: string;
+  displayName: string;
+  tier: number;
+  walletStatus: WalletStatus;
+  createdAt: Date;
+  frozenAt: Date | null;
+  moneyOutLockedUntil: Date | null;
+};
+/** Net effect on the person's balance (available plus reserved, credit positive), by kind of movement. */
+export type ConsoleUserBalance = {
+  available: Usd;
+  reserved: Usd;
+  received: Usd;
+  transfersIn: Usd;
+  transfersOut: Usd;
+  cashOuts: Usd;
+  fees: Usd;
+  refunds: Usd;
+  adjustments: Usd;
+};
+export type ConsoleAttention = {
+  kind: "stuck_payout" | "failed_refund_pending" | "dead_letter" | "adjustment_waiting";
+  ref: string;
+  userName: string | null;
+  amount: Usd | null;
+  since: Date;
+};
+export type ConsoleAuditRow = {
+  id: string;
+  at: Date;
+  actor: string;
+  action: string;
+  subjectId: string;
+  note: string | null;
+  admin: { id: string; name: string; role: AdminRole } | null;
+  category: AuditCategory | null;
+  target: string | null;
+  before: string | null;
+  after: string | null;
+  requestId: string | null;
+  auth: string | null;
+};
+
+/**
+ * What the console reads that no other repo serves: summaries, search, lists and pages. Read-only, and through the
+ * admin login only (`ops_audit`'s admin columns and the admin tables are the admin role's). Never a contact, an
+ * account number or an ID number: contacts are matched exactly, never returned; bank accounts come back by last four.
+ */
+export interface ConsoleRepo {
+  /** The Overview's counts: users (all, and created at or after `since`), and money since `since`. */
+  overview(since: Date): Promise<{ usersTotal: number; usersToday: number; moneyIn: Usd; cashedOut: Usd; fees: Usd; assetConversion: Usd }>;
+  /** Unresolved discrepancies (open or escalated) per severity, with the oldest's opening time. */
+  reconSummary(): Promise<Record<ReconCaseSeverity, { count: number; oldest: Date | null }>>;
+  /**
+   * What needs a person, oldest first, at most `limit` of each kind: payouts in flight last changed before
+   * `stuckBefore`, payouts `returning` (a refund on its way), dead outbox messages, and proposed adjustments.
+   */
+  attention(stuckBefore: Date, limit: number): Promise<ConsoleAttention[]>;
+  /** Users whose username or display name starts with `prefix` (case-insensitive), by username. */
+  usersByPrefix(prefix: string, limit: number): Promise<ConsoleUserHit[]>;
+  /** The user holding exactly this contact (already normalised), or null. The contact is never returned. */
+  userByContact(contact: ContactRef): Promise<ConsoleUserHit | null>;
+  /** Exact matches: receipts, payouts and transfers by serial; a payout by id; a transfer by `provider_ref`; deposits by tx hash. */
+  findBySerialOrRef(q: string, limit: number): Promise<{
+    receipts: Array<{ serial: string; userName: string; amount: Usd; at: Date }>;
+    payouts: Array<{ id: string; serial: string; userName: string; amount: Usd; state: PayoutState; at: Date }>;
+    transfers: Array<{ id: string; serial: string; userName: string; amount: Usd; state: TransferState; providerRef: string | null; at: Date }>;
+    deposits: Array<{ id: string; chain: Chain; txHash: string; userName: string; amount: Usd | null; status: DepositStatus; at: Date }>;
+  }>;
+  /** Newest first. `q` is a username or display-name prefix; `balance` is available plus reserved. */
+  listUsers(f: { q?: string; status?: "active" | "frozen"; before?: ConsoleCursor; limit: number }): Promise<ConsoleUserRow[]>;
+  userByUsername(username: string): Promise<ConsoleUser | null>;
+  userBalance(userId: string): Promise<ConsoleUserBalance>;
+  /** Newest first. `userId`: entries that post to that user's accounts. `from` inclusive, `to` exclusive. */
+  journal(f: { tab?: JournalTab; from?: Date; to?: Date; userId?: string; before?: ConsoleCursor; limit: number }): Promise<ConsoleJournalLine[]>;
+  journalEntry(entryId: string): Promise<ConsoleJournalLine | null>;
+  /** What happened to the thing an entry is for: its payout's or send's events, or its deposit and receipt. Oldest first. */
+  entryTimeline(entryId: string): Promise<Array<{ at: Date; label: string; detail: string }>>;
+  /** The user's bank accounts by last four only (the number is never opened). */
+  bankAccounts(userId: string): Promise<Array<{ id: string; bankCode: string; accountName: string; last4: string; verified: boolean }>>;
+  walletAddresses(userId: string): Promise<Array<{ chain: string; address: string }>>;
+  /** Newest first. */
+  userSessions(userId: string, limit: number): Promise<Array<{ userAgent: string; createdAt: Date; expiresAt: Date; revokedAt: Date | null }>>;
+  /** Unrefunded rate events per bucket since `since` (buckets with none are left out). */
+  rateCounts(buckets: string[], since: Date): Promise<Record<string, number>>;
+  /** Which IDs are verified for the user (`verified_ids`), without any number. */
+  verifiedIds(userId: string): Promise<{ nin: boolean; bvn: boolean }>;
+  /** The user's unresolved discrepancies, newest first. */
+  openReconCasesOf(userId: string): Promise<ReconCase[]>;
+  /** Discrepancies, newest first (`openedAt`), a page at a time. */
+  reconCases(f: { status?: ReconCaseStatus; severity?: ReconCaseSeverity; before?: ConsoleCursor; limit: number }): Promise<ReconCase[]>;
+  /** Adjustments, newest first (`proposedAt`), a page at a time. */
+  adjustments(f: { status?: AdjustmentStatus; before?: ConsoleCursor; limit: number }): Promise<Adjustment[]>;
+  /** Adjustments by id, in one query (unknown ids are left out). */
+  adjustmentsById(ids: string[]): Promise<Map<string, Adjustment>>;
+  /** Compliance cases, oldest first (`openedAt`), a page at a time: `after` is the last row of the page before. */
+  complianceCases(f: { status?: "open" | "closed"; userId?: string; after?: ConsoleCursor; limit: number }): Promise<ComplianceCase[]>;
+  /** The code bucket (`recovery:code:{attemptId}`) of each of the user's recovery attempts not yet expired at `at`. */
+  recoveryCodeBuckets(userId: string, at: Date): Promise<string[]>;
+  complianceCase(id: string): Promise<ComplianceCase | null>;
+  /** Usernames by user id (unknown ids are left out). */
+  userNames(ids: string[]): Promise<Map<string, string>>;
+  /** Adjustment serials by id. */
+  adjustmentSerials(ids: string[]): Promise<Map<string, string>>;
+  /** Recon case serials by id. */
+  reconCaseSerials(ids: string[]): Promise<Map<string, string>>;
+  /**
+   * Newest first. `q`: the action, subject or target starts with it (case-insensitive). `by`: an admin id, or `cli` for
+   * the rows the ops CLI wrote (no console admin, and not the system's: an expiry's actor is `system`).
+   */
+  audit(f: { q?: string; by?: string; category?: AuditCategory; before?: ConsoleCursor; limit: number }): Promise<ConsoleAuditRow[]>;
+  /** Every stored version of `kind`, oldest first, without its value (read it with `ConfigRepo.atVersion`). */
+  configVersions(kind: ConfigKind): Promise<Array<{ version: number; effectiveFrom: Date; actor: string; reason: string; createdAt: Date }>>;
+  /** When each admin last used any passkey, by admin id (never used: left out). */
+  adminLastSeen(): Promise<Map<string, Date>>;
+}
+
 export interface Repos {
+  console: ConsoleRepo;
   admin: AdminRepo;
   recon: ReconRepo;
   adjustments: AdjustmentRepo;

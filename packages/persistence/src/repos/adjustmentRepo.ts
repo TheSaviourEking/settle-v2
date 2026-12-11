@@ -15,7 +15,7 @@ const specFromJson = (j: Record<string, string>): StoredAdjustmentSpec => {
   return { ...j, amount: usd(BigInt(amount)) } as StoredAdjustmentSpec;
 };
 
-const toAdjustment = (r: typeof adjustments.$inferSelect): Adjustment => ({
+export const toAdjustment = (r: typeof adjustments.$inferSelect): Adjustment => ({
   id: r.id,
   serial: r.serial,
   template: r.template,

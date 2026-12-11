@@ -5,6 +5,7 @@ import { API_BODY_LIMIT, limitBody } from "../middleware/rawBody.js";
 import { requestLog } from "../middleware/requestLog.js";
 import { authRoutes } from "./routes/auth.js";
 import { configRoutes } from "./routes/config.js";
+import { readRoutes } from "./routes/reads.js";
 import type { AdminAppEnv, AdminDeps } from "./types.js";
 
 /** Real errors go to `logger.error`; a rejection's detail text is only a warning. */
@@ -37,6 +38,7 @@ export function createAdminApp(deps: AdminDeps): Hono<AdminAppEnv> {
   });
   v1.route("/", authRoutes(deps));
   v1.route("/", configRoutes(deps));
+  v1.route("/", readRoutes(deps));
 
   app.route("/v1", v1);
   return app;

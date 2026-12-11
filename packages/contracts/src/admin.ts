@@ -86,136 +86,251 @@ export const CONFIG_EDITABLE: readonly ConfigEditable[] = [
 ];
 
 // ---- views ------------------------------------------------------------------------------------------
-// Every amount is a decimal string. Every view carries `actions`: what the viewing admin may do here, from `can`.
+// Every amount is micro-USD as a decimal string (as on the customer API), every time an ISO string. Every view carries
+// `actions`: the permissions the viewing admin holds that apply to it (from `can`); the web shows a button only when
+// its permission is listed. Lists carry them once, on the page.
 
 export type JournalLegs = { debits: string[]; credits: string[] };
+export type AdminSeverity = "critical" | "warn" | "info";
+
+/** A list and where the next page starts (null on the last page). */
+export type AdminPage<T> = { actions: AdminPermission[]; items: T[]; nextCursor: string | null };
+
+export type OverviewAttention = {
+  kind: "stuck_payout" | "failed_refund_pending" | "dead_letter" | "adjustment_waiting";
+  ref: string;
+  userName: string | null;
+  amount: string | null;
+  since: string;
+};
 
 export type OverviewView = {
   actions: AdminPermission[];
-  users: number;
-  balances: { usersUsd: string; settleUsd: string };
-  openCases: number;
-  openDiscrepancies: number;
-  pendingAdjustments: number;
-  lastReconAt: string | null;
+  users: { total: number; today: number };
+  moneyInToday: string;
+  cashedOutToday: string;
+  feesToday: string;
+  /** The `settle:asset_conversion` balance (spec §15.4's monitored metric). */
+  assetConversion: string;
+  /** The latest completed or partial recon run's totals, over the wallets it checked. Null before the first run. */
+  held: { ledger: string | null; chain: string | null; asOf: string; runLabel: string | null; walletsUnchecked: number } | null;
+  /** Unresolved discrepancies by severity, and when the oldest of each opened. */
+  recon: { critical: number; warn: number; info: number; oldest: Record<AdminSeverity, string | null> };
+  loops: Array<{ name: string; ok: boolean; lastAt: string | null }>;
+  attention: OverviewAttention[];
 };
 
-export type AdminUserRow = {
+export type AdminUserStatus = "active" | "frozen";
+export type AdminUserHit = { username: string; name: string; status: AdminUserStatus };
+
+/** What a search found. Never the query or a contact: an exact email or phone finds the user only. */
+export type SearchView = {
   actions: AdminPermission[];
-  id: string;
-  username: string | null;
-  name: string | null;
-  tier: 1 | 2 | 3;
-  frozen: boolean;
-  balanceUsd: string;
-  createdAt: string;
+  users: AdminUserHit[];
+  receipts: Array<{ serial: string; userName: string; amount: string; at: string }>;
+  payouts: Array<{ id: string; serial: string; userName: string; amount: string; state: string; at: string }>;
+  transfers: Array<{ id: string; serial: string; userName: string; amount: string; state: string; providerRef: string | null; at: string }>;
+  deposits: Array<{ id: string; chain: string; txHash: string; userName: string; amount: string | null; status: string; at: string }>;
 };
 
-export type AdminUserDetail = AdminUserRow & {
-  contacts: Array<{ kind: "email" | "phone"; masked: string }>;
-  reservedUsd: string;
-  notes: Array<{ id: string; at: string; admin: string; text: string }>;
-};
+export type AdminUserRow = { username: string; name: string; status: AdminUserStatus; tier: number; balance: string; joinedAt: string };
 
 export type JournalRow = {
-  actions: AdminPermission[];
-  id: string;
-  kind: string;
+  entryId: string;
   at: string;
-  amountUsd: string;
+  kind: string;
+  label: string;
+  /** The entry's size: the sum of its debits. */
+  amount: string;
+  /** Every account the entry posts to. */
   legs: JournalLegs;
+  serial: string | null;
+  userName: string | null;
+  /** `transfers.provider_ref` for a transfer entry, else null. */
+  providerRef: string | null;
 };
 
 export type JournalEntryView = JournalRow & {
+  actions: AdminPermission[];
+  postings: Array<{ accountKey: string; debit: string; credit: string }>;
   cause: Record<string, string>;
-  postings: Array<{ accountKey: string; amountUsd: string }>;
+  timeline: Array<{ at: string; label: string; detail: string }>;
+};
+
+export type AdminUserDetail = {
+  actions: AdminPermission[];
+  profile: {
+    username: string;
+    name: string;
+    tier: number;
+    joinedAt: string;
+    status: AdminUserStatus;
+    walletStatus: string;
+    frozenAt: string | null;
+    moneyOutLockedUntil: string | null;
+  };
+  /** Signed: what each kind of movement did to the person's balance (available plus reserved). */
+  balance: {
+    available: string;
+    reserved: string;
+    received: string;
+    transfersIn: string;
+    transfersOut: string;
+    cashOuts: string;
+    fees: string;
+    refunds: string;
+    adjustments: string;
+  };
+  /** The last 20 journal lines that touch the person's accounts, newest first. */
+  activity: JournalRow[];
+  contacts: Array<{ kind: "email" | "phone"; masked: string }>;
+  bankAccounts: Array<{ id: string; bankCode: string; accountName: string; masked: string; verified: boolean }>;
+  walletAddresses: Array<{ chain: string; address: string }>;
+  sessions: Array<{ device: string; startedAt: string; expiresAt: string; revoked: boolean }>;
+  codeLockout: boolean;
+  notes: Array<{ id: string; at: string; admin: string; text: string }>;
+  /** Whether each is on file: never a number. */
+  identity: { tier: number; ninVerified: boolean; bvnVerified: boolean; addressOnFile: boolean };
+  openCases: Array<{ id: string; kind: string; openedAt: string }>;
+  openDiscrepancies: Array<{ serial: string; kind: string; severity: AdminSeverity; status: string; amount: string }>;
 };
 
 export type ReconRunView = {
-  actions: AdminPermission[];
   id: string;
-  startedAt: string;
+  label: string | null;
+  trigger: string;
+  status: string;
+  requestedAt: string | null;
+  startedAt: string | null;
   finishedAt: string | null;
-  status: "running" | "clean" | "differences" | "failed";
-  discrepancies: number;
+  walletsChecked: number;
+  walletsUnchecked: number;
+  found: number;
+  opened: number;
+  errorCode: string | null;
+  ledgerTotal: string | null;
+  chainTotal: string | null;
 };
 
-export type ReconCaseEvent = { id: string; at: string; admin: string | null; kind: string; note: string | null };
+/** `who`: the admin's name, "Reconciliation" for the worker, "System" for an expiry. */
+export type ReconCaseEvent = { id: string; at: string; who: string; event: string; detail: Record<string, unknown> };
 
-export type ReconCaseView = {
-  actions: AdminPermission[];
-  id: string;
+export type ReconCaseRow = {
+  serial: string;
   kind: string;
+  subjectKey: string;
+  userName: string | null;
+  severity: AdminSeverity;
   status: "open" | "escalated" | "resolved";
-  differenceUsd: string;
+  amount: string;
+  ledger: string | null;
+  chain: string | null;
   openedAt: string;
+  clearedAt: string | null;
+};
+
+export type ReconCaseView = ReconCaseRow & {
+  actions: AdminPermission[];
+  escalatedBy: string | null;
+  escalatedAt: string | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  resolutionNote: string | null;
+  adjustmentSerial: string | null;
   events: ReconCaseEvent[];
 };
 
 export type AdjustmentView = {
   actions: AdminPermission[];
-  id: string;
-  status: "pending" | "approved" | "cancelled" | "expired";
-  amountUsd: string;
+  serial: string;
+  template: string;
+  amount: string;
+  legs: JournalLegs;
+  userName: string | null;
+  caseSerial: string | null;
   reason: string;
   proposedBy: string;
   proposedAt: string;
+  status: "proposed" | "approved" | "rejected" | "cancelled";
+  /** The admin's name, "System" for an expiry, null while undecided. */
   decidedBy: string | null;
+  decidedAt: string | null;
+  note: string | null;
   needsOwner: boolean;
-  legs: JournalLegs;
+  mine: boolean;
 };
 
-export type ComplianceCaseView = {
-  actions: AdminPermission[];
+export type ComplianceCaseRow = {
   id: string;
   kind: string;
-  status: string;
-  userId: string;
+  status: "open" | "closed";
+  userName: string;
+  subjectId: string;
   openedAt: string;
+  closedAt: string | null;
 };
 
-export type AuditRowView = {
+export type ComplianceCaseView = ComplianceCaseRow & {
   actions: AdminPermission[];
+  closedBy: string | null;
+  note: string | null;
+  /** `not_me` cases: the chain check's lines, contacts masked. */
+  chainLines?: string[];
+  /** `not_me` cases: the recoveries held at awaiting_review. */
+  heldRecoveries?: Array<{ id: string; since: string; route: "identity" | "document" }>;
+  /** Document checks: what a person deciding has to go on, masked (as `ops:kyc:decide` prints it). */
+  documentEvidence?: string[];
+};
+
+/** A console admin; a CLI row (`{ cli: actor }`); or the system (an expiry). */
+export type AuditWho = { name: string; role: AdminRole } | { cli: string } | { system: true };
+
+export type AuditRowView = {
   id: string;
   at: string;
-  admin: string;
+  who: AuditWho;
   action: string;
-  subject: string | null;
-  note: string | null;
+  target: string;
+  before: string | null;
+  after: string | null;
+  reason: string | null;
   requestId: string | null;
+  auth: string | null;
 };
 
 export type TeamMemberView = {
-  actions: AdminPermission[];
   id: string;
   name: string;
   email: string;
   role: AdminRole;
   status: "invited" | "active" | "disabled";
+  /** When one of their passkeys was last used (sessions are deleted when they end). */
   lastSeenAt: string | null;
 };
 
-export type PasskeyView = {
-  actions: AdminPermission[];
-  id: string;
+export type PasskeyView = { id: string; label: string; createdAt: string; lastUsedAt: string | null };
+
+export type ConfigRowView = {
+  kind: ConfigKind;
+  path: string[];
   label: string;
-  createdAt: string;
-  lastUsedAt: string | null;
+  help: string;
+  unit: ConfigEditable["unit"];
+  perm: AdminPermission;
+  value: string;
+  version: number;
+  effectiveFrom: string;
+  scheduled: { value: string; at: string; version: number } | null;
 };
+
+export type ConfigView = { actions: AdminPermission[]; rows: ConfigRowView[] };
 
 export type ConfigHistoryRow = {
   version: number;
   at: string;
+  effectiveFrom: string;
   actor: string;
   reason: string;
-  effectiveFrom: string;
-  value: string;
-};
-
-export type ConfigView = {
-  actions: AdminPermission[];
-  version: number;
-  values: Array<{ kind: ConfigKind; path: string[]; label: string; help: string; unit: ConfigEditable["unit"]; value: string; perm: AdminPermission }>;
-  history: ConfigHistoryRow[];
-  scheduled: ConfigHistoryRow | null;
+  /** Each value that differs from the version before (every value for the first). */
+  changes: Array<{ path: string; before: string | null; after: string | null }>;
 };
