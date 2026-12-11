@@ -37,7 +37,9 @@ type Props = {
 export function AdjustmentForm({ templates, subject, caseAmount, ownerAboveUsd, maxUsd, held, value, onChange }: Props) {
   const errId = useId();
   if (templates.length === 0) return null;
-  const checked = adjustmentCheck({ text: value.text, caseAmount, maxUsd, typed: value.typed, held });
+  // Holding or writing off a wallet case's difference moves at most the case (the api refuses more).
+  const capped = value.template === "holder_surplus" || value.template === "holder_loss";
+  const checked = adjustmentCheck({ text: value.text, caseAmount, maxUsd, typed: value.typed, held, capped });
   // The words under the amount when it can't be proposed as typed (not the prompt for an empty field).
   const error = "error" in checked && checked.error !== ADJ.enterAmount ? checked.error : null;
   // Over the case with CONFIRM not typed yet, the legs still show: the words above them say what is missing.

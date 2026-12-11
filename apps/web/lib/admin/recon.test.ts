@@ -107,6 +107,13 @@ describe("adjustment amounts", () => {
     expect(adjustmentCheck({ ...base, caseAmount: null, text: "999" })).toEqual({ amount: "999000000", over: false });
   });
 
+  it("never lets a holder adjustment on a wallet case move more than the case, CONFIRM or not", () => {
+    const capped = { caseAmount: "30000000", maxUsd: "1000", typed: "", capped: true };
+    expect(adjustmentCheck({ ...capped, text: "30" })).toEqual({ amount: "30000000", over: false });
+    expect(adjustmentCheck({ ...capped, text: "30.01" })).toEqual({ error: "Hold or write off at most this case's $30.00." });
+    expect(adjustmentCheck({ ...capped, text: "30.01", typed: "CONFIRM" })).toEqual({ error: "Hold or write off at most this case's $30.00." });
+  });
+
   it("never lets a move take more than suspense holds, CONFIRM or not", () => {
     const move = { caseAmount: "3000000", maxUsd: "1000", typed: "", held: "3000000" };
     expect(adjustmentCheck({ ...move, text: "3" })).toEqual({ amount: "3000000", over: false });

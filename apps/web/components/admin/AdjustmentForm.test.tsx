@@ -70,6 +70,19 @@ describe("<AdjustmentForm>", () => {
     await m.unmount();
   });
 
+  it("caps Hold the surplus at the case amount: no CONFIRM lifts it", async () => {
+    const m = await mount(<Host kind="wallet_surplus" caseAmount="10000000" />);
+    const select = must(m.container.querySelector("select"));
+    await act(async () => {
+      select.value = "holder_surplus";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await type(must(m.container.querySelector<HTMLInputElement>("input[aria-label='Amount']")), "11");
+    expect(m.container.textContent).toContain("Hold or write off at most this case's $10.00.");
+    expect(m.container.querySelector("input[aria-label='Type CONFIRM']")).toBeNull();
+    await m.unmount();
+  });
+
   it("says the approver is unknown when the settings did not load", async () => {
     const m = await mount(<Host kind="wallet_shortfall" noConfig />);
     expect(m.container.textContent).toContain("Approver unknown: the settings didn't load. Nothing posts until an admin approves it, and the user is not told.");

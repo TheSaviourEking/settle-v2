@@ -63,7 +63,7 @@ export const ADMIN_ERROR_COPY: Record<string, string | ((d?: Detail) => string |
   ADJUSTMENT_NOT_PENDING: "This adjustment has already been decided.",
   ADJUSTMENT_SAME_ADMIN: "A different admin must approve an adjustment you proposed.",
   ADJUSTMENT_NEEDS_OWNER: "An adjustment this large needs an Owner to approve it.",
-  ADJUSTMENT_TOO_LARGE: "That is over the largest adjustment allowed.",
+  ADJUSTMENT_TOO_LARGE: "That is over the largest adjustment allowed, or over this case's amount.",
   ADJUSTMENT_EXPIRED: "This adjustment expired. Propose it again.",
   ADJUSTMENT_INSUFFICIENT: "The account doesn't hold enough for this adjustment.",
   CONFIG_UNCHANGED: "That is the value already in place.",

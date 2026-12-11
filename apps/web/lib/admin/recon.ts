@@ -167,13 +167,14 @@ export const ADJ = {
   untold: "Nothing posts until then, and the user is not told.",
   unknownApprover: "Approver unknown: the settings didn't load. Nothing posts until an admin approves it, and the user is not told.",
   onlyHeld: (held: string) => `Only ${usd(held)} is in suspense for this case.`,
+  caseCap: (caseAmount: string) => `Hold or write off at most this case's ${usd(caseAmount)}.`,
   mine: "You proposed this. Another admin approves it.",
   notTold: "The user is not told about adjustments.",
 } as const;
 
 /**
  * The typed amount, checked: an amount (micro-USD) or the words to show. Above the largest adjustment
- * (`adjustmentMaxUsd`) is refused; above the case's own amount only with CONFIRM typed.
+ * (`adjustmentMaxUsd`) is refused; above the case's own amount only with CONFIRM typed, and never when `capped`.
  */
 export function adjustmentCheck(i: {
   text: string;
@@ -182,6 +183,8 @@ export function adjustmentCheck(i: {
   typed: string;
   /** A move out of suspense: what suspense holds for the wallet, a ceiling CONFIRM does not lift. */
   held?: string | null | undefined;
+  /** Holding or writing off a wallet case's difference: the case amount is a ceiling CONFIRM does not lift. */
+  capped?: boolean;
 }): { amount: string; over: boolean } | { error: string; over?: true } {
   const amount = dollarsToMicros(i.text);
   if (amount === undefined || BigInt(amount) <= 0n) return { error: ADJ.enterAmount };
@@ -189,6 +192,7 @@ export function adjustmentCheck(i: {
   if (max !== undefined && BigInt(amount) > BigInt(max)) return { error: ADJ.largest(max) };
   if (i.held !== undefined && i.held !== null && BigInt(amount) > BigInt(i.held)) return { error: ADJ.onlyHeld(i.held) };
   const over = i.caseAmount !== null && BigInt(amount) > BigInt(i.caseAmount);
+  if (over && i.capped) return { error: ADJ.caseCap(i.caseAmount ?? "0") };
   if (over && i.typed.trim() !== "CONFIRM") return { error: ADJ.overCase(i.caseAmount ?? "0"), over: true };
   return { amount, over };
 }
