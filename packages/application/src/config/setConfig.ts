@@ -115,6 +115,8 @@ function consoleRefusal(kind: ConfigKind, paths: string[][], value: unknown, can
     if (kind === "feature_flags") {
       const key = path[0] ?? "";
       if (path.length !== 1 || !FLAG_KEYS.includes(key)) return rejected("ADMIN_FORBIDDEN", "That setting is changed on the server, not in the console.");
+      // The kill switches change only through the kill path (D20): `config.kill`, effective now, no schedule.
+      if (!kill && isKillSwitch(key)) return rejected("VALIDATION", "Use the kill switch to pause or resume. It takes effect now.");
       const perm: AdminPermission = kill ? "config.kill" : "config.flags";
       if (!can(perm)) return refuse("ADMIN_FORBIDDEN", "Your role can't change that.", { permission: perm });
       continue;
@@ -130,16 +132,38 @@ function consoleRefusal(kind: ConfigKind, paths: string[][], value: unknown, can
   return null;
 }
 
-/** The would-be effective set must still satisfy the rule that spans kinds (resolveConfig fails closed on it). */
-async function crossKindProblem(r: Repos, kind: ConfigKind, value: unknown, effectiveFrom: Date): Promise<string | null> {
-  if (kind !== "risk_settings" && kind !== "limit_tiers") return null;
+const CROSS_KINDS: readonly ConfigKind[] = ["limit_tiers", "risk_settings"];
+
+/**
+ * Serialises writers of `kind` until the transaction ends. `limit_tiers` and `risk_settings` share one rule, so a write
+ * to either takes both locks, always in the same order (no deadlock): a write to the other kind cannot slip in between
+ * the cross-kind check and the insert.
+ */
+async function lockFor(r: Repos, kind: ConfigKind): Promise<void> {
+  for (const k of CROSS_KINDS.includes(kind) ? CROSS_KINDS : [kind]) await r.config.lockKind(k);
+}
+
+/**
+ * The would-be effective set must still satisfy the rule that spans kinds (resolveConfig fails closed on it): `value`
+ * is checked against the other kind in effect at `effectiveFrom` and against the other kind's pending scheduled version,
+ * which will take effect later whatever this change does.
+ */
+async function crossKindProblem(r: Repos, kind: ConfigKind, value: unknown, effectiveFrom: Date, now: Date): Promise<string | null> {
+  if (!CROSS_KINDS.includes(kind)) return null;
   const otherKind = kind === "risk_settings" ? "limit_tiers" : "risk_settings";
-  const other = await r.config.effective(otherKind, effectiveFrom).catch(missingIsNull);
-  if (!other) return null;
-  const problem =
-    kind === "risk_settings" ? limitsConflictWithRisk(other.value as LimitTiers, value as RiskSettings) : limitsConflictWithRisk(value as LimitTiers, other.value as RiskSettings);
-  if (!problem) return null;
-  return `${problem} (limit_tiers v${kind === "limit_tiers" ? "new" : other.version} / risk_settings v${kind === "risk_settings" ? "new" : other.version})`;
+  const others: Array<Versioned<unknown> & { scheduled?: Date }> = [];
+  const inEffect = await r.config.effective(otherKind, effectiveFrom).catch(missingIsNull);
+  if (inEffect) others.push(inEffect);
+  const pending = await r.config.pendingScheduled(otherKind, now);
+  if (pending && pending.version !== inEffect?.version) others.push({ ...(await r.config.atVersion(otherKind, pending.version)), scheduled: pending.effectiveFrom });
+  for (const other of others) {
+    const problem =
+      kind === "risk_settings" ? limitsConflictWithRisk(other.value as LimitTiers, value as RiskSettings) : limitsConflictWithRisk(value as LimitTiers, other.value as RiskSettings);
+    if (!problem) continue;
+    const otherName = `${otherKind} v${other.version}${other.scheduled ? ` scheduled for ${watTime(other.scheduled)}` : ""}`;
+    return `${problem} (${kind} new / ${otherName})`;
+  }
+  return null;
 }
 
 function missingIsNull(e: unknown): null {
@@ -194,7 +218,7 @@ export async function setConfig(deps: SetConfigDeps, i: SetConfigInput): Promise
   }
 
   return deps.uow.run(async (r): Promise<Outcome<SetConfigResult>> => {
-    await r.config.lockKind(i.kind);
+    await lockFor(r, i.kind);
     const current: Versioned<ConfigValue<ConfigKind>> | null = await r.config.effective(i.kind, now).catch(missingIsNull);
     if (i.baseVersion !== undefined && current?.version !== i.baseVersion) {
       return refuse("CONFLICT", "Someone changed this setting since you opened it. Reload to see the current value.", current ? { version: String(current.version) } : undefined);
@@ -205,9 +229,11 @@ export async function setConfig(deps: SetConfigDeps, i: SetConfigInput): Promise
       const refused = consoleRefusal(i.kind, paths, value, i.can, kill);
       if (refused) return refused;
     }
-    const problem = await crossKindProblem(r, i.kind, value, effectiveFrom);
+    const problem = await crossKindProblem(r, i.kind, value, effectiveFrom, now);
     if (problem) return refuse("CONFIG_INVALID", `That would break the config rules: ${problem}.`, { issues: problem.split(" ")[0] ?? "" });
     const pending = await r.config.pendingScheduled(i.kind, now);
+    // A kill switch already in the requested state, with nothing scheduled: it is in effect, so say so and write nothing.
+    if (kill && current && paths.length === 0 && !pending) return ok({ version: current.version, before: current.version, cancelledScheduled: null });
     // The console only. The CLI may re-apply the value in effect (the deploy runbook applies the example files, which
     // can equal what a migration seeded). An unchanged kill still goes ahead when something is scheduled: it pins the
     // value now against the scheduled one.
@@ -242,7 +268,7 @@ export async function setConfig(deps: SetConfigDeps, i: SetConfigInput): Promise
  * Cancels the pending scheduled version of `kind` (D19): writes a new version holding the value in effect now, effective
  * now, so it is the highest version and the scheduled one never takes effect. With `can` (the console), the admin must
  * hold the permission of every key the scheduled version would have changed. Audits `config:{kind}:cancel-scheduled`.
- * `CONFIG_UNCHANGED` when nothing is scheduled.
+ * `CONFIG_UNCHANGED` when nothing is scheduled; `CONFLICT` when nothing is in effect yet to keep.
  */
 export async function cancelScheduled(
   deps: SetConfigDeps,
@@ -252,18 +278,23 @@ export async function cancelScheduled(
   const reason = checkReason(i.reason);
   if (!("note" in reason)) return reason;
   return deps.uow.run(async (r): Promise<Outcome<{ version: number; cancelled: { version: number; effectiveFrom: Date } }>> => {
-    await r.config.lockKind(i.kind);
+    await lockFor(r, i.kind);
     const pending = await r.config.pendingScheduled(i.kind, now);
     if (!pending) return rejected("CONFIG_UNCHANGED", "Nothing is scheduled. Nothing was changed.");
-    const current = await r.config.effective(i.kind, now);
+    const current = await r.config.effective(i.kind, now).catch(missingIsNull);
+    if (!current) return rejected("CONFLICT", "Nothing is in effect yet to keep, so the scheduled change can't be cancelled. Change it instead.");
     const scheduled = await r.config.atVersion(i.kind, pending.version);
     const paths = changedPaths(current.value, scheduled.value).sort((a, b) => editableIndex(i.kind, a) - editableIndex(i.kind, b));
     if (i.can) {
-      // Cancelling needs the same permissions as making the change; the bounds do not apply (nothing new is set).
+      // Cancelling needs the same permissions as making the change; the bounds do not apply (nothing new is set). A key
+      // outside CONFIG_EDITABLE (set from the CLI) needs `team.manage`: only an Owner undoes what the console can't make.
       const perms = paths.map((p): AdminPermission => (i.kind === "feature_flags" ? "config.flags" : (editableOf(i.kind, p)?.perm ?? "team.manage")));
       const missing = perms.find((p) => !i.can?.(p));
       if (missing) return refuse("ADMIN_FORBIDDEN", "Your role can't change that.", { permission: missing });
     }
+    // Keeping today's value must still fit the other kind, including its own scheduled version.
+    const problem = await crossKindProblem(r, i.kind, current.value, now, now);
+    if (problem) return refuse("CONFIG_INVALID", `Keeping the current value would break the config rules: ${problem}.`, { issues: problem.split(" ")[0] ?? "" });
     const { version } = await r.config.insert(i.kind, current.value as never, { effectiveFrom: now, actor: i.actor, reason: reason.note, now });
     await r.compliance.audit(
       auditRow({

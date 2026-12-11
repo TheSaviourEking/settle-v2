@@ -22,18 +22,26 @@ const KILL_ATTEMPTS = 3;
 
 const permFor = (kind: ConfigKind): AdminPermission => (kind === "feature_flags" ? "config.flags" : "config.fees");
 
-/** The kind in the path, and the role holding the permission it needs (D16), before anything else is read. */
-function kindOf(c: Context<AdminAppEnv>): ConfigKind {
+/** These routes also carry the kind in the path, read once by `kindGate`. */
+type ConfigEnv = { Variables: AdminAppEnv["Variables"] & { configKind?: ConfigKind } };
+
+/** The kind `kindGate` read. Only routes behind `kindGate` call this. */
+function kindOf(c: Context<ConfigEnv>): ConfigKind {
+  const kind = c.get("configKind");
+  if (!kind) throw new Error("configKind read before kindGate");
+  return kind;
+}
+
+/**
+ * The kind in the path, and the role holding the permission it needs (D16), checked before sudo so a role without it
+ * is told so first. Sets `configKind` for the handler.
+ */
+const kindGate: MiddlewareHandler<ConfigEnv> = async (c, next) => {
   const kind = c.req.param("kind") ?? "";
   if (!isConfigKind(kind)) throw new ApiError("VALIDATION", "Unknown setting.");
   const p = permFor(kind);
   if (!can(c.get("admin").role, p)) throw new ApiError("ADMIN_FORBIDDEN", "Your role can't do that.", undefined, { permission: p });
-  return kind;
-}
-
-/** Checks the kind and its permission before sudo, so a role without it is told so first. */
-const kindGate: MiddlewareHandler<AdminAppEnv> = async (c, next) => {
-  kindOf(c);
+  c.set("configKind", kind);
   await next();
 };
 
@@ -47,11 +55,11 @@ const resultJson = (r: SetConfigResult) => ({ version: r.version, before: r.befo
  * the admin's role. The kill switches need `config.kill` and sudo but no CONFIRM, and take effect now.
  */
 export function configRoutes(deps: AdminDeps): Hono<AdminAppEnv> {
-  const app = new Hono<AdminAppEnv>();
+  const app = new Hono<ConfigEnv>();
   const signedIn = requireAdmin(deps);
   const sudo = requireSudo(deps);
   const d = { uow: deps.uow, clock: deps.clock };
-  const consoleOf = (c: Context<AdminAppEnv>) => {
+  const consoleOf = (c: Context<ConfigEnv>) => {
     const { actor, ...audit } = auditOf(c);
     const role = c.get("admin").role;
     return { actor, audit, can: (p: AdminPermission) => can(role, p) };

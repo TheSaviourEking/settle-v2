@@ -1,6 +1,7 @@
 import { can, type AdminRole } from "@settle/contracts";
 import { FixedClock } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
+import type { ConfigRepo, UnitOfWork } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
 import { detailOf } from "../payouts/refusal.js";
 import { cancelScheduled, setConfig } from "./setConfig.js";
@@ -28,6 +29,26 @@ const ADMIN_ID = "0193a0a0-0000-7000-8000-000000000001";
 const as = (role: AdminRole) => ({ can: (p: Parameters<typeof can>[1]) => can(role, p), audit: { adminId: ADMIN_ID, requestId: "req-1", auth: "platform" } });
 const versions = async (kind: string) => (await t.owner<{ n: number }[]>`select count(*)::int as n from config_versions where kind = ${kind}`)[0]?.n;
 const audits = () => t.owner<{ action: string; actor: string; admin_id: string | null; category: string | null; target: string | null; before: string | null; after: string | null; request_id: string | null; note: string | null }[]>`select * from ops_audit order by at, id`;
+/**
+ * A unit of work whose `insert` waits until two transactions have reached it (or 500 ms pass): without a lock both get
+ * there having read the other's old value; with one, the second is still waiting on the lock and the first goes on.
+ */
+function insertBarrier(): UnitOfWork {
+  let arrived = 0;
+  let release = (): void => {};
+  const gate = new Promise<void>((r) => (release = r));
+  return {
+    run: (fn) =>
+      t.adminUow.run((r) => {
+        const insert: ConfigRepo["insert"] = async (kind, value, meta) => {
+          if (++arrived >= 2) release();
+          await Promise.race([gate, new Promise((ok) => setTimeout(ok, 500))]);
+          return r.config.insert(kind, value, meta);
+        };
+        return fn({ ...r, config: { ...r.config, insert } });
+      }),
+  };
+}
 const effectiveAt = <K extends "fee_schedule" | "limit_tiers" | "risk_settings" | "feature_flags">(kind: K, at: Date) => t.adminUow.run((r) => r.config.effective(kind, at));
 
 describe("setConfig", () => {
@@ -175,6 +196,93 @@ describe("setConfig", () => {
     const risk = rows.find((a) => a.action === "config:risk_settings");
     expect(fee).toMatchObject({ action: "config:fee_schedule", actor: `admin:${ADMIN_ID}`, admin_id: ADMIN_ID, request_id: "req-1", category: "FEE", target: "Cash-out fee", before: "0.80%", after: "0.90%", note: "Fee review" });
     expect(risk).toMatchObject({ action: "config:risk_settings", category: "FEE", target: "Minimum cash-out; Quote lifetime", before: "$1.00; 60 s", after: "$2.00; 90 s" });
+  });
+
+  it("a limit change that breaks a scheduled risk change is refused, and the other way round", async () => {
+    // risk_settings minCashoutUsd 5.00 is scheduled for tomorrow; lowering tier 1 perTxUsd to 2.00 today would stop every quote then.
+    expect(await setConfig(deps(), { kind: "risk_settings", value: { ...RISK, minCashoutUsd: "5.00" }, effectiveFrom: later(DAY), actor: "admin:x", reason: "Raise minimum", baseVersion: 1, ...as("owner") })).toMatchObject({ kind: "ok" });
+    const lower = { tiers: { ...TIERS.tiers, "1": { ...TIERS.tiers["1"], perTxUsd: "2.00" } } };
+    const r = await setConfig(deps(), { kind: "limit_tiers", value: lower, effectiveFrom: NOW, actor: "admin:x", reason: "Lower tier one", baseVersion: 1, ...as("owner") });
+    expect(r).toMatchObject({ kind: "rejected", code: "CONFIG_INVALID" });
+    expect(r.kind === "rejected" && r.message).toContain("minCashoutUsd exceeds tier 1 perTxUsd");
+    expect(await versions("limit_tiers")).toBe(1);
+  });
+
+  it("a risk change that breaks a scheduled limit change is refused", async () => {
+    const lower = { tiers: { ...TIERS.tiers, "1": { ...TIERS.tiers["1"], perTxUsd: "2.00" } } };
+    expect(await setConfig(deps(), { kind: "limit_tiers", value: lower, effectiveFrom: later(DAY), actor: "admin:x", reason: "Lower tier one", baseVersion: 1, ...as("owner") })).toMatchObject({ kind: "ok" });
+    const r = await setConfig(deps(), { kind: "risk_settings", value: { ...RISK, minCashoutUsd: "5.00" }, effectiveFrom: NOW, actor: "admin:x", reason: "Raise minimum", baseVersion: 1, ...as("owner") });
+    expect(r).toMatchObject({ kind: "rejected", code: "CONFIG_INVALID" });
+    expect(r.kind === "rejected" && r.message).toContain("minCashoutUsd exceeds tier 1 perTxUsd");
+    expect(await versions("risk_settings")).toBe(1);
+  });
+
+  it("a limit change and a risk change that only break the rule together: exactly one is written", async () => {
+    const lower = { tiers: { ...TIERS.tiers, "1": { ...TIERS.tiers["1"], perTxUsd: "2.00" } } };
+    // Each passes alone; together tier 1 perTxUsd 2.00 is below minCashoutUsd 5.00. Both locks, in one order, make
+    // the second see the first.
+    const gated = { uow: insertBarrier(), clock };
+    const both = await Promise.all([
+      setConfig(gated, { kind: "limit_tiers", value: lower, effectiveFrom: NOW, actor: "admin:x", reason: "Lower tier one", ...as("owner") }),
+      setConfig(gated, { kind: "risk_settings", value: { ...RISK, minCashoutUsd: "5.00" }, effectiveFrom: NOW, actor: "admin:x", reason: "Raise minimum", ...as("owner") }),
+    ]);
+    expect(both.filter((o) => o.kind === "ok")).toHaveLength(1);
+    expect(both.find((o) => o.kind === "rejected")).toMatchObject({ code: "CONFIG_INVALID" });
+    expect(((await versions("limit_tiers")) ?? 0) + ((await versions("risk_settings")) ?? 0)).toBe(3);
+  });
+
+  it("cancelling needs the permissions of the keys the scheduled change touches", async () => {
+    expect(await setConfig(deps(), { kind: "risk_settings", value: { ...RISK, adjustmentMaxUsd: "20000.00" }, effectiveFrom: later(DAY), actor: "admin:o", reason: "Thresholds", baseVersion: 1, ...as("owner") })).toMatchObject({ kind: "ok" });
+    const r = await cancelScheduled(deps(), { kind: "risk_settings", actor: "admin:x", reason: "Not yet", ...as("operations") });
+    expect(r).toMatchObject({ kind: "rejected", code: "ADMIN_FORBIDDEN" });
+    expect(detailOf(r)).toEqual({ permission: "team.manage" });
+    expect(await versions("risk_settings")).toBe(2);
+    expect(await cancelScheduled(deps(), { kind: "risk_settings", actor: "admin:o", reason: "Not yet", ...as("owner") })).toMatchObject({ kind: "ok" });
+  });
+
+  it("cancelling with nothing in effect yet is refused, not an error", async () => {
+    // Before 1970 every seeded version is still scheduled.
+    const early = { uow: t.adminUow, clock: new FixedClock(new Date("1969-12-31T23:00:00Z")) };
+    expect(await cancelScheduled(early, { kind: "fee_schedule", actor: "admin:x", reason: "Nothing yet", ...as("owner") })).toMatchObject({ kind: "rejected", code: "CONFLICT" });
+    expect(await versions("fee_schedule")).toBe(1);
+  });
+
+  it("cancelling races a kill switch or an edit, and the scheduled change never takes effect", async () => {
+    await setConfig(deps(), { kind: "feature_flags", value: { ...FLAGS, tier3Enabled: true }, effectiveFrom: later(DAY), actor: "admin:x", reason: "Tier three launch", baseVersion: 1, ...as("owner") });
+    const [cancel, kill] = await Promise.all([
+      cancelScheduled(deps(), { kind: "feature_flags", actor: "admin:x", reason: "Not yet", ...as("owner") }),
+      setConfig(deps(), { kind: "feature_flags", value: { ...FLAGS, payoutsPaused: true }, effectiveFrom: NOW, actor: "admin:x", reason: "Outage", kill: true, ...as("owner") }),
+    ]);
+    expect(kill).toMatchObject({ kind: "ok" });
+    // Kill first: nothing is left to cancel. Cancel first: the kill writes on top of the kept value.
+    if (cancel.kind !== "ok") expect(cancel).toMatchObject({ code: "CONFIG_UNCHANGED" });
+    expect((await effectiveAt("feature_flags", later(DAY))).value).toEqual({ ...FLAGS, payoutsPaused: true });
+
+    await setConfig(deps(), { kind: "fee_schedule", value: { cashoutFeeBps: 120 }, effectiveFrom: later(DAY), actor: "admin:x", reason: "Planned rise", baseVersion: 1, ...as("owner") });
+    const [cancelFee, edit] = await Promise.all([
+      cancelScheduled(deps(), { kind: "fee_schedule", actor: "admin:x", reason: "Not yet", ...as("owner") }),
+      setConfig(deps(), { kind: "fee_schedule", value: { cashoutFeeBps: 90 }, effectiveFrom: NOW, actor: "admin:x", reason: "Fee review", baseVersion: 1, ...as("owner") }),
+    ]);
+    expect(cancelFee).toMatchObject({ kind: "ok" });
+    // Edit first: a change is scheduled. Cancel first: the base it was made from has moved.
+    expect(edit.kind === "rejected" && ["CONFIG_SCHEDULE_PENDING", "CONFLICT"].includes(edit.code)).toBe(true);
+    expect((await effectiveAt("fee_schedule", later(DAY))).value).toEqual(FEE);
+    expect(await versions("fee_schedule")).toBe(3);
+  });
+
+  it("a kill switch already in the requested state, with nothing scheduled, answers the current version and writes nothing", async () => {
+    const r = await setConfig(deps(), { kind: "feature_flags", value: FLAGS, effectiveFrom: NOW, actor: "admin:x", reason: "Outage over", baseVersion: 1, kill: true, ...as("owner") });
+    expect(r).toEqual({ kind: "ok", value: { version: 1, before: 1, cancelledScheduled: null } });
+    expect(await versions("feature_flags")).toBe(1);
+    expect(await audits()).toHaveLength(0);
+  });
+
+  it("the kill switches change only through the kill path", async () => {
+    for (const key of ["payoutsPaused", "sendsPaused"]) {
+      const r = await setConfig(deps(), { kind: "feature_flags", value: { ...FLAGS, [key]: true }, effectiveFrom: NOW, actor: "admin:x", reason: "Pause", baseVersion: 1, ...as("owner") });
+      expect(r).toMatchObject({ kind: "rejected", code: "VALIDATION" });
+    }
+    expect(await versions("feature_flags")).toBe(1);
   });
 
   it("a reason with personal data is refused and nothing is written", async () => {

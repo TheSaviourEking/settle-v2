@@ -3,6 +3,8 @@ import { newId, type AdminRole } from "@settle/contracts";
 import { createFakePasskeys, fakePasskey, FixedClock } from "@settle/fakes";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { useApi } from "../../testing/harness.js";
+import type { ConfigRepo, UnitOfWork } from "@settle/ports";
+import { createAdminApp } from "../app.js";
 import { composeAdmin, type ComposedAdmin } from "../compose.js";
 
 const ORIGIN = "https://admin.settle.test";
@@ -38,9 +40,9 @@ beforeEach(async () => {
 });
 
 let ipN = 0;
-function post(path: string, json: unknown, cookie: string): Promise<Response> {
+function post(path: string, json: unknown, cookie: string, app: { request: ComposedAdmin["app"]["request"] } = admin.app): Promise<Response> {
   const headers = new Headers({ "content-type": "application/json", origin: ORIGIN, "x-settle-admin": "1", "x-forwarded-for": `198.51.100.${(ipN++ % 250) + 1}`, cookie: `__Host-settle_admin=${cookie}` });
-  return Promise.resolve(admin.app.request(path, { method: "POST", headers, body: JSON.stringify(json) }));
+  return Promise.resolve(app.request(path, { method: "POST", headers, body: JSON.stringify(json) }));
 }
 const body = async (res: Response): Promise<Record<string, any>> => (await res.json()) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -164,5 +166,71 @@ describe("config routes", () => {
     const refused = await post("/v1/flags/payoutsPaused/kill", { on: true, reason: "Outage" }, support.token);
     expect((await body(refused))["error"]).toMatchObject({ code: "ADMIN_FORBIDDEN", detail: { permission: "config.kill" } });
     expect(await versions("feature_flags")).toBe(1);
+  });
+
+  it("pressing a kill switch already in that state, with nothing scheduled, answers the current version", async () => {
+    const { token } = await signedIn("operations");
+    const res = await post("/v1/flags/payoutsPaused/kill", { on: false, reason: "Outage over" }, token);
+    expect(res.status).toBe(200);
+    expect(await body(res)).toEqual({ version: 1, cancelledScheduled: null });
+    expect(await versions("feature_flags")).toBe(1);
+    expect(await configAudits()).toHaveLength(0);
+  });
+
+  it("the generic flags change refuses the kill switches", async () => {
+    const { token } = await signedIn("owner");
+    for (const key of ["payoutsPaused", "sendsPaused"]) {
+      const res = await post("/v1/config/feature_flags", { value: { ...FLAGS, [key]: true }, baseVersion: 1, effectiveFrom: "now", reason: "Pause", confirm: "CONFIRM" }, token);
+      expect(res.status).toBe(400);
+      expect((await body(res))["error"]["code"]).toBe("VALIDATION");
+    }
+    // Other flags still change there.
+    expect((await post("/v1/config/feature_flags", { value: { ...FLAGS, tier3Enabled: true }, baseVersion: 1, effectiveFrom: "now", reason: "Tier three", confirm: "CONFIRM" }, token)).status).toBe(200);
+    expect(await versions("feature_flags")).toBe(2);
+  });
+
+  /**
+   * The admin app over a unit of work that, the first `times` times a kill takes the flags lock, first commits another
+   * flags version from elsewhere (toggling withdrawalsEnabled): the kill's base has moved by the time it checks.
+   */
+  function racedApp(times: number) {
+    let n = 0;
+    const uow: UnitOfWork = {
+      run: (fn) =>
+        admin.services.uow.run((r) => {
+          const lockKind: ConfigRepo["lockKind"] = async (kind) => {
+            if (kind === "feature_flags" && n < times) {
+              n++;
+              await api.t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason)
+                select 'feature_flags', max(version) + 1, jsonb_set(
+                  (select value from config_versions where kind = 'feature_flags' order by version desc limit 1),
+                  '{withdrawalsEnabled}', to_jsonb(${n % 2 === 1})), now() - interval '1 year', 'other', 'elsewhere'
+                from config_versions where kind = 'feature_flags'`;
+            }
+            return r.config.lockKind(kind);
+          };
+          return fn({ ...r, config: { ...r.config, lockKind } });
+        }),
+    };
+    return createAdminApp({ ...admin.services, uow });
+  }
+
+  it("a kill switch that races another flag change reads again and sets only its key on top", async () => {
+    const { token } = await signedIn("operations");
+    const res = await post("/v1/flags/payoutsPaused/kill", { on: true, reason: "Provider outage" }, token, racedApp(1));
+    expect(res.status).toBe(200);
+    expect(await body(res)).toEqual({ version: 3, cancelledScheduled: null });
+    // The other change (v2) is kept, with the kill on top of it.
+    expect(await flagsAt(NOW)).toEqual({ version: 3, value: { ...FLAGS, withdrawalsEnabled: true, payoutsPaused: true } });
+  });
+
+  it("a kill switch that keeps racing gives up after three tries with CONFLICT", async () => {
+    const { token } = await signedIn("operations");
+    const res = await post("/v1/flags/payoutsPaused/kill", { on: true, reason: "Provider outage" }, token, racedApp(3));
+    expect(res.status).toBe(409);
+    expect((await body(res))["error"]["code"]).toBe("CONFLICT");
+    // Only the three racing versions were written; the kill wrote nothing.
+    expect(await versions("feature_flags")).toBe(4);
+    expect((await flagsAt(NOW)).value.payoutsPaused).toBe(false);
   });
 });
