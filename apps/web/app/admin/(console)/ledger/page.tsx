@@ -21,15 +21,16 @@ import { ADJ, legLines, namedLegs, templateLabel } from "../../../../lib/admin/r
 const TABS = ["all", "deposit", "cashout", "transfer", "refund", "fee", "adjustment"] as const;
 type Tab = (typeof TABS)[number];
 const TAB_LABEL: Record<Tab, string> = { all: "All", deposit: "Deposit", cashout: "Cash-out", transfer: "Transfer", refund: "Refund", fee: "Fee", adjustment: "Adjustment" };
-const RANGES = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days" } as const;
+const RANGES = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days", any: "Any date" } as const;
 type Range = keyof typeof RANGES;
 const DAY = 86_400_000;
 const LAGOS = 3_600_000;
 /** How many pages of adjustments a deep link searches before it says the adjustment is not there. */
 const ADJ_PAGES = 5;
 
-/** Where a range starts: Lagos midnight today, or 7 or 30 days before it. */
-function fromOf(r: Range, now = Date.now()): string {
+/** Where a range starts: Lagos midnight today, or 7 or 30 days before it; no start for any date. */
+function fromOf(r: Range, now = Date.now()): string | undefined {
+  if (r === "any") return undefined;
   const midnight = Math.floor((now + LAGOS) / DAY) * DAY - LAGOS;
   return new Date(midnight - (r === "today" ? 0 : r === "7d" ? 6 : 29) * DAY).toISOString();
 }
@@ -172,9 +173,14 @@ function AdjustmentDrawer({ a, onClose, onChanged, onOpen }: { a: AdjustmentView
   };
   const st =
     a.status === "proposed" ? <Chip state="pending" label="Waiting for approval" /> : a.status === "approved" ? <Chip state="settled" label="Approved and posted" /> : a.status === "rejected" ? <Chip state="failed" label="Rejected" /> : <Chip state="pending" label="Cancelled" />;
-  // Every template posts one debit and one credit of the whole amount; a reversal the same, the other way round.
-  const legs = namedLegs(a.legs, a.userName);
-  const rows = [...legs.debits.map((account) => ({ account, debit: a.amount, credit: null })), ...legs.credits.map((account) => ({ account, debit: null, credit: a.amount }))];
+  // Each leg with its own posting's amount, debits first, the user's account named as the preview names it.
+  const named = (account: string) => namedLegs({ debits: [account], credits: [] }, a.userName).debits[0] ?? account;
+  const debits = a.postings.filter((p) => BigInt(p.amount) > 0n);
+  const credits = a.postings.filter((p) => BigInt(p.amount) < 0n);
+  const rows = [
+    ...debits.map((p) => ({ account: named(p.account), debit: p.amount, credit: null })),
+    ...credits.map((p) => ({ account: named(p.account), debit: null, credit: (-BigInt(p.amount)).toString() })),
+  ];
 
   const buttons: ReactNode[] = [];
   if (canApprove) {
@@ -343,7 +349,10 @@ function Ledger() {
   const [next, setNext] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("all");
   const [range, setRange] = useState<Range>("7d");
-  const [failed, setFailed] = useState(false);
+  /** What failed to load, by source: one loading fine never hides another's failure. */
+  const [failed, setFailed] = useState<{ adjustments: boolean; journal: boolean }>({ adjustments: false, journal: false });
+  const fail = (k: "adjustments" | "journal", v: boolean) => setFailed((f) => (f[k] === v ? f : { ...f, [k]: v }));
+  const [decidedNext, setDecidedNext] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   /** The adjustment a deep link names, when it is not on the first pages shown. */
   const [linked, setLinked] = useState<AdjustmentView | null | "missing">(null);
@@ -356,8 +365,10 @@ function Ledger() {
       ([w, all]) => {
         setWaiting(w.items);
         setDecided(all.items.filter((a) => a.status !== "proposed"));
+        setDecidedNext(all.nextCursor);
+        fail("adjustments", false);
       },
-      () => setFailed(true),
+      () => fail("adjustments", true),
     );
   }, []);
   useEffect(loadAdjustments, [loadAdjustments, tick]);
@@ -370,9 +381,9 @@ function Ledger() {
         if (!live) return;
         setRows(p.items);
         setNext(p.nextCursor);
-        setFailed(false);
+        fail("journal", false);
       },
-      () => live && setFailed(true),
+      () => live && fail("journal", true),
     );
     return () => {
       live = false;
@@ -406,9 +417,16 @@ function Ledger() {
     const asked = generation.current;
     const p = await adminApi<AdminPage<JournalRow>>(path(next)).catch(() => null);
     if (asked !== generation.current) return;
-    if (!p) return setFailed(true);
+    if (!p) return fail("journal", true);
     setRows((r) => [...(r ?? []), ...p.items]);
     setNext(p.nextCursor);
+  };
+  const moreDecided = async () => {
+    if (!decidedNext) return;
+    const p = await adminApi<AdminPage<AdjustmentView>>(`/adjustments${query({ cursor: decidedNext })}`).catch(() => null);
+    if (!p) return fail("adjustments", true);
+    setDecided((d) => [...(d ?? []), ...p.items.filter((a) => a.status !== "proposed")]);
+    setDecidedNext(p.nextCursor);
   };
 
   const close = () => router.replace("/admin/ledger", { scroll: false });
@@ -417,7 +435,7 @@ function Ledger() {
 
   return (
     <div className="view">
-      {failed ? <ErrorBanner title="Couldn’t load money movements" body="Nothing has changed. Try again." onRetry={() => setTick((n) => n + 1)} /> : null}
+      {failed.adjustments || failed.journal ? <ErrorBanner title="Couldn’t load money movements" body="Nothing has changed. Try again." onRetry={() => setTick((n) => n + 1)} /> : null}
       <div className="ph">
         <div>
           <h1>Money movements</h1>
@@ -503,6 +521,13 @@ function Ledger() {
           <EmptyRow cols={7} title="Nothing decided yet" body="Approved, rejected and cancelled adjustments show here." />
         )}
       </Table>
+      {decidedNext ? (
+        <div className="more">
+          <button type="button" className="btn sm btn-line" aria-label="Show more decided adjustments" onClick={() => void moreDecided()}>
+            Show more
+          </button>
+        </div>
+      ) : null}
 
       <div className="sect">
         <h2>All money movements</h2>
@@ -573,7 +598,7 @@ function Ledger() {
                 className="btn sm btn-line"
                 onClick={() => {
                   setTab("all");
-                  setRange("30d");
+                  setRange("any");
                 }}
               >
                 Clear filters

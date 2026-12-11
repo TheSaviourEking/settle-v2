@@ -195,11 +195,32 @@ describe("adjustments: maker and checker", () => {
   });
 
   it("reversing a suspense_to_user beyond the available balance is refused (P16)", async () => {
+    await posted({ template: "holder_surplus", holderKey: HOLDER, amount: $(10) });
     const original = await posted({ template: "suspense_to_user", userId: ADA, amount: $(10) });
     await spend($(5));
     const reversal = await propose({ template: "reverse", of: original });
     expect(code(await approve(reversal))).toBe("ADJUSTMENT_INSUFFICIENT");
-    expect(await entries()).toHaveLength(1);
+    expect(await entries()).toHaveLength(2);
+  });
+
+  it("suspense_to_user never takes settle:suspense below zero: refused on propose, and on approve under the suspense lock", async () => {
+    const suspense = () => t.uow.run(async (r) => ((await r.ledger.exists("settle:suspense")) ? r.ledger.balance("settle:suspense") : 0n));
+    const move = (amount: Usd): AdjustmentSpec => ({ template: "suspense_to_user", userId: ADA, amount });
+    // Nothing in suspense yet: refused before anything is recorded.
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: move($(1)), reason: "missed deposit" }))).toBe("ADJUSTMENT_INSUFFICIENT");
+    expect(await t.owner`select id from adjustments`).toEqual([]);
+
+    await posted({ template: "holder_surplus", holderKey: HOLDER, amount: $(5) });
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: move($(5.01)), reason: "missed deposit" }))).toBe("ADJUSTMENT_INSUFFICIENT");
+
+    // Two proposals that each fit, but not together: approved at once, one posts and the other is refused.
+    const a = await propose(move($(3)));
+    const b = await propose(move($(3)));
+    const outs = await Promise.all([approve(a, CHECKER_A), approve(b, BOSS_A)]);
+    expect(outs.map(code).sort()).toEqual(["ADJUSTMENT_INSUFFICIENT", "ok"]);
+    expect(await suspense()).toBe($(2));
+    expect(await available()).toBe($(3));
+    expect(await entries()).toHaveLength(2);
   });
 
   it("approving twice posts once", async () => {

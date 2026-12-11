@@ -2,12 +2,16 @@ import type { ReconCaseEvent, ReconRunView } from "@settle/contracts";
 import { describe, expect, it } from "vitest";
 import {
   adjustmentCheck,
+  adjustmentsOf,
   caseEventLine,
   chainRefused,
   changeIdsOf,
+  contactsConfirm,
   limitsOf,
+  moveLimit,
   namedLegs,
   needsOwnerAt,
+  pendingAdjustment,
   plainDollars,
   previewPostings,
   runDuration,
@@ -99,6 +103,13 @@ describe("adjustment amounts", () => {
     expect(adjustmentCheck({ ...base, text: "31", typed: " CONFIRM " })).toEqual({ amount: "31000000", over: true });
     // No case amount (a reversal, or a move out of suspense with nothing known): no ceiling but the largest.
     expect(adjustmentCheck({ ...base, caseAmount: null, text: "999" })).toEqual({ amount: "999000000", over: false });
+  });
+
+  it("never lets a move take more than suspense holds, CONFIRM or not", () => {
+    const move = { caseAmount: "3000000", maxUsd: "1000", typed: "", held: "3000000" };
+    expect(adjustmentCheck({ ...move, text: "3" })).toEqual({ amount: "3000000", over: false });
+    expect(adjustmentCheck({ ...move, text: "3.01" })).toEqual({ error: "Only $3.00 is in suspense for this wallet." });
+    expect(adjustmentCheck({ ...move, text: "3.01", typed: "CONFIRM" })).toEqual({ error: "Only $3.00 is in suspense for this wallet." });
   });
 });
 
@@ -194,5 +205,41 @@ describe("run rows and limits", () => {
     const row = (path: string, value: string) => ({ kind: "risk_settings" as const, path: [path], label: "", help: "", unit: "usd" as const, perm: "team.manage" as const, value, version: 1, effectiveFrom: "", scheduled: null });
     expect(limitsOf({ actions: [], rows: [row("adjustmentOwnerAboveUsd", "100"), row("adjustmentMaxUsd", "1000"), row("minSendUsd", "1")] })).toEqual({ ownerAboveUsd: "100", maxUsd: "1000" });
     expect(limitsOf(null)).toEqual({ ownerAboveUsd: undefined, maxUsd: undefined });
+  });
+});
+
+describe("a case's adjustments", () => {
+  const ev = (event: string, serial: string, i: number): ReconCaseEvent => ({ id: String(i), at: "2026-12-10T10:00:00Z", who: "Ifeoma", event, detail: { serial } }) as ReconCaseEvent;
+  it("lists each serial with where it stands, and names the one waiting for approval", () => {
+    const events = [ev("adjustment_proposed", "ADJ-1001", 1), ev("adjustment_rejected", "ADJ-1001", 2), ev("adjustment_proposed", "ADJ-1002", 3)];
+    expect(adjustmentsOf(events)).toEqual([
+      { serial: "ADJ-1001", state: "rejected" },
+      { serial: "ADJ-1002", state: "waiting for approval" },
+    ]);
+    expect(pendingAdjustment(events)).toBe("ADJ-1002");
+    expect(pendingAdjustment(events.slice(0, 2))).toBeNull();
+    expect(pendingAdjustment([...events, ev("adjustment_cancelled", "ADJ-1002", 4)])).toBeNull();
+  });
+});
+
+describe("moveLimit", () => {
+  it("offers a move only while suspense holds money for the wallet, up to that figure", () => {
+    expect(moveLimit({ kind: "wallet_surplus", userName: "ada", suspenseHeld: "3000000" })).toBe("3000000");
+    expect(moveLimit({ kind: "wallet_surplus", userName: "ada", suspenseHeld: "0" })).toBeNull();
+    expect(moveLimit({ kind: "wallet_surplus", userName: "ada", suspenseHeld: null })).toBeNull();
+    expect(moveLimit({ kind: "wallet_surplus", userName: null, suspenseHeld: "3000000" })).toBeNull();
+    expect(moveLimit({ kind: "wallet_shortfall", userName: "ada", suspenseHeld: "3000000" })).toBeNull();
+  });
+});
+
+describe("contactsConfirm", () => {
+  it("says exactly which contacts the account ends up with, and names none it doesn't have", () => {
+    const restore = contactsConfirm({ snapshotOf: "c0de1234-0000-7000-8000-000000000001" });
+    expect(restore.title).toBe("Restore the contacts as they were before change c0de1234?");
+    expect(restore.why).toBe("The account's contacts go back to how they were before change c0de1234. Every device is signed out, held recoveries end and the account is unfrozen.");
+    const keep = contactsConfirm("current");
+    expect(keep.title).toBe("Keep the contacts as they are now?");
+    expect(keep.why).toBe("The account keeps the contacts it has now. Every device is signed out, held recoveries end and the account is unfrozen.");
+    for (const c of [restore, keep]) expect(c.why).not.toMatch(/above/);
   });
 });

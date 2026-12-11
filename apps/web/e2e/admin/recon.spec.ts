@@ -145,8 +145,13 @@ test("the maker sees no approve button on their own proposal", async () => {
   await confirmWith(confirm, "Settle covers it while the wallet is checked", "Propose adjustment");
   await expect(ops.getByRole("status")).toHaveText(/^Adjustment ADJ-\d+ proposed$/);
 
+  // While it waits, the case takes no other proposal and is not resolved, and says why.
+  await expect(drawer.getByRole("note").filter({ hasText: "is waiting for approval. Approve, reject or cancel it before proposing another adjustment or resolving the case." })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Propose adjustment" })).toHaveCount(0);
+  await expect(drawer.getByRole("button", { name: "Resolve with note" })).toHaveCount(0);
+
   // Its page: the maker is told another admin approves it, and has Cancel but no Approve.
-  await drawer.getByRole("link", { name: /^ADJ-/ }).click();
+  await drawer.getByRole("note").getByRole("link", { name: /^ADJ-/ }).click();
   const adj = ops.getByRole("dialog", { name: /^Adjustment ADJ-/ });
   await expect(adj.getByText("You proposed this. Another admin approves it.")).toBeVisible();
   await expect(adj.getByRole("button", { name: "Approve" })).toHaveCount(0);

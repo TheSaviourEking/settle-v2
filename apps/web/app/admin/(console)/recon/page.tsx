@@ -21,8 +21,11 @@ import { SEVERITY_LABEL } from "../../../../lib/admin/copy";
 import { age, usd, watDateTime, watTime } from "../../../../lib/admin/format";
 import {
   adjustmentCheck,
+  adjustmentsOf,
   caseEventLine,
   limitsOf,
+  moveLimit,
+  pendingAdjustment,
   reconKindLabel,
   runDuration,
   runResult,
@@ -46,19 +49,9 @@ const RECON = {
   noFit: "No adjustment fits this kind of case. Resolve it with a note once you know why, or escalate.",
   cleared: (at: string) => `Cleared on its own at ${at}. Resolve it with a note once you know why.`,
   readOnly: "Read-only. Ask Operations to act on this.",
+  /** After the waiting adjustment's serial. */
+  pending: " is waiting for approval. Approve, reject or cancel it before proposing another adjustment or resolving the case.",
 } as const;
-
-/** The case drawer's adjustments, from its history: each serial and where it stands now. */
-function adjustmentsOf(c: ReconCaseView): Array<{ serial: string; state: string }> {
-  const out = new Map<string, string>();
-  const words: Record<string, string> = { adjustment_proposed: "waiting for approval", adjustment_posted: "posted", adjustment_rejected: "rejected", adjustment_cancelled: "cancelled" };
-  for (const e of c.events) {
-    const serial = typeof e.detail["serial"] === "string" ? (e.detail["serial"] as string) : null;
-    const w = words[e.event];
-    if (serial && w) out.set(serial, w);
-  }
-  return [...out].map(([serial, state]) => ({ serial, state }));
-}
 
 const subject = (c: ReconCaseRow) => (c.userName ? `@${c.userName}` : c.kind === "fee_wallet" ? "Fee wallet" : c.subjectKey);
 const money = (v: string | null, none: string) => (v === null ? <span className="muted">{none}</span> : usd(v));
@@ -86,18 +79,25 @@ function CaseDrawer({ serial, limits, onClose, onChanged }: { serial: string; li
 
   const templates = c ? templatesFor(c.kind) : [];
   const can = (p: ReconCaseView["actions"][number]) => !!c?.actions.includes(p);
-  const canPropose = can("adjustments.propose") && templates.length > 0;
-  // Ruling #4: money in suspense is moved to the user from a surplus case, once someone knows whose it is.
-  const canMove = can("adjustments.propose") && c?.kind === "wallet_surplus" && !!c.userName;
+  // One adjustment at a time: while one waits for approval, nothing else is proposed and the case stays open.
+  const pending = c ? pendingAdjustment(c.events) : null;
+  const canPropose = can("adjustments.propose") && templates.length > 0 && !pending;
+  // Ruling #4: money in suspense is moved to the user from a surplus case, once someone knows whose it is, and
+  // never more than suspense holds for the wallet.
+  const held = c ? moveLimit(c) : null;
+  const canMove = can("adjustments.propose") && held !== null && !pending;
+  const canResolve = can("recon.resolve") && !pending;
   const openForm = (which: "propose" | "move") => {
     if (!c) return;
-    setForm(initialAdjustment(which === "move" ? ["suspense_to_user"] : templates, c.amount));
+    setForm(initialAdjustment(which === "move" ? ["suspense_to_user"] : templates, which === "move" ? held : c.amount));
     setOpen(open === which ? null : which);
   };
 
   const propose = async (reason: string, only: readonly Template[]) => {
     if (!c) return;
-    const checked = adjustmentCheck({ text: form.text, caseAmount: c.amount, maxUsd: limits.maxUsd, typed: form.typed });
+    const move = only.includes("suspense_to_user");
+    const caseAmount = move ? held : c.amount;
+    const checked = adjustmentCheck({ text: form.text, caseAmount, maxUsd: limits.maxUsd, typed: form.typed, ...(move ? { held } : {}) });
     if (!("amount" in checked)) throw new ApiError("VALIDATION", checked.error, 0);
     const t = only.includes(form.template) ? form.template : only[0];
     if (!t || t === "reverse") return;
@@ -131,7 +131,7 @@ function CaseDrawer({ serial, limits, onClose, onChanged }: { serial: string; li
             Move to user
           </button>
         ) : null,
-        can("recon.resolve") ? (
+        canResolve ? (
           <button key="r" type="button" className="btn sm btn-line" onClick={() => setOpen(open === "resolve" ? null : "resolve")}>
             Resolve with note
           </button>
@@ -198,6 +198,11 @@ function CaseDrawer({ serial, limits, onClose, onChanged }: { serial: string; li
             <Kv k="Chain" num>
               {money(c.chain, "Not compared")}
             </Kv>
+            {c.suspenseHeld !== null && BigInt(c.suspenseHeld) > 0n ? (
+              <Kv k="In suspense for this wallet" num>
+                {usd(c.suspenseHeld)}
+              </Kv>
+            ) : null}
             <Kv k="Opened">{watDateTime(c.openedAt)}</Kv>
             {c.escalatedAt ? <Kv k="Escalated">{`${c.escalatedBy ?? ""}, ${watDateTime(c.escalatedAt)}`}</Kv> : null}
             {resolved && c.resolutionNote ? <Kv k="Resolution">{c.resolutionNote}</Kv> : null}
@@ -206,13 +211,13 @@ function CaseDrawer({ serial, limits, onClose, onChanged }: { serial: string; li
               <dd>{usd(c.amount)}</dd>
             </div>
           </dl>
-          {adjustmentsOf(c).length ? (
+          {adjustmentsOf(c.events).length ? (
             <>
               <div className="sect">
                 <h2>Adjustments</h2>
               </div>
               <dl className="kv kt">
-                {adjustmentsOf(c).map((a) => (
+                {adjustmentsOf(c.events).map((a) => (
                   <Kv key={a.serial} k={<Link className="link" href={`/admin/ledger?adj=${encodeURIComponent(a.serial)}`}>{a.serial}</Link>}>
                     {a.state}
                   </Kv>
@@ -220,7 +225,17 @@ function CaseDrawer({ serial, limits, onClose, onChanged }: { serial: string; li
               </dl>
             </>
           ) : null}
-          {!resolved && templates.length === 0 && !canMove ? (
+          {pending && !resolved ? (
+            <div className="ro" role="note" style={{ marginTop: 16 }}>
+              <p>
+                <Link className="link" href={`/admin/ledger?adj=${encodeURIComponent(pending)}`}>
+                  {pending}
+                </Link>
+                {RECON.pending}
+              </p>
+            </div>
+          ) : null}
+          {!resolved && !pending && templates.length === 0 && !canMove ? (
             <p className="small" style={{ marginTop: 16 }}>
               {RECON.noFit}
             </p>
@@ -252,7 +267,7 @@ function CaseDrawer({ serial, limits, onClose, onChanged }: { serial: string; li
               open={open === "move"}
               title={`Move money to @${c.userName ?? ""}?`}
               why="The money in suspense is attributed to this user. It posts only after a different admin approves it, and the user is not told."
-              extra={<AdjustmentForm templates={["suspense_to_user"]} subject={{ username: c.userName, holderKey: c.subjectKey }} caseAmount={c.amount} ownerAboveUsd={limits.ownerAboveUsd} maxUsd={limits.maxUsd} value={form} onChange={setForm} />}
+              extra={<AdjustmentForm templates={["suspense_to_user"]} subject={{ username: c.userName, holderKey: c.subjectKey }} caseAmount={held} held={held} ownerAboveUsd={limits.ownerAboveUsd} maxUsd={limits.maxUsd} value={form} onChange={setForm} />}
               button="Propose move"
               placeholder="Who it belongs to and how you know, with the ticket"
               sudo={NEEDS_SUDO.has("adjustments.propose")}

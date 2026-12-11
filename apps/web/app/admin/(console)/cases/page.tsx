@@ -15,7 +15,7 @@ import { Kv } from "../../../../components/admin/Kv";
 import { Table, Th } from "../../../../components/admin/Table";
 import { adminApi, adminPost, query } from "../../../../lib/admin/api";
 import { watDateTime } from "../../../../lib/admin/format";
-import { caseKindLabel, chainRefused, changeIdsOf, REVIEW_KINDS } from "../../../../lib/admin/recon";
+import { caseKindLabel, chainRefused, changeIdsOf, contactsConfirm, REVIEW_KINDS } from "../../../../lib/admin/recon";
 
 const CASES = {
   title: "Compliance cases",
@@ -175,7 +175,7 @@ function CaseDrawer({ id, onClose, onChanged }: { id: string; onClose: () => voi
                   <dl className="kv kt">
                     {changes.map((chg) => (
                       <Kv key={chg} k={`Before change ${short(chg)}`}>
-                        <button type="button" className="btn sm btn-line" aria-label={`Restore the contacts from before change ${short(chg)}`} onClick={() => toggle(`restore:${chg}`)}>
+                        <button type="button" className="btn sm btn-line" aria-label={`Restore the contacts as they were before change ${short(chg)}`} onClick={() => toggle(`restore:${chg}`)}>
                           Restore these contacts
                         </button>
                       </Kv>
@@ -285,9 +285,8 @@ function CaseDrawer({ id, onClose, onChanged }: { id: string; onClose: () => voi
           <ConfirmInPlace
             key={chg}
             open={open === `restore:${chg}`}
-            title={`Restore the contacts from before change ${short(chg)}?`}
-            why="This restores the contacts above, signs out every device, ends held recoveries and unfreezes the account."
-            extra={<p className="small">{lines.find((l) => l.startsWith(`change ${chg} `)) ?? ""}</p>}
+            title={contactsConfirm({ snapshotOf: chg }).title}
+            why={contactsConfirm({ snapshotOf: chg }).why}
             button="Restore these contacts"
             placeholder="Who you called, and that they confirmed these contacts"
             sudo={NEEDS_SUDO.has("contacts.confirm")}
@@ -300,8 +299,8 @@ function CaseDrawer({ id, onClose, onChanged }: { id: string; onClose: () => voi
         ))}
         <ConfirmInPlace
           open={open === "keep"}
-          title="Keep the current contacts?"
-          why="This keeps the current contacts above, signs out every device, ends held recoveries and unfreezes the account."
+          title={contactsConfirm("current").title}
+          why={contactsConfirm("current").why}
           button="Keep current contacts"
           placeholder="Who you called, and that they confirmed these contacts"
           sudo={NEEDS_SUDO.has("contacts.confirm")}

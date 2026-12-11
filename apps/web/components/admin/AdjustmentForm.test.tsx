@@ -7,10 +7,11 @@ import { mount, must } from "./dom";
 
 const HOLDER = "holder:fake:acct_1:USDC";
 
-function Host({ kind, caseAmount = "30000000" }: { kind: string; caseAmount?: string }) {
+function Host({ kind, caseAmount = "30000000", noConfig = false }: { kind: string; caseAmount?: string; noConfig?: boolean }) {
+  const ownerAboveUsd = noConfig ? undefined : "100";
   const templates = templatesFor(kind);
   const [v, setV] = useState<AdjustmentValue>(initialAdjustment(templates, caseAmount));
-  return <AdjustmentForm templates={templates} subject={{ username: "ada", holderKey: HOLDER }} caseAmount={caseAmount} ownerAboveUsd="100" maxUsd="1000" value={v} onChange={setV} />;
+  return <AdjustmentForm templates={templates} subject={{ username: "ada", holderKey: HOLDER }} caseAmount={caseAmount} ownerAboveUsd={ownerAboveUsd} maxUsd="1000" value={v} onChange={setV} />;
 }
 
 /** Types into a controlled input the way React sees it. */
@@ -66,6 +67,30 @@ describe("<AdjustmentForm>", () => {
     expect(m.container.querySelector("table.journal")).toBeNull();
     await type(amount, "");
     expect(m.container.textContent).toContain("Enter an amount to see the entry.");
+    await m.unmount();
+  });
+
+  it("says the approver is unknown when the settings did not load", async () => {
+    const m = await mount(<Host kind="wallet_shortfall" noConfig />);
+    expect(m.container.textContent).toContain("Approver unknown: the settings didn't load. Nothing posts until an admin approves it, and the user is not told.");
+    expect(m.container.textContent).not.toContain("A different admin approves it.");
+    await m.unmount();
+  });
+
+  it("announces the over-case words and the CONFIRM field, and marks the amount invalid while they apply", async () => {
+    const m = await mount(<Host kind="wallet_surplus" caseAmount="10000000" />);
+    const amount = must(m.container.querySelector<HTMLInputElement>("input[aria-label='Amount']"));
+    expect(amount.getAttribute("aria-invalid")).toBe("false");
+    await type(amount, "11");
+    const live = must(m.container.querySelector("[aria-live='polite']"));
+    const err = must(live.querySelector(".hint-err"));
+    expect(err.textContent).toBe("That is more than this case's $10.00. Type CONFIRM to propose it anyway.");
+    expect(live.querySelector("input[aria-label='Type CONFIRM']")).not.toBeNull();
+    expect(amount.getAttribute("aria-invalid")).toBe("true");
+    expect(amount.getAttribute("aria-describedby")).toBe(err.id);
+    await type(amount, "2000");
+    expect(amount.getAttribute("aria-invalid")).toBe("true");
+    expect(must(live.querySelector(".hint-err")).textContent).toBe("The largest adjustment is $1,000.00.");
     await m.unmount();
   });
 

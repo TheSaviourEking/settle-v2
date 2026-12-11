@@ -30,7 +30,7 @@ import {
   type SearchView,
   type TeamMemberView,
 } from "@settle/contracts";
-import { adjustmentEntry, lagosDayStart, needsOwner, reverseEntry, type AdjustmentSpec } from "@settle/domain";
+import { adjustmentEntry, lagosDayStart, needsOwner, reverseEntry, settleSuspense, type AdjustmentSpec } from "@settle/domain";
 import {
   JOURNAL_TABS,
   type Adjustment,
@@ -502,6 +502,14 @@ export async function readReconCase(deps: ReadDeps, a: AdminCaller, serial: stri
     const admins = await adminNames(r);
     const events = await r.recon.caseEvents(c.id);
     const adj = c.adjustmentId ? await r.console.adjustmentSerials([c.adjustmentId]) : new Map<string, string>();
+    // What this wallet put into suspense and is still there, never more than suspense holds.
+    let suspenseHeld: string | null = null;
+    if (c.kind === "wallet_surplus") {
+      const put = await r.console.suspensePutBy(c.subjectKey);
+      const total = (await r.ledger.exists(settleSuspense())) ? await r.ledger.balance(settleSuspense()) : 0n;
+      const held = put < total ? put : total;
+      suspenseHeld = (held > 0n ? held : 0n).toString();
+    }
     const open = c.status !== "resolved";
     const offered = VIEW_ACTIONS.reconCases.filter((p) => (p === "recon.escalate" ? c.status === "open" : open));
     return ok({
@@ -513,6 +521,7 @@ export async function readReconCase(deps: ReadDeps, a: AdminCaller, serial: stri
       resolvedAt: isoOrNull(c.resolvedAt),
       resolutionNote: c.resolutionNote,
       adjustmentSerial: c.adjustmentId ? (adj.get(c.adjustmentId) ?? null) : null,
+      suspenseHeld,
       events: events.map((e) => ({ id: e.id, at: iso(e.at), who: whoOf(e.actor, admins) ?? e.actor, event: e.event, detail: e.detail })),
     });
   });
@@ -523,11 +532,11 @@ export async function readReconCase(deps: ReadDeps, a: AdminCaller, serial: stri
 const ADJUSTMENT_STATUSES: readonly AdjustmentStatus[] = ["proposed", "approved", "rejected", "cancelled"];
 
 /** What the adjustment posts (or would post): a template's entry, or the negation of the entry it reverses (from `originals`). */
-function adjustmentLegs(adj: Adjustment, originals: Map<string, Adjustment>): JournalLegs {
-  if (adj.spec.template !== "reverse") return legsOf(adjustmentEntry(adj.spec as AdjustmentSpec, adj.id).postings);
+function adjustmentPostings(adj: Adjustment, originals: Map<string, Adjustment>): ReadonlyArray<{ accountKey: string; amount: bigint }> {
+  if (adj.spec.template !== "reverse") return adjustmentEntry(adj.spec as AdjustmentSpec, adj.id).postings;
   const original = originals.get(adj.spec.of);
-  if (!original || original.spec.template === "reverse") return { debits: [], credits: [] };
-  return legsOf(reverseEntry(adjustmentEntry(original.spec as AdjustmentSpec, original.id), adj.id).postings);
+  if (!original || original.spec.template === "reverse") return [];
+  return reverseEntry(adjustmentEntry(original.spec as AdjustmentSpec, original.id), adj.id).postings;
 }
 
 /**
@@ -556,12 +565,14 @@ export async function readAdjustments(deps: ReadDeps, a: AdminCaller, f: { statu
       const offered: AdminPermission[] = [];
       if (pending && !mine && (!big || a.role === "owner")) offered.push("adjustments.approve");
       if (pending && mine) offered.push("adjustments.propose");
+      const posts = adjustmentPostings(x, originals);
       return {
         actions: actionsOf(a.role, offered),
         serial: x.serial,
         template: x.template,
         amount: x.amount.toString(),
-        legs: adjustmentLegs(x, originals),
+        legs: legsOf(posts),
+        postings: posts.map((p) => ({ account: p.accountKey, amount: p.amount.toString() })),
         userName: x.userId ? (names.get(x.userId) ?? null) : null,
         caseSerial: x.reconCaseId ? (cases.get(x.reconCaseId) ?? null) : null,
         reason: x.reason,

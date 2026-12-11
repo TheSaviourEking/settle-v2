@@ -25,6 +25,14 @@ describe("console copy", () => {
     expect(adminErrorText("ADMIN_REASON_PII")).toBe("Name things by id: a reason can't hold an ID, account or phone number, a date or an email.");
   });
 
+  it("a conflict shows the server's own words, which name what is in the way", () => {
+    const said = "Case D-1042 already has a pending adjustment, ADJ-1001. Decide or cancel it first.";
+    expect(adminErrorText("CONFLICT", said)).toBe(said);
+    // Unfit or missing text falls back to the console's own line.
+    expect(adminErrorText("CONFLICT", "Pass --note to say why.")).toBe("That has already been done. Nothing was changed.");
+    expect(adminErrorText("CONFLICT")).toBe("That has already been done. Nothing was changed.");
+  });
+
   it("names the system and the command line, never a broken admin", () => {
     expect(whoText({ system: true })).toBe("System");
     expect(whoText({ cli: "ops-cli:dev" })).toBe("Command line");

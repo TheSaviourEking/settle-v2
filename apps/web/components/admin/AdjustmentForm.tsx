@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { usd } from "../../lib/admin/format";
 import { ADJ, adjustmentCheck, needsOwnerAt, plainDollars, previewPostings, TEMPLATE_LABEL, type Template } from "../../lib/admin/recon";
 
@@ -22,6 +23,8 @@ type Props = {
   /** From /v1/config, in dollars: `adjustmentOwnerAboveUsd` and `adjustmentMaxUsd`. */
   ownerAboveUsd: string | undefined;
   maxUsd: string | undefined;
+  /** A move out of suspense: what suspense holds for the wallet, the most it may move. */
+  held?: string | null | undefined;
   value: AdjustmentValue;
   onChange: (v: AdjustmentValue) => void;
 };
@@ -31,16 +34,19 @@ type Props = {
  * journal entry it would post, leg by leg, built by the domain's `adjustmentEntry` as the admin types. Says whether
  * an Owner must approve it. Nothing here posts: the confirm around it proposes.
  */
-export function AdjustmentForm({ templates, subject, caseAmount, ownerAboveUsd, maxUsd, value, onChange }: Props) {
+export function AdjustmentForm({ templates, subject, caseAmount, ownerAboveUsd, maxUsd, held, value, onChange }: Props) {
+  const errId = useId();
   if (templates.length === 0) return null;
-  const checked = adjustmentCheck({ text: value.text, caseAmount, maxUsd, typed: value.typed });
+  const checked = adjustmentCheck({ text: value.text, caseAmount, maxUsd, typed: value.typed, held });
+  // The words under the amount when it can't be proposed as typed (not the prompt for an empty field).
+  const error = "error" in checked && checked.error !== ADJ.enterAmount ? checked.error : null;
   // Over the case with CONFIRM not typed yet, the legs still show: the words above them say what is missing.
   const typedAmount = "amount" in checked ? checked.amount : checked.over ? overAmount(value.text) : undefined;
   const legs = previewPostings(value.template, { ...subject, amount: typedAmount });
 
   let preview;
   if (!("amount" in checked) && !checked.over) {
-    preview = checked.error === ADJ.enterAmount ? <p className="small">{ADJ.previewEmpty}</p> : <p className="hint-err">{checked.error}</p>;
+    preview = checked.error === ADJ.enterAmount ? <p className="small">{ADJ.previewEmpty}</p> : null;
   } else if (legs) {
     preview = (
       <>
@@ -63,7 +69,7 @@ export function AdjustmentForm({ templates, subject, caseAmount, ownerAboveUsd, 
           </tbody>
         </table>
         <p className="small" style={{ marginTop: 8 }}>
-          {typedAmount && needsOwnerAt(typedAmount, ownerAboveUsd) ? ADJ.needsOwner : ADJ.another} {ADJ.untold}
+          {ownerAboveUsd === undefined ? ADJ.unknownApprover : `${typedAmount && needsOwnerAt(typedAmount, ownerAboveUsd) ? ADJ.needsOwner : ADJ.another} ${ADJ.untold}`}
         </p>
       </>
     );
@@ -99,17 +105,24 @@ export function AdjustmentForm({ templates, subject, caseAmount, ownerAboveUsd, 
           Amount
           <span className="unit" style={{ width: 160, height: 36 }}>
             <em>$</em>
-            <input inputMode="decimal" aria-label="Amount" value={value.text} style={{ fontSize: 20 }} onChange={(e) => onChange({ ...value, text: e.target.value, typed: "" })} />
+            <input
+              inputMode="decimal"
+              aria-label="Amount"
+              aria-invalid={error !== null}
+              aria-describedby={error !== null ? errId : undefined}
+              value={value.text} style={{ fontSize: 20 }} onChange={(e) => onChange({ ...value, text: e.target.value, typed: "" })} />
           </span>
         </label>
       </div>
-      {checked.over ? (
-        <div style={{ marginTop: 8 }}>
-          {"error" in checked ? <p className="hint-err">{checked.error}</p> : null}
-          <input className="in" aria-label={ADJ.typeConfirm} placeholder="CONFIRM" autoComplete="off" spellCheck={false} value={value.typed} onChange={(e) => onChange({ ...value, typed: e.target.value })} style={{ width: 160 }} />
-        </div>
-      ) : null}
       <div aria-live="polite" style={{ marginTop: 8 }}>
+        {error !== null ? (
+          <p className="hint-err" id={errId}>
+            {error}
+          </p>
+        ) : null}
+        {checked.over ? (
+          <input className="in" aria-label={ADJ.typeConfirm} placeholder="CONFIRM" autoComplete="off" spellCheck={false} value={value.typed} onChange={(e) => onChange({ ...value, typed: e.target.value })} style={{ width: 160, marginBottom: 8 }} />
+        ) : null}
         {preview}
       </div>
     </div>

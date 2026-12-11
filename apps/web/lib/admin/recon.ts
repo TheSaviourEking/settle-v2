@@ -155,6 +155,8 @@ export const ADJ = {
   needsOwner: "Needs an Owner to approve.",
   another: "A different admin approves it.",
   untold: "Nothing posts until then, and the user is not told.",
+  unknownApprover: "Approver unknown: the settings didn't load. Nothing posts until an admin approves it, and the user is not told.",
+  onlyHeld: (held: string) => `Only ${usd(held)} is in suspense for this wallet.`,
   mine: "You proposed this. Another admin approves it.",
   notTold: "The user is not told about adjustments.",
 } as const;
@@ -163,11 +165,19 @@ export const ADJ = {
  * The typed amount, checked: an amount (micro-USD) or the words to show. Above the largest adjustment
  * (`adjustmentMaxUsd`) is refused; above the case's own amount only with CONFIRM typed.
  */
-export function adjustmentCheck(i: { text: string; caseAmount: string | null; maxUsd: string | undefined; typed: string }): { amount: string; over: boolean } | { error: string; over?: true } {
+export function adjustmentCheck(i: {
+  text: string;
+  caseAmount: string | null;
+  maxUsd: string | undefined;
+  typed: string;
+  /** A move out of suspense: what suspense holds for the wallet, a ceiling CONFIRM does not lift. */
+  held?: string | null | undefined;
+}): { amount: string; over: boolean } | { error: string; over?: true } {
   const amount = dollarsToMicros(i.text);
   if (amount === undefined || BigInt(amount) <= 0n) return { error: ADJ.enterAmount };
   const max = i.maxUsd === undefined ? undefined : dollarsToMicros(i.maxUsd);
   if (max !== undefined && BigInt(amount) > BigInt(max)) return { error: ADJ.largest(max) };
+  if (i.held !== undefined && i.held !== null && BigInt(amount) > BigInt(i.held)) return { error: ADJ.onlyHeld(i.held) };
   const over = i.caseAmount !== null && BigInt(amount) > BigInt(i.caseAmount);
   if (over && i.typed.trim() !== "CONFIRM") return { error: ADJ.overCase(i.caseAmount ?? "0"), over: true };
   return { amount, over };
@@ -249,4 +259,35 @@ export function runDuration(r: ReconRunView): string {
 export function limitsOf(v: ConfigView | null): { ownerAboveUsd: string | undefined; maxUsd: string | undefined } {
   const at = (k: string) => v?.rows.find((r) => r.path.length === 1 && r.path[0] === k)?.value;
   return { ownerAboveUsd: at("adjustmentOwnerAboveUsd"), maxUsd: at("adjustmentMaxUsd") };
+}
+
+const ADJ_STATE: Record<string, string> = { adjustment_proposed: "waiting for approval", adjustment_posted: "posted", adjustment_rejected: "rejected", adjustment_cancelled: "cancelled" };
+
+/** A case's adjustments, from its history: each serial and where it stands now. */
+export function adjustmentsOf(events: readonly ReconCaseEvent[]): Array<{ serial: string; state: string }> {
+  const out = new Map<string, string>();
+  for (const e of events) {
+    const serial = typeof e.detail["serial"] === "string" ? e.detail["serial"] : null;
+    const w = ADJ_STATE[e.event];
+    if (serial && w) out.set(serial, w);
+  }
+  return [...out].map(([serial, state]) => ({ serial, state }));
+}
+
+/** The case's adjustment still waiting for approval, if any: while it waits, nothing else is proposed and the case is not resolved. */
+export const pendingAdjustment = (events: readonly ReconCaseEvent[]): string | null => adjustmentsOf(events).find((a) => a.state === ADJ_STATE["adjustment_proposed"])?.serial ?? null;
+
+/** How much "Move to user" may move: what suspense holds for a surplus wallet with a known user; null offers no move. */
+export function moveLimit(c: { kind: string; userName: string | null; suspenseHeld: string | null }): string | null {
+  if (c.kind !== "wallet_surplus" || !c.userName || c.suspenseHeld === null) return null;
+  return BigInt(c.suspenseHeld) > 0n ? c.suspenseHeld : null;
+}
+
+const AND_THEN = "Every device is signed out, held recoveries end and the account is unfrozen.";
+
+/** The Owner's contact confirm: the contacts as they were before a change, or as they are now. Names no contact it can't show. */
+export function contactsConfirm(keep: "current" | { snapshotOf: string }): { title: string; why: string } {
+  if (keep === "current") return { title: "Keep the contacts as they are now?", why: `The account keeps the contacts it has now. ${AND_THEN}` };
+  const chg = keep.snapshotOf.slice(0, 8);
+  return { title: `Restore the contacts as they were before change ${chg}?`, why: `The account's contacts go back to how they were before change ${chg}. ${AND_THEN}` };
 }

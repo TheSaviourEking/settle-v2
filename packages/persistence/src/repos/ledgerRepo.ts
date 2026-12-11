@@ -82,6 +82,11 @@ export function createLedgerRepo(tx: Tx): LedgerRepo {
       return displayBalance(kind, row?.sum ?? 0n);
     },
 
+    async lockForDebit(key) {
+      // A transaction-scoped advisory lock: it needs no table privilege and ends with the transaction.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`ledger-debit:${key}`}, 0))`);
+    },
+
     async entriesFor(key, limit) {
       const kind = await accountKind(key);
       const rows = await tx

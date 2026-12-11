@@ -118,11 +118,18 @@ test("a not_me case refused for a live chain shows the lines and an owner confir
   await expect(lines).toContainText("verdict: refused (a): 1 change(s) still live (listed above); the owner presses these links, newest first, then run this again");
   await expect(drawer.getByText("Unfreeze needs a clean chain check.", { exact: false })).toBeVisible();
 
+  // Restoring says which contacts the account gets back, and shows no contact it can't show.
+  await drawer.getByRole("button", { name: /^Restore the contacts as they were before change / }).first().click();
+  const restore = drawer.getByRole("group", { name: /^Restore the contacts as they were before change \S+\?$/ });
+  await expect(restore).toContainText(/The account's contacts go back to how they were before change \S+\. Every device is signed out, held recoveries end and the account is unfrozen\./);
+  await expect(restore).not.toContainText("new email");
+  await restore.getByRole("button", { name: "Cancel" }).click();
+
   // After calling her, the Owner keeps the current contacts: the account is unfrozen and the case closes.
   const reason = "Called the owner, who confirmed the current contacts";
   await drawer.getByRole("button", { name: "Keep current contacts" }).click();
-  const confirm = drawer.getByRole("group", { name: "Keep the current contacts?" });
-  await expect(confirm).toContainText("This keeps the current contacts above, signs out every device, ends held recoveries and unfreezes the account.");
+  const confirm = drawer.getByRole("group", { name: "Keep the contacts as they are now?" });
+  await expect(confirm).toContainText("The account keeps the contacts it has now. Every device is signed out, held recoveries end and the account is unfrozen.");
   await confirmWith(confirm, reason, "Keep current contacts");
   await expect(owner.getByRole("status")).toHaveText("Contacts kept and account unfrozen");
   await owner.goto(`/admin/users/${username}`);

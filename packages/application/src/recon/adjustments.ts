@@ -1,4 +1,4 @@
-import { can, formatUsd, newId, ok, parseUsd, rejected, type AccountKind, type AdminActor, type JournalDraft, type Outcome, type Usd } from "@settle/contracts";
+import { can, formatUsd, newId, ok, parseUsd, rejected, usd, type AccountKind, type AdminActor, type JournalDraft, type Outcome, type Usd } from "@settle/contracts";
 import {
   adjustmentEntry,
   debitedUsers,
@@ -102,6 +102,15 @@ async function reversalOf(r: Repos, orig: Adjustment, reversalId: string): Promi
   return reverseEntry(stored, reversalId);
 }
 
+/** What the entry takes out of `settle:suspense` (its debit there), 0 when none. */
+const suspenseDebit = (d: JournalDraft): bigint => d.postings.reduce((n, p) => (p.accountKey === settleSuspense() && p.amount > 0n ? n + p.amount : n), 0n);
+
+/** What `settle:suspense` holds now: 0 before the first surplus creates it. */
+const suspenseHeld = async (r: Repos): Promise<bigint> => ((await r.ledger.exists(settleSuspense())) ? r.ledger.balance(settleSuspense()) : 0n);
+
+const suspenseShort = (amount: bigint): Outcome<never> =>
+  rejected("ADJUSTMENT_INSUFFICIENT", `Suspense holds less than ${formatUsd(usd(amount))}: an adjustment never takes it below zero.`);
+
 /** The original of a reversal, held `FOR UPDATE`. */
 async function lockedOriginal(r: Repos, idOrSerial: string): Promise<Adjustment | null> {
   const seen = await r.adjustments.get(idOrSerial);
@@ -113,7 +122,8 @@ async function lockedOriginal(r: Repos, idOrSerial: string): Promise<Adjustment 
  * that passes `checkNote`, an amount within `adjustmentMaxUsd`, and every account the spec names (a user's available
  * balance, a holder) existing. A `reverse` names an approved, posted adjustment that is not a reversal and has no live
  * reversal (refused `ADJUSTMENT_NOT_PENDING`). A linked case (`reconCaseSerial`), held `FOR UPDATE`, must be
- * unresolved (`RECON_CASE_RESOLVED`) with no other proposed adjustment (`CONFLICT`), and gets `adjustment_proposed`. Audits `adjustment:propose` (REC) in the same transaction. Nothing posts until another admin
+ * unresolved (`RECON_CASE_RESOLVED`) with no other proposed adjustment (`CONFLICT`). A move out of suspense larger
+ * than suspense holds is refused (`ADJUSTMENT_INSUFFICIENT`), and gets `adjustment_proposed`. Audits `adjustment:propose` (REC) in the same transaction. Nothing posts until another admin
  * approves.
  */
 export async function proposeAdjustment(
@@ -148,6 +158,9 @@ export async function proposeAdjustment(
       for (const p of draft.postings) {
         if (!COUNTERPARTS.has(p.accountKey) && !(await r.ledger.exists(p.accountKey))) return rejected("NOT_FOUND", `There is no account ${p.accountKey}.`);
       }
+      // A first look, so a move from an empty suspense is never proposed; approval checks again under the lock.
+      const fromSuspense = suspenseDebit(draft);
+      if (fromSuspense > 0n && (await suspenseHeld(r)) < fromSuspense) return suspenseShort(fromSuspense);
       spec = i.spec;
     }
     const risk = (await r.config.effective("risk_settings", at)).value;
@@ -183,7 +196,7 @@ export async function proposeAdjustment(
  * 5. Approve: builds the entry (a reversal re-checks its original, held `FOR UPDATE`, and negates the postings stored
  *    under its entry); refuses `RECON_CASE_RESOLVED` when the linked case, held `FOR UPDATE`, was resolved since; refuses
  *    `ADJUSTMENT_INSUFFICIENT` when it would take any user's available balance below zero, read under the user-row
- *    lock (D10: no debt model); creates the settle-side counterparts; then approves, posts and records the entry
+ *    lock (D10: no debt model), or `settle:suspense` below zero, read under its debit lock; creates the settle-side counterparts; then approves, posts and records the entry
  *    (`setEntry`), and resolves a linked case with `adjustment_posted`. Reject: marks it `rejected` and appends
  *    `adjustment_rejected`.
  * 6. Audits `adjustment:approve` or `adjustment:reject` (REC).
@@ -258,6 +271,12 @@ export async function decideAdjustment(
       if ((await r.ledger.balance(userAvailable(d.userId))) < d.amount) {
         return rejected("ADJUSTMENT_INSUFFICIENT", `The user's available balance is below ${formatUsd(d.amount)}: an adjustment never takes it below zero.`);
       }
+    }
+    // The same rule for suspense, which has no user row: its debit lock serialises every approval that takes from it.
+    const fromSuspense = suspenseDebit(draft);
+    if (fromSuspense > 0n) {
+      await r.ledger.lockForDebit(settleSuspense());
+      if ((await suspenseHeld(r)) < fromSuspense) return suspenseShort(fromSuspense);
     }
     for (const p of draft.postings) {
       const kind = COUNTERPARTS.get(p.accountKey);

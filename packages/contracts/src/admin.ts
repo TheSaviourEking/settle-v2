@@ -237,6 +237,8 @@ export type ReconCaseView = ReconCaseRow & {
   resolvedAt: string | null;
   resolutionNote: string | null;
   adjustmentSerial: string | null;
+  /** A surplus case's "In suspense for this wallet": what can be moved to the user (micro-USD); null for other kinds. */
+  suspenseHeld: string | null;
   events: ReconCaseEvent[];
 };
 
@@ -246,6 +248,8 @@ export type AdjustmentView = {
   template: string;
   amount: string;
   legs: JournalLegs;
+  /** Each posting it makes (or would make), in micro-USD: positive is a debit, negative a credit. */
+  postings: Array<{ account: string; amount: string }>;
   userName: string | null;
   caseSerial: string | null;
   reason: string;

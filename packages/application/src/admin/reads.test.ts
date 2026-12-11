@@ -1,12 +1,13 @@
 import { newId, usd, type AccountKind, type AdminRole, type JournalDraft } from "@settle/contracts";
-import { depositEntry, holder, payoutCompleteEntry, payoutReserveEntry, settleFees, settleFeeWallet, userReserved } from "@settle/domain";
+import { depositEntry, holder, payoutCompleteEntry, payoutReserveEntry, settleFees, settleFeeWallet, userAvailable, userReserved, type AdjustmentSpec } from "@settle/domain";
 import { FixedClock } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { notMeToken } from "../compliance/notices.js";
 import type { AdminCaller } from "./auth.js";
-import { READ_LIMITS, readAdjustments, readCase, readCases, readJournal, readJournalEntry, readOverview, readReconCases, readSearch, readUser, type ReadDeps } from "./reads.js";
+import { decideAdjustment, proposeAdjustment } from "../recon/adjustments.js";
+import { READ_LIMITS, readAdjustments, readCase, readCases, readJournal, readJournalEntry, readOverview, readReconCase, readReconCases, readSearch, readUser, type ReadDeps } from "./reads.js";
 
 const t = useTestDb();
 const NOW = new Date("2026-12-10T10:00:00Z");
@@ -345,6 +346,56 @@ describe("pages", () => {
     if (p2.kind !== "ok") throw new Error("recon");
     expect(p2.value.items.map((c) => c.subjectKey)).toEqual(["wallet:0"]);
     expect(p2.value.nextCursor).toBeNull();
+  });
+});
+
+describe("a surplus case's suspense", () => {
+  it("shows what this wallet put into suspense and is still there, capped at what suspense holds", async () => {
+    const maker = await caller("operations");
+    const checker = await caller("owner");
+    const other = holder("fake", "acc2", "USDC");
+    await t.uow.run(async (r) => {
+      for (const h of [HOLDER, other]) await r.ledger.ensureAccount(h, "holder");
+      await r.ledger.ensureAccount(userAvailable(ADA), "user_available");
+    });
+    const runId = newId();
+    const opened = await t.uow.run(async (r) => {
+      await r.recon.startRun({ id: runId, label: "REC-1210-0900", trigger: "scheduled", requestedBy: null, startedAt: NOW, staleBefore: new Date(NOW.getTime() - 900_000) });
+      const surplus = await r.recon.openOrUpdateCase({ kind: "wallet_surplus", subjectKey: HOLDER, userId: ADA, severity: "warn", amount: 5n * M, ledger: 0n, chain: 5n * M, runId, at: NOW });
+      const short = await r.recon.openOrUpdateCase({ kind: "wallet_shortfall", subjectKey: other, userId: ADA, severity: "critical", amount: M, ledger: 2n * M, chain: M, runId, at: NOW });
+      return { surplus: surplus.serial, short: short.serial };
+    });
+    const adeps = { uow: t.adminUow, clock: new FixedClock(NOW) };
+    const posted = async (spec: AdjustmentSpec, reconCaseSerial?: string) => {
+      const p = await proposeAdjustment(adeps, maker, { spec, reason: "missed deposit", ...(reconCaseSerial ? { reconCaseSerial } : {}) });
+      if (p.kind !== "ok") throw new Error(JSON.stringify(p));
+      const d = await decideAdjustment(adeps, checker, { serial: p.value.serial, decision: "approve", note: "checked" });
+      if (d.kind !== "ok") throw new Error(JSON.stringify(d));
+    };
+    const held = async (serial: string) => {
+      const v = await readReconCase(deps(), maker, serial);
+      if (v.kind !== "ok") throw new Error("case");
+      return v.value.suspenseHeld;
+    };
+
+    expect(await held(opened.surplus)).toBe("0");
+    expect(await held(opened.short)).toBeNull();
+    await posted({ template: "holder_surplus", holderKey: HOLDER, amount: usd(5n * M) });
+    await posted({ template: "holder_surplus", holderKey: other, amount: usd(7n * M) });
+    expect(await held(opened.surplus)).toBe(String(5n * M));
+    // Each posting with its own amount, as the drawer's journal shows it.
+    const list = await readAdjustments(deps(), maker, {});
+    if (list.kind !== "ok") throw new Error("adjustments");
+    expect(list.value.items[0]?.postings).toEqual([
+      { account: other, amount: String(7n * M) },
+      { account: "settle:suspense", amount: String(-7n * M) },
+    ]);
+    // A move linked to the case takes it out (and, approved, resolves the case).
+    await posted({ template: "suspense_to_user", userId: ADA, amount: usd(2n * M) }, opened.surplus);
+    expect(await held(opened.surplus)).toBe(String(3n * M));
+    // Never more than suspense holds, whoever took it out.
+    await posted({ template: "suspense_to_user", userId: ADA, amount: usd(9n * M) });
+    expect(await held(opened.surplus)).toBe(String(M));
   });
 });
 

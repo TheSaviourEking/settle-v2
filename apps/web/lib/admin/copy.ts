@@ -77,11 +77,16 @@ export const ADMIN_ERROR_COPY: Record<string, string | ((d?: Detail) => string |
 
 export const GENERIC_ERROR = "Something went wrong. Nothing was changed. Try again.";
 
+/** Codes whose API message says more than the console's own line can. */
+const SERVER_WORDED: ReadonlySet<string> = new Set(["CONFLICT"]);
+
 /** An API message the console may show: none written for the command line (they name flags such as `--note`). */
 const showable = (m: string | undefined): m is string => !!m && !/--\w/.test(m);
 
 /** The console's words for an error code: its own copy, else the API's message when it is fit to show, else a generic line. */
 export function adminErrorText(code: string, apiMessage?: string, detail?: Detail): string {
+  // A conflict's own words name what is in the way (the pending adjustment, the scheduled change): show them.
+  if (SERVER_WORDED.has(code) && showable(apiMessage)) return apiMessage;
   const local = ADMIN_ERROR_COPY[code];
   const own = typeof local === "function" ? local(detail) : local;
   return own ?? (showable(apiMessage) ? apiMessage : GENERIC_ERROR);
