@@ -114,7 +114,9 @@ Suspense is accounted **per `wallet_surplus` case**: what the case holds is the 
    while the case still holds at least its amount).
 4. **A resolved case is never reopened**, and anything that would change what a resolved case holds is refused. So
    if money was moved to the wrong user and the case has resolved, do not reverse the move: propose **Debit user**
-   on the wrong user and **Credit user** to the right one, each with the case serial in the reason.
+   on the wrong user and **Credit user** to the right one, each with the case serial in the reason. Between the two
+   approvals the holder's ledger is off by the amount (one user debited, the other not yet credited), and a run in
+   that window reports it: propose both together and approve them promptly, one after the other.
 
 ## 5. Payouts that never reached the provider
 
