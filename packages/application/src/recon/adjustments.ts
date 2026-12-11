@@ -166,6 +166,23 @@ export function heldRefusal(c: { serial: string; status: string }, held: bigint,
   return rejected("ADJUSTMENT_INSUFFICIENT", `${c.serial} holds only ${formatUsd(usd(held))} in suspense: an adjustment never takes more than its case holds.`);
 }
 
+const WALLET_CASES: ReadonlySet<string> = new Set(["wallet_shortfall", "wallet_surplus"]);
+
+/**
+ * Why a `holder_surplus` or `holder_loss` does not fit its wallet case, or null: it must name the case's own holder
+ * (`VALIDATION`) and move no more than the case's amount (`ADJUSTMENT_TOO_LARGE`). The case's amount is its latest
+ * run's difference, so it is what is still open: a surplus case holds one surplus at a time, and any other case
+ * resolves with its first approved adjustment.
+ */
+function walletCaseRefusal(c: ReconCase, spec: StoredAdjustmentSpec): Outcome<never> | null {
+  if (!WALLET_CASES.has(c.kind) || (spec.template !== "holder_surplus" && spec.template !== "holder_loss")) return null;
+  if (spec.holderKey !== c.subjectKey) return rejected("VALIDATION", `${c.serial} is about ${c.subjectKey}: a ${spec.template} linked to it names that holder.`);
+  if (spec.amount > c.amount) {
+    return rejected("ADJUSTMENT_TOO_LARGE", `${c.serial} is a difference of ${formatUsd(usd(c.amount))}: a ${spec.template} linked to it moves at most that.`);
+  }
+  return null;
+}
+
 /** The original of a reversal, held `FOR UPDATE`. */
 async function lockedOriginal(r: Repos, idOrSerial: string): Promise<Adjustment | null> {
   const seen = await r.adjustments.get(idOrSerial);
@@ -180,7 +197,8 @@ async function lockedOriginal(r: Repos, idOrSerial: string): Promise<Adjustment 
  * `suspense_to_user` must name a `wallet_surplus` case (`VALIDATION`). A linked case, held `FOR UPDATE`, has no other
  * proposed adjustment (`CONFLICT`); a resolved one takes nothing that changes what it holds in suspense (`CONFLICT`)
  * and no template (`RECON_CASE_RESOLVED`). A case gives out no more than it holds (`heldRefusal`), and a move out of
- * suspense larger than suspense holds is refused (`ADJUSTMENT_INSUFFICIENT`). The case gets `adjustment_proposed`. Audits `adjustment:propose` (REC) in the same transaction. Nothing posts until another admin
+ * suspense larger than suspense holds is refused (`ADJUSTMENT_INSUFFICIENT`). A `holder_surplus` or `holder_loss` on a
+ * wallet case names the case's holder (`VALIDATION`) and moves at most its amount (`ADJUSTMENT_TOO_LARGE`). The case gets `adjustment_proposed`. Audits `adjustment:propose` (REC) in the same transaction. Nothing posts until another admin
  * approves.
  */
 export async function proposeAdjustment(
@@ -239,6 +257,8 @@ export async function proposeAdjustment(
     if (c) {
       const change = suspenseChange(draft.postings);
       if (SUSPENSE_TEMPLATES.has(spec.template) && c.kind !== "wallet_surplus") return notOnSurplusCase(spec.template);
+      const off = walletCaseRefusal(c, spec);
+      if (off) return off;
       if (c.status === "resolved") {
         const refusal = heldRefusal(c, 0n, change, orig?.serial ?? null);
         if (refusal) return refusal;
@@ -278,7 +298,7 @@ export async function proposeAdjustment(
  *    under its entry). The linked case, held `FOR UPDATE`: a suspense template needs a `wallet_surplus` one
  *    (`VALIDATION`); nothing changes what a resolved case holds (`CONFLICT`), and a template on a case resolved since is
  *    `RECON_CASE_RESOLVED`; a second held surplus is `CONFLICT`; nothing takes more out of suspense than the case holds
- *    (`heldRefusal`). Refuses `ADJUSTMENT_INSUFFICIENT` when it would take any user's available balance below zero,
+ *    (`heldRefusal`); a wallet case's holder and amount are checked again (`walletCaseRefusal`). Refuses `ADJUSTMENT_INSUFFICIENT` when it would take any user's available balance below zero,
  *    read under the user-row lock (D10: no debt model), or `settle:suspense` below zero, read under its debit lock;
  *    creates the settle-side counterparts; then approves, posts and records the entry (`setEntry`), appends
  *    `adjustment_posted` to a linked case and resolves it: a `wallet_surplus` case only once it holds nothing in
@@ -360,6 +380,9 @@ export async function decideAdjustment(
       // A surplus case holds one surplus at a time: a second would count the same money twice.
       const alreadyHeld = adj.template === "holder_surplus" ? await r.adjustments.heldSurplusForCase(linked.id) : null;
       if (alreadyHeld) return secondSurplus(r, linked, alreadyHeld);
+      // Again under the case lock: a later run may have shrunk the case since the proposal.
+      const off = walletCaseRefusal(linked, adj.spec);
+      if (off) return off;
       if (change < 0n) {
         const refusal = heldRefusal(linked, await r.adjustments.suspenseHeldForCase(linked.id), change, orig?.serial ?? null);
         if (refusal) return refusal;

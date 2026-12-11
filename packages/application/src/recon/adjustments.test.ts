@@ -735,3 +735,33 @@ describe("adjustments: approving a reversal re-checks its original under the loc
     expect(await available()).toBe(0n);
   });
 });
+
+describe("adjustments: wallet cases name their own holder and amount", () => {
+  const other = holder("fake", "acct-ada-2", "USDC");
+
+  it("a holder_surplus or holder_loss on a wallet case must name the case's holder", async () => {
+    const surplus = await openCase();
+    const shortfall = await openCaseOn(other, "wallet_shortfall");
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "holder_surplus", holderKey: other, amount: $(1) }, reconCaseSerial: surplus, reason: "missed deposit" }))).toBe("VALIDATION");
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "holder_loss", holderKey: HOLDER, amount: $(1) }, reconCaseSerial: shortfall, reason: "lost at the provider" }))).toBe("VALIDATION");
+    expect(await t.owner`select id from adjustments`).toEqual([]);
+  });
+
+  it("a holder_surplus or holder_loss on a wallet case moves at most the case's amount", async () => {
+    const surplus = await openCase(); // $75
+    const shortfall = await openCaseOn(other, "wallet_shortfall"); // $10
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "holder_surplus", holderKey: HOLDER, amount: $(75.01) }, reconCaseSerial: surplus, reason: "missed deposit" }))).toBe("ADJUSTMENT_TOO_LARGE");
+    expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: { template: "holder_loss", holderKey: other, amount: $(10.01) }, reconCaseSerial: shortfall, reason: "lost at the provider" }))).toBe("ADJUSTMENT_TOO_LARGE");
+    expect(await t.owner`select id from adjustments`).toEqual([]);
+    expect(await propose({ template: "holder_surplus", holderKey: HOLDER, amount: $(75) }, { reconCaseSerial: surplus })).toBe("ADJ-1001");
+    expect(await propose({ template: "holder_loss", holderKey: other, amount: $(4) }, { reconCaseSerial: shortfall })).toBe("ADJ-1002");
+  });
+
+  it("approval checks the amount again: a run may have shrunk the case since the proposal", async () => {
+    const surplus = await openCase(); // $75
+    const serial = await propose({ template: "holder_surplus", holderKey: HOLDER, amount: $(75) }, { reconCaseSerial: surplus });
+    await t.owner`update recon_cases set amount = ${String($(70))}::numeric where serial = ${surplus}`;
+    expect(code(await approve(serial))).toBe("ADJUSTMENT_TOO_LARGE");
+    expect(await entries()).toEqual([]);
+  });
+});
