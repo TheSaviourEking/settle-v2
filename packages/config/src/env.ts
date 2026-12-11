@@ -428,7 +428,7 @@ const adminBase = base
     DATABASE_ADMIN_URL: z.string().url(),
     /** The console's origin (`https://{admin host}`): the CSRF check and the WebAuthn origin. */
     ADMIN_ORIGIN: z.string().url(),
-    /** The WebAuthn relying party id: the admin host or a parent domain of it. */
+    /** The WebAuthn relying party id: the admin host itself (D28). */
     ADMIN_RP_ID: z.string().regex(RP_ID, "must be a host name (lowercase, no scheme, port or path)"),
     ADMIN_API_PORT: dflt(z.coerce.number().int().min(1).max(65535).default(4001)),
   });
@@ -447,8 +447,9 @@ const adminSchema = adminBase.superRefine((e, ctx) => {
   if (deployed && !e.TRUST_PROXY) issue("TRUST_PROXY", "must be true when SETTLE_ENV is staging or production: admin-api is always behind Caddy");
   const origin = new URL(e.ADMIN_ORIGIN);
   if (deployed && origin.protocol !== "https:") issue("ADMIN_ORIGIN", "must be https when SETTLE_ENV is staging or production");
-  if (origin.hostname !== e.ADMIN_RP_ID && !origin.hostname.endsWith(`.${e.ADMIN_RP_ID}`)) {
-    issue("ADMIN_RP_ID", "must be ADMIN_ORIGIN's host or a parent domain of it");
+  // D28: the passkeys are bound to the admin host itself, never a parent domain a sibling host could share.
+  if (origin.hostname !== e.ADMIN_RP_ID) {
+    issue("ADMIN_RP_ID", "must be ADMIN_ORIGIN's host exactly");
   }
   refineEmail(e, issue, requireAll);
   refinePii(e, parsed, issue, requireAll);

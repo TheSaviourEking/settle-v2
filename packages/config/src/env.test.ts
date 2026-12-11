@@ -401,10 +401,12 @@ describe("the admin service's environment (loadAdminEnv)", () => {
     expect(msg).not.toContain("secret-pw");
   });
 
-  it("needs its database, origin and RP id, and the RP id must cover the origin's host", () => {
+  it("needs its database, origin and RP id, and the RP id is the origin's host exactly (D28)", () => {
     for (const k of ["DATABASE_ADMIN_URL", "ADMIN_ORIGIN", "ADMIN_RP_ID"]) expect(errorOf(() => loadAdminEnv(without(admin, k))), k).toContain(k);
     expect(errorOf(() => loadAdminEnv({ ...admin, ADMIN_RP_ID: "other.test" }))).toContain("ADMIN_RP_ID");
-    expect(loadAdminEnv({ ...admin, ADMIN_RP_ID: "settle.test" }).adminRpId).toBe("settle.test");
+    // A parent domain would let any sibling host ask for these passkeys.
+    expect(errorOf(() => loadAdminEnv({ ...admin, ADMIN_RP_ID: "settle.test" }))).toContain("ADMIN_RP_ID");
+    expect(loadAdminEnv({ ...admin, ADMIN_ORIGIN: "https://admin.settle.test:8443" }).adminRpId).toBe("admin.settle.test");
   });
 
   it("requires the PII keys, TRUST_PROXY and an https origin on staging and production", () => {
