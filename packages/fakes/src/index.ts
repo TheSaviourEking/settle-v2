@@ -12,3 +12,4 @@ export { memoryStore, type FakeStore } from "./store.js";
 export { createFakeWatcher, type FakeWatcher } from "./fakeWatcher.js";
 export { createFakeOfframp, FAKE_OFFRAMP_MANIFEST, FAKE_OFFRAMP_RATE, type FakeOfframp } from "./fakeOfframp.js";
 export { createFakeFlagOverlay, type FakeFlagOverlay } from "./fakeConfig.js";
+export { createFakePasskeys, fakePasskey, type FakePasskeyResponse } from "./fakePasskeys.js";

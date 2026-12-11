@@ -155,6 +155,90 @@ describe("AdminRepo: invites and challenges", () => {
   });
 });
 
+describe("AdminRepo: purge and lock", () => {
+  it("purges only what can never be used again, at most `limit` of each", async () => {
+    const pk = await passkey();
+    const live = await session(sha(1), pk);
+    const revoked = await session(sha(2), pk);
+    await session(sha(3), pk);
+    await t.adminUow.run(async (r) => {
+      await r.admin.revokeSession(revoked, NOW);
+      await r.admin.insertInvite({ tokenSha256: sha(4), adminId: OWNER, expiresAt: min(60) });
+      await r.admin.insertInvite({ tokenSha256: sha(5), adminId: OWNER, expiresAt: min(60) });
+      await r.admin.useInvite(sha(5), NOW);
+      await r.admin.insertInvite({ tokenSha256: sha(6), adminId: OWNER, expiresAt: min(1) });
+      for (const [n, exp] of [[1, 5], [2, 5], [3, 1]] as const) {
+        await r.admin.insertChallenge({ id: `0192f0a0-0000-7000-8000-00000000c00${n}`, purpose: "signin", challenge: `c-${n}`, adminId: null, expiresAt: min(exp) });
+      }
+      await r.admin.takeChallenge("0192f0a0-0000-7000-8000-00000000c002", "signin", NOW);
+    });
+    // At minute 2: session 2 revoked; invite 5 used and 6 expired; challenge 2 used and 3 expired.
+    expect(await t.adminUow.run((r) => r.admin.purgeExpired(min(2), 1))).toEqual({ challenges: 1, sessions: 1, invites: 1 });
+    expect(await t.adminUow.run((r) => r.admin.purgeExpired(min(2), 100))).toEqual({ challenges: 1, sessions: 0, invites: 1 });
+    expect(await t.adminUow.run((r) => r.admin.purgeExpired(min(2), 0))).toEqual({ challenges: 0, sessions: 0, invites: 0 });
+    expect((await t.owner<{ id: string }[]>`select id from webauthn_challenges`).map((r) => r.id)).toEqual(["0192f0a0-0000-7000-8000-00000000c001"]);
+    expect((await t.owner<{ n: number }[]>`select count(*)::int as n from admin_sessions`)[0]?.n).toBe(2);
+    expect(await t.adminUow.run((r) => r.admin.sessionByToken(sha(1), min(2), IDLE_MS))).toMatchObject({ id: live });
+    expect(await t.adminUow.run((r) => r.admin.inviteByToken(sha(4), min(2)))).toMatchObject({ adminId: OWNER });
+    // Past the absolute limit (12 h) a session goes too.
+    expect(await t.adminUow.run((r) => r.admin.purgeExpired(min(12 * 60), 100))).toMatchObject({ sessions: 2 });
+  });
+
+  it("touchPasskey writes only a counter that increases, or zero over zero", async () => {
+    const id = await passkey();
+    expect(await t.adminUow.run((r) => r.admin.touchPasskey(id, 0, min(1)))).toBe(true);
+    expect(await t.adminUow.run((r) => r.admin.touchPasskey(id, 5, min(2)))).toBe(true);
+    expect(await t.adminUow.run((r) => r.admin.touchPasskey(id, 5, min(3)))).toBe(false);
+    expect(await t.adminUow.run((r) => r.admin.touchPasskey(id, 4, min(3)))).toBe(false);
+    expect(await t.adminUow.run((r) => r.admin.touchPasskey(id, 0, min(3)))).toBe(false);
+    expect(await t.adminUow.run((r) => r.admin.passkeyByCredential("cred-a"))).toMatchObject({ signCount: 5, lastUsedAt: min(2) });
+    expect(await t.adminUow.run((r) => r.admin.touchPasskey(newId(), 9, min(3)))).toBe(false);
+  });
+
+  it("revokes all of an admin's passkeys and retires their unused invites", async () => {
+    await passkey(OWNER, "cred-a");
+    await passkey(OWNER, "cred-b");
+    await t.adminUow.run(async (r) => {
+      await r.admin.insertInvite({ tokenSha256: sha(7), adminId: OWNER, expiresAt: min(60) });
+      await r.admin.insertInvite({ tokenSha256: sha(8), adminId: OWNER, expiresAt: min(60) });
+      expect(await r.admin.revokePasskeysOf(OWNER, min(1))).toBe(2);
+      expect(await r.admin.revokePasskeysOf(OWNER, min(1))).toBe(0);
+      expect(await r.admin.retireInvites(OWNER, min(1))).toBe(2);
+      expect(await r.admin.retireInvites(OWNER, min(1))).toBe(0);
+      expect(await r.admin.inviteByToken(sha(7), min(1))).toBeNull();
+    });
+    expect(await t.adminUow.run((r) => r.admin.livePasskeyCount(OWNER))).toBe(0);
+  });
+
+  it("concurrent purges skip each other's rows instead of waiting", async () => {
+    await t.adminUow.run((r) => r.admin.insertChallenge({ id: "0192f0a0-0000-7000-8000-00000000c00a", purpose: "signin", challenge: "c", adminId: null, expiresAt: min(1) }));
+    const other = await t.adminDb.$client.reserve();
+    try {
+      await other`begin`;
+      await other`select id from webauthn_challenges for update`;
+      // The row is held: a purge skips it at once rather than waiting.
+      expect(await t.adminUow.run((r) => r.admin.purgeExpired(min(2), 10))).toMatchObject({ challenges: 0 });
+      await other`rollback`;
+    } finally {
+      other.release();
+    }
+    expect(await t.adminUow.run((r) => r.admin.purgeExpired(min(2), 10))).toMatchObject({ challenges: 1 });
+  });
+
+  it("lockAdmin returns the admin and holds its row", async () => {
+    await t.adminUow.run(async (r) => {
+      expect(await r.admin.lockAdmin(OWNER)).toMatchObject({ id: OWNER, role: "owner" });
+      expect(await r.admin.lockAdmin("nope")).toBeNull();
+      expect(await r.admin.lockAdmin(newId())).toBeNull();
+    });
+    const held = await t.adminUow.run(async (r) => {
+      await r.admin.lockAdmin(OWNER);
+      return t.owner<{ id: string }[]>`select id from admins where id = ${OWNER} for update skip locked`;
+    });
+    expect(held).toEqual([]);
+  });
+});
+
 describe("AdminRepo: notes", () => {
   it("lists a user's notes newest first", async () => {
     await t.adminUow.run(async (r) => {
