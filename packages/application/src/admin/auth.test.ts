@@ -345,6 +345,20 @@ describe("joining", () => {
     expect(await startJoin(deps(), "unknown-token")).toMatchObject({ kind: "rejected", code: "ADMIN_INVITE_INVALID" });
   });
 
+  it("an active admin never joins again, even with a live invite", async () => {
+    const inv = await inviteFromCli({ uow: t.adminUow, clock, random, adminOrigin: ORIGIN }, { email: "di@settle.test", name: "Di", role: "support", actor: "ops-cli:t", note: "support hire" });
+    if (inv.kind !== "ok") throw new Error("invite");
+    const token = new URLSearchParams(new URL(inv.value.link).hash.slice(1)).get("t") ?? "";
+    const started = await startJoin(deps(), token);
+    if (started.kind !== "ok") throw new Error("join");
+    // Active by now (however it happened): the link adds no passkey to the account.
+    await t.owner`update admins set status = 'active' where id = ${inv.value.adminId}`;
+    expect(await startJoin(deps(), token)).toMatchObject({ kind: "rejected", code: "ADMIN_INVITE_INVALID" });
+    expect(await finishJoin(deps(), { token, challengeId: started.value.challengeId, response: fakePasskey("cred-di"), userAgent: "x" })).toMatchObject({ kind: "rejected", code: "ADMIN_INVITE_INVALID" });
+    expect(await count("admin_passkeys")).toBe(1);
+    expect(await count("admin_sessions")).toBe(0);
+  });
+
   it("a join whose passkey does not verify keeps the invite", async () => {
     const inv = await inviteFromCli({ uow: t.adminUow, clock, random, adminOrigin: ORIGIN }, { email: "cy@settle.test", name: "Cy", role: "support", actor: "ops-cli:t", note: "support hire" });
     if (inv.kind !== "ok") throw new Error("invite");

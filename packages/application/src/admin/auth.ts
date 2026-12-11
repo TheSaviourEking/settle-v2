@@ -258,7 +258,10 @@ async function inviterOf(r: Repos, a: Admin): Promise<string> {
 const passkeyName = (attachment: "platform" | "cross-platform" | null): string =>
   attachment === "platform" ? "Passkey on this device" : attachment === "cross-platform" ? "Security key or phone" : "Passkey";
 
-/** Opens an invite link (unused, within 48 hours) and starts registering the invitee's passkey. Spends nothing. */
+/**
+ * Opens an invite link (unused, within 48 hours, for an admin still `invited`) and starts registering the invitee's
+ * passkey. Spends nothing.
+ */
 export async function startJoin(
   deps: AdminAuthDeps,
   token: string,
@@ -268,7 +271,8 @@ export async function startJoin(
   return deps.uow.run(async (r) => {
     const inv = await r.admin.inviteByToken(tokenSha(token), now);
     const admin = inv ? await r.admin.adminById(inv.adminId) : null;
-    if (!admin || admin.status === "disabled") return inviteInvalid();
+    // Only an invited admin joins: an active one never joins again (a lost passkey is a disable and a re-invite).
+    if (!admin || admin.status !== "invited") return inviteInvalid();
     const exclude = (await r.admin.passkeysOf(admin.id)).map((p) => p.credentialId);
     const { options, challenge } = await deps.passkeys.registrationOptions({
       rpId: deps.rp.id,
@@ -306,14 +310,14 @@ export async function finishJoin(
       const inv = await r.admin.inviteByToken(sha, now);
       if (!ch || !inv || ch.adminId !== inv.adminId) return inviteInvalid();
       const admin = await r.admin.adminById(inv.adminId);
-      if (!admin || admin.status === "disabled") return inviteInvalid();
+      if (!admin || admin.status !== "invited") return inviteInvalid();
       const v = await deps.passkeys.verifyRegistration({ response: i.response, challenge: ch.challenge, origin: deps.rp.origin, rpId: deps.rp.id });
       if (v.kind !== "ok") return signinFailed();
       if (!(await r.admin.useInvite(sha, now))) return inviteInvalid();
       const passkeyId = newId();
       const stored = await r.admin.insertPasskey({ id: passkeyId, adminId: admin.id, ...v.value, name: passkeyName(v.value.attachment), createdAt: now });
       if (!stored) throw new Rollback(signinFailed());
-      if (admin.status !== "active") await r.admin.setStatus(admin.id, "active");
+      await r.admin.setStatus(admin.id, "active");
       const token = await openSession(r, deps.random, now, admin.id, passkeyId, i.userAgent);
       await r.compliance.audit(teamAudit({ adminId: admin.id, auth: authOf(v.value) }, { at: now, action: "admin:join", subjectId: admin.id, note: null, after: "active" }));
       return ok({ token, admin: meOf({ ...admin, status: "active" }, later(now, ADMIN_SESSION.sudoMs)) });
