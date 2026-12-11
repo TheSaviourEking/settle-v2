@@ -45,8 +45,7 @@ Settle V2 is built in ten phases. Each phase gets its own detailed implementatio
   `pnpm ops:admin:invite`; the Sentry alert rule for `alert:true` (no Sentry access from the build).
 - Not built, on purpose: auto-fix, per-user and percentage flag targeting (§10), `/webhook/history` (§7.5),
   collections reconciliation (Phase 7), customer notices of corrections.
-- Open items for the final review: a `failed` payout that never reached the provider can open a false
-  `payout_mismatch` (runbook triage in `reconciliation.md` section 5); the console lists a held recovery only inside
+- Open items for the final review: the console lists a held recovery only inside
   an open `not_me` case, so a recovery held after "It wasn't me" on an unfrozen account is released with the CLI.
 
 **Rules that hold across every phase:**

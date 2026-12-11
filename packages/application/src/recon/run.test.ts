@@ -433,6 +433,31 @@ describe("ledger and payout checks", () => {
     expect((await events(c?.id ?? ""))[0]?.detail).toMatchObject({ ours: "completed", provider: "not_found" });
   });
 
+  it("a payout refused at initiate is never asked about; one given up before the call matches not_found", async () => {
+    const refused = await payout(ADA, "failed", $(20), new Date(T0.getTime() - 20 * 60_000));
+    await t.owner`update payouts set failure_reason = 'initiate_rejected:PAYOUT_DECLINED' where id = ${refused}`;
+    const noBank = await payout(ADA, "failed", $(20), new Date(T0.getTime() - 20 * 60_000));
+    await t.owner`update payouts set failure_reason = 'bank_account_unavailable' where id = ${noBank}`;
+    let asked: string[] = [];
+    const counting: OfframpProvider = { ...offramp, status: (id) => (asked.push(id), offramp.status(id)) };
+    expect(await run({ offramp: counting })).toMatchObject({ found: 0, opened: 0 });
+    expect(asked).toEqual([noBank]);
+    expect(await cases()).toEqual([]);
+    expect(logs.filter((l) => l.level === "error")).toEqual([]);
+    expect((await t.owner<{ c: Date | null }[]>`select recon_checked_at as c from payouts where id = ${noBank}`)[0]?.c).not.toBeNull();
+    // One the provider does know about, though we never recorded the initiate, is still compared.
+    const known = await payout(ADA, "failed", $(20), new Date(T0.getTime() - 20 * 60_000));
+    await t.owner`update payouts set failure_reason = 'wallet_unavailable' where id = ${known}`;
+    providerStatus.set(known, "completed");
+    asked = [];
+    expect(await run({ offramp: counting })).toMatchObject({ found: 1, opened: 1 });
+    expect(asked).toEqual([known]);
+    // An initiated payout the provider does not know is still a mismatch.
+    const lost = await payout(ADA, "failed", $(20), new Date(T0.getTime() - 20 * 60_000));
+    await t.owner`update payouts set initiated_at = ${T0} where id = ${lost}`;
+    expect(await run({ offramp: counting })).toMatchObject({ found: 1, opened: 1 });
+  });
+
   it("an unknown status records the try, so the payout rotates behind fresh ones", async () => {
     const p = await payout(ADA, "completed", $(20), new Date(T0.getTime() - 20 * 60_000));
     providerStatus.set(p, "unknown");

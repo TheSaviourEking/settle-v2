@@ -328,18 +328,21 @@ export function createReconRepo(tx: Tx): ReconRepo {
 
     async payoutsToReconcile(terminalBefore, limit) {
       const rows = await tx
-        .select({ id: payouts.id, state: payouts.state })
+        .select({ id: payouts.id, state: payouts.state, initiatedAt: payouts.initiatedAt })
         .from(payouts)
         .where(
           and(
             inArray(payouts.state, ["completed", "failed", "returned"]),
             isNull(payouts.reconCheckedAt),
             sql`${payouts.updatedAt} <= ${iso(terminalBefore)}::timestamptz`,
+            // Refused at initiate: the offramp answers rejected only once the provider says it holds no such
+            // payment, so it never reached the provider. Any other never-initiated payout is still asked about.
+            sql`not (${payouts.initiatedAt} is null and ${payouts.state} = 'failed' and coalesce(${payouts.failureReason}, '') like 'initiate_rejected:%')`,
           ),
         )
         .orderBy(sql`coalesce(${payouts.reconTriedAt}, ${payouts.updatedAt})`, asc(payouts.id))
         .limit(limit);
-      return rows.map((r) => ({ id: r.id, state: r.state as PayoutState }));
+      return rows.map((r) => ({ id: r.id, state: r.state as PayoutState, initiated: r.initiatedAt !== null }));
     },
 
     async markPayoutReconciled(id, at) {

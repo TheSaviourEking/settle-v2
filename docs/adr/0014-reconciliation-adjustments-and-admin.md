@@ -176,5 +176,5 @@ action is audited.
 - Compromising admin-api gives an attacker an unfreeze and config writes; passkeys, sudo, the Origin check and the
   audit log stand in the way.
 - Losing every Owner passkey costs one CLI run on the server and a new Owner email.
-- Known open item: a `failed` payout that never reached the provider may open a false `payout_mismatch`
-  (`not_found`); the reconciliation runbook says how to recognise and resolve it.
+- A `failed` payout that never reached the provider opens no `payout_mismatch`: one refused at initiate is not
+  checked, and one given up before the call matches "not found" (reconciliation runbook section 5).

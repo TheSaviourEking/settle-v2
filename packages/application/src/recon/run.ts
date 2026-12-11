@@ -441,6 +441,8 @@ class Run {
       // PAYOUT_NOT_FOUND: the provider does not know a payout we hold as terminal, which is itself a mismatch.
       const provider = got.kind === "ok" ? got.value.status : "not_found";
       const matches =
+        // Given up before the provider accepted it (reserve released, nothing funded): not found is the right answer.
+        (p.state === "failed" && !p.initiated && provider === "not_found") ||
         (p.state === "completed" && provider === "completed") ||
         ((p.state === "failed" || p.state === "returned") && (provider === "failed" || provider === "reversed" || provider === "blocked"));
       if (matches) {

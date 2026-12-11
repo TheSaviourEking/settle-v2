@@ -1426,8 +1426,11 @@ export interface ReconRepo {
    * Payouts that are `completed`, `failed` or `returned` (not `needs_review`), last changed at or before
    * `terminalBefore`, not yet checked against the provider. Oldest first by their last try, else their last change,
    * so a payout the provider could not answer for rotates behind fresh ones. The payout id is the offramp reference.
+   * Leaves out a `failed` payout refused at initiate (never initiated, failure reason `initiate_rejected:*`): the
+   * offramp answers rejected only after the provider says it holds no such payment. `initiated` is whether we
+   * recorded the provider accepting it.
    */
-  payoutsToReconcile(terminalBefore: Date, limit: number): Promise<Array<{ id: string; state: PayoutState }>>;
+  payoutsToReconcile(terminalBefore: Date, limit: number): Promise<Array<{ id: string; state: PayoutState; initiated: boolean }>>;
   markPayoutReconciled(id: string, at: Date): Promise<void>;
   /** The provider gave no usable answer: the payout stays a candidate, ordered by this time instead of its last change. */
   markPayoutTried(id: string, at: Date): Promise<void>;

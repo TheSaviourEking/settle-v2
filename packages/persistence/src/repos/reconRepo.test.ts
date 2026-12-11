@@ -418,10 +418,10 @@ describe("recon reads", () => {
   it("a payout whose status could not be read goes behind fresh ones", async () => {
     const old = await payout("completed", 5_000_000n, T0);
     const fresh = await payout("completed", 5_000_000n, min(1));
-    expect(await t.uow.run((r) => r.recon.payoutsToReconcile(min(10), 1))).toEqual([{ id: old, state: "completed" }]);
+    expect(await t.uow.run((r) => r.recon.payoutsToReconcile(min(10), 1))).toEqual([{ id: old, state: "completed", initiated: false }]);
     await t.uow.run((r) => r.recon.markPayoutTried(old, min(20)));
-    expect(await t.uow.run((r) => r.recon.payoutsToReconcile(min(10), 1))).toEqual([{ id: fresh, state: "completed" }]);
-    expect(await t.uow.run((r) => r.recon.payoutsToReconcile(min(10), 5))).toEqual([{ id: fresh, state: "completed" }, { id: old, state: "completed" }]);
+    expect(await t.uow.run((r) => r.recon.payoutsToReconcile(min(10), 1))).toEqual([{ id: fresh, state: "completed", initiated: false }]);
+    expect(await t.uow.run((r) => r.recon.payoutsToReconcile(min(10), 5))).toEqual([{ id: fresh, state: "completed", initiated: false }, { id: old, state: "completed", initiated: false }]);
     // Trying never marks it checked: it stays a candidate.
     const [row] = await t.owner<{ checked: Date | null; tried: Date | null }[]>`select recon_checked_at as checked, recon_tried_at as tried from payouts where id = ${old}`;
     expect(row).toEqual({ checked: null, tried: min(20) });
@@ -445,7 +445,7 @@ describe("recon reads", () => {
     await payout("failed", 5_000_000n, min(30)); // too recent
     await payout("needs_review", 5_000_000n, T0);
     const slow = await payout("processing", 5_000_000n, T0);
-    expect(await t.uow.run((r) => r.recon.payoutsToReconcile(min(10), 50))).toEqual([{ id: done, state: "completed" }]);
+    expect(await t.uow.run((r) => r.recon.payoutsToReconcile(min(10), 50))).toEqual([{ id: done, state: "completed", initiated: false }]);
     await t.uow.run((r) => r.recon.markPayoutReconciled(done, min(11)));
     expect(await t.uow.run((r) => r.recon.payoutsToReconcile(min(10), 50))).toEqual([]);
     const tr = await transfer("send_unknown", 2_000_000n, 0n);
@@ -453,6 +453,22 @@ describe("recon reads", () => {
       { kind: "stuck_payout", id: slow, userId: ADA, amount: 5_000_000n, since: T0 },
       { kind: "stuck_transfer", id: tr, userId: ADA, amount: 2_000_000n, since: T0 },
     ]);
+  });
+
+  it("payoutsToReconcile skips a payout the provider refused at initiate, and keeps one that never got that far", async () => {
+    // Refused at initiate: the adapter only answers rejected once the provider says it holds no such payment.
+    const refused = await payout("failed", 5_000_000n, T0);
+    await t.owner`update payouts set failure_reason = 'initiate_rejected:PAYOUT_DECLINED' where id = ${refused}`;
+    // Given up before the call (no bank account): an earlier attempt may have reached the provider.
+    const unread = await payout("failed", 5_000_000n, T0);
+    await t.owner`update payouts set failure_reason = 'bank_account_unavailable' where id = ${unread}`;
+    // Initiated, then failed: the provider holds it.
+    const sent = await payout("failed", 5_000_000n, T0);
+    await t.owner`update payouts set failure_reason = 'initiate_rejected:PAYOUT_DECLINED', initiated_at = ${T0} where id = ${sent}`;
+    const due = await t.uow.run((r) => r.recon.payoutsToReconcile(min(10), 50));
+    expect(due.map((p) => p.id).sort()).toEqual([unread, sent].sort());
+    expect(due.find((p) => p.id === sent)).toEqual({ id: sent, state: "failed", initiated: true });
+    expect(due.find((p) => p.id === unread)).toEqual({ id: unread, state: "failed", initiated: false });
   });
 
   it("holderBalances and unsupportedDeposits read the ledger and the deposits", async () => {

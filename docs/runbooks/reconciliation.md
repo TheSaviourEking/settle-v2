@@ -51,7 +51,7 @@ in-flight items netted, and for a wallet the provider's own balance as a second 
 | `fee_wallet` | `settle:fee_wallet` differs from the balance of `OFFRAMP_FEE_RECIPIENT` on Base. | Was the fee wallet swept (money moved out on purpose)? Did the provider pay a fee late or in a batch? | A sweep: **Record a fee wallet sweep** (`fee_wallet_sweep`). A late fee: wait for the next runs; the case clears on its own. |
 | `negative_balance` | A user's available balance is below zero. | The user's journal on the Ledger screen: which entry took it below zero. This is a bug, not drift. | No template. Escalate to the founder; resolve once the code fix and any correction are in. |
 | `reserve_mismatch` | `user:reserved` does not equal the sum of the user's open reservations. | The user's payouts and sends in `reserved` to `funding_unknown` and their reserve and release entries. A bug. | No template (adjustments never touch `user:reserved`). Escalate to the founder. |
-| `payout_mismatch` | A terminal payout's state disagrees with the provider's status, or the provider does not know it (`not_found`). Checked once, at least 10 minutes after the payout turned terminal; never cleared. | `payouts.md` section 3 (the history) and section 5 (the three comparisons). For `not_found` on a `failed` payout, section 5 below first. | Depends on the cause: usually a `credit_user` or `debit_user` once you know which way the money went. |
+| `payout_mismatch` | A terminal payout's state disagrees with the provider's status, or the provider does not know it (`not_found`). Checked once, at least 10 minutes after the payout turned terminal; never cleared. | `payouts.md` section 3 (the history) and section 5 (the three comparisons). Section 5 below for payouts that never reached the provider. | Depends on the cause: usually a `credit_user` or `debit_user` once you know which way the money went. |
 | `stuck_payout`, `stuck_transfer` | A payout or send has been non-terminal longer than `reconStuckSeconds`. | `payouts.md` sections 2 and 5, or `transfers.md` section 4. | No template. It clears when the item moves; resolve once it has. |
 | `unsupported_asset` | A deposit of a token we do not credit is held on a user's wallet. | The deposit row (`select id, user_id, token_contract, raw_amount, created_at from deposits where id = '<subject>'`). | No template: the token is not in the ledger. Decide with the founder (return it to the sender, or leave it); resolve with what was decided. |
 
@@ -116,26 +116,20 @@ Suspense is accounted **per `wallet_surplus` case**: what the case holds is the 
    if money was moved to the wrong user and the case has resolved, do not reverse the move: propose **Debit user**
    on the wrong user and **Credit user** to the right one, each with the case serial in the reason.
 
-## 5. A `payout_mismatch` on a payout that never reached the provider (known open item)
+## 5. Payouts that never reached the provider
 
-Today a `failed` payout that the provider never created can still be checked against the provider, which answers
-"not found", and that opens a `payout_mismatch` (`ours: failed`, `provider: not_found`). It is usually false. Check:
+A `failed` payout with no `initiated_at` was given up at initiate (the reserve was released, nothing was funded).
+Recon treats it like this:
 
-```sql
-select id, serial, state, failure_reason, initiated_at, funded_at, transfer_tx_hash, deposit_address
-from payouts where id = '<case subject>';
-```
+- **Refused by the provider** (`failure_reason` `initiate_rejected:<code>`): never checked. The offramp only answers
+  "rejected" after the provider says it holds no such payment, so there is nothing to compare.
+- **Given up before the call** (`wallet_unavailable`, `bank_account_unavailable`): still checked, because an earlier
+  attempt whose answer was lost may have created the payment. "Not found" is the expected answer and opens nothing.
+  Any other answer is compared as usual, so a `payout_mismatch` here (say `provider: completed`) is real:
+  `payouts.md` section 5.
 
-It is false when all of these hold:
-
-- `initiated_at` is null (the provider never created the payout), and `failure_reason` is an initiate refusal
-  (`initiate_rejected:<code>`, `wallet_unavailable`, `bank_account_unavailable`, `drift`, `deposit_mismatch`);
-- `transfer_tx_hash` is null and there is no `deposit_address` (no money was sent anywhere);
-- the ledger shows the reserve released (`payouts.md` section 3) and no `sent` or `complete` entry.
-
-Then resolve it with the reason "never reached the provider: not initiated, nothing sent, reserve released". No
-adjustment. If any of these does not hold (an `initiated_at`, a hash, a deposit address), treat it as a real
-mismatch: `payouts.md` section 5.
+So a `payout_mismatch` with `ours: failed`, `provider: not_found` now always concerns a payout we recorded as
+initiated: treat it as real.
 
 ## 6. After a deploy (staging)
 
