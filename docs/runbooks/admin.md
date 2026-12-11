@@ -58,7 +58,7 @@ Never run anything against the server from a script or from Claude: these are th
    uploads, so the snippet's 16 MB document paths are left out). Add no `trusted_proxies`: as in V2's Caddyfile,
    nothing sits in front of Caddy, so it overwrites a client's `X-Forwarded-For` with the real peer address, which
    admin-api's rate limits rely on. Also check V1's global options block (the `{ … }` at the top of its Caddyfile)
-   has no `servers { trusted_proxies … }`: if it does, Caddy keeps a client's own `X-Forwarded-For` and every
+   sets no `trusted_proxies` (inside a `servers` option): if it does, Caddy keeps a client's own `X-Forwarded-For` and every
    per-IP rate limit can be dodged. Stop and ask before changing it (V1's hosts use it too).
 
    ```caddyfile
