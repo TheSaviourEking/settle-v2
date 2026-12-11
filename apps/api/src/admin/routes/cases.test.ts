@@ -55,6 +55,48 @@ describe("console compliance cases", () => {
     expect((await body(await k.call("POST", `/v1/cases/${caseId}/decide`, ops.token, { checkId, decision: "approve", reason: "x" }))).error.code).toBe("CONFLICT");
   });
 
+  it("a review case is never closed by hand: its check is decided instead, and nothing is audited", async () => {
+    await seedAda();
+    const ops = await k.signedIn("operations");
+    for (const kind of ["document_review", "id_review", "person_screen"] as const) {
+      const id = newId();
+      await api.t.uow.run((r) => r.compliance.openCase({ id, userId: ADA, kind, subjectId: newId(), openedAt: NOW }));
+      const res = await k.call("POST", `/v1/cases/${id}/close`, ops.token, { reason: "Checked" });
+      expect(res.status, kind).toBe(409);
+      const error = (await body(res)).error;
+      expect(error.code, kind).toBe("CONFLICT");
+      expect(error.message, kind).toMatch(/Decide/);
+      expect((await api.t.owner<{ status: string }[]>`select status from compliance_cases where id = ${id}`)[0]?.status, kind).toBe("open");
+    }
+    expect(await audits()).toEqual([]);
+  });
+
+  it("a release is refused in the console's own words, never the recovery module's", async () => {
+    await seedAda();
+    const ops = await k.signedIn("operations");
+    const refusal = async (attempt: string) => (await body(await k.call("POST", `/v1/recoveries/${attempt}/release`, ops.token, { reason: "Called the old contact" }))).error;
+    // Not waiting for review.
+    const early = await heldAttempt("identity");
+    expect(await refusal(early)).toMatchObject({ code: "CONFLICT", message: "This recovery is not waiting for review, so there is nothing to release." });
+    // Waiting, but no "It wasn't me" holds it back.
+    const free = await heldAttempt();
+    expect(await refusal(free)).toMatchObject({ code: "CONFLICT", message: "Nothing is holding this recovery back, so there is nothing to release." });
+    // Released once, then again.
+    await pressedAnHourAgo();
+    expect((await k.call("POST", `/v1/recoveries/${free}/release`, ops.token, { reason: "Called the old contact" })).status).toBe(200);
+    expect(await refusal(free)).toMatchObject({ code: "CONFLICT", message: "This recovery was already released." });
+    // On a frozen account.
+    const other = await heldAttempt();
+    await api.t.owner`update users set frozen_at = ${NOW} where id = ${ADA}`;
+    expect(await refusal(other)).toMatchObject({ code: "CONFLICT", message: "This account is frozen. Release the recovery while unfreezing the account." });
+    // Older than 7 days.
+    await api.t.owner`update users set frozen_at = null where id = ${ADA}`;
+    const old = await heldAttempt("awaiting_review", new Date(NOW.getTime() - 8 * 86_400_000));
+    expect(await refusal(old)).toMatchObject({ code: "CONFLICT", message: "This recovery is more than 7 days old and will end on its own. The person can start again." });
+    for (const m of await api.t.owner<{ note: string }[]>`select note from ops_audit where note is not null`) expect(m.note).not.toMatch(/after_not_me|sweep|awaiting_review/);
+    expect((await audits()).map((a) => a.action)).toEqual(["recovery:release"]);
+  });
+
   it("a recovery held after It wasn't me is released; an unknown one is NOT_FOUND", async () => {
     await seedAda();
     const attempt = await heldAfterNotMe();
@@ -69,19 +111,31 @@ describe("console compliance cases", () => {
   });
 });
 
-/** A change pressed "It wasn't me" an hour ago (account not frozen), and a recovery of Ada held at awaiting_review. */
-async function heldAfterNotMe(): Promise<string> {
+/** "It wasn't me" pressed an hour ago on a change of Ada's (account not frozen). */
+async function pressedAnHourAgo(): Promise<void> {
   const change = newId();
   const at = new Date(NOW.getTime() - 3_600_000);
-  const attempt = newId();
   await api.composed.services.uow.run(async (r) => {
     await r.recovery.insertContactChange({
       id: change, userId: ADA, attemptId: newId(), oldContacts: [{ kind: "email", value: "ada@example.com" }], newContact: { kind: "email", value: "thief@new.example" },
       notMeTokenSha256: `nm-${change}`, notMeExpiresAt: new Date(at.getTime() + 2_592_000_000), holdUntil: new Date(at.getTime() - 1), createdAt: new Date(at.getTime() - 60_000),
     });
     await r.recovery.markUndone(change, at);
-    await r.recovery.insertAttempt({ id: attempt, tokenSha256: attempt.replace(/-/g, "").padEnd(64, "0"), expiresAt: new Date(NOW.getTime() + 1_800_000), createdAt: NOW });
-    await r.recovery.advanceAttempt(attempt, "bank", { userId: ADA, step: "awaiting_review", identityPassedAt: NOW, newContact: { kind: "phone", value: "+2348055555555" } });
+  });
+}
+
+/** A recovery of Ada's at `step` (sealed through the api's uow, whose keys the admin app shares). */
+async function heldAttempt(step: "identity" | "awaiting_review" = "awaiting_review", createdAt = NOW): Promise<string> {
+  const attempt = newId();
+  await api.composed.services.uow.run(async (r) => {
+    await r.recovery.insertAttempt({ id: attempt, tokenSha256: attempt.replace(/-/g, "").padEnd(64, "0"), expiresAt: new Date(NOW.getTime() + 1_800_000), createdAt });
+    await r.recovery.advanceAttempt(attempt, "bank", { userId: ADA, step, ...(step === "awaiting_review" ? { identityPassedAt: NOW, newContact: { kind: "phone" as const, value: "+2348055555555" } } : {}) });
   });
   return attempt;
+}
+
+/** A change pressed "It wasn't me" an hour ago, and a recovery of Ada held at awaiting_review. */
+async function heldAfterNotMe(): Promise<string> {
+  await pressedAnHourAgo();
+  return heldAttempt();
 }

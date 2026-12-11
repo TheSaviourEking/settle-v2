@@ -1,10 +1,10 @@
 import { can, NEEDS_SUDO, newId, ok, rejected, type AdminActor, type AdminPermission, type Outcome } from "@settle/contracts";
 import type { AuditCategory, AuditRow, Clock, ConsoleUser, Logger, ReconCase, Repos, UnitOfWork } from "@settle/ports";
-import { settleCheck } from "../compliance/documentPoll.js";
+import { REVIEW_KINDS, settleCheck } from "../compliance/documentPoll.js";
 import { isId } from "../links/links.js";
 import { refuse } from "../payouts/refusal.js";
 import { RECON_RUN_TOPIC, type ReconRunPayload } from "../recon/run.js";
-import { confirmContacts, releaseRecovery, unfreezeUser, type AuditActor } from "../recovery/unfreeze.js";
+import { confirmContacts, releaseRecovery, unfreezeUser, type AuditActor, type ReleaseRefusal } from "../recovery/unfreeze.js";
 import { actorOf, checkReason, sudoLapsed, type AdminCaller } from "./auth.js";
 
 /** The console's user, reconciliation and case actions run on the admin connection (`settle_admin`). */
@@ -217,8 +217,14 @@ export async function requestReconRun(deps: UserActionDeps, a: AdminCaller, i: {
   const g = gate(a, "recon.resolve", at, i.reason);
   if (!("note" in g)) return g;
   return deps.uow.run(async (r): Promise<Outcome<{ runId: string }>> => {
+    // One request at a time: a second click waits here, then finds the first one's run (or its queued request).
+    await r.recon.lockRunRequests();
     const active = await r.recon.activeRun();
-    if (active) return rejected("RECON_RUNNING", active.status === "running" ? "A reconciliation is running now." : "A reconciliation is about to start.");
+    if (active) {
+      return refuse("RECON_RUNNING", active.status === "running" ? "A reconciliation is running now." : "A reconciliation is about to start.", { runId: active.id });
+    }
+    const queued = (await r.recon.queuedRunRequests(RECON_RUN_TOPIC)).find(isRunPayload);
+    if (queued) return refuse("RECON_RUNNING", "A reconciliation is about to start.", { runId: queued.runId });
     const runId = newId();
     const payload: ReconRunPayload = { runId, requestedBy: a.adminId };
     await r.outbox.enqueue({ topic: RECON_RUN_TOPIC, key: `recon.run:${runId}`, payload, availableAt: at });
@@ -226,6 +232,8 @@ export async function requestReconRun(deps: UserActionDeps, a: AdminCaller, i: {
     return ok({ runId });
   });
 }
+
+const isRunPayload = (p: unknown): p is ReconRunPayload => typeof p === "object" && p !== null && typeof (p as { runId?: unknown }).runId === "string";
 
 /** The case by serial, held `FOR UPDATE`: refusals for an unknown or resolved one. */
 async function lockedCase(r: Repos, serial: string): Promise<{ c: ReconCase } | { refused: Outcome<never> }> {
@@ -295,6 +303,8 @@ export async function closeComplianceCase(deps: UserActionDeps, a: AdminCaller, 
     const c = await r.console.complianceCase(i.caseId);
     if (!c) return rejected("NOT_FOUND", "No such case.");
     if (c.kind === "not_me") return rejected("CONFLICT", "Unfreezing the account closes this case. Nothing was changed.");
+    // Closing one by hand would leave its check in review with no case: deciding the check closes it.
+    if (REVIEW_KINDS.has(c.kind)) return rejected("CONFLICT", "Decide the check this case is about: that closes the case. Nothing was changed.");
     if (!(await r.compliance.closeCase(c.id, actorOf(a.adminId), g.note, at))) return rejected("CONFLICT", "This case is already closed.");
     await r.compliance.audit(auditRow(a, "CASE", { at, action: "case:close", subjectId: c.id, target: c.id, note: g.note, after: "closed" }));
     return ok({ status: "closed" });
@@ -332,9 +342,18 @@ export async function releaseHeldRecovery(deps: UserActionDeps, a: AdminCaller, 
   const g = gate(a, "cases.decide", deps.clock.now(), i.reason);
   if (!("note" in g)) return g;
   if (!isId(i.attemptId)) return rejected("NOT_FOUND", "No such recovery.");
-  const why = await releaseRecovery(deps, { attemptId: i.attemptId, actor: auditActor(a), note: g.note });
-  if (why === null) return ok({ released: true });
-  if (why.startsWith("no recovery")) return rejected("NOT_FOUND", "No such recovery.");
-  if (why.includes("is frozen")) return rejected("CONFLICT", "This account is frozen: release the recovery while unfreezing it.");
-  return rejected("CONFLICT", why);
+  const refused = await releaseRecovery(deps, { attemptId: i.attemptId, actor: auditActor(a), note: g.note });
+  if (refused === null) return ok({ released: true });
+  if (refused.reason === "unknown") return rejected("NOT_FOUND", "No such recovery.");
+  return rejected("CONFLICT", RELEASE_REFUSED[refused.reason]);
 }
+
+/** The console's words for each refusal: never the recovery module's (hold names, the sweep, CLI commands). */
+const RELEASE_REFUSED: Record<Exclude<ReleaseRefusal["reason"], "unknown">, string> = {
+  not_waiting: "This recovery is not waiting for review, so there is nothing to release.",
+  already_released: "This recovery was already released.",
+  too_old: "This recovery is more than 7 days old and will end on its own. The person can start again.",
+  frozen: "This account is frozen. Release the recovery while unfreezing the account.",
+  not_held: "Nothing is holding this recovery back, so there is nothing to release.",
+  not_released: "This recovery could not be released. Try again.",
+};

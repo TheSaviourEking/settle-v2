@@ -2,7 +2,7 @@ import { newId, usd, type PayoutState } from "@settle/contracts";
 import { RECON_OBSERVATION_RETENTION_MS, ReconRunNotRunningError, type ReconCase, type ReconCaseEvent, type ReconObservation, type ReconRepo, type ReconRun } from "@settle/ports";
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
-import { payouts, reconCaseEvents, reconCases, reconObservations, reconRuns } from "../schema/index.js";
+import { outbox, payouts, reconCaseEvents, reconCases, reconObservations, reconRuns } from "../schema/index.js";
 import { UUID } from "./uuid.js";
 
 /** The actor of the worker's own case events. */
@@ -89,6 +89,19 @@ export function createReconRepo(tx: Tx): ReconRepo {
         .onConflictDoNothing()
         .returning({ id: reconRuns.id });
       return rows.length === 1;
+    },
+
+    async lockRunRequests() {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${"recon:run-request"}, 0))`);
+    },
+
+    async queuedRunRequests(topic) {
+      const rows = await tx
+        .select({ payload: outbox.payload })
+        .from(outbox)
+        .where(and(eq(outbox.topic, topic), eq(outbox.status, "pending")))
+        .orderBy(asc(outbox.createdAt), asc(outbox.id));
+      return rows.map((r) => r.payload);
     },
 
     async activeRun() {

@@ -13,7 +13,7 @@ const HOLDER = holder("fake", "acct-ada", "USDC");
 
 type Me = { id: string; token: string };
 type Call = { method: "POST" | "PATCH" | "DELETE"; path: string; json: unknown };
-type Row = { action: string; category: string | null; admin_id: string | null; request_id: string | null; actor: string };
+type Row = { action: string; category: string | null; admin_id: string | null; request_id: string | null; actor: string; auth: string | null };
 
 /** Ada, frozen or not, her wallet `pending` (so it can be provisioned again), her ledger accounts. */
 async function seedAda(o: { frozen?: boolean } = {}): Promise<void> {
@@ -199,19 +199,40 @@ const ROUTES: Array<{ name: string; role: AdminRole; setup: (me: Me) => Promise<
 ];
 
 /** Refused writes: each writes no audit row. */
-const REFUSED: Array<{ name: string; role: AdminRole; setup: () => Promise<Call>; code: string }> = [
+const REFUSED: Array<{ name: string; role: AdminRole; setup: () => Promise<Call>; code: string; lapse?: true }> = [
   { name: "freeze a frozen user", role: "operations", setup: async () => (await seedAda({ frozen: true }), { method: "POST", path: "/v1/users/ada/freeze", json: { reason: "Again" } }), code: "CONFLICT" },
   { name: "unfreeze a user who is not frozen", role: "operations", setup: async () => (await seedAda(), { method: "POST", path: "/v1/users/ada/unfreeze", json: { reason: "x" } }), code: "NOT_FROZEN" },
   { name: "reveal a BVN", role: "support", setup: async () => (await seedAda(), { method: "POST", path: "/v1/users/ada/reveal", json: { field: "bvn", reason: "x" } }), code: "VALIDATION" },
   { name: "a write without a reason", role: "operations", setup: async () => (await seedAda(), { method: "POST", path: "/v1/users/ada/freeze", json: {} }), code: "ADMIN_REASON_REQUIRED" },
   { name: "read-only writing", role: "read_only", setup: async () => (await seedAda(), { method: "POST", path: "/v1/users/ada/unlock-codes", json: { reason: "x" } }), code: "ADMIN_FORBIDDEN" },
+  { name: "a write past the sudo window", role: "operations", lapse: true, setup: async () => (await seedAda(), { method: "POST", path: "/v1/users/ada/freeze", json: { reason: "Suspicious" } }), code: "ADMIN_SUDO_REQUIRED" },
+  {
+    name: "decide with a check that is not the case's",
+    role: "operations",
+    setup: async () => {
+      await seedAda();
+      const c = await openComplianceCase("document_review");
+      return { method: "POST", path: `/v1/cases/${c.caseId}/decide`, json: { checkId: newId(), decision: "reject", reason: "Blurry" } };
+    },
+    code: "VALIDATION",
+  },
+  {
+    name: "revoke another admin's passkey",
+    role: "owner",
+    setup: async () => {
+      const other = await k.signedIn("support");
+      const [pk] = await api.t.owner<{ id: string }[]>`select id from admin_passkeys where admin_id = ${other.id}`;
+      return { method: "DELETE", path: `/v1/passkeys/${pk?.id ?? ""}`, json: { reason: "Not theirs" } };
+    },
+    code: "NOT_FOUND",
+  },
   { name: "invite an active admin", role: "owner", setup: async () => ({ method: "POST", path: "/v1/team/invites", json: { email: "nkem@settle.test", name: "Nkem", role: "support", reason: "Again" } }), code: "ADMIN_FORBIDDEN" },
 ];
 
 const auditIds = async () => new Set((await api.t.owner<{ id: string }[]>`select id from ops_audit`).map((r) => r.id));
 async function newRows(before: Set<string>): Promise<Row[]> {
-  const all = await api.t.owner<(Row & { id: string })[]>`select id, action, category, admin_id, request_id, actor from ops_audit order by at, id`;
-  return all.filter((r) => !before.has(r.id)).map((r) => ({ action: r.action, category: r.category, admin_id: r.admin_id, request_id: r.request_id, actor: r.actor }));
+  const all = await api.t.owner<(Row & { id: string })[]>`select id, action, category, admin_id, request_id, actor, auth from ops_audit order by at, id`;
+  return all.filter((r) => !before.has(r.id)).map((r) => ({ action: r.action, category: r.category, admin_id: r.admin_id, request_id: r.request_id, actor: r.actor, auth: r.auth }));
 }
 
 describe("console writes and the audit log", () => {
@@ -224,17 +245,27 @@ describe("console writes and the audit log", () => {
     const written = await newRows(before);
     expect(written.map((r) => [r.action, r.category])).toEqual(rows);
     for (const r of written) {
-      expect(r).toMatchObject({ admin_id: me.id, actor: `admin:${me.id}` });
+      // `auth` too, on the rows settleCheck and the recovery module write: how the session signed in.
+      expect(r).toMatchObject({ admin_id: me.id, actor: `admin:${me.id}`, auth: "passkey:platform" });
       expect(r.request_id).toEqual(expect.any(String));
     }
     // One request, one request id.
     expect(new Set(written.map((r) => r.request_id)).size).toBe(1);
   });
 
-  it.each(REFUSED)("a refused write writes no audit row: $name", async ({ role, setup, code }) => {
+  it("starting to add a passkey writes no audit row", async () => {
+    const me = await k.signedIn("read_only");
+    const before = await auditIds();
+    const res = await k.call("POST", "/v1/passkeys/options", me.token, {});
+    expect(res.status).toBe(200);
+    expect(await newRows(before)).toEqual([]);
+  });
+
+  it.each(REFUSED)("a refused write writes no audit row: $name", async ({ role, setup, code, lapse }) => {
     if (role === "owner") await api.t.adminUow.run((r) => r.admin.insertAdmin({ id: newId(), email: "nkem@settle.test", name: "Nkem", role: "support", status: "active", invitedBy: null, createdAt: NOW }));
     const me = await k.signedIn(role);
     const call = await setup();
+    if (lapse) k.clock.advance(6 * 60_000);
     const before = await auditIds();
     const res = await k.call(call.method, call.path, me.token, call.json);
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe(code);

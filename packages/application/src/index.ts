@@ -53,6 +53,7 @@ export {
   userChain,
   type AuditActor,
   type ConfirmContactsResult,
+  type ReleaseRefusal,
   type UnfreezeDeps,
   type UnfreezeResult,
 } from "./recovery/unfreeze.js";

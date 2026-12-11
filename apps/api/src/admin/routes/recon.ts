@@ -89,10 +89,23 @@ export function reconRoutes(deps: AdminDeps): Hono<AdminAppEnv> {
 
 /** The spec with each username replaced by the user's id; an unknown username is NOT_FOUND. */
 async function specOf(deps: Pick<AdminDeps, "uow">, s: z.infer<typeof Spec>): Promise<ProposedSpec> {
-  if (s.template === "reverse") return { template: "reverse", of: s.of.trim().toUpperCase() };
-  if (!("username" in s)) return s;
-  const { username, ...rest } = s;
-  const u = await deps.uow.run((r) => r.console.userByUsername(username));
-  if (!u) throw new ApiError("NOT_FOUND", "No such user.");
-  return { ...rest, userId: u.id } as ProposedSpec;
+  const idOf = async (username: string): Promise<string> => {
+    const u = await deps.uow.run((r) => r.console.userByUsername(username));
+    if (!u) throw new ApiError("NOT_FOUND", "No such user.");
+    return u.id;
+  };
+  switch (s.template) {
+    case "reverse":
+      return { template: "reverse", of: s.of.trim().toUpperCase() };
+    case "credit_user":
+    case "debit_user":
+      return { template: s.template, userId: await idOf(s.username), holderKey: s.holderKey, amount: s.amount };
+    case "suspense_to_user":
+      return { template: s.template, userId: await idOf(s.username), amount: s.amount };
+    case "holder_loss":
+    case "holder_surplus":
+      return { template: s.template, holderKey: s.holderKey, amount: s.amount };
+    case "fee_wallet_sweep":
+      return { template: s.template, amount: s.amount };
+  }
 }

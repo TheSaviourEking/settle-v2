@@ -630,7 +630,7 @@ export async function runRecoveryRelease(argv: string[], io: CliIo): Promise<num
   if (refused !== null) return refused;
   return withDb(io, { what: "release the recovery", mutates: true }, async (db) => {
     const done = await releaseRecovery(depsOf(db, cipher, io), { attemptId, actor: { actor: actorOf(io) }, note: n.note });
-    if (done !== null) return fail(io, `${done}; nothing was changed`);
+    if (done !== null) return fail(io, `${done.message}; nothing was changed`);
     io.out(`attempt ${attemptId} released; the next sweep completes it`);
     return 0;
   });

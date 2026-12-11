@@ -3,8 +3,10 @@ import { FixedClock } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
 import type { Logger, UnitOfWork } from "@settle/ports";
 import { createHash } from "node:crypto";
-import { beforeEach, describe, expect, it } from "vitest";
+import postgres from "postgres";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { notMeToken } from "../compliance/notices.js";
+import { detailOf } from "../payouts/refusal.js";
 import { RECON_RUN_TOPIC } from "../recon/run.js";
 import type { AdminCaller } from "./auth.js";
 import {
@@ -71,6 +73,12 @@ const audits = () =>
   t.owner<{ actor: string; action: string; subject_id: string; admin_id: string | null; category: string | null; target: string | null; request_id: string | null; auth: string | null; note: string | null }[]>`
     select actor, action, subject_id, admin_id, category, target, request_id, auth, note from ops_audit where action not like 'admin:%' order by at, id`;
 const frozenAt = async (id = ADA) => (await t.owner<{ frozen_at: Date | null }[]>`select frozen_at from users where id = ${id}`)[0]?.frozen_at;
+
+/** A second owner connection, for holding a lock while the code under test waits on it. */
+let probe: postgres.Sql | undefined;
+afterAll(async () => {
+  await probe?.end();
+});
 
 /** A uow whose audit writes fail: everything else as the admin login does it. */
 const failingAudit = (): UnitOfWork => ({
@@ -208,6 +216,47 @@ describe("reconciliation", () => {
     expect(await t.owner`select topic, payload from outbox`).toEqual([{ topic: RECON_RUN_TOPIC, payload: { runId, requestedBy: admins.owner } }]);
     expect((await audits()).map((a) => [a.action, a.category, a.subject_id])).toEqual([["recon:run", "REC", runId]]);
     expect(code(await requestReconRun(deps(), caller("support"), { reason: "x" }))).toBe("ADMIN_FORBIDDEN");
+  });
+
+  it("a second Run now before the worker records the first is RECON_RUNNING with the first run's id", async () => {
+    const { runId } = value(await requestReconRun(deps(), caller("owner"), { reason: "After the provider outage" }));
+    const again = await requestReconRun(deps(), caller("operations"), { reason: "After the provider outage" });
+    expect(code(again)).toBe("RECON_RUNNING");
+    expect(detailOf(again)).toEqual({ runId });
+    expect(await t.owner`select payload from outbox`).toEqual([{ payload: { runId, requestedBy: admins.owner } }]);
+    expect((await audits()).map((a) => a.action)).toEqual(["recon:run"]);
+  });
+
+  it("two Run now clicks at once queue one run: the second waits on the first and is refused", async () => {
+    // Hold the run-request lock (persistence's key) so both clicks are waiting on it before either reads.
+    let release = () => {};
+    const released = new Promise<void>((r) => (release = r));
+    let held = () => {};
+    const isHeld = new Promise<void>((r) => (held = r));
+    probe ??= postgres(t.ownerUrl, { max: 2, onnotice: () => {} });
+    const holder = probe.begin(async (q) => {
+      await q`select pg_advisory_xact_lock(hashtextextended(${"recon:run-request"}, 0))`;
+      held();
+      await released;
+    });
+    await isHeld;
+    const clicks = [requestReconRun(deps(), caller("owner"), { reason: "Run now" }), requestReconRun(deps(), caller("operations"), { reason: "Run now" })];
+    // Both wait on the lock (bounded, so a missing lock fails the assertions below rather than hanging).
+    for (let i = 0; i < 100; i++) {
+      const [w] = await t.owner<{ n: number }[]>`select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted`;
+      if ((w?.n ?? 0) >= 2) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    release();
+    await holder;
+    const outcomes = await Promise.all(clicks);
+    expect(outcomes.map(code).sort()).toEqual(["RECON_RUNNING", "ok"]);
+    const first = outcomes.find((o) => o.kind === "ok");
+    const second = outcomes.find((o) => o.kind !== "ok");
+    if (first?.kind !== "ok" || !second) throw new Error("one of each");
+    expect(detailOf(second)).toEqual({ runId: first.value.runId });
+    expect(await t.owner`select 1 from outbox`).toHaveLength(1);
+    expect((await audits()).map((a) => a.action)).toEqual(["recon:run"]);
   });
 
   it("escalating a critical case logs recon.case_escalated at error level; a warn case logs it at info", async () => {

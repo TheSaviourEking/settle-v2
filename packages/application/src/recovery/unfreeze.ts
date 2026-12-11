@@ -170,30 +170,40 @@ export async function unfreezeUser(deps: UnfreezeDeps, i: { userId: string; acto
 }
 
 /**
+ * Why `releaseRecovery` changed nothing: a reason for callers to word in their own voice, and the CLI's line
+ * (`message`, which names steps, holds and commands).
+ */
+export type ReleaseRefusal = {
+  reason: "unknown" | "not_waiting" | "already_released" | "too_old" | "frozen" | "not_held" | "not_released";
+  message: string;
+};
+
+/**
  * Lifts the 30-day hold after "It wasn't me" from one recovery, in one transaction under the user-row lock (as
  * `finishRecovery` takes it): sets the attempt's `released_at` and audits `recovery:release`. No freeze is needed or
  * changed. Answers why it refused (changing nothing), or null: an unknown attempt or one with no user; one not at
  * `awaiting_review`; one already released; one older than `RECOVERY_AWAITING_MAX_MS`; one on a frozen account; one
  * not held after "It wasn't me".
  */
-export async function releaseRecovery(deps: UnfreezeDeps, i: { attemptId: string; actor: AuditActor; note: string }): Promise<null | string> {
+export async function releaseRecovery(deps: UnfreezeDeps, i: { attemptId: string; actor: AuditActor; note: string }): Promise<null | ReleaseRefusal> {
   const at = deps.clock.now();
   const { attemptId } = i;
-  return deps.uow.run(async (r): Promise<string | null> => {
+  const no = (reason: ReleaseRefusal["reason"], message: string): ReleaseRefusal => ({ reason, message });
+  return deps.uow.run(async (r): Promise<ReleaseRefusal | null> => {
     const seen = await r.recovery.attemptById(attemptId);
-    if (!seen || seen.userId === null) return `no recovery ${attemptId} of a known user`;
+    if (!seen || seen.userId === null) return no("unknown", `no recovery ${attemptId} of a known user`);
     // The user-row lock first, as finishRecovery takes it, then the attempt read again.
     const frozen = (await r.accounts.lockCashoutProfile(seen.userId))?.frozenAt != null;
     const a = await r.recovery.attemptById(attemptId);
-    if (!a || a.userId === null) return `no recovery ${attemptId} of a known user`;
-    if (a.step !== "awaiting_review") return `recovery ${a.id} is ${a.step}: only one held at awaiting_review can be released`;
-    if (a.releasedAt !== null) return `recovery ${a.id} was already released at ${iso(a.releasedAt)}`;
-    if (at.getTime() - a.createdAt.getTime() > RECOVERY_AWAITING_MAX_MS) return `recovery ${a.id} is older than 7 days: the sweep ends it, and the person starts again`;
-    if (frozen) return `user ${a.userId} is frozen: use pnpm ops:unfreeze <username> --release-recovery ${a.id}`;
+    if (!a || a.userId === null) return no("unknown", `no recovery ${attemptId} of a known user`);
+    if (a.step !== "awaiting_review") return no("not_waiting", `recovery ${a.id} is ${a.step}: only one held at awaiting_review can be released`);
+    if (a.releasedAt !== null) return no("already_released", `recovery ${a.id} was already released at ${iso(a.releasedAt)}`);
+    if (at.getTime() - a.createdAt.getTime() > RECOVERY_AWAITING_MAX_MS) return no("too_old", `recovery ${a.id} is older than 7 days: the sweep ends it, and the person starts again`);
+    if (frozen) return no("frozen", `user ${a.userId} is frozen: use pnpm ops:unfreeze <username> --release-recovery ${a.id}`);
     const ttl = (await r.config.effective("risk_settings", at)).value.notMeTokenTtlSeconds;
     const holds = await recoveryHolds(r, { id: a.id, userId: a.userId, releasedAt: a.releasedAt }, { frozen, now: at, notMeTtlSeconds: ttl });
-    if (!holds.includes("after_not_me")) return `recovery ${a.id} is not held after "It wasn't me" (holds: ${holds.join(", ") || "none"}); nothing to release`;
-    if (!(await r.recovery.releaseAttempt(a.id, at))) return `recovery ${a.id} could not be released`;
+    if (!holds.includes("after_not_me")) return no("not_held", `recovery ${a.id} is not held after "It wasn't me" (holds: ${holds.join(", ") || "none"}); nothing to release`);
+    if (!(await r.recovery.releaseAttempt(a.id, at))) return no("not_released", `recovery ${a.id} could not be released`);
     await r.compliance.audit(auditRow(i.actor, { at, action: "recovery:release", subjectId: a.id, note: i.note }));
     return null;
   });

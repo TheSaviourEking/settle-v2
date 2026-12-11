@@ -1362,6 +1362,13 @@ export type ReconCaseInput = {
 export interface ReconRepo {
   /** Records a `requested` manual run. False (nothing written) when a run is already requested or the id exists. */
   requestRun(r: { id: string; requestedBy: string; at: Date }): Promise<boolean>;
+  /**
+   * Holds the "Run now" lock (a transaction-scoped advisory lock) for the rest of the transaction: two requests
+   * check for a run, or one queued, one after the other.
+   */
+  lockRunRequests(): Promise<void>;
+  /** The payloads of the outbox's `topic` messages not yet handled (`pending`, due or not): queued "Run now" requests, oldest first. */
+  queuedRunRequests(topic: string): Promise<unknown[]>;
   /** The running run, else the requested one, else null. */
   activeRun(): Promise<{ id: string; status: "requested" | "running" } | null>;
   nextRequested(): Promise<{ id: string; requestedBy: string } | null>;

@@ -43,7 +43,7 @@ async function recoveryTarget(r: Repos, c: Check): Promise<{ attempt: RecoveryAt
 }
 
 /** The case kinds about one check (for a Tier 2 try, its anchor): one decision closes them all. */
-const REVIEW_KINDS: ReadonlySet<CaseKind> = new Set(["document_review", "person_screen", "id_review"]);
+export const REVIEW_KINDS: ReadonlySet<CaseKind> = new Set(["document_review", "person_screen", "id_review"]);
 
 /** Closes the user's open review cases about this check and, for a person's decision, writes its audit row. */
 async function closeCasesOf(r: Repos, c: Check, by: By, at: Date): Promise<void> {
