@@ -32,6 +32,13 @@
 
 {$PROD_HOST} {
 	import site
+	# The console lives only on the admin hosts: here /admin and /api/admin are answered 404 before anything else.
+	handle /admin* {
+		respond 404
+	}
+	handle /api/admin/* {
+		respond 404
+	}
 	handle_path /api/* {
 		reverse_proxy api-production:4000
 	}
@@ -42,10 +49,48 @@
 
 {$STAGING_HOST} {
 	import site
+	# The console lives only on the admin hosts: here /admin and /api/admin are answered 404 before anything else.
+	handle /admin* {
+		respond 404
+	}
+	handle /api/admin/* {
+		respond 404
+	}
 	handle_path /api/* {
 		reverse_proxy api-staging:4000
 	}
 	handle {
 		reverse_proxy web-staging:3000
+	}
+}
+
+# The admin console (D12): its own hosts. /api/admin/* goes to admin-api with /api/admin stripped, the console's
+# pages and assets come from web, and anything else is sent to /admin. Explicit handle blocks only: Caddy's directive
+# order runs a top-level redir before handle and a top-level respond after it.
+{$PROD_ADMIN_HOST} {
+	import site
+	handle_path /api/admin/* {
+		reverse_proxy admin-api-production:4001
+	}
+	@console path /admin* /_next/*
+	handle @console {
+		reverse_proxy web-production:3000
+	}
+	handle {
+		redir /admin
+	}
+}
+
+{$STAGING_ADMIN_HOST} {
+	import site
+	handle_path /api/admin/* {
+		reverse_proxy admin-api-staging:4001
+	}
+	@console path /admin* /_next/*
+	handle @console {
+		reverse_proxy web-staging:3000
+	}
+	handle {
+		redir /admin
 	}
 }

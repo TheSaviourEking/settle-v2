@@ -91,7 +91,7 @@ describe("compose stacks", () => {
         else expect(keys, `${env} ${name}`).not.toContain("DATABASE_URL");
       }
       const files = (name: string): string[] => [svcFiles(s.services[name])].flat(2);
-      for (const name of ["api", "worker", "web"]) {
+      for (const name of ["api", "worker", "web", "admin-api"]) {
         expect(files(name).join(), `${env} ${name}`).not.toMatch(/owner/);
       }
       expect(files("migrate").join()).toMatch(/owner/);
@@ -126,7 +126,7 @@ describe("compose stacks", () => {
   });
 
   it("every service restarts unless stopped (migrate runs once) and has a memory limit", async () => {
-    const limits: Record<string, string> = { postgres: "1g", api: "512m", worker: "512m", web: "768m" };
+    const limits: Record<string, string> = { postgres: "1g", api: "512m", worker: "512m", web: "768m", "admin-api": "192m" };
     const base = yaml("deploy/compose.yml").services;
     for (const [name, svc] of Object.entries<Service>(base)) {
       if (name === "migrate" || name === "backup") {
@@ -202,6 +202,117 @@ describe("compose stacks", () => {
       }
     }
     expect(read(".gitignore")).toMatch(/deploy\/env\/\*\.env\b/);
+  });
+});
+
+describe("the admin service", () => {
+  it("admin-api has a 192m memory limit and only the admin env file", async () => {
+    const base = yaml("deploy/compose.yml").services["admin-api"];
+    expect(base.mem_limit).toBe("192m");
+    expect(base.restart).toBe("unless-stopped");
+    // The api image, its admin entry point.
+    expect(base.image).toBe(yaml("deploy/compose.yml").services.api.image);
+    expect(base.command).toEqual(["node", "dist/admin/main.js"]);
+    expect(JSON.stringify(base.healthcheck.test)).toContain("4001/healthz");
+    for (const env of ALL_ENVS) {
+      const s = stack(env);
+      const admin = s.services["admin-api"];
+      expect(admin.env_file, env).toEqual([`env/${env}.admin.env`]);
+      expect(admin.environment.SETTLE_ENV, env).toBe(env);
+      expect(String(admin.environment.TRUST_PROXY), env).toBe("true");
+      expect(Object.keys(admin.environment), env).not.toContain("DATABASE_APP_URL");
+      expect(admin.networks.default.aliases, env).toEqual([`admin-api-${env === "local" ? "staging" : env}`]);
+      // The customer api and worker never get the admin env file; admin-api never gets theirs.
+      for (const name of ["api", "worker", "web", "migrate", "backup"]) {
+        expect(JSON.stringify(s.services[name].env_file ?? []), `${env} ${name}`).not.toMatch(/admin/);
+      }
+    }
+    for (const env of ENVS) {
+      const t = read(`deploy/env/${env}.admin.env.example`);
+      for (const k of ["DATABASE_ADMIN_URL", "ADMIN_ORIGIN", "ADMIN_RP_ID", "PII_KEYS", "PII_KEY_CURRENT", "EMAIL_PROVIDER", "EMAIL_FALLBACK", "SENTRY_DSN"]) {
+        expect(t, `${env} ${k}`).toMatch(new RegExp(`^${k}=$`, "m"));
+      }
+      expect(t, env).not.toMatch(/^DATABASE_APP_URL=/m);
+      expect(t, env).not.toMatch(/^(DATABASE_URL|CODE_PEPPER|CHAIN_HOOK_SECRET|NOT_ME_TOKEN_SECRET|ONSWITCH_API_KEY)=/m);
+      expect(read(`deploy/env/${env}.env.example`), env).not.toMatch(/^DATABASE_ADMIN_URL=/m);
+    }
+  });
+});
+
+/** The top-level blocks of a Caddyfile: `{ label, body }`, body without its braces. */
+function caddyBlocks(text: string): Array<{ label: string; body: string }> {
+  const out: Array<{ label: string; body: string }> = [];
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(\S.*?)\s*\{\s*$/.exec(lines[i] ?? "");
+    if (!m || (lines[i] ?? "").startsWith("#")) continue;
+    const start = i;
+    while (i < lines.length && lines[i] !== "}") i++;
+    out.push({ label: m[1] ?? "", body: lines.slice(start + 1, i).join("\n") });
+  }
+  return out;
+}
+
+/** The directives at the top of a site block (one tab in), each with its own block if it has one. */
+function topDirectives(body: string): Array<{ line: string; inner: string }> {
+  const out: Array<{ line: string; inner: string }> = [];
+  const lines = body.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i] ?? "";
+    if (!/^\t\S/.test(l) || /^\t#/.test(l)) continue;
+    const line = l.trim();
+    if (!line.endsWith("{")) {
+      out.push({ line, inner: "" });
+      continue;
+    }
+    const start = i;
+    while (i < lines.length && lines[i] !== "\t}") i++;
+    out.push({ line: line.replace(/\s*\{$/, ""), inner: lines.slice(start + 1, i).map((x) => x.trim()).join("\n") });
+  }
+  return out;
+}
+
+describe("Caddy: the admin console", () => {
+  const caddyfile = read("deploy/Caddyfile");
+  const blocks = caddyBlocks(caddyfile);
+  const site = (label: string) => {
+    const b = blocks.find((x) => x.label === label);
+    if (!b) throw new Error(`no ${label} block`);
+    return topDirectives(b.body);
+  };
+
+  it("the admin hosts proxy /api/admin to admin-api, serve /admin and /_next from web, and redirect the rest inside handle blocks", async () => {
+    for (const [host, env] of [["{$PROD_ADMIN_HOST}", "production"], ["{$STAGING_ADMIN_HOST}", "staging"]] as const) {
+      const d = site(host);
+      expect(d.map((x) => x.line), host).toEqual(["import site", "handle_path /api/admin/*", "@console path /admin* /_next/*", "handle @console", "handle"]);
+      expect(d[1]?.inner, host).toBe(`reverse_proxy admin-api-${env}:4001`);
+      expect(d[3]?.inner, host).toBe(`reverse_proxy web-${env}:3000`);
+      expect(d[4]?.inner, host).toBe("redir /admin");
+    }
+  });
+
+  it("the main hosts answer 404 for /admin and /api/admin before any other handle", async () => {
+    for (const host of ["{$PROD_HOST}", "{$STAGING_HOST}"]) {
+      const d = site(host).map((x) => `${x.line} | ${x.inner}`);
+      expect(d.slice(0, 3), host).toEqual(["import site | ", "handle /admin* | respond 404", "handle /api/admin/* | respond 404"]);
+      expect(d[3], host).toMatch(/^handle_path \/api\/\* \| reverse_proxy api-/);
+      expect(d[4], host).toMatch(/^handle \| reverse_proxy web-/);
+    }
+  });
+
+  it("never a top-level respond or redir in a site block", async () => {
+    for (const b of blocks.filter((x) => x.label.startsWith("{$"))) {
+      for (const d of topDirectives(b.body)) expect(d.line, `${b.label}: ${d.line}`).not.toMatch(/^(respond|redir)\b/);
+    }
+  });
+
+  it("the caddy compose requires PROD_ADMIN_HOST and STAGING_ADMIN_HOST", async () => {
+    const env = yaml("deploy/caddy/compose.yml").services.caddy.environment;
+    expect(env.PROD_ADMIN_HOST).toBe("${PROD_ADMIN_HOST:?set PROD_ADMIN_HOST in deploy/.env}");
+    expect(env.STAGING_ADMIN_HOST).toBe("${STAGING_ADMIN_HOST:?set STAGING_ADMIN_HOST in deploy/.env}");
+    const dotenv = read("deploy/.env.example");
+    expect(dotenv).toMatch(/^PROD_ADMIN_HOST=$/m);
+    expect(dotenv).toMatch(/^STAGING_ADMIN_HOST=$/m);
   });
 });
 
@@ -317,7 +428,14 @@ describe("Caddy starts with only staging deployed", () => {
     const probe = await run("docker", ["compose", "version"]).catch(() => ({ status: 1 }));
     if (probe.status !== 0) return; // no docker here: the static checks above still hold
     const r = await run("docker", ["compose", "-f", resolve(root, "deploy/caddy/compose.yml"), "config", "--quiet"], {
-      env: { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "", STAGING_HOST: "staging.example.test", PROD_HOST: "v2.example.test" },
+      env: {
+        PATH: process.env["PATH"] ?? "",
+        HOME: process.env["HOME"] ?? "",
+        STAGING_HOST: "staging.example.test",
+        PROD_HOST: "v2.example.test",
+        STAGING_ADMIN_HOST: "v2-staging-admin.settleme.cash",
+        PROD_ADMIN_HOST: "admin.example.test",
+      },
     });
     expect(r.status, r.stderr).toBe(0);
   });

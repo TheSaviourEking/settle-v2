@@ -16,8 +16,7 @@ const SMS_PROVIDERS = ["brevo", "fake", "none"] as const;
 /** Escrow and PII keys parsed during validation, so loadEnv does not parse them a second time. */
 const PARSED = new WeakMap<object, { escrow?: Escrow; pii?: Pii }>();
 
-const schema = z
-  .object({
+const base = z.object({
     /** Build mode only. Gates key off SETTLE_ENV, never this. No default. */
     NODE_ENV: z.enum(["development", "test", "production"]),
     /** The deployment. No default: an unset value must fail, never silently become non-production. */
@@ -127,7 +126,9 @@ const schema = z
     KYC_API_KEY: optStr,
     KYC_APP_ID: optStr,
     SENTRY_DSN: optStr,
-  })
+  });
+
+const schema = base
   .superRefine((e, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
     const prod = e.SETTLE_ENV === "production";
@@ -171,13 +172,7 @@ const schema = z
       issue("OFFRAMP_FEE_RECIPIENT", "must be 0x followed by 40 hex characters");
     }
 
-    if (e.EMAIL_FALLBACK !== "none" && e.EMAIL_FALLBACK === e.EMAIL_PROVIDER) {
-      issue("EMAIL_FALLBACK", "must differ from EMAIL_PROVIDER");
-    }
-    const emailUses = (p: string) => e.EMAIL_PROVIDER === p || e.EMAIL_FALLBACK === p;
-    if (emailUses("zeptomail")) requireAll("when ZeptoMail sends email", ["ZEPTOMAIL_TOKEN", "ZEPTOMAIL_FROM_EMAIL"]);
-    if (emailUses("ses")) requireAll("when SES sends email", ["SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "SES_FROM_EMAIL"]);
-    if (emailUses("brevo")) requireAll("when Brevo sends email", ["BREVO_API_KEY", "BREVO_FROM_EMAIL"]);
+    refineEmail(e, issue, requireAll);
     if (e.SMS_PROVIDER === "brevo") requireAll("when SMS_PROVIDER=brevo", ["BREVO_API_KEY"]);
 
     if (e.ESCROW_PUBLIC_KEY_PEM !== undefined) {
@@ -188,14 +183,34 @@ const schema = z
       issue("ESCROW_PUBLIC_KEY_PEM", "required when ESCROW_KEY_ID is set");
     }
 
-    const needsPii = e.SETTLE_ENV === "staging" || prod;
-    if (needsPii) requireAll("when SETTLE_ENV is staging or production", ["PII_KEYS", "PII_KEY_CURRENT"]);
-    if (e.PII_KEYS !== undefined || e.PII_KEY_CURRENT !== undefined) {
-      const r = parsePiiKeys(e.PII_KEYS, e.PII_KEY_CURRENT);
-      if ("value" in r) parsed.pii = r.value;
-      else issue(r.path, r.error);
-    }
+    refinePii(e, parsed, issue, requireAll);
   });
+
+type Issue = (path: string, message: string) => void;
+type EmailKeys = Pick<z.infer<typeof base>, "EMAIL_PROVIDER" | "EMAIL_FALLBACK" | "ZEPTOMAIL_TOKEN" | "ZEPTOMAIL_FROM_EMAIL" | "SES_ACCESS_KEY_ID" | "SES_SECRET_ACCESS_KEY" | "SES_FROM_EMAIL" | "BREVO_API_KEY" | "BREVO_FROM_EMAIL">;
+
+/** Email routing, the same for the api, the worker and the admin service: a fallback differs, a sender has its keys. */
+function refineEmail<E extends EmailKeys>(e: E, issue: Issue, requireAll: (why: string, keys: ReadonlyArray<keyof E>) => void): void {
+  if (e.EMAIL_FALLBACK !== "none" && e.EMAIL_FALLBACK === e.EMAIL_PROVIDER) {
+    issue("EMAIL_FALLBACK", "must differ from EMAIL_PROVIDER");
+  }
+  const emailUses = (p: string) => e.EMAIL_PROVIDER === p || e.EMAIL_FALLBACK === p;
+  if (emailUses("zeptomail")) requireAll("when ZeptoMail sends email", ["ZEPTOMAIL_TOKEN", "ZEPTOMAIL_FROM_EMAIL"]);
+  if (emailUses("ses")) requireAll("when SES sends email", ["SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "SES_FROM_EMAIL"]);
+  if (emailUses("brevo")) requireAll("when Brevo sends email", ["BREVO_API_KEY", "BREVO_FROM_EMAIL"]);
+}
+
+type PiiSrc = Pick<z.infer<typeof base>, "SETTLE_ENV" | "PII_KEYS" | "PII_KEY_CURRENT">;
+
+/** The PII keys: required on staging and production, parsed once into `parsed.pii`. */
+function refinePii<E extends PiiSrc>(e: E, parsed: { pii?: Pii }, issue: Issue, requireAll: (why: string, keys: ReadonlyArray<keyof E>) => void): void {
+  if (e.SETTLE_ENV === "staging" || e.SETTLE_ENV === "production") requireAll("when SETTLE_ENV is staging or production", ["PII_KEYS", "PII_KEY_CURRENT"]);
+  if (e.PII_KEYS !== undefined || e.PII_KEY_CURRENT !== undefined) {
+    const r = parsePiiKeys(e.PII_KEYS, e.PII_KEY_CURRENT);
+    if ("value" in r) parsed.pii = r.value;
+    else issue(r.path, r.error);
+  }
+}
 
 /** What fakes use; never valid with PROVIDERS=real. */
 export const FAKE_OFFRAMP_FEE_RECIPIENT = "0x000000000000000000000000000000000000fee1";
@@ -308,6 +323,10 @@ export function loadPiiEnv(source: Record<string, string | undefined> = process.
 
 /** Parses and validates the environment, throwing one error that names every bad variable. */
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
+  // The admin service's database login never sits beside the customer api's or the worker's (D12).
+  if (source["DATABASE_ADMIN_URL"] !== undefined) {
+    throw new Error("Invalid environment:\nDATABASE_ADMIN_URL: refused: the admin database login belongs only in the admin service's env file");
+  }
   const r = schema.safeParse(source);
   if (!r.success) {
     const lines = r.error.issues.map((i) => `${i.path.join(".") || "env"}: ${i.message}`);
@@ -342,6 +361,24 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     testRoutesKey: e.TEST_ROUTES_KEY,
     escrow: parsed.escrow,
     piiKeys: parsed.pii ?? { current: "", keys: {}, order: [] },
+    ...emailSendersOf(e),
+    brevo: e.BREVO_API_KEY ? { apiKey: e.BREVO_API_KEY, fromEmail: e.BREVO_FROM_EMAIL, fromName: e.BREVO_FROM_NAME, smsSender: e.BREVO_SMS_SENDER } : undefined,
+    alchemy:
+      e.ALCHEMY_NOTIFY_TOKEN && e.ALCHEMY_WEBHOOK_ID && e.ALCHEMY_SIGNING_KEY
+        ? { notifyToken: e.ALCHEMY_NOTIFY_TOKEN, webhookId: e.ALCHEMY_WEBHOOK_ID, signingKey: e.ALCHEMY_SIGNING_KEY }
+        : undefined,
+    kyc: e.KYC_API_KEY && e.KYC_APP_ID ? { apiKey: e.KYC_API_KEY, appId: e.KYC_APP_ID } : undefined,
+    sentryDsn: e.SENTRY_DSN,
+  };
+}
+
+type EmailSrc = Pick<
+  z.infer<typeof base>,
+  "SES_ACCESS_KEY_ID" | "SES_SECRET_ACCESS_KEY" | "SES_FROM_EMAIL" | "SES_REGION" | "SES_FROM_NAME" | "SES_CONFIGURATION_SET" | "ZEPTOMAIL_TOKEN" | "ZEPTOMAIL_FROM_EMAIL" | "ZEPTOMAIL_HOST" | "ZEPTOMAIL_FROM_NAME"
+>;
+
+function emailSendersOf(e: EmailSrc): Pick<Env, "ses" | "zeptomail"> {
+  return {
     ses:
       e.SES_ACCESS_KEY_ID && e.SES_SECRET_ACCESS_KEY && e.SES_FROM_EMAIL
         ? { region: e.SES_REGION, accessKeyId: e.SES_ACCESS_KEY_ID, secretAccessKey: e.SES_SECRET_ACCESS_KEY, fromEmail: e.SES_FROM_EMAIL, fromName: e.SES_FROM_NAME, configurationSet: e.SES_CONFIGURATION_SET }
@@ -350,12 +387,116 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       e.ZEPTOMAIL_TOKEN && e.ZEPTOMAIL_FROM_EMAIL
         ? { token: e.ZEPTOMAIL_TOKEN, host: e.ZEPTOMAIL_HOST, fromEmail: e.ZEPTOMAIL_FROM_EMAIL, fromName: e.ZEPTOMAIL_FROM_NAME }
         : undefined,
-    brevo: e.BREVO_API_KEY ? { apiKey: e.BREVO_API_KEY, fromEmail: e.BREVO_FROM_EMAIL, fromName: e.BREVO_FROM_NAME, smsSender: e.BREVO_SMS_SENDER } : undefined,
-    alchemy:
-      e.ALCHEMY_NOTIFY_TOKEN && e.ALCHEMY_WEBHOOK_ID && e.ALCHEMY_SIGNING_KEY
-        ? { notifyToken: e.ALCHEMY_NOTIFY_TOKEN, webhookId: e.ALCHEMY_WEBHOOK_ID, signingKey: e.ALCHEMY_SIGNING_KEY }
-        : undefined,
-    kyc: e.KYC_API_KEY && e.KYC_APP_ID ? { apiKey: e.KYC_API_KEY, appId: e.KYC_APP_ID } : undefined,
+  };
+}
+
+// ---- the admin service (admin-api) -----------------------------------------------------------------
+
+const RP_ID = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
+
+/**
+ * The admin service's own schema: not an extension of the api's (which requires DATABASE_APP_URL). It shares the
+ * api's settings for SETTLE_ENV, the PII keys, email routing, TRUST_PROXY and Sentry, and adds its own database login,
+ * origin, WebAuthn RP id and port.
+ */
+const adminBase = base
+  .pick({
+    NODE_ENV: true,
+    SETTLE_ENV: true,
+    EMAIL_PROVIDER: true,
+    EMAIL_FALLBACK: true,
+    TRUST_PROXY: true,
+    PII_KEYS: true,
+    PII_KEY_CURRENT: true,
+    SES_REGION: true,
+    SES_ACCESS_KEY_ID: true,
+    SES_SECRET_ACCESS_KEY: true,
+    SES_FROM_EMAIL: true,
+    SES_FROM_NAME: true,
+    SES_CONFIGURATION_SET: true,
+    ZEPTOMAIL_TOKEN: true,
+    ZEPTOMAIL_HOST: true,
+    ZEPTOMAIL_FROM_EMAIL: true,
+    ZEPTOMAIL_FROM_NAME: true,
+    BREVO_API_KEY: true,
+    BREVO_FROM_EMAIL: true,
+    BREVO_FROM_NAME: true,
+    SENTRY_DSN: true,
+  })
+  .extend({
+    /** The admin login (settle_admin_login, D12). Never DATABASE_APP_URL: loadAdminEnv refuses it. */
+    DATABASE_ADMIN_URL: z.string().url(),
+    /** The console's origin (`https://{admin host}`): the CSRF check and the WebAuthn origin. */
+    ADMIN_ORIGIN: z.string().url(),
+    /** The WebAuthn relying party id: the admin host or a parent domain of it. */
+    ADMIN_RP_ID: z.string().regex(RP_ID, "must be a host name (lowercase, no scheme, port or path)"),
+    ADMIN_API_PORT: dflt(z.coerce.number().int().min(1).max(65535).default(4001)),
+  });
+
+const adminSchema = adminBase.superRefine((e, ctx) => {
+  const issue: Issue = (path, message) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+  const requireAll = (why: string, keys: ReadonlyArray<keyof typeof e>) => {
+    for (const k of keys) if (e[k] === undefined) issue(String(k), `required ${why}`);
+  };
+  const parsed: { pii?: Pii } = {};
+  PARSED.set(e, parsed);
+  const deployed = e.SETTLE_ENV === "staging" || e.SETTLE_ENV === "production";
+  if (e.SETTLE_ENV === "production" && (e.EMAIL_PROVIDER === "fake" || e.EMAIL_PROVIDER === "none")) {
+    issue("EMAIL_PROVIDER", `EMAIL_PROVIDER=${e.EMAIL_PROVIDER} is refused when SETTLE_ENV=production`);
+  }
+  if (deployed && !e.TRUST_PROXY) issue("TRUST_PROXY", "must be true when SETTLE_ENV is staging or production: admin-api is always behind Caddy");
+  const origin = new URL(e.ADMIN_ORIGIN);
+  if (deployed && origin.protocol !== "https:") issue("ADMIN_ORIGIN", "must be https when SETTLE_ENV is staging or production");
+  if (origin.hostname !== e.ADMIN_RP_ID && !origin.hostname.endsWith(`.${e.ADMIN_RP_ID}`)) {
+    issue("ADMIN_RP_ID", "must be ADMIN_ORIGIN's host or a parent domain of it");
+  }
+  refineEmail(e, issue, requireAll);
+  refinePii(e, parsed, issue, requireAll);
+});
+
+export type AdminEnv = {
+  nodeEnv: Env["nodeEnv"];
+  settleEnv: Env["settleEnv"];
+  email: Env["email"];
+  databaseAdminUrl: string;
+  /** Normalised to an origin (no path, no trailing slash). */
+  adminOrigin: string;
+  adminRpId: string;
+  adminApiPort: number;
+  trustProxy: boolean;
+  piiKeys: Pii;
+  ses: Env["ses"];
+  zeptomail: Env["zeptomail"];
+  brevo: { apiKey: string; fromEmail: string | undefined; fromName: string } | undefined;
+  sentryDsn: string | undefined;
+};
+
+/**
+ * The admin service's environment (admin-api). Refuses any DATABASE_APP_URL: the customer api's login never sits
+ * beside the admin one. The error names the bad variable, never its value.
+ */
+export function loadAdminEnv(source: Record<string, string | undefined> = process.env): AdminEnv {
+  if (source["DATABASE_APP_URL"] !== undefined) {
+    throw new Error("Invalid environment:\nDATABASE_APP_URL: refused: admin-api connects only with DATABASE_ADMIN_URL");
+  }
+  const r = adminSchema.safeParse(source);
+  if (!r.success) {
+    const lines = r.error.issues.map((i) => `${i.path.join(".") || "env"}: ${i.message}`);
+    throw new Error(`Invalid environment:\n${lines.join("\n")}`);
+  }
+  const e = r.data;
+  return {
+    nodeEnv: e.NODE_ENV,
+    settleEnv: e.SETTLE_ENV,
+    email: { primary: e.EMAIL_PROVIDER, fallback: e.EMAIL_FALLBACK },
+    databaseAdminUrl: e.DATABASE_ADMIN_URL,
+    adminOrigin: new URL(e.ADMIN_ORIGIN).origin,
+    adminRpId: e.ADMIN_RP_ID,
+    adminApiPort: e.ADMIN_API_PORT,
+    trustProxy: e.TRUST_PROXY,
+    piiKeys: PARSED.get(e)?.pii ?? { current: "", keys: {}, order: [] },
+    ...emailSendersOf(e),
+    brevo: e.BREVO_API_KEY ? { apiKey: e.BREVO_API_KEY, fromEmail: e.BREVO_FROM_EMAIL, fromName: e.BREVO_FROM_NAME } : undefined,
     sentryDsn: e.SENTRY_DSN,
   };
 }

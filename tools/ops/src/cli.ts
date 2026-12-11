@@ -5,6 +5,7 @@ import {
   contactsLine,
   dryRunUnfreeze,
   identityProved,
+  inviteFromCli,
   maskContact,
   recoveryBankBuckets,
   recoveryHolds,
@@ -14,7 +15,8 @@ import {
   type NoteRefusal,
 } from "@settle/application";
 import { loadPiiEnv } from "@settle/config";
-import { newId } from "@settle/contracts";
+import { ADMIN_ROLES, newId, type AdminRole } from "@settle/contracts";
+import { randomBytes, randomInt } from "node:crypto";
 import { createDb, createUnitOfWork, fieldCipherForEnv, recoveryBankKey, type Db, type FieldCipher } from "@settle/persistence";
 import type { Logger, RecoveryAttemptSummary, Repos, UnitOfWork } from "@settle/ports";
 
@@ -28,7 +30,14 @@ export type CliIo = {
    * `confirm-contacts` (they open the user's recovery changes for the chain check), `recovery:held` and `recovery:release` (they read an attempt, whose
    * new contact is sealed) and `recovery:reset-bank` (it computes a bank account's blind index).
    */
-  env: { DATABASE_URL?: string | undefined; SETTLE_ENV?: string | undefined; PII_KEYS?: string | undefined; PII_KEY_CURRENT?: string | undefined };
+  env: {
+    DATABASE_URL?: string | undefined;
+    SETTLE_ENV?: string | undefined;
+    PII_KEYS?: string | undefined;
+    PII_KEY_CURRENT?: string | undefined;
+    /** The console's origin, read only by `admin:invite` to build the join link. */
+    ADMIN_ORIGIN?: string | undefined;
+  };
   now(): Date;
   /** The operator's OS user: the audit actor is `ops-cli:{user}`. */
   user: string;
@@ -697,6 +706,56 @@ export async function runRecoveryResetBank(argv: string[], io: CliIo): Promise<n
     });
     if (cleared === 0) return fail(io, `no recovery limits recorded for that account at bank ${bankCode}; nothing was changed`);
     io.out(`bank ${bankCode}: ${cleared} recovery limit event(s) cleared`);
+    return 0;
+  });
+}
+
+const INVITE_USAGE = "usage: pnpm ops:admin:invite <email> --name <name> --role owner|operations|support|read_only --note <text> --yes";
+
+const isAdminRole = (r: string): r is AdminRole => (ADMIN_ROLES as readonly string[]).includes(r);
+
+/** The console's origin from ADMIN_ORIGIN: http(s), normalised (no path or trailing slash). */
+function adminOriginOf(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `pnpm ops:admin:invite <email> --name <name> --role <role> --note <text> --yes` (D29): the bootstrap invite, over the
+ * owner connection, through the application's `inviteFromCli`, audited `admin:invite` (TEAM) as `ops-cli:{user}`. It
+ * sends no email: it prints the one-time join link (48 hours) on stdout, once. The link is a credential: it is never
+ * logged or written anywhere else. An active admin is refused (disable them first).
+ */
+export async function runAdminInvite(argv: string[], io: CliIo): Promise<number> {
+  const args = parse(argv, ["name", "role", "note"], ["yes"]);
+  if ("error" in args) return fail(io, args.error, INVITE_USAGE);
+  const [email, ...extra] = args.positional;
+  if (email === undefined || extra.length > 0) return fail(io, "expected one email address", INVITE_USAGE);
+  const name = args.values["name"];
+  if (!name?.trim()) return fail(io, "--name is required", INVITE_USAGE);
+  const role = args.values["role"] ?? "";
+  if (!isAdminRole(role)) return fail(io, `--role is one of ${ADMIN_ROLES.join(", ")}`, INVITE_USAGE);
+  const n = noteOf(args.values);
+  if ("error" in n) return fail(io, n.error, INVITE_USAGE);
+  const adminOrigin = adminOriginOf(io.env.ADMIN_ORIGIN);
+  if (!adminOrigin) return fail(io, "ADMIN_ORIGIN (the console's origin, https://{admin host}) is not set or not a URL", INVITE_USAGE);
+  const refused = confirmed(io, args.flags, INVITE_USAGE);
+  if (refused !== null) return refused;
+  return withDb(io, { what: "invite the admin", mutates: true }, async (db) => {
+    const random = { bytes: (k: number) => new Uint8Array(randomBytes(k)), digits: (k: number) => Array.from({ length: k }, () => randomInt(10)).join("") };
+    const done = await inviteFromCli(
+      { uow: uowOf(db), clock: { now: io.now }, random, adminOrigin },
+      { email, name, role, actor: actorOf(io), note: n.note },
+    );
+    if (done.kind === "rejected") return fail(io, `${done.message} Nothing was changed.`);
+    if (done.kind !== "ok") return fail(io, "the invite could not be written; nothing was changed");
+    io.out(`admin ${done.value.adminId} invited as ${role}`);
+    io.out(`join link (48 hours, once): ${done.value.link}`);
     return 0;
   });
 }

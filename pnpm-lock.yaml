@@ -59,6 +59,9 @@ importers:
       '@settle/adapter-ses':
         specifier: workspace:*
         version: link:../../packages/adapter-ses
+      '@settle/adapter-webauthn':
+        specifier: workspace:*
+        version: link:../../packages/adapter-webauthn
       '@settle/adapter-zeptomail':
         specifier: workspace:*
         version: link:../../packages/adapter-zeptomail

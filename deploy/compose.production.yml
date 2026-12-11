@@ -48,3 +48,12 @@ services:
     networks:
       default:
         aliases: [web-production]
+  admin-api:
+    # Only the admin env file: DATABASE_ADMIN_URL, never the api's env/production.env (DATABASE_APP_URL).
+    env_file: [env/production.admin.env]
+    environment:
+      SETTLE_ENV: production
+      TRUST_PROXY: "true"
+    networks:
+      default:
+        aliases: [admin-api-production]

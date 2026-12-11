@@ -1,15 +1,14 @@
 import { newId } from "@settle/contracts";
 import type { Logger } from "@settle/ports";
 import type { MiddlewareHandler } from "hono";
-import type { AppEnv } from "../types.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Orchestrator probes: the request id is still echoed, but they are not logged (noise). */
-const PROBES = new Set(["/v1/healthz", "/v1/readyz"]);
+/** Orchestrator probes (the api's, and admin-api's `/healthz`): the request id is still echoed, but they are not logged (noise). */
+const PROBES = new Set(["/v1/healthz", "/v1/readyz", "/healthz"]);
 
 /** The pattern that matched (`/v1/public/:username/intents`), never the raw path: no usernames, ids or tokens in the log. */
-function routePattern(c: Parameters<MiddlewareHandler<AppEnv>>[0]): string {
+function routePattern(c: Parameters<MiddlewareHandler>[0]): string {
   const matched = c.req.matchedRoutes.filter((r) => r.method !== "ALL" || !r.path.endsWith("*"));
   const last = matched.at(-1);
   return last ? last.path : "unmatched";
@@ -18,9 +17,9 @@ function routePattern(c: Parameters<MiddlewareHandler<AppEnv>>[0]): string {
 /**
  * A request id (the incoming `x-request-id` if it is a UUID, else a new uuidv7) echoed on the
  * response, and one access-log line per request: method, route pattern, status, ms and the id.
- * Never the query string, headers or body.
+ * Never the query string, headers or body. Used by the api and by admin-api: any app with a `requestId` variable.
  */
-export function requestLog(logger: Logger): MiddlewareHandler<AppEnv> {
+export function requestLog<E extends { Variables: { requestId: string } }>(logger: Logger): MiddlewareHandler<E> {
   return async (c, next) => {
     const incoming = c.req.header("x-request-id");
     const requestId = incoming !== undefined && UUID.test(incoming) ? incoming : newId();

@@ -99,7 +99,10 @@ function need<T>(v: T | undefined, what: string): T {
   return v;
 }
 
-function emailSender(name: Env["email"]["fallback"], env: Env, log: Logger, http: HttpOpt): EmailSender {
+/** The keys a real email sender reads: the api's Env and admin-api's AdminEnv both carry them. */
+type EmailEnv = { ses: Env["ses"]; zeptomail: Env["zeptomail"]; brevo: Pick<NonNullable<Env["brevo"]>, "apiKey" | "fromEmail" | "fromName"> | undefined };
+
+function emailSender(name: Env["email"]["fallback"], env: EmailEnv, log: Logger, http: HttpOpt): EmailSender {
   switch (name) {
     case "ses":
       return createSesEmail({ ...need(env.ses, "SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY or SES_FROM_EMAIL"), log });
@@ -157,6 +160,21 @@ function buildChannels(env: Env, fake: () => Notifier, log: Logger, http: HttpOp
   const f = fake();
   if (emailFake && smsFake) return f;
   return { send: (m) => ((m.channel === "sms" ? smsFake : emailFake) ? f.send(m) : routed.send(m)) };
+}
+
+/**
+ * Email only, routed as the api routes it (primary, then the fallback); SMS is unconfigured. For admin-api, whose
+ * invites are emailed directly (D29). `fake` goes to the fake notifier, `none` fails closed. Lives here because this
+ * is the composition root that may name a provider.
+ */
+export function emailOnlyNotifier(env: EmailEnv & { email: Env["email"] }, db: Db, log: Logger, http: HttpOpt = {}): Notifier {
+  if (env.email.primary === "fake") return createFakeNotifier({ db });
+  return createRoutedNotifier({
+    email: emailSender(env.email.primary, env, log, http),
+    ...(env.email.fallback !== "none" ? { emailFallback: emailSender(env.email.fallback, env, log, http) } : {}),
+    sms: unconfiguredSms,
+    render: renderNotification,
+  });
 }
 
 /**
