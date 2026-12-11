@@ -145,9 +145,13 @@ First, read the history (section 3) and the `failure_reason`. Then compare three
    explorer.
 3. **The ledger:** which of `release`, `sent`, `complete`, `late_sent` posted (section 3), and the user's balance.
 
-Then record the outcome in the ticket: what each source said, what you concluded, who decided. **Phase 6 adds
-adjustments; until then do not post ledger entries by hand and do not edit `payouts`: escalate to the founder with
-the three comparisons.** The money is safe in every case (nothing is released by guessing).
+Then record the outcome in the ticket: what each source said, what you concluded, who decided. **Never post ledger
+entries by hand and never edit `payouts`.** When the comparisons show money in the wrong place, the only correction
+is an adjustment in the admin console ([reconciliation.md](reconciliation.md) section 4): one admin proposes it from a
+template (for example **Credit user** or **Debit user**, naming the payout serial in the reason) and a **different**
+admin approves it (an Owner from $100.00). Templates never touch `user:reserved`, so the reserve a `needs_review`
+payout holds cannot be released by an adjustment: escalate that to the founder with the three comparisons. The money
+is safe in every case (nothing is released by guessing).
 
 How a payout reaches `needs_review`, from the machine and the workers:
 

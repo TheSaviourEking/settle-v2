@@ -52,10 +52,26 @@ Never run anything against the server from a script or from Claude: these are th
    	}
    ```
 
-4. Append the admin host's block (upstreams are V2 staging's network aliases):
+4. Append the admin host's block (upstreams are V2 staging's network aliases). Its first lines are what V2's own
+   `(site)` snippet in `deploy/Caddyfile` sets on every host, written out because V1's Caddyfile has no such snippet:
+   compression, HSTS, the security headers, no `Server` header, and the 1 MB body cap (the admin api takes no
+   uploads, so the snippet's 16 MB document paths are left out). Add no `trusted_proxies`: as in V2's Caddyfile,
+   nothing sits in front of Caddy, so it overwrites a client's `X-Forwarded-For` with the real peer address, which
+   admin-api's rate limits rely on.
 
    ```caddyfile
    v2-staging-admin.settleme.cash {
+   	encode zstd gzip
+   	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+   	header {
+   		X-Content-Type-Options "nosniff"
+   		Referrer-Policy "strict-origin-when-cross-origin"
+   		Content-Security-Policy "frame-ancestors 'none'"
+   		-Server
+   	}
+   	request_body {
+   		max_size 1MB
+   	}
    	handle_path /api/admin/* {
    		reverse_proxy admin-api-staging:4001
    	}
@@ -70,7 +86,10 @@ Never run anything against the server from a script or from Claude: these are th
    ```
 
    Keep `redir * /admin` exactly: `redir /admin` alone is read as a path matcher with no target, and Caddy refuses
-   the whole file. Copy V1's own headers or `import` lines into the block if V1's other sites use them.
+   the whole file. If `deploy/Caddyfile`'s `(site)` snippet changes, change this block to match.
+   Check afterwards that `curl -sI https://v2-staging-admin.settleme.cash/admin/signin` shows
+   `strict-transport-security`, `x-content-type-options: nosniff` and `content-security-policy: frame-ancestors 'none'`,
+   and no `server` header.
 5. Edit the file in place (append or edit with an editor that writes in place): the Caddyfile is a single-file bind
    mount, which does not follow a replaced file. Then validate and reload:
 
