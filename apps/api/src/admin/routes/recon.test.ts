@@ -123,7 +123,7 @@ describe("console adjustments", () => {
     const maker = await k.signedIn("operations");
     const checker = await k.signedIn("operations");
     const spec = { template: "credit_user" as const, userId: ADA, holderKey: HOLDER, amount: usd(1_000_000n) };
-    const actor = (id: string) => ({ adminId: id, role: "operations" as const, name: "x", sessionId: "s", requestId: "r", auth: "passkey:platform" });
+    const actor = (id: string) => ({ adminId: id, role: "operations" as const, name: "x", sessionId: "s", requestId: "r", auth: "passkey:platform", sudoUntil: new Date(k.clock.now().getTime() + 300_000) });
     const one = await proposeAdjustment({ uow: api.t.adminUow, clock: k.clock }, actor(maker.id), { spec, reason: "Missed deposit" });
     const two = await proposeAdjustment({ uow: api.t.adminUow, clock: k.clock }, actor(maker.id), { spec, reason: "Missed deposit" });
     if (one.kind !== "ok" || two.kind !== "ok") throw new Error("propose");

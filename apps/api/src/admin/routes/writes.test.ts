@@ -37,7 +37,7 @@ async function openReconCase(): Promise<string> {
 
 /** A proposal of $1 to Ada, by `by` (an operations admin): its serial. */
 async function proposed(by: string): Promise<string> {
-  const a = { adminId: by, role: "operations" as const, name: "x", sessionId: "s", requestId: "setup", auth: "passkey:platform" };
+  const a = { adminId: by, role: "operations" as const, name: "x", sessionId: "s", requestId: "setup", auth: "passkey:platform", sudoUntil: new Date(k.clock.now().getTime() + 300_000) };
   const p = await proposeAdjustment({ uow: api.t.adminUow, clock: k.clock }, a, { spec: { template: "credit_user", userId: ADA, holderKey: HOLDER, amount: usd(1_000_000n) }, reason: "Missed deposit" });
   if (p.kind !== "ok") throw new Error("propose");
   return p.value.serial;
