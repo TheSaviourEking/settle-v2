@@ -288,7 +288,7 @@ describe("admin sessions", () => {
     await signOut(deps(), await caller(ended));
     const link = await inviteFromCli({ uow: t.adminUow, clock, random, adminOrigin: ORIGIN }, { email: "new@settle.test", name: "New", role: "support", actor: "ops-cli:t", note: "first support hire" });
     if (link.kind !== "ok") throw new Error("invite");
-    const token = new URL(link.value.link).searchParams.get("t") ?? "";
+    const token = new URLSearchParams(new URL(link.value.link).hash.slice(1)).get("t") ?? "";
     const join = await startJoin(deps(), token);
     if (join.kind !== "ok") throw new Error("join");
     expect((await finishJoin(deps(), { token, challengeId: join.value.challengeId, response: fakePasskey("cred-new"), userAgent: "x" })).kind).toBe("ok");
@@ -307,8 +307,8 @@ describe("joining", () => {
     const cli = { uow: t.adminUow, clock, random, adminOrigin: ORIGIN };
     const inv = await inviteFromCli(cli, { email: "Ada@Settle.test", name: "Ada", role: "operations", actor: "ops-cli:t", note: "new operations lead" });
     if (inv.kind !== "ok") throw new Error("invite");
-    expect(inv.value.link).toMatch(new RegExp(`^${ORIGIN}/admin/join\\?t=[A-Za-z0-9_-]{43}$`));
-    const token = new URL(inv.value.link).searchParams.get("t") ?? "";
+    expect(inv.value.link).toMatch(new RegExp(`^${ORIGIN}/admin/join#t=[A-Za-z0-9_-]{43}$`));
+    const token = new URLSearchParams(new URL(inv.value.link).hash.slice(1)).get("t") ?? "";
 
     const start = await startJoin(deps(), token);
     expect(start).toMatchObject({ kind: "ok", value: { name: "Ada", role: "operations", inviter: "Settle" } });
@@ -333,7 +333,7 @@ describe("joining", () => {
     // 48 hours: valid a millisecond before, gone at the mark.
     const late = await inviteFromCli(cli, { email: "bo@settle.test", name: "Bo", role: "support", actor: "ops-cli:t", note: "support cover" });
     if (late.kind !== "ok") throw new Error("invite");
-    const lateToken = new URL(late.value.link).searchParams.get("t") ?? "";
+    const lateToken = new URLSearchParams(new URL(late.value.link).hash.slice(1)).get("t") ?? "";
     clock.advance(ADMIN_SESSION.inviteMs - 1);
     const lastChance = await startJoin(deps(), lateToken);
     expect(lastChance.kind).toBe("ok");
@@ -348,7 +348,7 @@ describe("joining", () => {
   it("a join whose passkey does not verify keeps the invite", async () => {
     const inv = await inviteFromCli({ uow: t.adminUow, clock, random, adminOrigin: ORIGIN }, { email: "cy@settle.test", name: "Cy", role: "support", actor: "ops-cli:t", note: "support hire" });
     if (inv.kind !== "ok") throw new Error("invite");
-    const token = new URL(inv.value.link).searchParams.get("t") ?? "";
+    const token = new URLSearchParams(new URL(inv.value.link).hash.slice(1)).get("t") ?? "";
     const s1 = await startJoin(deps(), token);
     if (s1.kind !== "ok") throw new Error("join");
     expect(await finishJoin(deps(), { token, challengeId: s1.value.challengeId, response: fakePasskey("cred-cy", { uv: false }), userAgent: "x" })).toMatchObject({ kind: "rejected", code: "ADMIN_SIGNIN_FAILED" });

@@ -1156,8 +1156,8 @@ describe("ops admin:invite", () => {
     const links = out.filter((l) => l.startsWith("join link (48 hours, once): "));
     expect(links).toHaveLength(1);
     const link = links[0]?.slice("join link (48 hours, once): ".length) ?? "";
-    expect(link).toMatch(/^https:\/\/admin\.settle\.test\/admin\/join\?t=[A-Za-z0-9_-]{43}$/);
-    const token = new URL(link).searchParams.get("t") ?? "";
+    expect(link).toMatch(/^https:\/\/admin\.settle\.test\/admin\/join#t=[A-Za-z0-9_-]{43}$/);
+    const token = new URLSearchParams(new URL(link).hash.slice(1)).get("t") ?? "";
     // Printed on stdout once, never on stderr, and only its hash is stored.
     expect(out.join("\n").split(token)).toHaveLength(2);
     expect(err.join("\n")).not.toContain(token);

@@ -93,11 +93,12 @@ async function writeInvite(
   return ok({ adminId });
 }
 
-const joinLink = (origin: string, token: string): string => `${origin.replace(/\/+$/, "")}/admin/join?t=${token}`;
+/** The token rides in the fragment: a browser never sends it to a server, so no access log or proxy can keep it. */
+const joinLink = (origin: string, token: string): string => `${origin.replace(/\/+$/, "")}/admin/join#t=${token}`;
 
 /**
  * Invites an admin (`team.manage`, sudo, reason). In one transaction: the admin row, the token (32 random bytes,
- * base64url) stored only as sha256, and `admin:invite` (TEAM). After commit the link `{adminOrigin}/admin/join?t=…`
+ * base64url) stored only as sha256, and `admin:invite` (TEAM). After commit the link `{adminOrigin}/admin/join#t=…`
  * is emailed directly through the notifier (`admin_invite`), never the outbox: the worker cannot read admin tables
  * and the token must not sit in `outbox.payload`. When the send is rejected or unknown (or throws), the answer
  * carries the link instead, for the console to show the inviter once. The token is never stored or logged.
