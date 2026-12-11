@@ -1,5 +1,5 @@
 import { completeRecovery, settleCheck } from "@settle/application";
-import { normalizeAddress, TestConfirmBody, TestEmitBody, TestFlagsBody, TestFrozenBody, TestKycDecideBody, TestKycDocumentResultBody, TestKycIdentityBody, TestRipenBody, TestScreeningBlockBody, TestScreeningPersonBody, TestTierBody, usd } from "@settle/contracts";
+import { normalizeAddress, TestChainBalanceBody, TestConfirmBody, TestEmitBody, TestFlagsBody, TestFrozenBody, TestKycDecideBody, TestKycDocumentResultBody, TestKycIdentityBody, TestRipenBody, TestScreeningBlockBody, TestScreeningPersonBody, TestTierBody, usd } from "@settle/contracts";
 import { Hono } from "hono";
 import { ApiError, parseJson, unwrap } from "../middleware/errors.js";
 import { ipOf } from "../middleware/rateLimit.js";
@@ -25,6 +25,16 @@ export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env" | "uow" | "cl
       throw new ApiError("NOT_FOUND", "Unknown transaction");
     }
     return c.json({ confirmed: true as const });
+  });
+
+  /**
+   * Pins an address's balance on the fake chain (`setBalance`), over the balance the fake derives from its recorded
+   * transfers, so a reconciliation run reads a wallet as short or over.
+   */
+  app.post("/_test/chain/balance", async (c) => {
+    const body = await parseJson(c, TestChainBalanceBody);
+    await fakes.chain.setBalance(body.chain, normalizeAddress(body.chain, body.address), body.asset, usd(BigInt(body.amount)));
+    return c.json({ set: true as const });
   });
 
   /** Overrides feature flags on the fake surface only: an overlay in the fake store, never a `config_versions` row. */

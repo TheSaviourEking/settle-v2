@@ -16,6 +16,7 @@
   "dependencies": {
     "@sentry/nextjs": "10.78.0",
     "@settle/contracts": "workspace:*",
+    "@settle/domain": "workspace:*",
     "@settle/observability": "workspace:*",
     "@settle/ui": "workspace:*",
     "@simplewebauthn/browser": "14.2.0",

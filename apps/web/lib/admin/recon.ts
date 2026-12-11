@@ -1,0 +1,252 @@
+import { usd as toUsdMicros, type ConfigView, type JournalLegs, type ReconCaseEvent, type ReconRunView } from "@settle/contracts";
+import { adjustmentEntry, type AdjustmentSpec } from "@settle/domain";
+import { dollarsToMicros } from "../money";
+import { usd } from "./format";
+
+/**
+ * Reconciliation, adjustments and compliance cases in the console: their words (from the drawing,
+ * docs/v2/design/settle-admin.html) and the rules the pages follow. Amounts are micro-USD strings and BigInt only.
+ */
+
+export type Template = "credit_user" | "debit_user" | "holder_loss" | "holder_surplus" | "suspense_to_user" | "fee_wallet_sweep" | "reverse";
+
+export const TEMPLATE_LABEL: Record<Template, string> = {
+  credit_user: "Credit user",
+  debit_user: "Debit user",
+  holder_loss: "Settle covers the shortfall",
+  holder_surplus: "Hold the surplus",
+  suspense_to_user: "Move to user",
+  fee_wallet_sweep: "Record a fee wallet sweep",
+  reverse: "Reverse",
+};
+export const templateLabel = (t: string): string => TEMPLATE_LABEL[t as Template] ?? t;
+
+const RECON_KIND: Record<string, string> = {
+  wallet_shortfall: "Wallet shortfall",
+  wallet_surplus: "Wallet surplus",
+  fee_wallet: "Fee wallet",
+  negative_balance: "Negative balance",
+  reserve_mismatch: "Reservation mismatch",
+  payout_mismatch: "Payout mismatch",
+  stuck_payout: "Stuck payout",
+  stuck_transfer: "Stuck send",
+  unsupported_asset: "Unsupported asset",
+};
+export const reconKindLabel = (k: string): string => RECON_KIND[k] ?? k;
+
+const CASE_KIND: Record<string, string> = {
+  person_screen: "Person screening",
+  document_review: "Document review",
+  id_review: "ID review",
+  receive_over_threshold: "Large receipt",
+  not_me: "It wasn't me",
+};
+export const caseKindLabel = (k: string): string => CASE_KIND[k] ?? k;
+
+/** The case kinds a person decides by deciding their check (closing one by hand is refused). */
+export const REVIEW_KINDS: ReadonlySet<string> = new Set(["document_review", "person_screen", "id_review"]);
+
+const TEMPLATES_FOR: Record<string, Template[]> = {
+  wallet_shortfall: ["debit_user", "holder_loss"],
+  wallet_surplus: ["credit_user", "holder_surplus"],
+  fee_wallet: ["fee_wallet_sweep"],
+};
+
+/** The templates an adjustment for a case of this kind may use (D8); none for any other kind. */
+export const templatesFor = (kind: string): Template[] => [...(TEMPLATES_FOR[kind] ?? [])];
+
+/** What the form knows about the case: the user (by username), the wallet's holder account, and the amount. */
+export type Subject = { username: string | null; holderKey: string; amount: string | undefined };
+
+/** The domain's spec for the preview. `@username` stands in for the user's id, so the leg reads `user:@ada:available`. */
+function domainSpec(t: Exclude<Template, "reverse">, s: Subject & { amount: string }): AdjustmentSpec | null {
+  const amount = toUsdMicros(BigInt(s.amount));
+  switch (t) {
+    case "credit_user":
+    case "debit_user":
+      return s.username ? { template: t, userId: `@${s.username}`, holderKey: s.holderKey, amount } : null;
+    case "suspense_to_user":
+      return s.username ? { template: t, userId: `@${s.username}`, amount } : null;
+    case "holder_loss":
+    case "holder_surplus":
+      return { template: t, holderKey: s.holderKey, amount };
+    case "fee_wallet_sweep":
+      return { template: t, amount };
+  }
+}
+
+export type PreviewLeg = { account: string; debit: string | null; credit: string | null };
+
+/**
+ * Every leg the template would post, as `adjustmentEntry` (the domain's own, the one the api posts with) builds it.
+ * Null when it can't be built: no amount, no user for a user template, a holder that is not a holder.
+ */
+export function previewPostings(t: Template, s: Subject): PreviewLeg[] | null {
+  if (t === "reverse" || s.amount === undefined || !/^\d+$/.test(s.amount) || BigInt(s.amount) <= 0n) return null;
+  const spec = domainSpec(t, { ...s, amount: s.amount });
+  if (!spec) return null;
+  try {
+    return adjustmentEntry(spec, "preview").postings.map((p) => ({
+      account: p.accountKey,
+      debit: p.amount > 0n ? p.amount.toString() : null,
+      credit: p.amount < 0n ? (-p.amount).toString() : null,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+/** The legs of a journal row or adjustment, debits first, each once: `Dr user:…`, `Cr holder:…`. */
+export const legLines = (l: JournalLegs): Array<{ side: "Dr" | "Cr"; account: string }> => [
+  ...l.debits.map((account) => ({ side: "Dr" as const, account })),
+  ...l.credits.map((account) => ({ side: "Cr" as const, account })),
+];
+
+const USER_ACCOUNT = /^user:[^:]+:(available|reserved)$/;
+
+/** Legs with the user's accounts named by username (`user:@ada:available`), as the form's preview names them. */
+export function namedLegs(l: JournalLegs, username: string | null): JournalLegs {
+  if (!username) return l;
+  const name = (k: string) => k.replace(USER_ACCOUNT, `user:@${username}:$1`);
+  return { debits: l.debits.map(name), credits: l.credits.map(name) };
+}
+
+export type ProposedSpec =
+  | { template: "credit_user" | "debit_user"; username: string; holderKey: string; amount: string }
+  | { template: "holder_loss" | "holder_surplus"; holderKey: string; amount: string }
+  | { template: "suspense_to_user"; username: string; amount: string }
+  | { template: "fee_wallet_sweep"; amount: string };
+
+/** The spec `POST /v1/adjustments` takes: the user by username. */
+export function specOf(t: Exclude<Template, "reverse">, s: Subject & { amount: string }): ProposedSpec {
+  switch (t) {
+    case "credit_user":
+    case "debit_user":
+      return { template: t, username: s.username ?? "", holderKey: s.holderKey, amount: s.amount };
+    case "suspense_to_user":
+      return { template: t, username: s.username ?? "", amount: s.amount };
+    case "holder_loss":
+    case "holder_surplus":
+      return { template: t, holderKey: s.holderKey, amount: s.amount };
+    case "fee_wallet_sweep":
+      return { template: t, amount: s.amount };
+  }
+}
+
+/** Micro-USD as plain dollars for an input: "30.00", "0.384512". At least two decimals, never a float. */
+export function plainDollars(micros: string): string {
+  const m = BigInt(micros);
+  const frac = (m % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "").padEnd(2, "0");
+  return `${m / 1_000_000n}.${frac}`;
+}
+
+/** At or above the Owner threshold (`adjustmentOwnerAboveUsd`, dollars from /v1/config): an Owner approves it. */
+export function needsOwnerAt(amount: string, ownerAboveUsd: string | undefined): boolean {
+  const limit = ownerAboveUsd === undefined ? undefined : dollarsToMicros(ownerAboveUsd);
+  return limit !== undefined && BigInt(amount) >= BigInt(limit);
+}
+
+export const ADJ = {
+  enterAmount: "Enter an amount.",
+  previewEmpty: "Enter an amount to see the entry.",
+  largest: (max: string) => `The largest adjustment is ${usd(max)}.`,
+  overCase: (caseAmount: string) => `That is more than this case's ${usd(caseAmount)}. Type CONFIRM to propose it anyway.`,
+  typeConfirm: "Type CONFIRM",
+  needsOwner: "Needs an Owner to approve.",
+  another: "A different admin approves it.",
+  untold: "Nothing posts until then, and the user is not told.",
+  mine: "You proposed this. Another admin approves it.",
+  notTold: "The user is not told about adjustments.",
+} as const;
+
+/**
+ * The typed amount, checked: an amount (micro-USD) or the words to show. Above the largest adjustment
+ * (`adjustmentMaxUsd`) is refused; above the case's own amount only with CONFIRM typed.
+ */
+export function adjustmentCheck(i: { text: string; caseAmount: string | null; maxUsd: string | undefined; typed: string }): { amount: string; over: boolean } | { error: string; over?: true } {
+  const amount = dollarsToMicros(i.text);
+  if (amount === undefined || BigInt(amount) <= 0n) return { error: ADJ.enterAmount };
+  const max = i.maxUsd === undefined ? undefined : dollarsToMicros(i.maxUsd);
+  if (max !== undefined && BigInt(amount) > BigInt(max)) return { error: ADJ.largest(max) };
+  const over = i.caseAmount !== null && BigInt(amount) > BigInt(i.caseAmount);
+  if (over && i.typed.trim() !== "CONFIRM") return { error: ADJ.overCase(i.caseAmount ?? "0"), over: true };
+  return { amount, over };
+}
+
+/** Where "Run now"'s run is: requested and not started yet, running, or done (completed, partial or failed). */
+export function runState(runs: readonly ReconRunView[], runId: string): "waiting" | "running" | "done" {
+  const r = runs.find((x) => x.id === runId);
+  if (!r || r.status === "requested") return "waiting";
+  return r.status === "running" ? "running" : "done";
+}
+
+const CHANGE = /^change (\S+) made /;
+
+/** The changes a `not_me` case's chain check lists, oldest first: the snapshots an Owner may restore. */
+export const changeIdsOf = (lines: readonly string[]): string[] => lines.flatMap((l) => CHANGE.exec(l)?.[1] ?? []);
+
+/** Whether the chain check refuses an unfreeze (its verdict line). */
+export const chainRefused = (lines: readonly string[]): boolean => lines.some((l) => l.startsWith("verdict: refused"));
+
+const amountOf = (d: Record<string, unknown>): string | null => (typeof d["amount"] === "string" && /^-?\d+$/.test(d["amount"]) ? usd(d["amount"]) : null);
+const textOf = (d: Record<string, unknown>, k: string): string => (typeof d[k] === "string" ? (d[k] as string) : "");
+
+/** One line of a case's History: what happened, and who did it ("Reconciliation" for the worker, "System" for an expiry). */
+export function caseEventLine(e: ReconCaseEvent): { title: string; detail: string; wait: boolean } {
+  const d = e.detail;
+  const serial = textOf(d, "serial");
+  const by = (note: string) => `By ${e.who}.${note ? ` ${note}` : ""}`;
+  switch (e.event) {
+    case "opened":
+      return { title: "Opened", detail: ["Found by reconciliation", amountOf(d)].filter(Boolean).join(", "), wait: false };
+    case "seen": {
+      const a = amountOf(d);
+      return { title: "Seen again", detail: d["recurred"] ? `Back after it cleared${a ? `, ${a}` : ""}` : a ? `Still ${a}` : "", wait: false };
+    }
+    case "cleared":
+      return { title: "Cleared", detail: "A run read the wallet and the difference was gone.", wait: false };
+    case "escalated":
+      return { title: "Escalated", detail: by(textOf(d, "note")), wait: true };
+    case "resolved":
+      return { title: "Resolved", detail: by(textOf(d, "note")), wait: false };
+    case "adjustment_proposed":
+      return { title: "Adjustment proposed", detail: `${serial}, by ${e.who}`, wait: true };
+    case "adjustment_posted":
+      return { title: "Adjustment posted", detail: `${serial}, approved by ${e.who}`, wait: false };
+    case "adjustment_rejected":
+      return { title: "Adjustment rejected", detail: `${serial}, by ${e.who}`, wait: false };
+    case "adjustment_cancelled":
+      return { title: "Adjustment cancelled", detail: d["reason"] === "expired" ? `${serial}, expired after 7 days` : `${serial}, by ${e.who}`, wait: false };
+    default:
+      return { title: e.event, detail: e.who, wait: false };
+  }
+}
+
+/** A run's Result cell: Completed, Partial with how many wallets were not read, Failed, or still going. */
+export function runResult(r: ReconRunView): { state: string; label: string } {
+  switch (r.status) {
+    case "completed":
+      return { state: "settled", label: "Completed" };
+    case "partial":
+      return { state: "pending", label: `Partial, ${r.walletsUnchecked.toLocaleString("en-US")} wallets not read` };
+    case "failed":
+      return { state: "failed", label: "Failed" };
+    case "running":
+      return { state: "pending", label: "Running" };
+    default:
+      return { state: "pending", label: "Requested" };
+  }
+}
+
+/** How long a finished run took: "43 s", "2 min 10 s". Empty while it runs. */
+export function runDuration(r: ReconRunView): string {
+  if (!r.startedAt || !r.finishedAt) return "";
+  const s = Math.max(0, Math.round((new Date(r.finishedAt).getTime() - new Date(r.startedAt).getTime()) / 1000));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
+
+/** The adjustment limits in dollars, from /v1/config: who must approve, and the largest that may be proposed. */
+export function limitsOf(v: ConfigView | null): { ownerAboveUsd: string | undefined; maxUsd: string | undefined } {
+  const at = (k: string) => v?.rows.find((r) => r.path.length === 1 && r.path[0] === k)?.value;
+  return { ownerAboveUsd: at("adjustmentOwnerAboveUsd"), maxUsd: at("adjustmentMaxUsd") };
+}
