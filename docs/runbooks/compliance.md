@@ -1,13 +1,18 @@
 # Runbook: compliance (identity checks, cases, freezes, recovery, sanctions list)
 
-Design and the reasons behind each rule: ADR 0013. Run SQL as the owner (`psql "$DATABASE_URL"` from the box, owner
+Design and the reasons behind each rule: ADR 0013 (and ADR 0014 for the console). **Use the admin console first**
+(`https://{admin host}/admin`, [admin.md](admin.md)): its **Compliance cases** screen decides checks, closes cases,
+unfreezes, releases a held recovery from an open `not_me` case and confirms contacts, each with a reason, a passkey check and an audit row, and
+the user screen freezes and unfreezes. The ops CLI below does the same through the same application code and stays
+the fallback (the console is down, or a command the console does not have: `id:release`, `recovery:reset-bank`). Run SQL as the owner (`psql "$DATABASE_URL"` from the box, owner
 env file), as in `payouts.md`. Never paste an ID number, a bank account number, a contact, a name, a date of birth,
 a token or an image into a ticket, a chat or an ops note: name things by id (case, check, attempt or user id).
 
-## 1. The ops CLI
+## 1. The ops CLI (the fallback)
 
-Every command below needs the **owner** `DATABASE_URL`, as `config:set` does: only the table owner may clear a
-freeze, lower a tier, delete a verified ID or release a recovery (the app role is refused by grants and triggers).
+Every command below needs the **owner** `DATABASE_URL`, as `config:set` does: only the table owner or the console's
+admin role may clear a freeze, lower a tier, delete a verified ID or release a recovery (the app role is refused by
+grants and triggers).
 `recovery:reset-bank` is the exception: the database does not refuse it on the app URL (the app role may delete
 `rate_events` and insert into `ops_audit`), so use the owner URL for it by convention, like the rest.
 The commands marked **PII** also need `SETTLE_ENV`, `PII_KEYS` and `PII_KEY_CURRENT` from the environment's app env
@@ -30,6 +35,7 @@ Rules shared by every command:
 | `pnpm ops:case:close <caseId> --note <text>` | closes one case; refuses a `not_me` case (`ops unfreeze` closes it) | `case:close` (subject: the case) | no |
 | `pnpm ops:kyc:decide <checkId> approve\|reject --note <text> [--yes]` | decides a check (section 3); approving a document needs `--yes` | `kyc:decide:approve`, `kyc:decide:reject`, or `kyc:decide:approve:{outcome}` when the outcome differs (`id_in_use`, `id_mismatch`, `mismatch`, `rejected_no_target`) (subject: the check, the NIN row for a pair); for a document also `kyc:decide:read` (subject: the check), for the lines it prints | yes |
 | `pnpm ops:unfreeze <username> --note <text> [--release-recovery <attemptId>]... --yes` | clears the freeze (section 5) | `unfreeze` (subject: the user), plus `unfreeze:release-recovery` per released attempt (subject: the attempt); the dry run (no `--yes`) audits `unfreeze:read-contacts` (subject: the user) | yes |
+| `pnpm ops:confirm-contacts <username> (--snapshot <changeId> \| --current) --note <text> [--yes]` | founder only: keeps one snapshot (or the current contacts), revokes sessions, undoes the chain's live changes, ends held recoveries and unfreezes (section 5) | `contacts:confirm` then `unfreeze` (subject: the user); the dry run audits its reads | yes |
 | `pnpm ops:id:release <username> [--kind bvn\|nin] --note <text> --yes` | frees verified IDs (section 7) | `id:release:nin`, `id:release:bvn` or `id:release:nin+bvn` (subject: the user) | no |
 | `pnpm ops:recovery:held [<username>] [--note <text>]` | nothing | `recovery:held` (subject: the user, or `list`) | yes |
 | `pnpm ops:recovery:release <attemptId> --note <text> --yes` | releases one held recovery (section 6) | `recovery:release` (subject: the attempt) | yes |
@@ -43,7 +49,9 @@ select at, actor, action, subject_id, note from ops_audit order by at desc limit
 
 ## 2. Cases: read and close
 
-A case opens with the alert `compliance.case_opened` (error level, case id and kind only). List them:
+A case opens with the alert `compliance.case_opened` (error level, case id and kind only). **Console:** the
+**Compliance cases** screen lists them (open first); open one for its check, its user and the actions your role may
+take (deciding, closing and unfreezing need Operations or Owner; confirming contacts needs an Owner). **CLI fallback:**
 
 ```sh
 pnpm ops:cases --open     # one line each: id, kind, status, user, subject, opened
@@ -55,7 +63,7 @@ pnpm ops:cases --open     # one line each: id, kind, status, user, subject, open
 | `id_review` | the NIN check id | the BVN confirmed only partly, or below `bvnMinConfidence` | Decide the check with `kyc:decide` (section 3). |
 | `document_review` | the document check id | the vendor answered `review`, or the check was still pending after 72 h | Decide the check with `kyc:decide` (section 3). |
 | `receive_over_threshold` | the Lagos day | the user's received total for the day first passed their tier's `inDailyUsd` | Look at that day's deposits; close it with a note (below). Nothing was held. |
-| `not_me` | the contact change id | someone pressed "It wasn't me" | Section 5. Only `ops unfreeze` closes it: `case:close` refuses. |
+| `not_me` | the contact change id | someone pressed "It wasn't me" | Section 5. Only an unfreeze (console **Unfreeze**, or `ops unfreeze`) or confirming contacts closes it: closing it by hand is refused. |
 
 Read a check and its pair (never the number):
 
@@ -64,16 +72,21 @@ select id, user_id, purpose, kind, status, confirm_verdict, pair_check_id, creat
 from identity_checks where id = '<check id>' or pair_check_id = '<check id>';
 ```
 
-**Decide checks with `kyc:decide`, never `case:close`.** `case:close` only closes the case: it never applies or
+**Decide checks (console **Approve**/**Reject**, or `kyc:decide`), never close their case by hand.** The console
+refuses **Close case** on the three review kinds. `case:close` only closes the case: it never applies or
 refuses the check. A pending check whose stale case was closed with `case:close` stays pending: it keeps refusing the
 user's next document (`VERIFICATION_IN_REVIEW`), and since its case already exists no new case and no further alert
-ever opens. Use `case:close` only for `receive_over_threshold`:
+ever opens. Close by hand only a `receive_over_threshold` case: console **Close case** with the reason, or
 
 ```sh
 pnpm ops:case:close <caseId> --note "salary deposits, checked against receipts"
 ```
 
-## 3. Deciding a check: `kyc:decide`
+## 3. Deciding a check: console **Approve**/**Reject**, or `kyc:decide`
+
+**Console:** open the case on **Compliance cases**; the drawer shows what the CLI prints below (masked), and
+**Approve** or **Reject** decides it with your reason, through the same `settleCheck`. The rules in this section apply
+to both. **CLI fallback:**
 
 ```sh
 pnpm ops:kyc:decide <checkId> approve --note "<why, by id>"
@@ -143,12 +156,15 @@ document.
 A press restores the account's old contacts (only when the pressed change is the latest live one: an older change's
 link restores nothing), signs out every session, freezes the account (`frozen_at`), opens a `not_me` case (its
 subject is the pressed change) and tells the pressed change's old contacts. While frozen nothing can leave (cash-out,
-send, withdraw, and payouts or sends already reserved wait); receiving, signing in and reading still work. **Only the ops CLI, connecting as the
-owner, can clear `frozen_at` or shorten a money-out lock; the app role cannot** (`users_money_out_guard`).
+send, withdraw, and payouts or sends already reserved wait); receiving, signing in and reading still work. **Only the
+console (admin-api's own database role) or the ops CLI connecting as the owner can clear `frozen_at` or shorten a
+money-out lock; the app role cannot** (`users_money_out_guard`). Both run the same chain check.
 
 Before any unfreeze:
 
-1. **Run the dry run: it is the gate, and it says who to call** (no `--yes`; it needs the PII keys, section 1):
+1. **Run the chain check: it is the gate, and it says who to call.** Console: open the `not_me` case; the drawer shows
+   the chain, the verdict, who to call and the held recoveries (reading it is audited), and **Unfreeze** stays off
+   until the verdict is `clean`. CLI fallback, the dry run (no `--yes`; it needs the PII keys, section 1):
    ```sh
    pnpm ops:unfreeze <username> --note "before calling the owner, case <case id>"
    # change <id> made <time> undone <time>|live new email t···@new.example link used|works|expired
@@ -171,13 +187,27 @@ Before any unfreeze:
    override and nothing else written, unless the verdict is `clean`:
    - **refused (a)**: a change in the chain is still live, so its contact may be on the account. If every listed link
      still works, the owner presses those links, newest first (each is then the latest live change, and its press
-     restores its own snapshot); run the dry run again. If any link expired: escalate to the founder.
+     restores its own snapshot); run the check again. If any link expired: the founder confirms contacts (below).
    - **refused (b)**: a link was pressed out of order (a newer change was live at that press, so it restored
-     nothing). No press can fix it: escalate to the founder.
+     nothing). No press can fix it: the founder confirms contacts (below).
 
-   When the founder repairs an account by hand instead, they clear `frozen_at`, close the `not_me` cases and insert
-   an `ops_audit` row with action `unfreeze` (subject: the user) in the same `psql` transaction: presses before that
-   row no longer seed the chain, so a later freeze is judged on its own.
+   **Confirm contacts** is the founder's way out of a chain no press can clean, and replaces any hand-written SQL
+   repair: never clear `frozen_at` or close a `not_me` case in `psql`. After calling the owner on the snapshot they
+   keep, an Owner chooses either the old-contacts snapshot of one change in the chain or the current contacts. In one
+   transaction it restores that snapshot, revokes every session, marks the chain's live changes undone, ends the held
+   recoveries, clears the freeze, closes the `not_me` cases and audits `contacts:confirm` then `unfreeze` (presses
+   before that row no longer seed the chain, so a later freeze is judged on its own). No contact is ever typed; a
+   snapshot contact another user holds now refuses it, changing nothing.
+   - Console (Owner only): the `not_me` case › **Confirm contacts**, pick the snapshot (or the current contacts),
+     reason, passkey check.
+   - CLI fallback (founder only, by this runbook): first the dry run, which prints the chain, the current contacts and
+     each change's snapshot, masked; then the same with `--yes`:
+     ```sh
+     pnpm ops:confirm-contacts <username> --snapshot <change id> --note "owner confirmed on a call, case <case id>"
+     pnpm ops:confirm-contacts <username> --snapshot <change id> --note "owner confirmed on a call, case <case id>" --yes
+     pnpm ops:confirm-contacts <username> --current --note "<...>" --yes     # keep the account's contacts as they are
+     ```
+   Step 2 below (what was added since the earliest change) still applies before you confirm.
 
    **Call the contacts of the earliest change's snapshot**, as the dry run prints them, never the ones `select … from
    contacts` shows. The dry run masks them: once the verdict is `clean` the account's contacts are exactly that
@@ -217,8 +247,11 @@ Before any unfreeze:
    account frozen and escalate to the founder.
 3. **Decide each held recovery** the dry run listed. Release one only if the owner, on the call to a contact from
    step 1 (with a `clean` verdict), said they started it and its start time, route and masked new contact
-   (`pnpm ops:recovery:held <username>`) match what they said. Any doubt: release none. The rules of section 6 apply.
-4. Unfreeze:
+   (console: the case's held recoveries; CLI: `pnpm ops:recovery:held <username>`) match what they said. Any doubt:
+   release none. The rules of section 6 apply.
+4. Unfreeze. Console: the `not_me` case › **Unfreeze**, with the reason. The console's Unfreeze releases no held
+   recovery: it ends them all. To keep one the owner started, unfreeze with the CLI and `--release-recovery` instead
+   (the console's **Release** refuses on a frozen account: "Release the recovery while unfreezing the account"):
    ```sh
    pnpm ops:unfreeze <username> --note "<what the owner confirmed, by id>" --yes
    pnpm ops:unfreeze <username> --note "<...>" --release-recovery <attempt id> --yes   # keep one the owner started
@@ -235,9 +268,16 @@ After an unfreeze the money-out lock from the recovery (24 h after the contact c
 
 ## 6. Held recoveries
 
+**Console:** a user's held recoveries show only inside an **open `not_me` case** on **Compliance cases** (masked;
+opening the case is audited), each with a **Release** button (Operations and up, reason, passkey check) that runs the
+same release as the CLI with the same refusals. On a frozen account it refuses ("Release the recovery while
+unfreezing the account"): there a release happens only with `ops unfreeze --release-recovery` (section 5). A recovery
+held after "It wasn't me" on an account already unfrozen has no open case, so the console does not list it: use
+the CLI below for it.
+
 A recovery that proved identity waits at `awaiting_review`, changing nothing, while one of these holds it:
 
-- `frozen`: the account is frozen. Only `ops unfreeze` decides (section 5).
+- `frozen`: the account is frozen. Only an unfreeze decides (console or `ops unfreeze`, section 5).
 - `recent_change`: another recovery changed a contact less than 24 h ago. It completes by itself when that hold ends.
 - `after_not_me`: "It wasn't me" was pressed within the last 30 days (`notMeTokenTtlSeconds`). It completes by itself
   only if the 30 days after the press end within its 7 days; otherwise the sweep ends it at 7 days.
@@ -272,7 +312,7 @@ The 30-day hold can catch a real owner who loses their contacts again. When the 
    the founder. Never pick who to call from `select … from contacts` alone.
 2. **Confirm on that call** that the owner started this recovery: its start time, its route and the last digits of
    the new contact (`pnpm ops:recovery:held <username>`) must match what they say.
-3. Release it:
+3. Release it (the CLI: the account is unfrozen, so its `not_me` case is closed and the console does not list it):
    ```sh
    pnpm ops:recovery:release <attemptId> --note "called the account's contact, the owner started it" --yes
    ```

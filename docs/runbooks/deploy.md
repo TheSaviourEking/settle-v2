@@ -11,6 +11,31 @@ already run the new release. `production` refuses any ref that is not on `origin
 Prerequisite: the box is set up ([server.md](server.md)), including **Start Caddy** (server.md, step 8): deploy.sh
 polls readyz through it.
 
+**Preflight.** Before it fetches or builds anything, the host side of deploy.sh checks what the admin console needs
+and refuses (exit 2, "Nothing was changed") naming each missing item:
+
+- `deploy/env/{env}.admin.env` (copy `deploy/env/{env}.admin.env.example` and fill it in, server.md step 6);
+- `PROD_ADMIN_HOST` and `STAGING_ADMIN_HOST` in `deploy/.env` (both, on every checkout, even where only one
+  environment runs; a value that is empty or only a comment counts as missing).
+
+Without the preflight, compose would fail late, at `run migrate`, on the missing env file. The migrator also needs
+`DATABASE_ADMIN_PASSWORD` in `env/{env}.owner.env`, different from the app password (server.md step 6).
+
+## Phase 6: the admin console, before its first deploy
+
+Once per environment, before the first deploy that includes Phase 6:
+
+1. DNS for the admin host (`admin.settleme.cash`, `v2-staging-admin.settleme.cash`), **before** the Caddy reload that
+   adds it (server.md step 2).
+2. `env/{env}.admin.env`, `DATABASE_ADMIN_PASSWORD` in `env/{env}.owner.env`, and the two admin hosts in
+   `deploy/.env` (server.md step 6).
+3. Caddy: on V2's own box, recreate Caddy (server.md step 8). **Until January, staging is on the Dallas V1 box behind
+   V1's Caddy**: add the admin host's block and the two `/admin` 404 blocks to V1's Caddyfile by hand
+   ([admin.md](admin.md), section 2).
+4. Deploy, then the first Owner, a second admin and the Sentry alert rule ([admin.md](admin.md), sections 1 and 3).
+5. On staging, run one reconciliation by hand and check the Overview's "Money held, ledger against chain"
+   ([reconciliation.md](reconciliation.md), section 6).
+
 ## Escrow before the first production deploy
 
 Production refuses to start without `ESCROW_PUBLIC_KEY_PEM` and `ESCROW_KEY_ID`. Run the key ceremony in
@@ -23,7 +48,7 @@ Production refuses to start without `ESCROW_PUBLIC_KEY_PEM` and `ESCROW_KEY_ID`.
 2. From your own machine (needs `ssh deploy@host` to work, and the two hosts):
 
    ```sh
-   export STAGING_HOST=staging.settleme.cash PROD_HOST=v2.settleme.cash
+   export STAGING_HOST=v2-staging.settleme.cash PROD_HOST=v2.settleme.cash
    scripts/deploy.sh staging
    scripts/deploy.sh production        # only after staging is green and the ref is on main
    ```
@@ -57,17 +82,41 @@ validates and passes through:
 After every staging deploy:
 
 ```sh
-E2E_BASE_URL=https://staging.settleme.cash TEST_ROUTES_KEY=<the staging key> pnpm e2e:smoke
+E2E_BASE_URL=https://v2-staging.settleme.cash TEST_ROUTES_KEY=<the staging key> pnpm e2e:smoke
 ```
 
 It signs up `smoke_{timestamp}`, creates a link, simulates a deposit on the fake chain, checks the receipt and
 checks `/api/v1/_debug/ip`. Smoke accounts use the reserved address `smoke-{timestamp}@smoke.settle.test`: when test routes are on and `SETTLE_ENV` is not production, the api delivers mail to that domain to the fake notifier (so `last-code` can read it) and never to a real provider. Every other address still goes through the real email and SMS providers, so staging keeps them. The test routes answer 404, not 401, without header `x-settle-test-key`. It refuses a host that
 contains neither `staging` nor `localhost`.
 
-**After every Caddy change**, also confirm the edge replaces a forged `x-forwarded-for` (ADR 0008):
+Then, by hand (the e2e suite skips this check locally, because only a real Caddy answers it):
 
 ```sh
-curl -s https://staging.settleme.cash/api/v1/_debug/ip \
+curl -s -o /dev/null -w '%{http_code}\n' https://v2-staging.settleme.cash/admin          # 404
+curl -s -o /dev/null -w '%{http_code}\n' https://v2-staging.settleme.cash/api/admin/v1/me # 404
+curl -s -o /dev/null -w '%{http_code}\n' https://v2-staging-admin.settleme.cash/admin/signin  # 200, the sign-in page
+```
+
+The main host must answer **404** for `/admin` and `/api/admin`: the console is served only on the admin host.
+
+**After every Caddy change**, first check the Caddyfile loads and routes in the right order, from a checkout (needs
+Docker; it changes nothing anywhere):
+
+```sh
+docker run --rm -e PROD_HOST=v2.settleme.cash -e STAGING_HOST=v2-staging.settleme.cash \
+  -e PROD_ADMIN_HOST=admin.settleme.cash -e STAGING_ADMIN_HOST=v2-staging-admin.settleme.cash \
+  -v "$PWD/deploy:/etc/caddy:ro" caddy:2.10.2 caddy adapt --config /etc/caddy/Caddyfile > /tmp/caddy.json
+```
+
+It must exit 0. In its routes, each admin host handles `/api/admin/*` (to `admin-api-{env}:4001`), then `/admin*`
+and `/_next/*` (to `web-{env}:3000`), then everything else (a 302 to `/admin`); each main host handles `/api/admin/*`
+and `/admin*` (404), then `/api/*` (to `api-{env}:4000`), then everything else (to `web-{env}:3000`). With the
+`caddy:2.10.2` image present locally, `pnpm test:tools` runs the same check (`tools/deploy.test.ts`).
+
+Then confirm the edge replaces a forged `x-forwarded-for` (ADR 0008):
+
+```sh
+curl -s https://v2-staging.settleme.cash/api/v1/_debug/ip \
   -H "x-settle-test-key: $TEST_ROUTES_KEY" -H "x-forwarded-for: 6.6.6.6"
 ```
 

@@ -13,7 +13,7 @@ Settle V2 is built in ten phases. Each phase gets its own detailed implementatio
 | 3 | **Cash-out** ([plan](2026-11-19-settle-v2-p3-cash-out.md)) | Config tables (fee schedules, limit tiers, risk settings, flags) with versions; quotes with lock and drift; step-up; limits for Tier 1; the payout state machine including `funding_unknown` and `returning`; notifications for cash-out events. | Phase 2 |
 | 4 | **People** ([plan](2026-11-19-settle-v2-p4-people.md)) | Send to a user (fee buffer, actual fee from the receipt); request money; trust profile; withdraw to a crypto wallet (Tier 2, screening, 24-hour cooling-off). | Phase 3; screening provider choice |
 | 5 | **Compliance, tiers and recovery** ([plan](2026-12-08-settle-v2-p5-compliance-tiers-recovery.md)) **Done.** | `KycProvider` (BVN, NIN, document); Tiers 2 and 3; limits engine across directions; `ScreeningProvider` for people and addresses; account recovery with a 24-hour hold and "It wasn't me". See the notes below. | KYC provider choice (Dojah) |
-| 6 | **Reconciliation and admin** | Reconciliation every 15 minutes; recon cases; two-approver adjustments; the admin console from `settle-admin.html` (users, journal, reconciliation, fees and limits, flags, audit log, roles, passkeys). | Phases 3–5 |
+| 6 | **Reconciliation and admin** ([plan](2026-12-10-settle-v2-p6-recon-admin.md)) **Done.** | Reconciliation every 15 minutes; recon cases; two-approver adjustments; the admin console from `settle-admin.html` (users, journal, reconciliation, fees and limits, flags, audit log, roles, passkeys). See the notes below. | Phases 3–5 |
 | 7 | **More ways to pay** | `CollectionProvider` naira bank transfer (flagged); Ethereum, BNB Chain and Solana receive; payer-side "any coin" option shell behind a flag. | Phase 6 |
 | 8 | **Mobile** | Expo app at parity with web for every launch flow; SecureStore sessions; push. | Phase 4 (starts in parallel with 5–7) |
 | 9 | **Comms and site** | 14 emails, SMS, push copy; marketing email through Brevo campaigns from its own subdomain, with consent and unsubscribe; link previews and share cards; marketing site from `settle-site.html`. | Notification provider choice |
@@ -30,6 +30,24 @@ Settle V2 is built in ten phases. Each phase gets its own detailed implementatio
   as a banner, or on any receive path. Receiving is never blocked, held or delayed by missing KYC.
 - After Phase 5 (V2 requirement): bind Tier 2 to possession (an OTP to the BVN phone, or a selfie match); today it is
   bound by name match only, and `ops id:release` settles disputes.
+
+**Phase 6 notes** (ADR 0014, `docs/runbooks/reconciliation.md`, `docs/runbooks/admin.md`):
+- **The chain is the truth.** Reconciliation compares each wallet's ledger holder with its on-chain USDC balance
+  (the provider's balance is only a second witness), opens a case after two runs that read the subject agree, and
+  never corrects money itself. A correction is an `adjustment` from a template, proposed by one admin and approved by
+  another (an Owner at $100.00 or more); suspense is accounted per `wallet_surplus` case.
+- **The console is a separate service** (`admin-api`, its own database login and env file) on its own host:
+  `admin.settleme.cash` and `v2-staging-admin.settleme.cash`. V2 staging is now `v2-staging.settleme.cash`. Passkeys
+  only; every write audited in the same transaction; BVN and NIN never shown.
+- **Founder steps before the console works on an environment:** DNS for the admin host; `env/{env}.admin.env`,
+  `DATABASE_ADMIN_PASSWORD` and the two admin hosts in `deploy/.env` (deploy.sh refuses early without them); until
+  January, the admin block added by hand to V1's Caddyfile on the Dallas box; the first Owner with
+  `pnpm ops:admin:invite`; the Sentry alert rule for `alert:true` (no Sentry access from the build).
+- Not built, on purpose: auto-fix, per-user and percentage flag targeting (§10), `/webhook/history` (§7.5),
+  collections reconciliation (Phase 7), customer notices of corrections.
+- Open items for the final review: a `failed` payout that never reached the provider can open a false
+  `payout_mismatch` (runbook triage in `reconciliation.md` section 5); the console lists a held recovery only inside
+  an open `not_me` case, so a recovery held after "It wasn't me" on an unfrozen account is released with the CLI.
 
 **Rules that hold across every phase:**
 - Use test-driven development throughout.

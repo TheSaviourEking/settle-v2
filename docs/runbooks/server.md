@@ -22,9 +22,20 @@ its certificates from Let's Encrypt on the first request:
 
 | Host | Points at | Used for |
 |---|---|---|
-| `staging.settleme.cash` | the box | staging |
+| `v2-staging.settleme.cash` | the box | staging (V1's staging plan claims `staging.settleme.cash`) |
+| `v2-staging-admin.settleme.cash` | the box | the staging admin console |
 | `v2.settleme.cash` (temporary) | the box | production, until the cutover |
+| `admin.settleme.cash` | the box | the production admin console |
 | `settleme.cash` | stays on V1 | moves to the box only at the Phase 10 launch |
+
+The admin hosts are the passkeys' RP id: create them before the Caddy start or reload that adds them, and never
+rename them casually (every admin passkey is bound to its host; a new name means inviting every admin again). DNS
+only, no proxy, so Caddy can get its certificate.
+
+**Until January, V2 staging runs on the Dallas V1 box**, behind V1's own Caddy, not on a box built from this page.
+There, never run `deploy/bootstrap.sh` or V2's Caddy; the staging hosts' blocks are added by hand to V1's Caddyfile
+([admin.md](admin.md), section 2). `deploy/Caddyfile`'s staging blocks go live when V2 moves to its own box; the host
+names stay, so staging passkeys survive the move.
 
 V1 keeps `settleme.cash` until the Phase 10 cutover, so production runs on a temporary host such as
 `v2.settleme.cash`. At the cutover: add `settleme.cash` to `PROD_HOST` in `deploy/.env`, recreate Caddy,
@@ -102,15 +113,20 @@ cd /srv/settle/staging/repo/deploy
 cp .env.example .env
 cp env/staging.env.example env/staging.env
 cp env/staging.owner.env.example env/staging.owner.env
+cp env/staging.admin.env.example env/staging.admin.env
 chmod 600 .env env/*.env
 ```
 
-`deploy/.env` (interpolation for compose and Caddy; give both checkouts the same two hosts):
+`deploy/.env` (interpolation for compose and Caddy; give both checkouts the same four hosts). `scripts/deploy.sh`
+refuses to start, before it fetches or builds anything, when either admin host is missing here or
+`env/{environment}.admin.env` does not exist:
 
 | Name | Value |
 |---|---|
-| `STAGING_HOST` | `staging.settleme.cash` |
+| `STAGING_HOST` | `v2-staging.settleme.cash` |
 | `PROD_HOST` | `v2.settleme.cash` |
+| `STAGING_ADMIN_HOST` | `v2-staging-admin.settleme.cash` |
+| `PROD_ADMIN_HOST` | `admin.settleme.cash` |
 | `WEB_SENTRY_DSN` | the web project's DSN (optional) |
 | `SETTLE_TAG` | leave empty (deploy.sh and the backup timers set it) |
 | `MIGRATE_ARGS` | staging only: empty (means `--with-fakes`, the fake schema for `PROVIDERS=fake`); set `--no-fakes` once staging runs `PROVIDERS=real`. Production leaves it empty and refuses `--with-fakes`. |
@@ -130,6 +146,16 @@ chmod 600 .env env/*.env
 | Optional overrides | `ZEPTOMAIL_HOST` (EU-region ZeptoMail accounts use `api.zeptomail.eu`), `SES_REGION`, `SES_CONFIGURATION_SET`, `SES_FROM_NAME`, `ZEPTOMAIL_FROM_NAME`, `BREVO_FROM_NAME`, `BREVO_SMS_SENDER`, `BASE_SCAN_MAX_BLOCKS`. Left empty, each takes its default. |
 | Monitoring | `SENTRY_DSN` |
 | Staging only | `ENABLE_TEST_ROUTES=true`, `TEST_ROUTES_KEY` (at least 32 random characters) |
+
+`env/{environment}.admin.env` (admin-api only; never the api's or worker's file, and never `DATABASE_APP_URL`):
+
+| Group | Names |
+|---|---|
+| Database | `DATABASE_ADMIN_URL` (the admin login, template below) |
+| The console | `ADMIN_ORIGIN` (`https://{admin host}`), `ADMIN_RP_ID` (the admin host itself, exactly: not a parent domain), `ADMIN_API_PORT` (optional, default 4001; Caddy proxies to 4001) |
+| Secrets | `PII_KEYS`, `PII_KEY_CURRENT` (the same values as `env/{environment}.env`: the console reads sealed data) |
+| Email | `EMAIL_PROVIDER`, `EMAIL_FALLBACK` and that provider's keys, as in `env/{environment}.env` (invites go out by email) |
+| Monitoring | `SENTRY_DSN` (the alert rule: [admin.md](admin.md), section 1) |
 
 `env/{environment}.owner.env` (read only by postgres, migrate and backup):
 
@@ -157,8 +183,9 @@ DATABASE_ADMIN_URL=postgres://settle_admin_login:<DATABASE_ADMIN_PASSWORD>@postg
 - `DATABASE_ADMIN_PASSWORD` (owner file) and the password inside `DATABASE_ADMIN_URL` (admin-api's file) follow the
   same rule: the same string in both, at least 24 printable-ASCII characters, not a development password, generated
   the same way (`openssl rand -hex 24`). It must **differ** from `DATABASE_APP_PASSWORD`: the migrator refuses equal
-  passwords, so a leaked api credential never opens the admin role. Without it the `migrate` one-off refuses to run on
-  staging and production, before applying anything.
+  passwords, so a leaked api credential never opens the admin role. **`migrate` now requires it**: without it the
+  one-off refuses to run on staging and production, before applying anything. Rotating it: [admin.md](admin.md),
+  section 8.
 - **`BASE_START_BLOCK`** is required with `PROVIDERS=real` and has no default there (a default would scan Base from
   its genesis). At the first deploy of an environment, set it to the current Base block, read from the Alchemy RPC
   without printing the URL (it carries the key):
@@ -186,15 +213,33 @@ Notes:
   Create both monitors in Sentry (schedule: daily, 02:15 and 02:30 UTC, with a margin of a few hours), or a
   missing backup raises no alarm.
 
+### Memory budget
+
+Each service has a `mem_limit` (`deploy/compose.yml`); a service over it is killed and restarted, never the box.
+
+| Service | Limit, per environment |
+|---|---|
+| postgres | 1g |
+| api | 512m |
+| worker | 512m |
+| admin-api | 192m |
+| web | 768m |
+| caddy (shared, once per box) | 128m |
+
+One environment's ceilings add up to about 2.9 GB, so both on a 4 GB box overcommit on paper: the limits are
+ceilings, and staging idles far below them. Watch `docker stats --no-stream` after a deploy, and move staging to its
+own box before production carries real load.
+
 ## 7. Store every env file in the password manager
 
-Before the first deploy, copy **all five files** into the password manager, one entry each, and update the entry
-whenever a file changes: `deploy/.env`, and for each environment `env/{environment}.env` and
-`env/{environment}.owner.env`. Several values exist nowhere else and cannot be recovered if the box is lost:
+Before the first deploy, copy **all seven files** into the password manager, one entry each, and update the entry
+whenever a file changes: `deploy/.env`, and for each environment `env/{environment}.env`,
+`env/{environment}.owner.env` and `env/{environment}.admin.env`. Several values exist nowhere else and cannot be recovered if the box is lost:
 
 - `PII_KEYS` (bank account numbers are encrypted under them: lose them and those numbers are gone);
 - `CODE_PEPPER`, `CHAIN_HOOK_SECRET`, `NOT_ME_TOKEN_SECRET` (losing it voids every "It wasn't me" link already sent), `TEST_ROUTES_KEY`;
-- `POSTGRES_PASSWORD` and `DATABASE_APP_PASSWORD` (the restored cluster keeps the owner password it was created with);
+- `POSTGRES_PASSWORD`, `DATABASE_APP_PASSWORD` and `DATABASE_ADMIN_PASSWORD` (the restored cluster keeps the owner
+  password it was created with);
 - `WALG_LIBSODIUM_KEY` and the R2 keys (without them no backup can be read: disaster recovery starts here).
 
 Disaster recovery ([restore.md](restore.md)) restores these files from the password manager first.
@@ -209,7 +254,8 @@ the table. To rotate the secret on purpose (every link already sent stops workin
 
 Bootstrap created both Docker networks (`settle-staging`, `settle-production`), so Caddy starts now, **before the
 first deploy** (deploy.sh polls `https://{host}/api/v1/readyz` through it) and with only staging deployed. From the
-production checkout, once its `deploy/.env` has both hosts:
+production checkout, once its `deploy/.env` has all four hosts (the Caddy compose refuses to start without
+`PROD_ADMIN_HOST` and `STAGING_ADMIN_HOST`), and once all four DNS records point at the box (step 2):
 
 ```sh
 cd /srv/settle/production/repo/deploy/caddy
@@ -219,9 +265,9 @@ docker compose --env-file ../.env up -d
 Until an environment is deployed, its host answers 502; that is expected. Certificates are issued on the first
 request, so DNS (step 2) must already point at the box.
 
-After any Caddyfile change reaches `main`, run `docker compose --env-file ../.env up -d --force-recreate` there
-(a single-file bind mount does not follow a replaced file), then the `/_debug/ip` check in
-[deploy.md](deploy.md).
+After any Caddyfile change reaches `main`, check it loads and routes in the right order (deploy.md, "After every Caddy
+change"), run `docker compose --env-file ../.env up -d --force-recreate` there (a single-file bind mount does not
+follow a replaced file), then the `/_debug/ip` and `/admin` checks in [deploy.md](deploy.md).
 
 ## 9. Provider callbacks
 
@@ -232,7 +278,7 @@ Set these once the host answers on HTTPS:
 | OnSwitch | `https://{host}/api/v1/hooks/onswitch` |
 | Alchemy (Address Activity webhook, one per environment) | `https://{host}/api/v1/hooks/alchemy` |
 
-`{host}` is `staging.settleme.cash` or `v2.settleme.cash` (production, until the cutover). The api registers the
+`{host}` is `v2-staging.settleme.cash` or `v2.settleme.cash` (production, until the cutover). The api registers the
 OnSwitch URL on every wallet it creates, from `PUBLIC_API_URL` (`https://{host}/api`, set by the compose override).
 Webhooks are hints only: the poller still finds every deposit.
 
@@ -242,5 +288,10 @@ The Dockerfiles and compose files name base images by tag. Before the first prod
 digest (`image@sha256:...`) so a rebuild cannot silently pick up a different image: `node:24-slim` (api, worker,
 web), `postgres:17.12` (`deploy/postgres/Dockerfile`), `caddy:2.10.2` and MinIO (the backup e2e). Find a digest
 with `docker buildx imagetools inspect <image>:<tag>`. Update on purpose, with a deploy to staging first.
+
+## 11. The admin console
+
+After the first deploy that includes Phase 6: the first Owner (`pnpm ops:admin:invite`), a second admin, and the
+Sentry alert rule, as in [admin.md](admin.md).
 
 Next: the first deploy ([deploy.md](deploy.md)).
