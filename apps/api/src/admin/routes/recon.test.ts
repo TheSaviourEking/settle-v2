@@ -105,9 +105,11 @@ describe("console adjustments", () => {
     const serial = await openCase("wallet_surplus", "warn");
     const maker = await k.signedIn("operations");
     const checker = await k.signedIn("owner");
-    // Suspense must hold the money first: a surplus on the wallet, approved, not linked to the case.
-    const surplus = await body(await k.call("POST", "/v1/adjustments", maker.token, { spec: { template: "holder_surplus", holderKey: HOLDER, amount: "5000000" }, reason: "Unattributed deposit" }));
+    // The surplus is parked in suspense first: approved, it leaves the case open.
+    const surplus = await body(await k.call("POST", "/v1/adjustments", maker.token, { spec: { template: "holder_surplus", holderKey: HOLDER, amount: "5000000" }, reconCaseSerial: serial, reason: "Unattributed deposit" }));
     expect((await body(await k.call("POST", `/v1/adjustments/${surplus.serial}/approve`, checker.token, { reason: "Matches the chain" }))).status).toBe("approved");
+    expect((await api.t.owner<{ status: string }[]>`select status from recon_cases where serial = ${serial}`)[0]?.status).toBe("open");
+    expect((await body(await k.call("GET", `/v1/recon/cases/${serial}`, maker.token))).suspenseHeld).toBe("5000000");
     // One cent more than suspense holds is refused.
     expect((await body(await k.call("POST", "/v1/adjustments", maker.token, { spec: { template: "suspense_to_user", username: "ada", amount: "5010000" }, reconCaseSerial: serial, reason: "Attributed to her deposit" }))).error.code).toBe("ADJUSTMENT_INSUFFICIENT");
     const proposed = await body(await k.call("POST", "/v1/adjustments", maker.token, { spec: { template: "suspense_to_user", username: "ada", amount: "5000000" }, reconCaseSerial: serial.toLowerCase(), reason: "Attributed to her deposit" }));

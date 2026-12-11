@@ -223,6 +223,25 @@ describe("adjustments: maker and checker", () => {
     expect(await entries()).toHaveLength(2);
   });
 
+  it("a holder_surplus on a surplus case parks the money and leaves the case open; the move to the user resolves it", async () => {
+    const caseSerial = await openCase();
+    const park = await propose({ template: "holder_surplus", holderKey: HOLDER, amount: $(75) }, { reconCaseSerial: caseSerial });
+    clock.advance(MIN);
+    const parked = value(await approve(park));
+    clock.advance(MIN);
+    expect(parked.status).toBe("approved");
+    expect(await caseRow(caseSerial)).toEqual({ status: "open", adjustment_id: null });
+    expect(await caseEvents(caseSerial)).toEqual(["opened", "adjustment_proposed", "adjustment_posted"]);
+    expect(await t.uow.run((r) => r.ledger.balance("settle:suspense"))).toBe($(75));
+
+    const move = await propose({ template: "suspense_to_user", userId: ADA, amount: $(75) }, { reconCaseSerial: caseSerial });
+    clock.advance(MIN);
+    value(await approve(move));
+    expect(await caseRow(caseSerial)).toEqual({ status: "resolved", adjustment_id: (await row(move))?.id });
+    expect(await caseEvents(caseSerial)).toEqual(["opened", "adjustment_proposed", "adjustment_posted", "adjustment_proposed", "adjustment_posted", "resolved"]);
+    expect(await available()).toBe($(75));
+  });
+
   it("approving twice posts once", async () => {
     const serial = await propose();
     value(await approve(serial));

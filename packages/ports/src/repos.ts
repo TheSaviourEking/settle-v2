@@ -1795,7 +1795,7 @@ export interface ConsoleRepo {
   reconCaseSerials(ids: string[]): Promise<Map<string, string>>;
   /**
    * What the approved adjustments put into `settle:suspense` for one wallet and have not taken out: each
-   * `holder_surplus` on the holder, less each `suspense_to_user` linked to a case on that holder, leaving out any with
+   * `holder_surplus` on the holder or linked to a case on it, less each `suspense_to_user` linked to a case on that holder, leaving out any with
    * an approved reversal. Not capped: the caller caps it at what suspense holds.
    */
   suspensePutBy(holderKey: string): Promise<bigint>;

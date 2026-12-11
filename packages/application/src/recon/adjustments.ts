@@ -197,7 +197,8 @@ export async function proposeAdjustment(
  *    under its entry); refuses `RECON_CASE_RESOLVED` when the linked case, held `FOR UPDATE`, was resolved since; refuses
  *    `ADJUSTMENT_INSUFFICIENT` when it would take any user's available balance below zero, read under the user-row
  *    lock (D10: no debt model), or `settle:suspense` below zero, read under its debit lock; creates the settle-side counterparts; then approves, posts and records the entry
- *    (`setEntry`), and resolves a linked case with `adjustment_posted`. Reject: marks it `rejected` and appends
+ *    (`setEntry`), and resolves a linked case with `adjustment_posted`, except a `holder_surplus` on a
+ *    `wallet_surplus` case: that parks the money in suspense and leaves the case open for the move to the user. Reject: marks it `rejected` and appends
  *    `adjustment_rejected`.
  * 6. Audits `adjustment:approve` or `adjustment:reject` (REC).
  * Every refusal but the expiry changes nothing; any failure after the first write rolls everything back.
@@ -286,9 +287,11 @@ export async function decideAdjustment(
     if (!(await r.adjustments.decide(adj.id, { status: "approved", by: a.adminId, at, note }))) throw new Error(`adjustment ${adj.id} was not approved under its row lock`);
     const { entryId } = await r.ledger.post(draft);
     if (!(await r.adjustments.setEntry(adj.id, entryId))) throw new Error(`adjustment ${adj.id} did not record entry ${entryId}`);
+    // A surplus parked in suspense is not yet anyone's: its case stays open until the move to the user resolves it.
+    const parks = adj.template === "holder_surplus" && linked?.kind === "wallet_surplus";
     if (linked) {
       await caseEvent(r, adj, at, a.adminId, "adjustment_posted", { entryId });
-      if (!(await r.recon.resolve(linked.serial, { by: a.adminId, note, at, adjustmentId: adj.id }))) throw new Error(`case ${linked.serial} was not resolved under its row lock`);
+      if (!parks && !(await r.recon.resolve(linked.serial, { by: a.adminId, note, at, adjustmentId: adj.id }))) throw new Error(`case ${linked.serial} was not resolved under its row lock`);
     }
     await r.compliance.audit(auditRow(a, at, "adjustment:approve", audited, note));
     return ok({ status: "approved", entryId });

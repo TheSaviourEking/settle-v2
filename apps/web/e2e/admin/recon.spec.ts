@@ -11,9 +11,9 @@ import { confirmWith, freshAdmin } from "./admins";
 test.describe.configure({ mode: "serial" });
 
 const FIFTY = "50000000";
-/** Funded and left alone; short by $30.00; short by $5.00. */
-const users = { fine: "", short: "", other: "" };
-const cases = { short: "", other: "" };
+/** Funded and left alone; short by $30.00; short by $5.00; over by $10.00. */
+const users = { fine: "", short: "", other: "", surplus: "" };
+const cases = { short: "", other: "", surplus: "" };
 /** Operations, signed in once for every test here (its passkey checks again when sudo lapses). */
 let ops: Page;
 
@@ -72,6 +72,7 @@ test.beforeAll(async ({ browser }) => {
   users.fine = await funded(browser);
   users.short = await funded(browser);
   users.other = await funded(browser);
+  users.surplus = await funded(browser);
   // One more block on the chain, so every deposit above is past the confirmations a run reads at.
   const chain = await browser.newContext({ baseURL: BASE_URL, extraHTTPHeaders: ipHeaders() });
   expect((await chain.request.post("/api/v1/_test/chain/emit", { data: { to: `0x${"e2".repeat(20)}`, amount: "1" } })).ok()).toBe(true);
@@ -82,7 +83,7 @@ test.beforeAll(async ({ browser }) => {
     await expect.poll(async () => (await userView(ops, u)).balance.available, { timeout: 60_000 }).toBe(FIFTY);
   }
   const base = async (u: string) => (await userView(ops, u)).walletAddresses.find((w) => w.chain === "base")?.address ?? "";
-  for (const [u, amount] of [[users.short, "20000000"], [users.other, "45000000"]] as const) {
+  for (const [u, amount] of [[users.short, "20000000"], [users.other, "45000000"], [users.surplus, "60000000"]] as const) {
     const set = await chain.request.post("/api/v1/_test/chain/balance", { data: { chain: "base", address: await base(u), asset: "USDC", amount } });
     expect(set.ok()).toBe(true);
   }
@@ -93,7 +94,25 @@ test.beforeAll(async ({ browser }) => {
   const [o] = await openCasesOf(ops, users.other);
   cases.short = s?.serial ?? "";
   cases.other = o?.serial ?? "";
+  cases.surplus = (await openCasesOf(ops, users.surplus))[0]?.serial ?? "";
 });
+
+/** An Owner approves the adjustment from its page. */
+async function approveAs(owner: Page, serial: string): Promise<void> {
+  await owner.goto(`/admin/ledger?adj=${serial}`);
+  const adj = owner.getByRole("dialog", { name: `Adjustment ${serial}` });
+  await adj.getByRole("button", { name: "Approve" }).click();
+  await confirmWith(adj.getByRole("group", { name: `Approve ${serial}?` }), "Matches the chain reading", "Approve");
+  await expect(owner.getByRole("status")).toHaveText("Approved and posted");
+}
+
+/** Proposes from the case drawer's open confirm: the new serial. */
+async function proposeIn(page: Page, confirm: ReturnType<Page["getByRole"]>, reason: string, button: string): Promise<string> {
+  await confirmWith(confirm, reason, button);
+  const toast = page.getByRole("status");
+  await expect(toast).toHaveText(/^Adjustment ADJ-\d+ proposed$/);
+  return /ADJ-\d+/.exec((await toast.textContent()) ?? "")?.[0] ?? "";
+}
 
 test.afterAll(async () => {
   await ops?.context().close();
@@ -214,5 +233,48 @@ test("a shortfall seen twice shows as a critical case; ops proposes debit_user; 
   await owner.goto(`/admin/users/${users.short}`);
   await expect(owner.getByTestId("user-balance")).toHaveText("$20.00");
   expect((await userView(owner, users.short)).balance.available).toBe("20000000");
+  await owner.context().close();
+});
+
+test("a surplus is held in suspense with the case left open, then moved to the user, which resolves it", async ({ browser }) => {
+  test.setTimeout(120_000);
+  expect(cases.surplus).toMatch(/^D-/);
+  const owner = await freshAdmin(browser, "owner", "Olu Surplus");
+  const name = `${cases.surplus}, Wallet surplus`;
+
+  // Hold the surplus: once approved, the money sits in suspense and the case stays open.
+  await ops.goto(`/admin/recon?case=${cases.surplus}`);
+  let drawer = ops.getByRole("dialog", { name });
+  await expect(drawer.getByRole("button", { name: "Move to user" })).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Propose adjustment" }).click();
+  const hold = drawer.getByRole("group", { name: `Propose an adjustment for ${cases.surplus}` });
+  await hold.getByLabel("Template").selectOption({ label: "Hold the surplus" });
+  await expect(hold.getByLabel("Amount")).toHaveValue("10.00");
+  await expect(hold.getByRole("cell", { name: "settle:suspense" })).toBeVisible();
+  const held = await proposeIn(ops, hold, "Nobody has claimed it yet, holding it", "Propose adjustment");
+  await approveAs(owner, held);
+
+  await ops.goto(`/admin/recon?case=${cases.surplus}`);
+  drawer = ops.getByRole("dialog", { name });
+  await expect(drawer.getByText("Resolved", { exact: true })).toHaveCount(0);
+  await expect(drawer.getByText("In suspense for this wallet")).toBeVisible();
+  await expect(drawer.getByRole("list", { name: "History" })).toContainText(`${held}, approved by Olu Surplus`);
+
+  // Move to user: capped at what suspense holds for the wallet.
+  await drawer.getByRole("button", { name: "Move to user" }).click();
+  const move = drawer.getByRole("group", { name: `Move money to @${users.surplus}?` });
+  await expect(move.getByLabel("Amount")).toHaveValue("10.00");
+  await move.getByLabel("Amount").fill("10.01");
+  await expect(move).toContainText("Only $10.00 is in suspense for this wallet.");
+  await move.getByLabel("Amount").fill("10");
+  await expect(move.getByRole("cell", { name: `user:@${users.surplus}:available` })).toBeVisible();
+  const moved = await proposeIn(ops, move, "She sent it from her other wallet, see the ticket", "Propose move");
+  await approveAs(owner, moved);
+
+  // Approving the move resolves the case, and the user has the money.
+  await owner.goto(`/admin/recon?case=${cases.surplus}`);
+  const done = owner.getByRole("dialog", { name });
+  await expect(done.locator(".chip").first()).toHaveText("Resolved");
+  expect((await userView(owner, users.surplus)).balance.available).toBe("60000000");
   await owner.context().close();
 });
