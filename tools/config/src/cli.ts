@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
-import { CONFIG_KINDS, CONFIG_SHAPES, isConfigKind, limitsConflictWithRisk, type ConfigKind, type LimitTiers, type RiskSettings } from "@settle/contracts";
-import { createConfigRepo, createDb } from "@settle/persistence";
+import { setConfig } from "@settle/application";
+import { CONFIG_KINDS, CONFIG_SHAPES, isConfigKind, type ConfigKind } from "@settle/contracts";
+import { createDb, createUnitOfWork, type FieldCipher } from "@settle/persistence";
+import type { Logger } from "@settle/ports";
 
 export type CliIo = {
   out(line: string): void;
@@ -40,7 +42,23 @@ function parse(argv: string[], names: readonly string[]): { positional: string[]
   return { positional, values };
 }
 
-class CrossKindConflict extends Error {}
+const quiet: Logger = { info: () => {}, warn: () => {}, error: () => {}, child: () => quiet };
+
+/** Config holds no personal data: proves it, since any use throws. */
+const closedCipher: FieldCipher = {
+  seal: () => {
+    throw new Error("config:set never writes personal data");
+  },
+  open: () => {
+    throw new Error("config:set never reads personal data");
+  },
+  index: () => {
+    throw new Error("config:set never reads personal data");
+  },
+  last4: () => {
+    throw new Error("config:set never reads personal data");
+  },
+};
 
 const json = (v: unknown): string => JSON.stringify(v);
 
@@ -87,30 +105,20 @@ export async function runSet(argv: string[], io: CliIo): Promise<number> {
   if (!url) return fail(io, "DATABASE_URL (the owner connection) is not set");
   const db = createDb(url, { max: 1 });
   try {
-    const result = await db.transaction(async (tx) => {
-      const repo = createConfigRepo(tx);
-      const before = await repo.effective(kind, now).catch(() => null);
-      // The would-be effective set must still satisfy the rule that spans kinds (resolveConfig fails closed
-      // on it, which would stop every quote): check the new value against the other kind in effect then.
-      if (kind === "risk_settings" || kind === "limit_tiers") {
-        const other = await repo.effective(kind === "risk_settings" ? "limit_tiers" : "risk_settings", effectiveFrom).catch(() => null);
-        if (other) {
-          const problem =
-            kind === "risk_settings"
-              ? limitsConflictWithRisk(other.value as LimitTiers, parsed.data as RiskSettings)
-              : limitsConflictWithRisk(parsed.data as LimitTiers, other.value as RiskSettings);
-          if (problem) throw new CrossKindConflict(`${problem} (limit_tiers v${kind === "limit_tiers" ? "new" : other.version} / risk_settings v${kind === "risk_settings" ? "new" : other.version})`);
-        }
-      }
-      const { version } = await repo.insert(kind, parsed.data as never, { effectiveFrom, actor, reason, now });
-      return { before, version };
-    });
-    const old = result.before ? `v${result.before.version} ${json(result.before.value)}` : "none";
-    io.out(`${kind} ${old} → v${result.version} ${json(parsed.data)}`);
+    // The console's own rules, as the owner: the shape's bounds (no `can`), the rule that spans kinds, a scheduled
+    // change refusing another, and one `config:{kind}` audit row (D19).
+    const uow = createUnitOfWork(db, { cipher: closedCipher, log: quiet });
+    const done = await setConfig({ uow, clock: { now: () => now } }, { kind, value: raw, effectiveFrom, actor, reason });
+    if (done.kind !== "ok") {
+      const why = done.kind === "rejected" ? `${done.message} (${done.code})` : "unknown";
+      return fail(io, `${file} was refused: ${why}; nothing written`);
+    }
+    const before = done.value.before;
+    const old = before === null ? "none" : `v${before} ${json((await uow.run((r) => r.config.atVersion(kind, before))).value)}`;
+    io.out(`${kind} ${old} → v${done.value.version} ${json(parsed.data)}`);
     io.out(`effective from ${effectiveFrom.toISOString()}, by ${actor}: ${reason}`);
     return 0;
   } catch (e) {
-    if (e instanceof CrossKindConflict) return fail(io, `${file} would break the config rules: ${e.message}; nothing written`);
     return fail(io, `could not write config (${errorCode(e)})`);
   } finally {
     await db.$client.end().catch(() => undefined);

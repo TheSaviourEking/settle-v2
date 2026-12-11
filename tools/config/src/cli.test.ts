@@ -56,6 +56,16 @@ describe("config:set", () => {
     expect(row?.effective_from).toEqual(NOW);
   });
 
+  it("goes through setConfig: the change is audited, and a kind with a scheduled change refuses another", async () => {
+    expect(await runSet(["fee_schedule", "fee.json", "--actor", "ada", "--reason", "launch fee", "--effective-from", "2026-12-01T00:00:00Z"], io())).toBe(0);
+    const [audit] = await t.owner`select actor, action, category, before, after, note from ops_audit`;
+    expect(audit).toMatchObject({ actor: "ada", action: "config:fee_schedule", category: "FEE", before: "0.80%", after: "1.00%", note: "launch fee" });
+    await writeFile(join(dir, "fee2.json"), JSON.stringify({ cashoutFeeBps: 90 }));
+    expect(await runSet(["fee_schedule", "fee2.json", "--actor", "ada", "--reason", "x"], io())).toBe(1);
+    expect(err.join("\n")).toContain("scheduled");
+    expect(await count()).toBe(5);
+  });
+
   it("accepts --effective-from", async () => {
     const code = await runSet(["fee_schedule", "fee.json", "--actor", "ada", "--reason", "later", "--effective-from", "2027-01-01T00:00:00Z"], io());
     expect(code).toBe(0);

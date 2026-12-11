@@ -45,5 +45,35 @@ export function createConfigRepo(tx: Tx): ConfigRepo {
       if (!row) throw new Error("config insert returned no row");
       return { version: row.version };
     },
+
+    async history(kind, limit) {
+      return tx
+        .select({
+          version: configVersions.version,
+          value: configVersions.value,
+          effectiveFrom: configVersions.effectiveFrom,
+          actor: configVersions.actor,
+          reason: configVersions.reason,
+          createdAt: configVersions.createdAt,
+        })
+        .from(configVersions)
+        .where(eq(configVersions.kind, kind))
+        .orderBy(desc(configVersions.version))
+        .limit(limit);
+    },
+
+    async pendingScheduled(kind, now) {
+      const [top] = await tx
+        .select({ version: configVersions.version, effectiveFrom: configVersions.effectiveFrom })
+        .from(configVersions)
+        .where(eq(configVersions.kind, kind))
+        .orderBy(desc(configVersions.version))
+        .limit(1);
+      return top && top.effectiveFrom.getTime() > now.getTime() ? top : null;
+    },
+
+    async lockKind(kind) {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`config:${kind}`}, 0))`);
+    },
   };
 }

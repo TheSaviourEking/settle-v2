@@ -74,7 +74,7 @@ export const CONFIG_EDITABLE: readonly ConfigEditable[] = [
   row("fee_schedule", ["cashoutFeeBps"], "Cash-out fee", "Taken from the amount cashed out. Shown to users as an amount.", "bps", 0, 500),
   row("risk_settings", ["minCashoutUsd"], "Minimum cash-out", "Smallest cash-out a user can start.", "usd", 0.01, USD_MAX),
   row("risk_settings", ["minSendUsd"], "Minimum send", "Smallest amount a user can send.", "usd", 0.01, USD_MAX),
-  row("risk_settings", ["quoteTtlSeconds"], "Quote lifetime", "How long a cash-out rate holds before it is quoted again.", "seconds", 0, 86_400),
+  row("risk_settings", ["quoteTtlSeconds"], "Quote lifetime", "How long a cash-out rate holds before it is quoted again.", "seconds", 30, 86_400),
   ...tierRows("1"),
   ...tierRows("2"),
   ...tierRows("3"),

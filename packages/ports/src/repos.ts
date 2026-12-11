@@ -496,14 +496,23 @@ export interface ConfigRepo {
    */
   atVersion<K extends ConfigKind>(kind: K, version: number): Promise<Versioned<ConfigValue<K>>>;
   /**
-   * Appends the next version of `kind` (validated against its shape). The app role cannot do this:
-   * only the owner CLI (`pnpm config:set`) holds the privilege.
+   * Appends the next version of `kind` (validated against its shape). The app role cannot do this: only the owner
+   * CLI (`pnpm config:set`) and the admin role (the console), both through `setConfig`.
    */
   insert<K extends ConfigKind>(
     kind: K,
     value: ConfigValue<K>,
     meta: { effectiveFrom: Date; actor: string; reason: string; now: Date },
   ): Promise<{ version: number }>;
+  /** The newest `limit` versions of `kind`, newest first, as stored (not re-parsed), with who set each, why and when. */
+  history(kind: ConfigKind, limit: number): Promise<Array<Versioned<unknown> & { effectiveFrom: Date; actor: string; reason: string; createdAt: Date }>>;
+  /**
+   * The version of `kind` scheduled for later: the highest version, when its `effectiveFrom` is after `now`. A version
+   * superseded by a higher one is never pending (`effective` picks the highest version). Null when nothing is scheduled.
+   */
+  pendingScheduled(kind: ConfigKind, now: Date): Promise<{ version: number; effectiveFrom: Date } | null>;
+  /** Serialises writers of `kind` until the transaction ends, so what was checked before `insert` still holds at it. */
+  lockKind(kind: ConfigKind): Promise<void>;
 }
 
 /** A cash-out quote as stored: the exact figures the person was shown, and the config versions they were decided under. */

@@ -53,6 +53,33 @@ describe("configRepo", () => {
     await expect(t.uow.run((r) => r.config.atVersion("limit_tiers", 2))).rejects.toBeInstanceOf(ConfigMissingError);
   });
 
+  it("history lists versions newest first with who, why and when, up to the limit", async () => {
+    await seed();
+    await asOwner(async (r) => {
+      await r.insert("fee_schedule", { cashoutFeeBps: 90 }, { actor: "ada", reason: "raise", now: NOW, effectiveFrom: at("2026-11-01T00:00:00Z") });
+      await r.insert("fee_schedule", { cashoutFeeBps: 100 }, { actor: "bo", reason: "later", now: NOW, effectiveFrom: at("2026-12-01T00:00:00Z") });
+    });
+    const h = await t.adminUow.run((r) => r.config.history("fee_schedule", 2));
+    expect(h).toEqual([
+      { version: 3, value: { cashoutFeeBps: 100 }, effectiveFrom: at("2026-12-01T00:00:00Z"), actor: "bo", reason: "later", createdAt: NOW },
+      { version: 2, value: { cashoutFeeBps: 90 }, effectiveFrom: at("2026-11-01T00:00:00Z"), actor: "ada", reason: "raise", createdAt: NOW },
+    ]);
+    expect(await t.adminUow.run((r) => r.config.history("limit_tiers", 10))).toHaveLength(1);
+  });
+
+  it("pendingScheduled is the highest version when it is still in the future, else null", async () => {
+    await seed();
+    expect(await t.adminUow.run((r) => r.config.pendingScheduled("fee_schedule", NOW))).toBeNull();
+    await asOwner((r) => r.insert("fee_schedule", { cashoutFeeBps: 100 }, { actor: "ada", reason: "x", now: NOW, effectiveFrom: at("2026-12-01T00:00:00Z") }));
+    expect(await t.adminUow.run((r) => r.config.pendingScheduled("fee_schedule", NOW))).toEqual({ version: 2, effectiveFrom: at("2026-12-01T00:00:00Z") });
+    // Once its time comes it is no longer pending.
+    expect(await t.adminUow.run((r) => r.config.pendingScheduled("fee_schedule", at("2026-12-01T00:00:00Z")))).toBeNull();
+    // A later version effective now supersedes it: it is no longer the highest, so nothing is pending.
+    await asOwner((r) => r.insert("fee_schedule", { cashoutFeeBps: 90 }, { actor: "ada", reason: "x", now: NOW, effectiveFrom: NOW }));
+    expect(await t.adminUow.run((r) => r.config.pendingScheduled("fee_schedule", NOW))).toBeNull();
+    expect(await t.adminUow.run((r) => r.config.pendingScheduled("limit_tiers", NOW))).toBeNull();
+  });
+
   it("rejects a value with an unknown key", async () => {
     await seed();
     const bad = { cashoutFeeBps: 80, extra: 1 } as never;

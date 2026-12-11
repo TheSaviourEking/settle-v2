@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@settle/application": "workspace:*",
     "@settle/contracts": "workspace:*",
     "@settle/persistence": "workspace:*",
     "postgres": "3.4.7"

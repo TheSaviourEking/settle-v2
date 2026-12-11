@@ -486,6 +486,9 @@ importers:
 
   tools/config:
     dependencies:
+      '@settle/application':
+        specifier: workspace:*
+        version: link:../../packages/application
       '@settle/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
