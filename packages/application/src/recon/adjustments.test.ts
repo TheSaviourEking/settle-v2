@@ -1,9 +1,10 @@
-import { newId, usd, type AdminActor, type AdminRole, type Outcome, type Usd } from "@settle/contracts";
+import { newId, usd, type AdminRole, type Outcome, type Usd } from "@settle/contracts";
 import { holder, transferReserveEntry, userAvailable, userReserved, type AdjustmentSpec } from "@settle/domain";
 import { FixedClock } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
 import type { Repos, UnitOfWork } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
+import type { AdminCaller } from "../admin/auth.js";
 import { resolveReconCase } from "../admin/userActions.js";
 import { cancelAdjustment, decideAdjustment, proposeAdjustment } from "./adjustments.js";
 
@@ -20,13 +21,15 @@ const HOLDER = holder("fake", "acct-ada", "USDC");
 const $ = (dollars: number): Usd => usd(BigInt(Math.round(dollars * 1_000_000)));
 const RISK = { driftToleranceBps: 50, quoteTtlSeconds: 60, depositGraceSeconds: 1800, fundingStaleSeconds: 120, slowNoticeSeconds: 120, minCashoutUsd: "1.00", sendFeeBufferBps: 15000, sendFeeMinUsd: "0.10", minSendUsd: "1.00", sendStaleSeconds: 120, sendResolveSeconds: 86400, withdrawCoolingOffSeconds: 86400, recoveryHoldSeconds: 86400, recoveryAttemptSeconds: 1800, notMeTokenTtlSeconds: 2592000, bvnMinConfidence: 90, sanctionsMinAddresses: 1000, sanctionsMaxDropPct: 20 };
 
-const actor = (adminId: string, role: AdminRole, sessionId = `session-${adminId.slice(-2)}`): AdminActor => ({
+/** A session with sudo until long after any test's clock. */
+const actor = (adminId: string, role: AdminRole, sessionId = `session-${adminId.slice(-2)}`): AdminCaller => ({
   adminId,
   role,
   name: `admin ${adminId.slice(-2)}`,
   sessionId,
   requestId: `req-${adminId.slice(-2)}`,
   auth: "platform",
+  sudoUntil: new Date("2100-01-01T00:00:00Z"),
 });
 const MAKER_A = actor(MAKER, "operations");
 const CHECKER_A = actor(CHECKER, "operations");
@@ -793,5 +796,24 @@ describe("adjustments: never take the fee wallet or a holder below zero", () => 
     const serial = await propose({ template: "fee_wallet_sweep", amount: $(1) });
     expect(code(await approve(serial))).toBe("ADJUSTMENT_INSUFFICIENT");
     expect(await entries()).toEqual([]);
+  });
+});
+
+describe("adjustments: sudo", () => {
+  const lapsed = (a: AdminCaller): AdminCaller => ({ ...a, sudoUntil: new Date(NOW.getTime() - 1) });
+
+  it("proposing needs a fresh passkey check", async () => {
+    expect(code(await proposeAdjustment(deps(), lapsed(MAKER_A), { spec: credit(), reason: "missed deposit" }))).toBe("ADMIN_SUDO_REQUIRED");
+    expect(await t.owner`select id from adjustments`).toEqual([]);
+  });
+
+  it("deciding needs a fresh passkey check, before an expiry is even recorded", async () => {
+    const serial = await propose();
+    expect(code(await decideAdjustment(deps(), lapsed(CHECKER_A), { serial, decision: "approve", note: "checked" }))).toBe("ADMIN_SUDO_REQUIRED");
+    expect(code(await decideAdjustment(deps(), lapsed(CHECKER_A), { serial, decision: "reject", note: "no" }))).toBe("ADMIN_SUDO_REQUIRED");
+    clock.advance(8 * DAY);
+    expect(code(await decideAdjustment(deps(), lapsed(CHECKER_A), { serial, decision: "reject", note: "no" }))).toBe("ADMIN_SUDO_REQUIRED");
+    expect(await row(serial)).toMatchObject({ status: "proposed" });
+    expect(await audits()).toHaveLength(1);
   });
 });

@@ -12,6 +12,7 @@ import {
   type AdjustmentSpec,
 } from "@settle/domain";
 import type { Adjustment, AdjustmentTemplate, AuditRow, Clock, ReconCase, ReconCaseEventKind, Repos, StoredAdjustmentSpec, UnitOfWork } from "@settle/ports";
+import { sudoLapsed, type AdminCaller } from "../admin/auth.js";
 import { checkNote } from "../compliance/notices.js";
 
 /** A proposal this old or older can no longer be decided: the next decision marks it cancelled (`expired`). */
@@ -64,6 +65,8 @@ function noteOf(raw: string): { note: string } | { refused: Outcome<never> } {
   if (c.error === "pii") return { refused: rejected("ADMIN_REASON_PII", "Name things by id: the reason must not carry a number, a date or an email address.") };
   return { refused: rejected("ADMIN_REASON_REQUIRED", "Give a reason of at most 500 characters.") };
 }
+
+const sudoAgain = (): Outcome<never> => rejected("ADMIN_SUDO_REQUIRED", "Confirm it's you with your passkey, then try again.");
 
 /** Appends an adjustment event to the adjustment's case, when it is linked to one. */
 async function caseEvent(r: Repos, adj: Adjustment, at: Date, actor: string, event: ReconCaseEventKind, detail: Record<string, unknown> = {}): Promise<void> {
@@ -204,7 +207,8 @@ async function lockedOriginal(r: Repos, idOrSerial: string): Promise<Adjustment 
 }
 
 /**
- * The maker's step (D9): records a `proposed` adjustment. Needs `adjustments.propose` (the session's role), a reason
+ * The maker's step (D9): records a `proposed` adjustment. Needs `adjustments.propose` (the session's role), a sudo
+ * session (`ADMIN_SUDO_REQUIRED`), a reason
  * that passes `checkNote`, an amount within `adjustmentMaxUsd`, and every account the spec names (a user's available
  * balance, a holder) existing. A `reverse` names an approved, posted adjustment that is not a reversal and has no live
  * reversal (refused `ADJUSTMENT_NOT_PENDING`), and is linked to its original's case. `holder_surplus` and
@@ -217,13 +221,15 @@ async function lockedOriginal(r: Repos, idOrSerial: string): Promise<Adjustment 
  */
 export async function proposeAdjustment(
   deps: AdjustmentDeps,
-  a: AdminActor,
+  a: AdminCaller,
   i: { spec: ProposedSpec; reconCaseSerial?: string; reason: string },
 ): Promise<Outcome<{ serial: string }>> {
   if (!can(a.role, "adjustments.propose")) return rejected("ADMIN_FORBIDDEN", "Your role cannot propose adjustments.");
+  const at = deps.clock.now();
+  // The route asks for sudo too; checked here as well (defence in depth).
+  if (sudoLapsed(a, at)) return sudoAgain();
   const reason = noteOf(i.reason);
   if ("refused" in reason) return reason.refused;
-  const at = deps.clock.now();
   const id = newId();
   return deps.uow.run(async (r): Promise<Outcome<{ serial: string }>> => {
     let spec: StoredAdjustmentSpec;
@@ -299,8 +305,8 @@ export async function proposeAdjustment(
 }
 
 /**
- * The checker's step (D9). A session whose role may not `adjustments.approve` is refused (`ADMIN_FORBIDDEN`) before
- * anything is read. Then, in one transaction under the adjustment's row lock:
+ * The checker's step (D9). A session whose role may not `adjustments.approve` is refused (`ADMIN_FORBIDDEN`), and a
+ * session whose sudo has lapsed `ADMIN_SUDO_REQUIRED`, before anything is read. Then, in one transaction under the adjustment's row lock:
  * 1. Only a `proposed` adjustment (`ADJUSTMENT_NOT_PENDING`).
  * 2. One proposed `ADJUSTMENT_EXPIRY_MS` ago or more is marked `cancelled` (no decider, note `expired`), with
  *    `adjustment_cancelled` on its case and an `adjustment:expire` audit row, both as `system` (the triggering admin
@@ -323,16 +329,17 @@ export async function proposeAdjustment(
  */
 export async function decideAdjustment(
   deps: AdjustmentDeps,
-  a: AdminActor,
+  a: AdminCaller,
   i: { serial: string; decision: "approve" | "reject"; note: string },
 ): Promise<Outcome<{ status: "approved" | "rejected"; entryId?: string }>> {
-  // The session's role first: a caller who may not decide must not even commit an expiry. The role is read again
-  // from the database below.
+  // The session's role and sudo first: a caller who may not decide must not even commit an expiry. The role is read
+  // again from the database below.
   if (!can(a.role, "adjustments.approve")) return rejected("ADMIN_FORBIDDEN", "Your role cannot decide adjustments.");
+  const at = deps.clock.now();
+  if (sudoLapsed(a, at)) return sudoAgain();
   const decision = noteOf(i.note);
   if ("refused" in decision) return decision.refused;
   const { note } = decision;
-  const at = deps.clock.now();
   return deps.uow.run(async (r): Promise<Outcome<{ status: "approved" | "rejected"; entryId?: string }>> => {
     const adj = await r.adjustments.forUpdate(i.serial);
     if (!adj) return rejected("NOT_FOUND", `There is no adjustment ${i.serial}.`);

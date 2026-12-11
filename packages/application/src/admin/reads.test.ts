@@ -367,10 +367,12 @@ describe("a surplus case's suspense", () => {
       return { surplus: surplus.serial, surplus2: surplus2.serial, short: short.serial };
     });
     const adeps = { uow: t.adminUow, clock: new FixedClock(NOW) };
+    // Adjustments need sudo; the reads do not.
+    const sudo = (a: AdminCaller): AdminCaller => ({ ...a, sudoUntil: new Date(NOW.getTime() + 300_000) });
     const posted = async (spec: AdjustmentSpec, reconCaseSerial: string) => {
-      const p = await proposeAdjustment(adeps, maker, { spec, reason: "missed deposit", reconCaseSerial });
+      const p = await proposeAdjustment(adeps, sudo(maker), { spec, reason: "missed deposit", reconCaseSerial });
       if (p.kind !== "ok") throw new Error(JSON.stringify(p));
-      const d = await decideAdjustment(adeps, checker, { serial: p.value.serial, decision: "approve", note: "checked" });
+      const d = await decideAdjustment(adeps, sudo(checker), { serial: p.value.serial, decision: "approve", note: "checked" });
       if (d.kind !== "ok") throw new Error(JSON.stringify(d));
       return p.value.serial;
     };
