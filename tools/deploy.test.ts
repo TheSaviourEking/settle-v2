@@ -287,7 +287,8 @@ describe("Caddy: the admin console", () => {
       expect(d.map((x) => x.line), host).toEqual(["import site", "handle_path /api/admin/*", "@console path /admin* /_next/*", "handle @console", "handle"]);
       expect(d[1]?.inner, host).toBe(`reverse_proxy admin-api-${env}:4001`);
       expect(d[3]?.inner, host).toBe(`reverse_proxy web-${env}:3000`);
-      expect(d[4]?.inner, host).toBe("redir /admin");
+      // `redir /admin` alone would read /admin as a path matcher with no target: Caddy refuses to load it.
+      expect(d[4]?.inner, host).toBe("redir * /admin");
     }
   });
 
@@ -305,6 +306,47 @@ describe("Caddy: the admin console", () => {
       for (const d of topDirectives(b.body)) expect(d.line, `${b.label}: ${d.line}`).not.toMatch(/^(respond|redir)\b/);
     }
   });
+
+  it("caddy:2.10.2 loads the Caddyfile and routes each host in the intended order, when docker and that image are here", async () => {
+    // Never pulls: without docker or the image locally, the structural checks above still hold.
+    const probe = await run("docker", ["image", "inspect", "caddy:2.10.2"]).catch(() => ({ status: 1, stdout: "", stderr: "" }));
+    if (probe.status !== 0) return;
+    const hosts = { PROD_HOST: "v2.example.test", STAGING_HOST: "v2-staging.example.test", PROD_ADMIN_HOST: "admin.example.test", STAGING_ADMIN_HOST: "v2-staging-admin.example.test" };
+    const r = await run(
+      "docker",
+      ["run", "--rm", ...Object.entries(hosts).flatMap(([k, v]) => ["-e", `${k}=${v}`]), "-v", `${resolve(root, "deploy")}:/etc/caddy:ro`, "caddy:2.10.2", "caddy", "adapt", "--config", "/etc/caddy/Caddyfile"],
+      { env: { PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "" } },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    const routes = JSON.parse(r.stdout).apps.http.servers.srv0.routes as any[];
+    /** One host's grouped (mutually exclusive) handle routes, in order: "path -> what it does". */
+    const order = (host: string): string[] => {
+      const site = routes.find((x) => x.match?.[0]?.host?.includes(host));
+      const subs = (site?.handle?.[0]?.routes ?? []) as any[];
+      const flat = (h: any): any[] => (h.handler === "subroute" ? h.routes.flatMap((y: any) => y.handle.flatMap(flat)) : [h]);
+      return subs
+        .filter((x) => x.group)
+        .map((x) => {
+          const did = x.handle.flatMap(flat).filter((h: any) => h.handler !== "rewrite")[0];
+          const what = did.handler === "reverse_proxy" ? did.upstreams[0].dial : `${did.status_code}${did.headers?.Location ? ` ${did.headers.Location[0]}` : ""}`;
+          return `${(x.match?.[0]?.path ?? ["*"]).join(" ")} -> ${what}`;
+        });
+    };
+    for (const env of ["production", "staging"] as const) {
+      const p = env === "production" ? "" : "v2-staging-";
+      expect(order(`${p}admin.example.test`), env).toEqual([
+        `/api/admin/* -> admin-api-${env}:4001`,
+        `/admin* /_next/* -> web-${env}:3000`,
+        "* -> 302 /admin",
+      ]);
+      expect(order(env === "production" ? "v2.example.test" : "v2-staging.example.test"), env).toEqual([
+        "/api/admin/* -> 404",
+        "/admin* -> 404",
+        `/api/* -> api-${env}:4000`,
+        `* -> web-${env}:3000`,
+      ]);
+    }
+  }, 60_000);
 
   it("the caddy compose requires PROD_ADMIN_HOST and STAGING_ADMIN_HOST", async () => {
     const env = yaml("deploy/caddy/compose.yml").services.caddy.environment;
@@ -336,6 +378,25 @@ describe("images", () => {
     expect(read("apps/api/Dockerfile")).toMatch(/pnpm.*deploy.*--prod/);
     // persistence is a workspace dependency of the worker, so its dist and migrations ship with it.
     expect(read("apps/worker/Dockerfile")).toMatch(/migrations/);
+  });
+
+  it("the api image carries admin-api: the WebAuthn adapter as a runtime dependency and dist/admin/main.js", async () => {
+    const dockerfile = read("apps/api/Dockerfile");
+    // Builds @settle/api and every workspace package it depends on, then ships its production dependencies.
+    expect(dockerfile).toMatch(/turbo build --filter=@settle\/api\.\.\./);
+    expect(dockerfile).toMatch(/--filter @settle\/api deploy --prod/);
+    const pkg = JSON.parse(read("apps/api/package.json"));
+    expect(pkg.dependencies["@settle/adapter-webauthn"]).toBe("workspace:*");
+    expect(pkg.devDependencies?.["@settle/adapter-webauthn"]).toBeUndefined();
+    expect(JSON.parse(read("packages/adapter-webauthn/package.json")).dependencies["@simplewebauthn/server"]).toMatch(/^\d+\.\d+\.\d+$/);
+    // src/admin/main.ts compiles to dist/admin/main.js (rootDir src, outDir dist), which compose runs.
+    expect(existsSync(resolve(root, "apps/api/src/admin/main.ts"))).toBe(true);
+    const tsconfig = JSON.parse(read("apps/api/tsconfig.json"));
+    expect(tsconfig.compilerOptions).toMatchObject({ rootDir: "src", outDir: "dist" });
+    expect(JSON.stringify(JSON.parse(read("apps/api/tsconfig.build.json")).exclude ?? [])).not.toMatch(/admin/);
+    expect(yaml("deploy/compose.yml").services["admin-api"].command).toEqual(["node", "dist/admin/main.js"]);
+    // The build context keeps the adapter's source (only its fixtures and tests are ignored).
+    expect(read(".dockerignore")).not.toMatch(/webauthn|^packages\b/m);
   });
 
   it("the web image is Next's standalone output", async () => {
@@ -604,7 +665,11 @@ describe("scripts/deploy.sh", () => {
  * with stub git and docker on PATH. `fail` makes the stub docker exit 1 on the first call matching it.
  * Returns the docker calls (each with the SETTLE_TAG, SETTLE_APP_TAG and MIGRATE_ARGS it saw).
  */
-async function remoteRun(env: "staging" | "production", opts: { fail?: RegExp; dotenv?: string } = {}): Promise<{ status: number | null; out: string; err: string; calls: string[] }> {
+type AdminPrereq = "admin.env" | "PROD_ADMIN_HOST" | "STAGING_ADMIN_HOST";
+async function remoteRun(
+  env: "staging" | "production",
+  opts: { fail?: RegExp; dotenv?: string; omit?: AdminPrereq[]; emptyHost?: AdminPrereq } = {},
+): Promise<{ status: number | null; out: string; err: string; calls: string[] }> {
   const script = read("scripts/deploy.sh");
   const body = /cat <<'REMOTE'\n([\s\S]*?)\nREMOTE\n/.exec(script)?.[1];
   if (!body) throw new Error("no REMOTE heredoc in deploy.sh");
@@ -612,7 +677,15 @@ async function remoteRun(env: "staging" | "production", opts: { fail?: RegExp; d
   try {
     const repo = join(dir, "srv", env, "repo");
     mkdirSync(join(repo, "deploy"), { recursive: true });
-    writeFileSync(join(repo, "deploy/.env"), opts.dotenv ?? "STAGING_HOST=s.example.test\nPROD_HOST=p.example.test\n");
+    // What the admin console needs on the host (D28): its env file and both admin hosts in deploy/.env.
+    const omit = new Set(opts.omit ?? []);
+    const adminHosts = (["STAGING_ADMIN_HOST", "PROD_ADMIN_HOST"] as const)
+      .filter((k) => !omit.has(k))
+      .map((k) => `${k}=${opts.emptyHost === k ? "" : `${k.startsWith("PROD") ? "p" : "s"}a.example.test`}\n`)
+      .join("");
+    writeFileSync(join(repo, "deploy/.env"), (opts.dotenv ?? "STAGING_HOST=s.example.test\nPROD_HOST=p.example.test\n") + adminHosts);
+    mkdirSync(join(repo, "deploy/env"));
+    if (!omit.has("admin.env")) writeFileSync(join(repo, `deploy/env/${env}.admin.env`), "ADMIN_RP_ID=\n");
     const bin = join(dir, "bin");
     mkdirSync(bin);
     const log = join(dir, "calls.log");
@@ -704,6 +777,44 @@ describe("deploy.sh on the host (stub git and docker)", () => {
     const prodFakes = await remoteRun("production", { dotenv: "MIGRATE_ARGS=--with-fakes\n" });
     expect(prodFakes.status).not.toBe(0);
     expect(prodFakes.err).toMatch(/--with-fakes/);
+  });
+});
+
+describe("deploy.sh preflight: the admin console's host prerequisites", () => {
+  it.each([
+    ["admin.env", /deploy\/env\/staging\.admin\.env/],
+    ["PROD_ADMIN_HOST", /PROD_ADMIN_HOST/],
+    ["STAGING_ADMIN_HOST", /STAGING_ADMIN_HOST/],
+  ] as const)("refuses before fetching or building when %s is missing, and says which", async (missing, says) => {
+    const r = await remoteRun("staging", { omit: [missing] });
+    expect(r.status).toBe(2);
+    expect(r.err).toMatch(says);
+    expect(r.err).toMatch(/deploy\/\.env|deploy\/env/);
+    // Nothing touched: no build, no migrate, no up.
+    expect(r.calls).toEqual([]);
+  });
+
+  it("an empty admin host counts as missing", async () => {
+    const r = await remoteRun("production", { emptyHost: "PROD_ADMIN_HOST" });
+    expect(r.status).toBe(2);
+    expect(r.err).toMatch(/PROD_ADMIN_HOST/);
+    expect(r.calls).toEqual([]);
+    // Only a comment after the = is still empty.
+    const commented = await remoteRun("staging", { dotenv: "STAGING_ADMIN_HOST=   # set before the first deploy\n", omit: ["STAGING_ADMIN_HOST"] });
+    expect(commented.status).toBe(2);
+    expect(commented.err).toMatch(/STAGING_ADMIN_HOST/);
+  });
+
+  it("names every missing prerequisite at once, with the environment's own admin env file", async () => {
+    const r = await remoteRun("production", { omit: ["admin.env", "PROD_ADMIN_HOST", "STAGING_ADMIN_HOST"] });
+    expect(r.status).toBe(2);
+    for (const n of ["deploy/env/production.admin.env", "PROD_ADMIN_HOST", "STAGING_ADMIN_HOST"]) expect(r.err, n).toContain(n);
+  });
+
+  it("with all three present the deploy goes on to build and migrate", async () => {
+    const r = await remoteRun("staging");
+    expect(r.status, r.err).toBe(0);
+    expect(r.calls.some((x) => /run --rm migrate/.test(x))).toBe(true);
   });
 });
 
@@ -913,6 +1024,31 @@ describe("docs", () => {
     const adr = read("docs/adr/0010-hosting-and-environments.md");
     for (const n of ["SETTLE_ENV", "single point of failure", "Caddy", "WAL-G", "SSH", "ZeptoMail", "Brevo", "SES", "OnSwitch", "KMS"]) {
       expect(adr, n).toContain(n);
+    }
+  });
+
+  it("Phase 6: ADR 0014 and the reconciliation and admin runbooks say what the brief requires; staging hosts are v2-staging", async () => {
+    const adr = read("docs/adr/0014-reconciliation-adjustments-and-admin.md");
+    for (const n of ["two runs", "settle_admin_login", "passkey", "ops_audit", "CONFIG_SCHEDULE_PENDING", "kill", "maker", "per-user and percentage", "PAYOUT_NOT_FOUND"]) {
+      expect(adr, n).toContain(n);
+    }
+    const recon = read("docs/runbooks/reconciliation.md");
+    for (const n of ["never post an adjustment to make a case go away", "wallet_shortfall", "partial", "abandoned", "holder_surplus", "debit_user", "$100.00", "system", "initiated_at"]) {
+      expect(recon.toLowerCase(), n).toContain(n.toLowerCase());
+    }
+    const admin = read("docs/runbooks/admin.md");
+    for (const n of ["ops:admin:invite", "alert:true", "v2-staging-admin.settleme.cash", "admin.settleme.cash", "#t=", "DATABASE_ADMIN_PASSWORD", "redir * /admin", "new email"]) {
+      expect(admin, n).toContain(n);
+    }
+    const server = read("docs/runbooks/server.md");
+    const deploy = read("docs/runbooks/deploy.md");
+    for (const n of ["STAGING_ADMIN_HOST", "PROD_ADMIN_HOST", "admin-api", "192m", "DATABASE_ADMIN_URL", "ADMIN_ORIGIN", "ADMIN_RP_ID", "Dallas"]) {
+      expect(server, n).toContain(n);
+    }
+    for (const n of ["v2-staging.settleme.cash/admin", "caddy:2.10.2", "caddy adapt", ".admin.env"]) expect(deploy, n).toContain(n);
+    // V2 staging is v2-staging.settleme.cash: no bare staging.settleme.cash host is left as a V2 host.
+    for (const [name, text] of [["server.md", server], ["deploy.md", deploy]] as const) {
+      expect(text.replaceAll("V1's staging plan claims `staging.settleme.cash`", ""), name).not.toMatch(/(?<![\w-])staging\.settleme\.cash/);
     }
   });
 

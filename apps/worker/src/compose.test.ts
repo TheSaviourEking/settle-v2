@@ -1,7 +1,7 @@
 import { deriveEvmAddress } from "@settle/adapter-evm";
 import { provisionWallet } from "@settle/application";
 import { loadEnv, type Env } from "@settle/config";
-import { newId } from "@settle/contracts";
+import { newId, ngn, usd } from "@settle/contracts";
 import { createLogger } from "@settle/observability";
 import { migrateFakes } from "@settle/persistence/fake-schema";
 import { useTestDb } from "@settle/persistence/testing";
@@ -14,6 +14,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { composeWorker } from "./compose.js";
 import { TRANSFER_SEND_MAX_ATTEMPTS } from "./handlers/transferSend.js";
 import { runOutboxOnce } from "./loops/outbox.js";
+import { createMonitors } from "./loops/monitors.js";
+import { createReconTick } from "./loops/recon.js";
 import { HOSTS, providerFetch, SDN_LAST_MODIFIED } from "./testing/providerFetch.js";
 
 // Every connection composeWorker opens goes through createDb: record the URLs it is handed.
@@ -74,6 +76,14 @@ const REAL: Record<string, string> = {
 /** Synthetic identity provider keys: with both, identity checks and person screening are real. */
 const KYC = { KYC_API_KEY: "synthetic-kyc-secret-key", KYC_APP_ID: "synthetic-kyc-app-id" };
 const env = (src: Record<string, string>): Env => loadEnv(src);
+
+/** Version 1 of every config kind, in effect since 1970. */
+const SEED = [
+  ["fee_schedule", '{"cashoutFeeBps": 80}'],
+  ["limit_tiers", '{"tiers": {"1": {"dailyUsd": "200.00", "perTxUsd": "200.00", "inDailyUsd": "1000.00"}, "2": {"dailyUsd": "2000.00", "perTxUsd": "2000.00", "inDailyUsd": "10000.00"}, "3": {"dailyUsd": "10000.00", "perTxUsd": "10000.00", "inDailyUsd": "50000.00"}}}'],
+  ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00", "sendFeeBufferBps": 15000, "sendFeeMinUsd": "0.10", "minSendUsd": "1.00", "sendStaleSeconds": 120, "sendResolveSeconds": 86400, "withdrawCoolingOffSeconds": 86400, "recoveryHoldSeconds": 86400, "recoveryAttemptSeconds": 1800, "notMeTokenTtlSeconds": 2592000, "bvnMinConfidence": 90, "sanctionsMinAddresses": 1000, "sanctionsMaxDropPct": 20}'],
+  ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false, "tier2Enabled": true, "tier3Enabled": false, "recoveryEnabled": true, "tier2RequiresBvn": true}'],
+] as const;
 
 const t = useTestDb();
 // Nothing in this file may reach the network: only the injected fetch answers.
@@ -396,12 +406,6 @@ describe("composeWorker feature-flag overlay", () => {
   beforeAll(async () => {
     await migrateFakes(t.ownerUrl);
   });
-  const SEED = [
-    ["fee_schedule", '{"cashoutFeeBps": 80}'],
-    ["limit_tiers", '{"tiers": {"1": {"dailyUsd": "200.00", "perTxUsd": "200.00", "inDailyUsd": "1000.00"}, "2": {"dailyUsd": "2000.00", "perTxUsd": "2000.00", "inDailyUsd": "10000.00"}, "3": {"dailyUsd": "10000.00", "perTxUsd": "10000.00", "inDailyUsd": "50000.00"}}}'],
-    ["risk_settings", '{"driftToleranceBps": 50, "quoteTtlSeconds": 60, "depositGraceSeconds": 1800, "fundingStaleSeconds": 120, "slowNoticeSeconds": 120, "minCashoutUsd": "1.00", "sendFeeBufferBps": 15000, "sendFeeMinUsd": "0.10", "minSendUsd": "1.00", "sendStaleSeconds": 120, "sendResolveSeconds": 86400, "withdrawCoolingOffSeconds": 86400, "recoveryHoldSeconds": 86400, "recoveryAttemptSeconds": 1800, "notMeTokenTtlSeconds": 2592000, "bvnMinConfidence": 90, "sanctionsMinAddresses": 1000, "sanctionsMaxDropPct": 20}'],
-    ["feature_flags", '{"payoutsPaused": false, "offrampFromAccount": false, "sendsPaused": false, "withdrawalsEnabled": false, "tier2Enabled": true, "tier3Enabled": false, "recoveryEnabled": true, "tier2RequiresBvn": true}'],
-  ] as const;
   const paused = async (u: { run: (fn: (r: import("@settle/ports").Repos) => Promise<unknown>) => Promise<unknown> }) =>
     ((await u.run((r) => r.config.effective("feature_flags", new Date()))) as { value: { payoutsPaused: boolean } }).value.payoutsPaused;
 
@@ -444,6 +448,81 @@ describe("composeWorker alerting", () => {
       }
     } finally {
       out.mockRestore();
+    }
+  });
+});
+
+describe("composeWorker recon and monitors", () => {
+  /** A completed payout of $50.00 that turned terminal 20 minutes ago: due for the provider check (D2.5). */
+  async function completedPayout(deps: Awaited<ReturnType<typeof composeWorker>>["deps"], userId: string): Promise<string> {
+    const now = new Date();
+    const payoutId = newId();
+    const quoteId = newId();
+    await deps.uow.run((r) =>
+      r.accounts.insertBankAccount({ userId, bankCode: "058", accountNumber: "0123456789", accountName: "ADA OKONKWO", verified: true, now }),
+    );
+    const [bank] = await t.owner<{ id: string }[]>`select id from bank_accounts where user_id = ${userId}`;
+    if (!bank) throw new Error("no bank account");
+    const versions = { feeVersion: 1, riskVersion: 1, limitsVersion: 1 };
+    await deps.uow.run(async (r) => {
+      await r.payouts.insertQuote({
+        id: quoteId, userId, bankAccountId: bank.id, amountUsd: usd(50_000_000n), feeBps: 80, feeUsd: usd(400_000n), providerRate: "1416.74",
+        effectiveRate: "1416.74", ngnGrossKobo: ngn(7_025_370n), feeNgnKobo: ngn(0n), ngnNetKobo: ngn(7_025_370n),
+        expiresAt: new Date(now.getTime() + 60_000), providerExpiresAt: new Date(now.getTime() + 60_000), createdAt: now, ...versions,
+      });
+      await r.payouts.insert({
+        id: payoutId, userId, serial: `STL-${randomBytes(4).toString("hex").toUpperCase()}`, quoteId, bankAccountId: bank.id, bankLabel: "GTBank 6789",
+        amountUsd: usd(50_000_000n), feeUsd: usd(400_000n), feeBps: 80, ngnNetKobo: ngn(7_025_370n), effectiveRate: "1416.74",
+        fundingMode: "deposit_address", createdAt: now, ...versions,
+      });
+    });
+    await t.owner`update payouts set state = 'completed', updated_at = ${new Date(now.getTime() - 20 * 60_000)} where id = ${payoutId}`;
+    return payoutId;
+  }
+
+  it("the worker composes the recon and monitors loops with the real observer and offramp in real mode", async () => {
+    for (const [kind, value] of SEED) {
+      await t.owner`insert into config_versions (kind, version, value, effective_from, actor, reason) values (${kind}, 1, ${value}::jsonb, '1970-01-01', 'seed', 'seed')`;
+    }
+    const key = `0x${randomBytes(32).toString("hex")}`;
+    const address = deriveEvmAddress(key);
+    const p = providerFetch({ wallet: { id: `w${randomBytes(8).toString("hex")}`, key, address }, head: 1_000_000n });
+    const { deps, close } = await composeWorker(env(REAL), { db: t.db, log, fetch: p.fetch });
+    try {
+      const userId = newId();
+      await deps.uow.run(async (r) => {
+        await r.accounts.insertUser({ id: userId, username: `u${userId.slice(-8)}`, displayName: "Ada", now: new Date() });
+      });
+      expect(await provisionWallet(deps, userId)).toBe("ready");
+      const payoutId = await completedPayout(deps, userId);
+      p.calls.length = 0;
+
+      // The recon loop's first tick starts a scheduled run over the composed deps.
+      expect(await createReconTick(deps)()).toBe(true);
+      const runs = await t.owner<{ status: string; trigger: string }[]>`select status, trigger from recon_runs`;
+      // Every wallet and the fee wallet were read: the run is complete, not partial.
+      expect(runs).toEqual([{ status: "completed", trigger: "scheduled" }]);
+
+      // Balances came from the EVM RPC: one batch of balanceOf calls, for the user's wallet and the fee wallet.
+      const balanceReads = p.calls
+        .filter((c) => c.host === HOSTS.rpc)
+        .flatMap((c) => [JSON.parse(c.body) as unknown].flat() as Array<{ method: string; params: Array<{ data?: string }> }>)
+        .filter((r) => r.method === "eth_call")
+        .map((r) => r.params[0]?.data ?? "");
+      const word = (a: string) => a.toLowerCase().slice(2).padStart(64, "0");
+      expect(balanceReads.some((d) => d.endsWith(word(address)))).toBe(true);
+      expect(balanceReads.some((d) => d.endsWith(word(REAL["OFFRAMP_FEE_RECIPIENT"] ?? "")))).toBe(true);
+
+      // The payout was checked against the offramp provider's status, which matched: checked once, no case.
+      expect(p.calls.some((c) => c.host === HOSTS.wallet && c.path === "/payment/status")).toBe(true);
+      const [checked] = await t.owner<{ recon_checked_at: Date | null }[]>`select recon_checked_at from payouts where id = ${payoutId}`;
+      expect(checked?.recon_checked_at).not.toBeNull();
+      expect(await t.owner`select 1 from recon_cases`).toHaveLength(0);
+
+      // The monitors pass runs over the same composed deps.
+      expect(await createMonitors(deps)()).toBe(true);
+    } finally {
+      await close();
     }
   });
 });

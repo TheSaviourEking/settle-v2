@@ -77,7 +77,7 @@
 		reverse_proxy web-production:3000
 	}
 	handle {
-		redir /admin
+		redir * /admin
 	}
 }
 
@@ -91,6 +91,6 @@
 		reverse_proxy web-staging:3000
 	}
 	handle {
-		redir /admin
+		redir * /admin
 	}
 }

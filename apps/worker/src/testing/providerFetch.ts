@@ -17,6 +17,9 @@ export const HOSTS = {
   kyc: "api.dojah.io",
 } as const;
 
+/** The offramp adapter's recorded status answer for a completed payout, served as the wallet host's /payment/status. */
+const PAYMENT_COMPLETED = new URL("../../../../packages/adapter-onswitch/src/fixtures/payment_status_completed.json", import.meta.url);
+
 /** The sanctions list adapter's fixture (excerpts of the real export), served as the list host's SDN.XML. */
 const SDN_FIXTURE = new URL("../../../../packages/adapter-ofac/src/fixtures/sdn-sample.xml", import.meta.url);
 export const SDN_LAST_MODIFIED = "Mon, 07 Dec 2026 15:02:11 GMT";
@@ -29,7 +32,11 @@ export type CannedOpts = {
   wallet?: { id: string; key: string; address: string };
   /** eth_blockNumber. */
   head?: bigint;
+  /** What every `eth_call balanceOf` answers, in token units (USDC: micro-dollars). Default 0. */
+  tokenBalance?: bigint;
 };
+
+type RpcRequest = { id: number; method: string };
 
 export function providerFetch(opts: CannedOpts = {}): { fetch: typeof fetch; calls: ProviderCall[] } {
   const calls: ProviderCall[] = [];
@@ -40,6 +47,7 @@ export function providerFetch(opts: CannedOpts = {}): { fetch: typeof fetch; cal
     switch (url.host) {
       case HOSTS.wallet: {
         if (url.pathname === "/institution") return json({ success: true, message: "ok", data: [{ code: "000013", name: "Test Bank" }] });
+        if (url.pathname === "/payment/status") return json(JSON.parse(await readFile(PAYMENT_COMPLETED, "utf8")));
         if (url.pathname === "/wallets") return json({ success: true, message: "ok", data: { data: [], page: 1, limit: 20, total: 0, pages: 0 } });
         if (url.pathname === "/wallet/create" && opts.wallet) {
           const w = opts.wallet;
@@ -48,9 +56,20 @@ export function providerFetch(opts: CannedOpts = {}): { fetch: typeof fetch; cal
         return json({ success: false, message: "not canned" }, 404);
       }
       case HOSTS.rpc: {
-        const req = JSON.parse(body) as { id: number; method: string };
-        const result = req.method === "eth_blockNumber" ? `0x${(opts.head ?? 1_000_000n).toString(16)}` : req.method === "eth_getLogs" ? [] : null;
-        return json({ jsonrpc: "2.0", id: req.id, result });
+        const answer = (req: RpcRequest) => {
+          const result =
+            req.method === "eth_blockNumber"
+              ? `0x${(opts.head ?? 1_000_000n).toString(16)}`
+              : req.method === "eth_getLogs"
+                ? []
+                : req.method === "eth_call"
+                  ? `0x${(opts.tokenBalance ?? 0n).toString(16).padStart(64, "0")}`
+                  : null;
+          return { jsonrpc: "2.0", id: req.id, result };
+        };
+        // A JSON-RPC batch (balance reads) is an array of requests, answered with an array.
+        const req = JSON.parse(body) as RpcRequest | RpcRequest[];
+        return json(Array.isArray(req) ? req.map(answer) : answer(req));
       }
       case HOSTS.indexer:
         return json({});
