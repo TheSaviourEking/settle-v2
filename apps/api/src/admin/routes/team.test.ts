@@ -21,8 +21,8 @@ describe("console team", () => {
     const unsent = await k.call("POST", "/v1/team/invites", owner.token, { email: "ifeoma@settle.test", name: "Ifeoma", role: "operations", reason: "New operations hire" });
     expect(unsent.status).toBe(200);
     const u = await body(unsent);
-    expect(u).toEqual({ adminId: expect.any(String), sent: false, link: expect.stringMatching(/^https:\/\/admin\.settle\.test\/admin\/join\?t=[A-Za-z0-9_-]{43}$/) });
-    const token = (u.link as string).split("t=")[1] ?? "";
+    expect(u).toEqual({ adminId: expect.any(String), sent: false, link: expect.stringMatching(/^https:\/\/admin\.settle\.test\/admin\/join#t=[A-Za-z0-9_-]{43}$/) });
+    const token = (u.link as string).split("#t=")[1] ?? "";
     expect(JSON.stringify(k.logged)).not.toContain(token);
     // Operations cannot manage the team.
     const ops = await k.signedIn("operations");
