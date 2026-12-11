@@ -31,7 +31,7 @@ import {
   type SearchView,
   type TeamMemberView,
 } from "@settle/contracts";
-import { adjustmentEntry, lagosDayStart, needsOwner, reverseEntry, settleSuspense, type AdjustmentSpec } from "@settle/domain";
+import { adjustmentEntry, lagosDayStart, needsOwner, reverseEntry, type AdjustmentSpec } from "@settle/domain";
 import {
   JOURNAL_TABS,
   type Adjustment,
@@ -51,6 +51,7 @@ import {
 import { documentEvidence } from "../compliance/evidence.js";
 import { maskContact } from "../compliance/notices.js";
 import { normalizeContact } from "../identity/contact.js";
+import { caseSuspenseHeld } from "../recon/adjustments.js";
 import { chainLines, userChain } from "../recovery/unfreeze.js";
 import { actorOf, type AdminCaller } from "./auth.js";
 
@@ -503,14 +504,10 @@ export async function readReconCase(deps: ReadDeps, a: AdminCaller, serial: stri
     const admins = await adminNames(r);
     const events = await r.recon.caseEvents(c.id);
     const adj = c.adjustmentId ? await r.console.adjustmentSerials([c.adjustmentId]) : new Map<string, string>();
-    // What this wallet put into suspense and is still there, never more than suspense holds.
-    let suspenseHeld: string | null = null;
-    if (c.kind === "wallet_surplus") {
-      const put = await r.console.suspensePutBy(c.subjectKey);
-      const total = (await r.ledger.exists(settleSuspense())) ? await r.ledger.balance(settleSuspense()) : 0n;
-      const held = put < total ? put : total;
-      suspenseHeld = (held > 0n ? held : 0n).toString();
-    }
+    // What this wallet put into suspense and is still there, never more than suspense holds; and the surplus holding it.
+    const held = await caseSuspenseHeld(r, c);
+    const suspenseHeld = held === null ? null : held.toString();
+    const heldSurplus = c.kind === "wallet_surplus" ? ((await r.adjustments.heldSurplusForCase(c.id))?.serial ?? null) : null;
     const open = c.status !== "resolved";
     const offered = VIEW_ACTIONS.reconCases.filter((p) => (p === "recon.escalate" ? c.status === "open" : open));
     return ok({
@@ -523,6 +520,7 @@ export async function readReconCase(deps: ReadDeps, a: AdminCaller, serial: stri
       resolutionNote: c.resolutionNote,
       adjustmentSerial: c.adjustmentId ? (adj.get(c.adjustmentId) ?? null) : null,
       suspenseHeld,
+      heldSurplus,
       events: events.map((e) => ({ id: e.id, at: iso(e.at), who: whoOf(e.actor, admins) ?? e.actor, event: e.event, detail: e.detail })),
     });
   });

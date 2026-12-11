@@ -239,6 +239,8 @@ export type ReconCaseView = ReconCaseRow & {
   adjustmentSerial: string | null;
   /** A surplus case's "In suspense for this wallet": what can be moved to the user (micro-USD); null for other kinds. */
   suspenseHeld: string | null;
+  /** The approved, unreversed holder_surplus holding it: while set, no second one is proposed. */
+  heldSurplus: string | null;
   events: ReconCaseEvent[];
 };
 
@@ -344,3 +346,10 @@ export type ConfigHistoryRow = {
   /** Each value that differs from the version before (every value for the first). */
   changes: Array<{ path: string; before: string | null; after: string | null }>;
 };
+
+/**
+ * Why a surplus case with money held in suspense cannot be resolved by hand, and the way out: the api's CONFLICT
+ * message and the console's note. `amount` is formatted ("$75.00"); `surplus` the holder_surplus that holds it.
+ */
+export const heldOnResolve = (caseSerial: string, amount: string, surplus: string | null): string =>
+  `${caseSerial} still holds ${amount} in suspense for this wallet. Move it to the user, or reverse ${surplus ?? "the surplus adjustment that put it there"}, before resolving.`;

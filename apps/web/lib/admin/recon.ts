@@ -55,6 +55,9 @@ const TEMPLATES_FOR: Record<string, Template[]> = {
 /** The templates an adjustment for a case of this kind may use (D8); none for any other kind. */
 export const templatesFor = (kind: string): Template[] => [...(TEMPLATES_FOR[kind] ?? [])];
 
+/** A case's templates: no second "Hold the surplus" while the case already holds one (the api refuses it). */
+export const caseTemplates = (c: { kind: string; heldSurplus: string | null }): Template[] => templatesFor(c.kind).filter((t) => !(t === "holder_surplus" && c.heldSurplus));
+
 /** What the form knows about the case: the user (by username), the wallet's holder account, and the amount. */
 export type Subject = { username: string | null; holderKey: string; amount: string | undefined };
 
@@ -256,7 +259,7 @@ export function runDuration(r: ReconRunView): string {
 }
 
 /** The adjustment limits in dollars, from /v1/config: who must approve, and the largest that may be proposed. */
-export function limitsOf(v: ConfigView | null): { ownerAboveUsd: string | undefined; maxUsd: string | undefined } {
+export function limitsOf(v: Pick<ConfigView, "rows"> | null): { ownerAboveUsd: string | undefined; maxUsd: string | undefined } {
   const at = (k: string) => v?.rows.find((r) => r.path.length === 1 && r.path[0] === k)?.value;
   return { ownerAboveUsd: at("adjustmentOwnerAboveUsd"), maxUsd: at("adjustmentMaxUsd") };
 }

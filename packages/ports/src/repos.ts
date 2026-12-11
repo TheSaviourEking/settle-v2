@@ -1516,6 +1516,8 @@ export interface AdjustmentRepo {
   liveReversalOf(id: string): Promise<Adjustment | null>;
   /** The `proposed` adjustment linked to the case, if any. */
   proposedForCase(caseId: string): Promise<Adjustment | null>;
+  /** The approved `holder_surplus` linked to the case with no approved reversal: the surplus it holds in suspense. */
+  heldSurplusForCase(caseId: string): Promise<Adjustment | null>;
   /** Only from `proposed` (false otherwise). `by` is null for an expiry. */
   decide(id: string, d: { status: "approved" | "rejected" | "cancelled"; by: string | null; at: Date; note: string }): Promise<boolean>;
   /** Records the posted entry, once, on an approved row (false otherwise). Called after `ledger.post`. */

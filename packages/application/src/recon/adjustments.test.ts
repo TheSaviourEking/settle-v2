@@ -4,6 +4,7 @@ import { FixedClock } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
 import type { Repos, UnitOfWork } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
+import { resolveReconCase } from "../admin/userActions.js";
 import { cancelAdjustment, decideAdjustment, proposeAdjustment } from "./adjustments.js";
 
 const t = useTestDb();
@@ -77,6 +78,21 @@ async function openCase(): Promise<string> {
     await r.recon.startRun({ id: runId, label: "REC-1210-1000", trigger: "scheduled", requestedBy: null, startedAt: at, staleBefore: new Date(at.getTime() - DAY) });
     const c = await r.recon.openOrUpdateCase({ kind: "wallet_surplus", subjectKey: HOLDER, userId: ADA, severity: "warn", amount: $(75), ledger: 0n, chain: $(75), runId, at });
     return c.serial;
+  });
+  clock.advance(MIN);
+  return serial;
+}
+
+/** A surplus case on another of Ada's holders: its serial. */
+async function openCaseOn(holderKey: string): Promise<string> {
+  const runId = newId();
+  const at = clock.now();
+  await t.uow.run((r) => r.ledger.ensureAccount(holderKey, "holder"));
+  // The run openCase started is still running: one run runs at a time.
+  const running = (await t.owner<{ id: string }[]>`select id from recon_runs where status = 'running'`)[0]?.id;
+  const serial = await t.uow.run(async (r) => {
+    if (!running) await r.recon.startRun({ id: runId, label: "REC-1210-1001", trigger: "scheduled", requestedBy: null, startedAt: at, staleBefore: new Date(at.getTime() - DAY) });
+    return (await r.recon.openOrUpdateCase({ kind: "wallet_surplus", subjectKey: holderKey, userId: ADA, severity: "warn", amount: $(10), ledger: 0n, chain: $(10), runId: running ?? runId, at })).serial;
   });
   clock.advance(MIN);
   return serial;
@@ -240,6 +256,82 @@ describe("adjustments: maker and checker", () => {
     expect(await caseRow(caseSerial)).toEqual({ status: "resolved", adjustment_id: (await row(move))?.id });
     expect(await caseEvents(caseSerial)).toEqual(["opened", "adjustment_proposed", "adjustment_posted", "adjustment_proposed", "adjustment_posted", "resolved"]);
     expect(await available()).toBe($(75));
+  });
+
+  describe("a surplus parked in suspense", () => {
+    const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, child: () => silent } as never;
+    const resolveByHand = (serial: string) =>
+      resolveReconCase({ uow: t.adminUow, clock, log: silent }, { ...CHECKER_A, sudoUntil: new Date(clock.now().getTime() + 5 * MIN) }, { serial, reason: "explained by the statement" });
+    const hold = (amount: Usd): AdjustmentSpec => ({ template: "holder_surplus", holderKey: HOLDER, amount });
+    const move = (amount: Usd): AdjustmentSpec => ({ template: "suspense_to_user", userId: ADA, amount });
+    /** Proposes linked to the case, a minute passes, the checker approves, a minute passes: the serial. */
+    async function linked(caseSerial: string, spec: AdjustmentSpec | { template: "reverse"; of: string }): Promise<string> {
+      const serial = await propose(spec, { reconCaseSerial: caseSerial });
+      clock.advance(MIN);
+      value(await approve(serial));
+      clock.advance(MIN);
+      return serial;
+    }
+
+    it("takes one held surplus per case: a second is refused on propose and on approve (N1)", async () => {
+      const caseSerial = await openCase();
+      // Two proposals may not wait at once, so the second is proposed unlinked and its approval is checked by linking a fresh row.
+      const first = await linked(caseSerial, hold($(75)));
+      const again = await proposeAdjustment(deps(), MAKER_A, { spec: hold($(1)), reconCaseSerial: caseSerial, reason: "missed deposit" });
+      expect(again).toMatchObject({ kind: "rejected", code: "CONFLICT" });
+      expect(again.kind === "rejected" ? again.message : "").toContain(first);
+      // An approval is refused too: a row linked before the first was approved (inserted as the owner, as an old proposal would be).
+      const cid = (await t.owner<{ id: string }[]>`select id from recon_cases where serial = ${caseSerial}`)[0]?.id ?? "";
+      const stale = await propose(hold($(1)));
+      await t.owner`update adjustments set recon_case_id = ${cid} where serial = ${stale}`;
+      expect(code(await approve(stale))).toBe("CONFLICT");
+      expect(await t.uow.run((r) => r.ledger.balance("settle:suspense"))).toBe($(75));
+      // Once reversed (and the stale proposal withdrawn), the case may hold a surplus again.
+      value(await cancelAdjustment(deps(), MAKER_A, { serial: stale, note: "withdrawn" }));
+      await posted({ template: "reverse", of: first });
+      expect(code(await proposeAdjustment(deps(), MAKER_A, { spec: hold($(75)), reconCaseSerial: caseSerial, reason: "missed deposit" }))).toBe("ok");
+    });
+
+    it("a partial move leaves the case open with the rest held; the move that empties it resolves it (N2a)", async () => {
+      const caseSerial = await openCase();
+      await linked(caseSerial, hold($(75)));
+      await linked(caseSerial, move($(30)));
+      expect(await caseRow(caseSerial)).toEqual({ status: "open", adjustment_id: null });
+      expect(await available()).toBe($(30));
+      const last = await linked(caseSerial, move($(45)));
+      expect(await caseRow(caseSerial)).toEqual({ status: "resolved", adjustment_id: (await row(last))?.id });
+      expect(await available()).toBe($(75));
+    });
+
+    it("is never resolved by hand while money is held, and says how out (N2b)", async () => {
+      const caseSerial = await openCase();
+      const held = await linked(caseSerial, hold($(75)));
+      const out = await resolveByHand(caseSerial);
+      expect(out).toMatchObject({ kind: "rejected", code: "CONFLICT" });
+      expect(out.kind === "rejected" ? out.message : "").toBe(`${caseSerial} still holds $75.00 in suspense for this wallet. Move it to the user, or reverse ${held}, before resolving.`);
+      expect((await caseRow(caseSerial))?.status).toBe("open");
+      await linked(caseSerial, move($(75)));
+      expect((await caseRow(caseSerial))?.status).toBe("resolved");
+    });
+
+    it("refuses a reversal that would put money back in suspense for a resolved case, which cannot reopen (N2c)", async () => {
+      const caseSerial = await openCase();
+      await linked(caseSerial, hold($(75)));
+      const moved = await linked(caseSerial, move($(75)));
+      expect((await caseRow(caseSerial))?.status).toBe("resolved");
+      const refused = await proposeAdjustment(deps(), MAKER_A, { spec: { template: "reverse", of: moved }, reason: "attributed to the wrong user" });
+      expect(refused).toMatchObject({ kind: "rejected", code: "CONFLICT" });
+      expect(refused.kind === "rejected" ? refused.message : "").toBe(`Reversing ${moved} would put money back in suspense for ${caseSerial}, which is resolved and cannot reopen. Nothing was changed.`);
+      // A reversal proposed before the case resolved is refused at approval.
+      const other = await openCaseOn(holder("fake", "acct-ada-2", "USDC"));
+      await linked(other, { template: "holder_surplus", holderKey: holder("fake", "acct-ada-2", "USDC"), amount: $(10) });
+      const part = await linked(other, move($(4)));
+      const reversal = await propose({ template: "reverse", of: part });
+      await linked(other, move($(6)));
+      expect((await caseRow(other))?.status).toBe("resolved");
+      expect(code(await approve(reversal))).toBe("CONFLICT");
+      expect(await available()).toBe($(85));
+    });
   });
 
   it("approving twice posts once", async () => {

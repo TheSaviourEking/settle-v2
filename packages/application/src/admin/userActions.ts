@@ -1,8 +1,9 @@
-import { can, NEEDS_SUDO, newId, ok, rejected, type AdminActor, type AdminPermission, type Outcome } from "@settle/contracts";
+import { can, formatUsd, heldOnResolve, NEEDS_SUDO, newId, ok, rejected, usd, type AdminActor, type AdminPermission, type Outcome } from "@settle/contracts";
 import type { AuditCategory, AuditRow, Clock, ConsoleUser, Logger, ReconCase, Repos, UnitOfWork } from "@settle/ports";
 import { REVIEW_KINDS, settleCheck } from "../compliance/documentPoll.js";
 import { isId } from "../links/links.js";
 import { refuse } from "../payouts/refusal.js";
+import { caseSuspenseHeld } from "../recon/adjustments.js";
 import { RECON_RUN_TOPIC, type ReconRunPayload } from "../recon/run.js";
 import { confirmContacts, releaseRecovery, unfreezeUser, type AuditActor, type ReleaseRefusal } from "../recovery/unfreeze.js";
 import { actorOf, checkReason, sudoLapsed, type AdminCaller } from "./auth.js";
@@ -246,7 +247,8 @@ async function lockedCase(r: Repos, serial: string): Promise<{ c: ReconCase } | 
 
 /**
  * `recon.resolve`, sudo, reason: resolves a discrepancy with no adjustment (explained), audited `recon:resolve` (REC).
- * A case with a proposed adjustment waiting is CONFLICT: decide or cancel it first.
+ * A case with a proposed adjustment waiting is CONFLICT: decide or cancel it first. So is a surplus case that still
+ * holds money in suspense (`heldOnResolve`).
  */
 export async function resolveReconCase(deps: UserActionDeps, a: AdminCaller, i: { serial: string; reason: string }): Promise<Outcome<{ status: "resolved" }>> {
   const at = deps.clock.now();
@@ -258,6 +260,12 @@ export async function resolveReconCase(deps: UserActionDeps, a: AdminCaller, i: 
     const { c } = locked;
     const pending = await r.adjustments.proposedForCase(c.id);
     if (pending) return rejected("CONFLICT", `${c.serial} has an adjustment waiting, ${pending.serial}. Decide or cancel it first.`);
+    // Money held in suspense for the case must leave by an adjustment, or it would sit there with no open case.
+    const held = await caseSuspenseHeld(r, c);
+    if (held !== null && held > 0n) {
+      const surplus = await r.adjustments.heldSurplusForCase(c.id);
+      return rejected("CONFLICT", heldOnResolve(c.serial, formatUsd(usd(held)), surplus?.serial ?? null));
+    }
     if (!(await r.recon.resolve(c.serial, { by: a.adminId, note: g.note, at }))) throw new Error(`case ${c.serial} was not resolved under its row lock`);
     await r.compliance.audit(auditRow(a, "REC", { at, action: "recon:resolve", subjectId: c.serial, target: c.serial, note: g.note, before: c.status, after: "resolved" }));
     return ok({ status: "resolved" });

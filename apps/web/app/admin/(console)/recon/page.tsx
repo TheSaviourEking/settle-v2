@@ -1,6 +1,6 @@
 "use client";
 
-import { NEEDS_SUDO, type AdminPage, type AdminSeverity, type ConfigView, type ReconCaseRow, type ReconCaseView, type ReconRunView } from "@settle/contracts";
+import { formatUsd, heldOnResolve, NEEDS_SUDO, usd as asUsd, type AdminPage, type AdminSeverity, type ConfigView, type ReconCaseRow, type ReconCaseView, type ReconRunView } from "@settle/contracts";
 import { Mark } from "@settle/ui";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -23,6 +23,7 @@ import {
   adjustmentCheck,
   adjustmentsOf,
   caseEventLine,
+  caseTemplates,
   limitsOf,
   moveLimit,
   pendingAdjustment,
@@ -31,7 +32,6 @@ import {
   runResult,
   runState,
   specOf,
-  templatesFor,
   type Template,
 } from "../../../../lib/admin/recon";
 
@@ -77,7 +77,7 @@ function CaseDrawer({ serial, limits, onClose, onChanged }: { serial: string; li
   }, [serial]);
   useEffect(load, [load]);
 
-  const templates = c ? templatesFor(c.kind) : [];
+  const templates = c ? caseTemplates(c) : [];
   const can = (p: ReconCaseView["actions"][number]) => !!c?.actions.includes(p);
   // One adjustment at a time: while one waits for approval, nothing else is proposed and the case stays open.
   const pending = c ? pendingAdjustment(c.events) : null;
@@ -86,7 +86,9 @@ function CaseDrawer({ serial, limits, onClose, onChanged }: { serial: string; li
   // never more than suspense holds for the wallet.
   const held = c ? moveLimit(c) : null;
   const canMove = can("adjustments.propose") && held !== null && !pending;
-  const canResolve = can("recon.resolve") && !pending;
+  // Money held in suspense leaves by an adjustment, never by resolving with a note (the api refuses it).
+  const heldNote = c?.suspenseHeld && BigInt(c.suspenseHeld) > 0n ? heldOnResolve(c.serial, formatUsd(asUsd(BigInt(c.suspenseHeld))), c.heldSurplus) : null;
+  const canResolve = can("recon.resolve") && !pending && heldNote === null;
   const openForm = (which: "propose" | "move") => {
     if (!c) return;
     setForm(initialAdjustment(which === "move" ? ["suspense_to_user"] : templates, which === "move" ? held : c.amount));
@@ -233,6 +235,11 @@ function CaseDrawer({ serial, limits, onClose, onChanged }: { serial: string; li
                 </Link>
                 {RECON.pending}
               </p>
+            </div>
+          ) : null}
+          {heldNote && !resolved && !pending && can("recon.resolve") ? (
+            <div className="ro" role="note" style={{ marginTop: 16 }}>
+              <p>{heldNote}</p>
             </div>
           ) : null}
           {!resolved && !pending && templates.length === 0 && !canMove ? (

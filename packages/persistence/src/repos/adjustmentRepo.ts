@@ -1,6 +1,6 @@
 import { usd } from "@settle/contracts";
 import type { Adjustment, AdjustmentRepo, StoredAdjustmentSpec } from "@settle/ports";
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { adjustments } from "../schema/index.js";
 import { UUID } from "./uuid.js";
@@ -91,6 +91,17 @@ export function createAdjustmentRepo(tx: Tx): AdjustmentRepo {
         .select()
         .from(adjustments)
         .where(and(eq(adjustments.reconCaseId, caseId), eq(adjustments.status, "proposed")))
+        .orderBy(desc(adjustments.proposedAt), desc(adjustments.id))
+        .limit(1);
+      return r ? toAdjustment(r) : null;
+    },
+
+    async heldSurplusForCase(caseId) {
+      const reversed = sql`exists (select 1 from adjustments r where r.reverses_id = ${adjustments.id} and r.status = 'approved')`;
+      const [r] = await tx
+        .select()
+        .from(adjustments)
+        .where(and(eq(adjustments.reconCaseId, caseId), eq(adjustments.status, "approved"), eq(adjustments.template, "holder_surplus"), sql`not ${reversed}`))
         .orderBy(desc(adjustments.proposedAt), desc(adjustments.id))
         .limit(1);
       return r ? toAdjustment(r) : null;

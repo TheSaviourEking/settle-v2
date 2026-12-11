@@ -4,6 +4,7 @@ import {
   adjustmentCheck,
   adjustmentsOf,
   caseEventLine,
+  caseTemplates,
   chainRefused,
   changeIdsOf,
   contactsConfirm,
@@ -203,7 +204,7 @@ describe("run rows and limits", () => {
 
   it("reads the adjustment limits from the settings, in dollars", () => {
     const row = (path: string, value: string) => ({ kind: "risk_settings" as const, path: [path], label: "", help: "", unit: "usd" as const, perm: "team.manage" as const, value, version: 1, effectiveFrom: "", scheduled: null });
-    expect(limitsOf({ actions: [], rows: [row("adjustmentOwnerAboveUsd", "100"), row("adjustmentMaxUsd", "1000"), row("minSendUsd", "1")] })).toEqual({ ownerAboveUsd: "100", maxUsd: "1000" });
+    expect(limitsOf({ rows: [row("adjustmentOwnerAboveUsd", "100"), row("adjustmentMaxUsd", "1000"), row("minSendUsd", "1")] })).toEqual({ ownerAboveUsd: "100", maxUsd: "1000" });
     expect(limitsOf(null)).toEqual({ ownerAboveUsd: undefined, maxUsd: undefined });
   });
 });
@@ -241,5 +242,13 @@ describe("contactsConfirm", () => {
     expect(keep.title).toBe("Keep the contacts as they are now?");
     expect(keep.why).toBe("The account keeps the contacts it has now. Every device is signed out, held recoveries end and the account is unfrozen.");
     for (const c of [restore, keep]) expect(c.why).not.toMatch(/above/);
+  });
+});
+
+describe("caseTemplates", () => {
+  it("offers no second Hold the surplus while the case holds one", () => {
+    expect(caseTemplates({ kind: "wallet_surplus", heldSurplus: null })).toEqual(["credit_user", "holder_surplus"]);
+    expect(caseTemplates({ kind: "wallet_surplus", heldSurplus: "ADJ-1001" })).toEqual(["credit_user"]);
+    expect(caseTemplates({ kind: "wallet_shortfall", heldSurplus: null })).toEqual(["debit_user", "holder_loss"]);
   });
 });

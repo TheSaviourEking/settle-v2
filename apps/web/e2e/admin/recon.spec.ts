@@ -257,18 +257,38 @@ test("a surplus is held in suspense with the case left open, then moved to the u
   await ops.goto(`/admin/recon?case=${cases.surplus}`);
   drawer = ops.getByRole("dialog", { name });
   await expect(drawer.getByText("Resolved", { exact: true })).toHaveCount(0);
-  await expect(drawer.getByText("In suspense for this wallet")).toBeVisible();
+  await expect(drawer.getByText("In suspense for this wallet", { exact: true })).toBeVisible();
   await expect(drawer.getByRole("list", { name: "History" })).toContainText(`${held}, approved by Olu Surplus`);
 
-  // Move to user: capped at what suspense holds for the wallet.
+  // While money is held: no resolving with a note, and no second surplus; the note says the way out.
+  await expect(drawer.getByRole("note").filter({ hasText: `${cases.surplus} still holds $10.00 in suspense for this wallet. Move it to the user, or reverse ${held}, before resolving.` })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Resolve with note" })).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Propose adjustment" }).click();
+  const second = drawer.getByRole("group", { name: `Propose an adjustment for ${cases.surplus}` });
+  await expect(second.getByLabel("Template")).toHaveValue("credit_user");
+  await expect(second.getByRole("option", { name: "Hold the surplus" })).toHaveCount(0);
+  await second.getByRole("button", { name: "Cancel" }).click();
+
+  // Move to user: capped at what suspense holds for the wallet. A part first: the case stays open with the rest.
   await drawer.getByRole("button", { name: "Move to user" }).click();
-  const move = drawer.getByRole("group", { name: `Move money to @${users.surplus}?` });
+  let move = drawer.getByRole("group", { name: `Move money to @${users.surplus}?` });
   await expect(move.getByLabel("Amount")).toHaveValue("10.00");
   await move.getByLabel("Amount").fill("10.01");
   await expect(move).toContainText("Only $10.00 is in suspense for this wallet.");
-  await move.getByLabel("Amount").fill("10");
+  await move.getByLabel("Amount").fill("4");
   await expect(move.getByRole("cell", { name: `user:@${users.surplus}:available` })).toBeVisible();
-  const moved = await proposeIn(ops, move, "She sent it from her other wallet, see the ticket", "Propose move");
+  const part = await proposeIn(ops, move, "She sent part of it, see the ticket", "Propose move");
+  await approveAs(owner, part);
+  await ops.goto(`/admin/recon?case=${cases.surplus}`);
+  drawer = ops.getByRole("dialog", { name });
+  await expect(drawer.getByText("Resolved", { exact: true })).toHaveCount(0);
+  await expect(drawer.getByRole("note").filter({ hasText: "still holds $6.00 in suspense" })).toBeVisible();
+
+  // The rest: the move that empties it resolves the case.
+  await drawer.getByRole("button", { name: "Move to user" }).click();
+  move = drawer.getByRole("group", { name: `Move money to @${users.surplus}?` });
+  await expect(move.getByLabel("Amount")).toHaveValue("6.00");
+  const moved = await proposeIn(ops, move, "She sent the rest of it too, see the ticket", "Propose move");
   await approveAs(owner, moved);
 
   // Approving the move resolves the case, and the user has the money.

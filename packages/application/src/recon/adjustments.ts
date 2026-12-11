@@ -111,6 +111,33 @@ const suspenseHeld = async (r: Repos): Promise<bigint> => ((await r.ledger.exist
 const suspenseShort = (amount: bigint): Outcome<never> =>
   rejected("ADJUSTMENT_INSUFFICIENT", `Suspense holds less than ${formatUsd(usd(amount))}: an adjustment never takes it below zero.`);
 
+/**
+ * A surplus case's "in suspense for this wallet": what the approved adjustments put into suspense for its subject and
+ * have not taken out, never more than suspense holds. Null for any other kind of case.
+ */
+export async function caseSuspenseHeld(r: Repos, c: { kind: string; subjectKey: string }): Promise<bigint | null> {
+  if (c.kind !== "wallet_surplus") return null;
+  const put = await r.console.suspensePutBy(c.subjectKey);
+  const total = await suspenseHeld(r);
+  const held = put < total ? put : total;
+  return held > 0n ? held : 0n;
+}
+
+/** Why a second surplus may not be held for the case: it already holds `held` (CONFLICT). */
+const secondSurplus = (caseSerial: string, held: Adjustment): Outcome<never> =>
+  rejected("CONFLICT", `${caseSerial} already holds a surplus in suspense, ${held.serial}. Move it to the user, or reverse ${held.serial}, first.`);
+
+/**
+ * Why `orig` may not be reversed for its case: reversing a move out of suspense puts the money back in suspense for
+ * the case it was linked to, and a resolved case cannot reopen (the database refuses it).
+ */
+async function reopenRefusal(r: Repos, orig: Adjustment): Promise<Outcome<never> | null> {
+  if (orig.template !== "suspense_to_user" || orig.reconCaseId === null) return null;
+  const c = await r.recon.caseForUpdate(orig.reconCaseId);
+  if (c?.status !== "resolved") return null;
+  return rejected("CONFLICT", `Reversing ${orig.serial} would put money back in suspense for ${c.serial}, which is resolved and cannot reopen. Nothing was changed.`);
+}
+
 /** The original of a reversal, held `FOR UPDATE`. */
 async function lockedOriginal(r: Repos, idOrSerial: string): Promise<Adjustment | null> {
   const seen = await r.adjustments.get(idOrSerial);
@@ -143,7 +170,7 @@ export async function proposeAdjustment(
     if (i.spec.template === "reverse") {
       const orig = await lockedOriginal(r, i.spec.of);
       if (!orig) return rejected("NOT_FOUND", `There is no adjustment ${i.spec.of}.`);
-      const refusal = await reversalRefusal(r, orig, null);
+      const refusal = (await reversalRefusal(r, orig, null)) ?? (await reopenRefusal(r, orig));
       if (refusal) return refusal;
       spec = { template: "reverse", of: orig.id, amount: orig.amount };
       userId = { userId: orig.userId };
@@ -174,6 +201,8 @@ export async function proposeAdjustment(
       if (c.status === "resolved") return rejected("RECON_CASE_RESOLVED", `Case ${c.serial} is already resolved.`);
       const pending = await r.adjustments.proposedForCase(c.id);
       if (pending) return rejected("CONFLICT", `Case ${c.serial} already has a pending adjustment, ${pending.serial}. Decide or cancel it first.`);
+      const held = spec.template === "holder_surplus" && c.kind === "wallet_surplus" ? await r.adjustments.heldSurplusForCase(c.id) : null;
+      if (held) return secondSurplus(c.serial, held);
       reconCaseId = c.id;
     }
     const { serial } = await r.adjustments.propose({ id, spec, ...userId, reconCaseId, reason: reason.note, proposedBy: a.adminId, proposedAt: at });
@@ -255,7 +284,7 @@ export async function decideAdjustment(
     if (adj.spec.template === "reverse") {
       const orig = await lockedOriginal(r, adj.spec.of);
       if (!orig) throw new Error(`adjustment ${adj.id} reverses a missing adjustment`);
-      const refusal = await reversalRefusal(r, orig, adj.id);
+      const refusal = (await reversalRefusal(r, orig, adj.id)) ?? (await reopenRefusal(r, orig));
       if (refusal) return refusal;
       draft = await reversalOf(r, orig, adj.id);
     } else {
@@ -267,6 +296,10 @@ export async function decideAdjustment(
     if (linked?.status === "resolved") {
       return rejected("RECON_CASE_RESOLVED", `Case ${linked.serial} was resolved after ${adj.serial} was proposed. Reject or cancel it instead.`);
     }
+    // A surplus case holds one surplus at a time: a second would count the same money twice.
+    const parks = adj.template === "holder_surplus" && linked?.kind === "wallet_surplus";
+    const alreadyHeld = parks && linked ? await r.adjustments.heldSurplusForCase(linked.id) : null;
+    if (alreadyHeld && linked) return secondSurplus(linked.serial, alreadyHeld);
     for (const d of debitedUsers(draft)) {
       await r.accounts.lockCashoutProfile(d.userId);
       if ((await r.ledger.balance(userAvailable(d.userId))) < d.amount) {
@@ -287,11 +320,11 @@ export async function decideAdjustment(
     if (!(await r.adjustments.decide(adj.id, { status: "approved", by: a.adminId, at, note }))) throw new Error(`adjustment ${adj.id} was not approved under its row lock`);
     const { entryId } = await r.ledger.post(draft);
     if (!(await r.adjustments.setEntry(adj.id, entryId))) throw new Error(`adjustment ${adj.id} did not record entry ${entryId}`);
-    // A surplus parked in suspense is not yet anyone's: its case stays open until the move to the user resolves it.
-    const parks = adj.template === "holder_surplus" && linked?.kind === "wallet_surplus";
     if (linked) {
       await caseEvent(r, adj, at, a.adminId, "adjustment_posted", { entryId });
-      if (!parks && !(await r.recon.resolve(linked.serial, { by: a.adminId, note, at, adjustmentId: adj.id }))) throw new Error(`case ${linked.serial} was not resolved under its row lock`);
+      // A surplus parked in suspense is not yet anyone's: its case stays open until moves to the user empty it.
+      const stillHeld = adj.template === "suspense_to_user" ? ((await caseSuspenseHeld(r, linked)) ?? 0n) : 0n;
+      if (!parks && stillHeld === 0n && !(await r.recon.resolve(linked.serial, { by: a.adminId, note, at, adjustmentId: adj.id }))) throw new Error(`case ${linked.serial} was not resolved under its row lock`);
     }
     await r.compliance.audit(auditRow(a, at, "adjustment:approve", audited, note));
     return ok({ status: "approved", entryId });
