@@ -1440,7 +1440,7 @@ function fillAudit(){var q=S.audQ.trim().toLowerCase();
   $("#atable").innerHTML=tableWrap(th("When")+th("Who")+th("Action")+th("Target")+th("Change")+th("Reason")+th("ID"),body);paintMarks($("#atable"))}
 
 /* ---------- 11. Team and roles ---------- */
-var JOIN_LINK="https://admin.settleme.cash/admin/join?t=Vq3Hn7xT0rYk2LmP9aZs4Wd8EoBcUf1G";
+var JOIN_LINK="https://admin.settleme.cash/admin/join#t=Vq3Hn7xT0rYk2LmP9aZs4Wd8EoBcUf1G";
 function inviteResult(){var i=S.invite;if(!i)return "";
   return i.sent?'<div class="done-line" role="status"><span class="chip settled">Sent</span><span>Invite sent to '+esc(i.email)+'. It lasts 48 hours.</span></div>'
    :'<div class="done-line" role="status" style="flex-direction:column;gap:8px"><span><span class="chip failed">Not sent</span></span><span>The email didn\'t go out. Send them this link yourself; it works once and lasts 48 hours, and it won\'t be shown again.</span><span class="linkbox"><span class="linkv">'+JOIN_LINK+'</span><button class="btn sm btn-line" data-copy="'+JOIN_LINK+'">Copy</button></span></div>'}
