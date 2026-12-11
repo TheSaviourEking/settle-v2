@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import { ThemeSeg } from "../../../components/admin/ThemeSeg";
 import { ApiError } from "../../../lib/api";
 import { JOIN, SIGNIN } from "../../../lib/admin/copy";
-import { openInvite, passkeyJoin, type JoinInvite } from "../../../lib/admin/passkey";
+import { joinTokenOf } from "../../../lib/admin/join";
+import { openInvite, passkeyCancelled, passkeyJoin, type JoinInvite } from "../../../lib/admin/passkey";
 
 declare global {
   interface Window {
@@ -19,10 +20,9 @@ function takeToken(): string {
   const early = window.__settleJoin;
   delete window.__settleJoin;
   if (early !== undefined) return early;
-  const url = new URL(window.location.href);
-  const t = url.searchParams.get("t") ?? "";
-  if (url.search) window.history.replaceState(null, "", url.pathname);
-  return t;
+  const { token, clean } = joinTokenOf(window.location.href);
+  if (window.location.hash || window.location.search) window.history.replaceState(null, "", clean);
+  return token;
 }
 
 type State = { kind: "opening" } | { kind: "open"; invite: JoinInvite | null; who: { inviter: string; role: string } } | { kind: "expired" };
@@ -31,7 +31,7 @@ type State = { kind: "opening" } | { kind: "open"; invite: JoinInvite | null; wh
 export function JoinView() {
   const token = useRef<string | null>(null);
   const [state, setState] = useState<State>({ kind: "opening" });
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -50,7 +50,7 @@ export function JoinView() {
   const join = async () => {
     if (state.kind !== "open" || !token.current) return;
     setBusy(true);
-    setFailed(false);
+    setFailed(null);
     try {
       await passkeyJoin(token.current, state.invite ?? undefined);
       window.location.assign("/admin");
@@ -59,7 +59,7 @@ export function JoinView() {
       else {
         // The challenge may be spent: the next try opens the invite again.
         setState({ ...state, invite: null });
-        setFailed(true);
+        setFailed(passkeyCancelled(e) ? SIGNIN.cancelled : SIGNIN.failed);
       }
       setBusy(false);
     }
@@ -79,7 +79,7 @@ export function JoinView() {
             </button>
             {failed ? (
               <p className="hint-err" role="alert">
-                {SIGNIN.failed}
+                {failed}
               </p>
             ) : null}
             <p className="small">{JOIN.small}</p>

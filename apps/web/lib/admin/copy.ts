@@ -29,6 +29,8 @@ export const SIGNIN = {
   expired: "You were signed out after 30 minutes without activity.",
   button: "Sign in with your passkey",
   failed: "That passkey didn't work. Try again, or ask an Owner to send you a new invite.",
+  /** The admin closed the browser's passkey prompt: nothing went wrong. */
+  cancelled: "No passkey was used. Try again when you're ready.",
   small: "For Settle admins only. Your browser asks for your security key, or for the fingerprint, face or PIN of this device.",
 } as const;
 

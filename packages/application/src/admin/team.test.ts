@@ -96,8 +96,8 @@ describe("invites", () => {
     const sent = await notifier.sent();
     expect(sent).toEqual([{ channel: "email", to: "ada@settle.test", template: "admin_invite", data: { inviter: "Olu", role: "Operations", link: expect.any(String) } }]);
     const link = sent[0]?.data["link"] ?? "";
-    expect(link).toMatch(new RegExp(`^${ORIGIN}/admin/join\\?t=[A-Za-z0-9_-]{43}$`));
-    const token = new URL(link).searchParams.get("t") ?? "";
+    expect(link).toMatch(new RegExp(`^${ORIGIN}/admin/join#t=[A-Za-z0-9_-]{43}$`));
+    const token = new URLSearchParams(new URL(link).hash.slice(1)).get("t") ?? "";
 
     const [row] = await t.owner<{ token_sha256: Buffer; admin_id: string; expires_at: Date }[]>`select * from admin_invites`;
     expect(row?.token_sha256.equals(sha(token))).toBe(true);
@@ -122,11 +122,11 @@ describe("invites", () => {
     ];
     for (const [label, n] of failing) {
       const r = await invite(team(n), a, { email: `${label}@settle.test`, name: label, role: "support", reason: "support hire" });
-      expect(r, label).toMatchObject({ kind: "ok", value: { sent: false, link: expect.stringMatching(/\/admin\/join\?t=/) } });
+      expect(r, label).toMatchObject({ kind: "ok", value: { sent: false, link: expect.stringMatching(/\/admin\/join#t=/) } });
       if (r.kind !== "ok" || r.value.sent) continue;
       // The admin row and the audit row committed, and the link works.
       expect(await statusOf(r.value.adminId)).toEqual({ role: "support", status: "invited" });
-      expect((await startJoin(auth(), new URL(r.value.link).searchParams.get("t") ?? "")).kind).toBe("ok");
+      expect((await startJoin(auth(), new URLSearchParams(new URL(r.value.link).hash.slice(1)).get("t") ?? "")).kind).toBe("ok");
     }
     expect((await teamAudits()).map((x) => x.action)).toEqual(["admin:invite", "admin:invite", "admin:invite"]);
     // A sent invite never returns the link.
@@ -173,7 +173,7 @@ describe("invites", () => {
     for (let n = 0; n < 2; n++) {
       const r = await invite(team({ send: async () => unknown("timeout") }), a, { email: "new@settle.test", name: "New", role: "support", reason: "support hire" });
       if (r.kind !== "ok" || r.value.sent) throw new Error("invite");
-      tokens.push(new URL(r.value.link).searchParams.get("t") ?? "");
+      tokens.push(new URLSearchParams(new URL(r.value.link).hash.slice(1)).get("t") ?? "");
     }
     expect(await startJoin(auth(), tokens[0] ?? "")).toMatchObject({ kind: "rejected", code: "ADMIN_INVITE_INVALID" });
     expect((await startJoin(auth(), tokens[1] ?? "")).kind).toBe("ok");
@@ -181,7 +181,7 @@ describe("invites", () => {
 
   it("the CLI invite returns the link without sending email", async () => {
     const r = await inviteFromCli({ uow: t.adminUow, clock, random, adminOrigin: ORIGIN }, { email: "first@settle.test", name: "First", role: "owner", actor: "ops-cli:root", note: "bootstrap owner" });
-    expect(r).toMatchObject({ kind: "ok", value: { link: expect.stringMatching(/^https:\/\/admin\.settle\.test\/admin\/join\?t=/) } });
+    expect(r).toMatchObject({ kind: "ok", value: { link: expect.stringMatching(/^https:\/\/admin\.settle\.test\/admin\/join#t=/) } });
     expect(await notifier.sent()).toEqual([]);
     expect(await teamAudits()).toEqual([
       { actor: "ops-cli:root", action: "admin:invite", subject_id: r.kind === "ok" ? r.value.adminId : "", note: "bootstrap owner", admin_id: null, category: "TEAM", before: null, after: "Owner", request_id: null, auth: null },
@@ -268,7 +268,7 @@ describe("team rules", () => {
     expect(await t.owner`select 1 from admin_passkeys where admin_id = ${sup} and revoked_at is null`).toHaveLength(0);
     const again = await invite(team({ send: async () => unknown("timeout") }), a, { email: "sup@settle.test", name: "Sup", role: "support", reason: "rejoining" });
     if (again.kind !== "ok" || again.value.sent) throw new Error("invite");
-    const joinToken = new URL(again.value.link).searchParams.get("t") ?? "";
+    const joinToken = new URLSearchParams(new URL(again.value.link).hash.slice(1)).get("t") ?? "";
     const start = await startJoin(auth(), joinToken);
     if (start.kind !== "ok") throw new Error("join");
     expect((await finishJoin(auth(), { token: joinToken, challengeId: start.value.challengeId, response: fakePasskey("cred-sup-new"), userAgent: "x" })).kind).toBe("ok");

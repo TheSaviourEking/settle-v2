@@ -42,3 +42,12 @@ export async function passkeyAdd(name: string): Promise<{ passkeyId: string }> {
   const response = await startRegistration({ optionsJSON: s.options });
   return adminPost<{ passkeyId: string }>("/passkeys/verify", { challengeId: s.challengeId, response, name });
 }
+
+/**
+ * True when the admin closed or let the browser's passkey prompt time out (`NotAllowedError`, or the library's abort):
+ * the page says to try again, not that the passkey failed.
+ */
+export function passkeyCancelled(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  return e.name === "NotAllowedError" || e.name === "AbortError" || (e as { code?: unknown }).code === "ERROR_CEREMONY_ABORTED";
+}

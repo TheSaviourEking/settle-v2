@@ -10,7 +10,7 @@ export const ADMIN_INVITES_FILE = join(tmpdir(), "settle-e2e-admin-invites.json"
 
 export type InviteRole = "owner" | "operations" | "support";
 
-/** The join link for `role`, as the CLI printed it (`{ADMIN_ORIGIN}/admin/join?t=…`). */
+/** The join link for `role`, as the CLI printed it (`{ADMIN_ORIGIN}/admin/join#t=…`). */
 export function inviteLink(role: InviteRole): string {
   const links = JSON.parse(readFileSync(ADMIN_INVITES_FILE, "utf8")) as Record<InviteRole, string>;
   const link = links[role];

@@ -268,7 +268,7 @@ describe("joining", () => {
       { email: "new@settle.test", name: "Nkem", role: "support", actor: "ops-cli:test", note: "First support hire" },
     );
     if (inv.kind !== "ok") throw new Error("invite");
-    const token = new URL(inv.value.link).searchParams.get("t") ?? "";
+    const token = new URLSearchParams(new URL(inv.value.link).hash.slice(1)).get("t") ?? "";
     const ip = freshIp();
     const o = await call("POST", "/v1/join/options", { json: { token }, ip });
     expect(o.status).toBe(200);

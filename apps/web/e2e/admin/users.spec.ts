@@ -26,7 +26,7 @@ test("support reveals a phone with a reason and sees it in the audit log", async
   const reason = "Caller asked to confirm the phone on file";
   await confirm.getByLabel("Reason, saved to the audit log").fill(reason);
   await confirm.getByRole("button", { name: "Reveal" }).click();
-  await expect(page.getByTestId("revealed-phone")).toContainText(phone.slice(-4));
+  await expect(page.getByTestId("revealed-phone")).toHaveText(phone);
 
   const audit = (await (await page.request.get("/api/admin/v1/audit")).json()) as AdminPage<AuditRowView>;
   const row = audit.items.find((r) => r.action.startsWith("pii:reveal") && r.reason === reason);

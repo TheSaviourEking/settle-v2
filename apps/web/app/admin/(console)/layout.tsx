@@ -6,8 +6,10 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AdminContext, type AdminSession } from "../../../components/admin/AdminContext";
+import { ErrorBanner } from "../../../components/admin/ErrorBanner";
 import { ThemeSeg } from "../../../components/admin/ThemeSeg";
 import { Toast } from "../../../components/admin/Toast";
+import { ApiError } from "../../../lib/api";
 import { adminApi, adminPost, query } from "../../../lib/admin/api";
 import { usd } from "../../../lib/admin/format";
 
@@ -56,6 +58,8 @@ function Search() {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState("");
+  /** The highlighted result, moved with the arrow keys; Enter opens it. */
+  const [active, setActive] = useState(0);
   const [found, setFound] = useState<SearchView | null>(null);
   const [open, setOpen] = useState(false);
 
@@ -80,7 +84,11 @@ function Search() {
     let live = true;
     const t = setTimeout(() => {
       adminApi<SearchView>(`/search${query({ q: term })}`).then(
-        (s) => live && setFound(s),
+        (s) => {
+          if (!live) return;
+          setFound(s);
+          setActive(0);
+        },
         () => live && setFound(null),
       );
     }, 200);
@@ -91,6 +99,7 @@ function Search() {
   }, [q]);
 
   const groups = found ? hitsOf(found) : [];
+  const flat = groups.flatMap((g) => g.hits);
   const go = (href: string) => {
     setOpen(false);
     setQ("");
@@ -110,6 +119,7 @@ function Search() {
         placeholder="Search users, payments, provider refs"
         aria-controls="adm-sres"
         aria-expanded={open && q.trim() !== ""}
+        {...(open && flat[active] ? { "aria-activedescendant": `adm-opt-${active}` } : {})}
         value={q}
         onChange={(e) => {
           setQ(e.target.value);
@@ -122,8 +132,16 @@ function Search() {
             setOpen(false);
             input.current?.blur();
           }
-          const first = groups[0]?.hits[0];
-          if (e.key === "Enter" && first) go(first.href);
+          if ((e.key === "ArrowDown" || e.key === "ArrowUp") && flat.length) {
+            e.preventDefault();
+            setOpen(true);
+            setActive((i) => (i + (e.key === "ArrowDown" ? 1 : flat.length - 1)) % flat.length);
+          }
+          const chosen = flat[active];
+          if (e.key === "Enter" && chosen) {
+            e.preventDefault();
+            go(chosen.href);
+          }
         }}
       />
       <kbd aria-hidden="true">/</kbd>
@@ -132,12 +150,16 @@ function Search() {
         {groups.map((g) => (
           <div key={g.title}>
             <h4>{g.title}</h4>
-            {g.hits.map((h) => (
+            {g.hits.map((h) => {
+              const i = flat.indexOf(h);
+              return (
               <a
                 key={`${g.title}${h.main}${h.sub}`}
+                id={`adm-opt-${i}`}
                 href={h.href}
                 role="option"
-                aria-selected="false"
+                aria-selected={i === active}
+                onMouseEnter={() => setActive(i)}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   go(h.href);
@@ -147,7 +169,8 @@ function Search() {
                 <span>{h.main}</span>
                 <span className="s">{h.sub}</span>
               </a>
-            ))}
+              );
+            })}
           </div>
         ))}
       </div>
@@ -199,14 +222,19 @@ function Me({ me }: { me: AdminMe }) {
 export default function ConsoleLayout({ children }: { children: ReactNode }) {
   const path = usePathname();
   const [me, setMe] = useState<AdminMe | null>(null);
+  const [meFailed, setMeFailed] = useState(false);
   const [menu, setMenu] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  useEffect(() => {
-    // An ended session sends the browser to sign in (adminApi).
-    adminApi<AdminMe>("/me").then(setMe, () => undefined);
+  const loadMe = useCallback(() => {
+    setMeFailed(false);
+    adminApi<AdminMe>("/me").then(setMe, (e: unknown) => {
+      // An ended session already sends the browser to sign in (adminApi); anything else gets a banner and a retry.
+      if (!(e instanceof ApiError && e.code === "ADMIN_SESSION_EXPIRED")) setMeFailed(true);
+    });
   }, []);
+  useEffect(loadMe, [loadMe]);
   useEffect(() => setMenu(false), [path]);
 
   const toast = useCallback((m: string) => {
@@ -254,6 +282,7 @@ export default function ConsoleLayout({ children }: { children: ReactNode }) {
           </div>
         </header>
         <main className="main" id="main" tabIndex={-1}>
+          {meFailed ? <ErrorBanner title="Couldn’t load your session" body="Nothing has changed. Check your connection and try again." onRetry={loadMe} /> : null}
           {session ? <AdminContext.Provider value={session}>{children}</AdminContext.Provider> : null}
         </main>
       </div>

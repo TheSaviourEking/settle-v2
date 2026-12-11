@@ -17,10 +17,14 @@ export async function addAuthenticator(page: Page): Promise<void> {
 /** Opens the role's invite, creates the passkey and lands on the overview, signed in. */
 export async function joinAs(page: Page, role: InviteRole, roleLabel: string): Promise<void> {
   await addAuthenticator(page);
-  await page.goto(inviteLink(role));
+  const link = inviteLink(role);
+  // The token rides in the fragment, which the browser never sends to a server.
+  expect(link).toMatch(/\/admin\/join#t=[A-Za-z0-9_-]+$/);
+  await page.goto(link);
   await expect(page.getByRole("heading", { name: new RegExp(`invited you as ${roleLabel}$`) })).toBeVisible();
   // The token left the address bar as the page loaded.
-  expect(page.url()).not.toContain("?t=");
+  expect(new URL(page.url()).hash).toBe("");
+  expect(page.url()).not.toContain("t=");
   await page.getByRole("button", { name: "Create your passkey" }).click();
   await expect(page).toHaveURL(/\/admin$/);
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();

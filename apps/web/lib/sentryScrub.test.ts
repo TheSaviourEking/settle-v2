@@ -40,5 +40,21 @@ describe("scrubWebEvent", () => {
     expect(out.request?.url).toBe("https://admin.x.test/admin/join");
     expect(out.message).toContain("/admin/join");
   });
+
+  it("strips the join link's fragment too, where the token now travels", () => {
+    const token = "FragTok3n_abcdefghijklmnopqrstuvwxyz0123456";
+    const e = {
+      type: undefined,
+      transaction: `/admin/join#t=${token}`,
+      message: `join failed at https://admin.x.test/admin/join#t=${token}`,
+      exception: { values: [{ value: `TypeError at https://admin.x.test/admin/join#t=${token}` }] },
+      request: { url: `https://admin.x.test/admin/join#t=${token}` },
+      breadcrumbs: [{ category: "navigation", message: `/admin/join#t=${token}`, data: { from: `/admin/join#t=${token}`, to: "/admin/join" } }],
+      tags: { url: `https://admin.x.test/admin/join#t=${token}` },
+    } as unknown as ErrorEvent;
+    const out = scrubWebEvent(e);
+    expect(JSON.stringify(out)).not.toContain(token);
+    expect(out.request?.url).toBe("https://admin.x.test/admin/join");
+  });
 });
 

@@ -43,12 +43,22 @@ export function ConfirmInPlace(p: ConfirmProps) {
   const area = useRef<HTMLTextAreaElement>(null);
   const showSudo = p.sudo && (needSudo || lapsed(me.sudoUntil));
 
+  const cancel = useRef(p.onCancel);
+  cancel.current = p.onCancel;
+
+  // Each time it opens: a clean slate (no text, error or pending passkey check) and the reason field focused. When it
+  // closes, by Cancel, Esc or a finished change, focus goes back to whatever opened it.
   useEffect(() => {
     if (!p.open) return;
+    const opener = document.activeElement;
     setText("");
     setError(null);
+    setNeedSudo(false);
     const t = setTimeout(() => area.current?.focus(), 60);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
   }, [p.open]);
 
   const go = async () => {
@@ -83,7 +93,17 @@ export function ConfirmInPlace(p: ConfirmProps) {
       <div>
         {/* Closed, nothing is rendered: no hidden button can be found, focused or read out. */}
         {p.open ? (
-          <div className="cf" role="group" aria-labelledby={`${id}-t`}>
+          <div
+            className="cf"
+            role="group"
+            aria-labelledby={`${id}-t`}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                cancel.current();
+              }
+            }}
+          >
             <h3 id={`${id}-t`}>{p.title}</h3>
             {p.why ? <p className="why">{p.why}</p> : null}
             {p.extra}

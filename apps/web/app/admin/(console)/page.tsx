@@ -92,7 +92,11 @@ export default function Overview() {
   const cashouts = view?.attention.filter((a) => a.kind === "stuck_payout" || a.kind === "failed_refund_pending") ?? [];
   const waiting = view?.attention.filter((a) => a.kind === "adjustment_waiting") ?? [];
   const dead = view?.attention.filter((a) => a.kind === "dead_letter") ?? [];
-  const oldest = (xs: OverviewAttention[]) => (xs[0] ? `oldest ${age(xs[0].since, at)}` : "");
+  /** The earliest `since` of the rows, whatever order the API sent them in. */
+  const oldest = (xs: OverviewAttention[]) => {
+    const first = xs.reduce<string | null>((min, x) => (min === null || new Date(x.since) < new Date(min) ? x.since : min), null);
+    return first ? `oldest ${age(first, at)}` : "";
+  };
 
   return (
     <div className="view">
@@ -164,7 +168,7 @@ export default function Overview() {
                 </Link>
                 <div className="row">
                   <span>Dead letters</span>
-                  <span className="small">outbox messages that ran out of retries{dead[0] ? `, ${oldest(dead)}` : ""}</span>
+                  <span className="small">outbox messages that ran out of retries{dead.length ? `, ${oldest(dead)}` : ""}</span>
                   <span className="n">{dead.length}</span>
                 </div>
               </div>

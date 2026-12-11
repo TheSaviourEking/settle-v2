@@ -2,8 +2,9 @@
 
 import type { AdminPage, AdminUserRow, AdminUserStatus } from "@settle/contracts";
 import { Mark } from "@settle/ui";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Chip } from "../../../../components/admin/Chip";
 import { EmptyRow } from "../../../../components/admin/EmptyRow";
 import { ErrorBanner } from "../../../../components/admin/ErrorBanner";
@@ -23,10 +24,13 @@ export default function Users() {
   const [next, setNext] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [tick, setTick] = useState(0);
+  /** Bumped whenever the filter changes: a "Show more" answer for an older filter is dropped. */
+  const generation = useRef(0);
 
   const path = (cursor?: string) => `/users${query({ q: q.trim().replace(/^@/, ""), status: status === "all" ? undefined : status, cursor })}`;
 
   useEffect(() => {
+    generation.current += 1;
     let live = true;
     const t = setTimeout(() => {
       adminApi<AdminPage<AdminUserRow>>(path()).then(
@@ -47,7 +51,9 @@ export default function Users() {
 
   const more = async () => {
     if (!next) return;
+    const asked = generation.current;
     const p = await adminApi<AdminPage<AdminUserRow>>(path(next)).catch(() => null);
+    if (asked !== generation.current) return;
     if (!p) return setFailed(true);
     setRows((r) => [...(r ?? []), ...p.items]);
     setNext(p.nextCursor);
@@ -102,17 +108,18 @@ export default function Users() {
             <tr
               key={u.username}
               data-href={`/admin/users/${u.username}`}
-              tabIndex={0}
-              onClick={() => open(u.username)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") open(u.username);
+              // The name is the link (keyboard and screen readers); a click anywhere else on the row goes there too.
+              onClick={(e) => {
+                if (!(e.target as HTMLElement).closest("a")) open(u.username);
               }}
             >
               <td>
                 <Mark seed={u.username} size={28} framed />
               </td>
               <td>
-                <b style={{ fontWeight: 450 }}>{u.name}</b>
+                <Link href={`/admin/users/${encodeURIComponent(u.username)}`} style={{ fontWeight: 450 }}>
+                  {u.name}
+                </Link>
               </td>
               <td className="ink2">@{u.username}</td>
               <td className="ink2 hide-s">Tier {u.tier}</td>

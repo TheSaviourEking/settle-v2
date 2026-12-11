@@ -9,6 +9,7 @@ import { useAdmin } from "../../../../../components/admin/AdminContext";
 import { BigAmt } from "../../../../../components/admin/BigAmt";
 import { Chip } from "../../../../../components/admin/Chip";
 import { ConfirmInPlace } from "../../../../../components/admin/ConfirmInPlace";
+import { EmptyRow } from "../../../../../components/admin/EmptyRow";
 import { ErrorBanner } from "../../../../../components/admin/ErrorBanner";
 import { Masked } from "../../../../../components/admin/Masked";
 import { Sev } from "../../../../../components/admin/Sev";
@@ -334,6 +335,7 @@ export default function UserPage() {
             <h2>Sessions</h2>
           </div>
           <Table free head={<><Th>Device</Th><Th>Started</Th><Th>Ends</Th></>}>
+            {u.sessions.length === 0 ? <EmptyRow cols={3} title="No sessions" body="They aren't signed in on any device." /> : null}
             {u.sessions.map((s, i) => (
               <tr key={i}>
                 <td className="trunc">{s.device || "Unknown device"}</td>

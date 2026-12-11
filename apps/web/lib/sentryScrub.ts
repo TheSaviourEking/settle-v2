@@ -10,8 +10,9 @@ export function stripQuery(url: string): string {
 }
 
 /**
- * The console's join link (`/admin/join?t=<invite token>`) wherever it appears in free text, with its query and
- * fragment cut off: an error message or a breadcrumb may quote the page's URL, and the token must never be reported.
+ * The console's join link (`/admin/join#t=<invite token>`, or an older `?t=` one) wherever it appears in free text,
+ * with its query and fragment cut off: an error message or a breadcrumb may quote the page's URL, and the token must
+ * never be reported.
  */
 export function stripJoinToken(text: string): string {
   return text.replace(/\/admin\/join[?#][^\s"'<>]*/g, "/admin/join");

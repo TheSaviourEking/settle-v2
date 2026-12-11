@@ -5,7 +5,7 @@ vi.mock("@simplewebauthn/browser", () => ({
   startRegistration: vi.fn(async () => ({ id: "new", type: "public-key" })),
 }));
 
-const { passkeyAdd, passkeyJoin, passkeySignIn, passkeySudo } = await import("./passkey");
+const { passkeyAdd, passkeyJoin, passkeySignIn, passkeySudo, passkeyCancelled } = await import("./passkey");
 const browser = await import("@simplewebauthn/browser");
 
 type Call = { url: string; body: unknown; admin: string | null };
@@ -48,5 +48,12 @@ describe("passkeys", () => {
     await passkeyAdd("YubiKey");
     expect(calls.map((c) => c.url)).toEqual(["/api/admin/v1/sudo/options", "/api/admin/v1/sudo/verify", "/api/admin/v1/passkeys/options", "/api/admin/v1/passkeys/verify"]);
     expect(calls[3]?.body).toEqual({ challengeId: "c4", response: { id: "new", type: "public-key" }, name: "YubiKey" });
+  });
+
+  it("tells a cancelled passkey prompt from a passkey that failed", () => {
+    expect(passkeyCancelled(Object.assign(new Error("The operation either timed out or was not allowed."), { name: "NotAllowedError" }))).toBe(true);
+    expect(passkeyCancelled(Object.assign(new Error("aborted"), { name: "AbortError", code: "ERROR_CEREMONY_ABORTED" }))).toBe(true);
+    expect(passkeyCancelled(new Error("Something else"))).toBe(false);
+    expect(passkeyCancelled("x")).toBe(false);
   });
 });
