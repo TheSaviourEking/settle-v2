@@ -19,8 +19,13 @@ showed no picture. Messages about money are also what people who steal accounts 
   into the templates, so staging never links to production.
 - **Messages claim only what we know.** A receipt says "Receipt", not "Verified". A cash-out's number is a "Reference",
   and nothing says a bank statement will show it.
-- **Notices go through the outbox**, written in the same transaction as the event. The notice to a sender waits up to
-  10 minutes for the receipt so it can link to it, then goes without. An account with no email completes the job quietly.
+- **Notices go through the outbox**, written in the same transaction as the event, with two exceptions. The limit
+  notice (`limit_reached`) is written in a transaction of its own, after the confirm has committed or a refusal has
+  rolled back (`noteLimitReached` in `packages/application/src/compliance/limits.ts`). Admin invites are not queued:
+  the console emails them directly (`emailOnlyNotifier` in `apps/api/src/compose.ts`).
+- **Some notices wait.** The notice to a sender waits up to 10 minutes for the receipt so it can link to it, then goes
+  without. The welcome says the link is ready, so it waits for the wallet, and is not sent if the wallet is still not
+  ready 24 hours after sign-up. An account with no email completes the job quietly.
 - **Pictures are drawn by the web app** at `/og/*` (previews) and `/m/*` (Marks for email), with fonts from the repository
   and no request to an outside host. A cap per process turns extra requests away.
 - **Dates in messages and on receipts are Lagos dates.**

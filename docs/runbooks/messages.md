@@ -55,9 +55,10 @@ In `env/{environment}.env`, and the email lines again in `env/{environment}.admi
 | `EMAIL_PROVIDER` | `zeptomail` |
 | `EMAIL_FALLBACK` | `brevo`, or `none` until Brevo is ready. It must differ from `EMAIL_PROVIDER`. |
 | `ZEPTOMAIL_TOKEN` | the send token (founder) |
-| `ZEPTOMAIL_FROM_EMAIL` | an address on the verified domain |
+| `ZEPTOMAIL_FROM_EMAIL` | `hello@settleme.cash` |
 | `ZEPTOMAIL_HOST` | only for an EU account: `api.zeptomail.eu` |
-| `BREVO_API_KEY`, `BREVO_FROM_EMAIL` | needed when Brevo is the fallback (founder) |
+| `BREVO_API_KEY` | needed when Brevo is the fallback (founder) |
+| `BREVO_FROM_EMAIL` | `hello@settleme.cash`, needed with `BREVO_API_KEY` for email |
 | `SMS_PROVIDER` | `brevo` to send SMS (it needs `BREVO_API_KEY`). `none` sends nothing, so a phone sign-up gets no code. |
 | `BREVO_SMS_SENDER` | the sender name, `Settle` if empty. Ask Brevo whether Nigeria needs it registered first. |
 
@@ -100,9 +101,8 @@ the right name. Then open Share in the app on a real phone and send the picture 
 - Pictures are drawn on our server, at most 2 at a time in each `web` process with 20 waiting; after that it answers
   `503` with `Retry-After`. There is **no per-visitor limit** on `/og/*` and `/m/*`: the Caddy image we run has no rate
   limiter. If one visitor keeps those pages busy, block their address in Caddy and plan a limiter. The server's own
-  firewall (`ufw`) does **not** stop them, because Docker publishes Caddy's ports around it. Add these lines as the
-  first ones inside the `(site)` block of `deploy/Caddyfile`, with their address, then apply the change as in
-  [server.md](server.md), step 8 (on the Dallas box, inside each Settle block of V1's Caddyfile instead):
+  firewall (`ufw`) does **not** stop them, because Docker publishes Caddy's ports around it. Block them with these
+  lines, with their address:
 
   ```
   @blocked remote_ip 203.0.113.7
@@ -110,6 +110,20 @@ the right name. Then open Share in the app on a real phone and send the picture 
   	abort
   }
   ```
+
+  Caddy reads the **production checkout's** file, `/srv/settle/production/repo/deploy/Caddyfile`, for both
+  environments. To block at once:
+
+  1. Add the lines there, as the first ones inside the `(site)` block.
+  2. Check it loads: run the `caddy adapt` command in [deploy.md](deploy.md), "After every Caddy change", from
+     `/srv/settle/production/repo`. It must exit 0.
+  3. Recreate Caddy as in [server.md](server.md), step 8:
+     `cd /srv/settle/production/repo/deploy/caddy && docker compose --env-file ../.env up -d --force-recreate`.
+  4. **Before the next deploy**, either get the same change into `main` or take the lines out of the file again (and
+     recreate Caddy). A hand edit left there makes a deploy that also changes that file fail at checkout.
+
+  **On the Dallas box** (until January) Caddy is V1's and so is the file: `/srv/settle/app/deploy/Caddyfile`. Add the
+  lines inside each Settle block, then back up, validate and reload as [admin.md](admin.md), section 2 describes.
 
 ## 6. After the first deploy of this release
 

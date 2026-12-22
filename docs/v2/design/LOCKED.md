@@ -92,6 +92,9 @@ What Phase 9 builds differs from settle-comms.html here. The plan's decisions D1
 - **Emails never show a balance or a payer's city.** The limit email keeps its balance line.
 - **Sign-in messages give the device and time,** never a place.
 - **"Recovery started" is the "your sign-in details changed" notice,** in the design's layout.
+- **A refusal below the daily limit doesn't say the limit was reached.** The email says "That would go over today's limit" with what has been moved, without the large figure and without the refused amount.
+- **The "You sent" subject names the recipient in full,** so a title like "Dr." never stands alone.
+- **The new-address email's preheader is the short address and the time,** never the wallet's label.
 - **Previews show only what the page shows.** An amount appears only for a real fixed-amount link, never from the address bar.
 - **Dropped:** the one-line bio, "Say thanks" and the Paper/Dark card choice. Cards are always Paper.
 - **The statement is a page in the app that prints,** not a PDF file.
