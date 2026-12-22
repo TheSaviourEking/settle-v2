@@ -130,6 +130,8 @@ test("a month with movement, and the same month with an adjustment; it prints bl
   await expect(page.locator(".st-who")).toBeVisible();
   const [who] = await sql<{ display_name: string; username: string }[]>`select display_name, username from users where id = ${userId}`;
   await expect(page.locator(".st-who")).toHaveText(`Settle${who?.display_name}, @${who?.username}`, { useInnerText: false });
+  // Reduced motion gives no element a transition, or the old colour could still be on the paper.
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector(".kv dd") as Element).transitionDuration)).toBe("0s");
   const paper = await page.evaluate(() => [getComputedStyle(document.body).backgroundColor, getComputedStyle(document.querySelector(".kv dd") as Element).color]);
   expect(paper).toEqual(["rgb(255, 255, 255)", "rgb(0, 0, 0)"]);
   if (SHOTS) {

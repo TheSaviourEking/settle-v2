@@ -56,6 +56,8 @@ p{margin:0}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .stl-grain::after{opacity:0}}
 :root[data-theme="dark"] .stl-grain::after{opacity:0}
 
+/* transitions last 0s, not nearly 0: any longer gives every element one for every property, and a page printed as its
+   colours change to black on white can catch the old colour. */
 @media (prefers-reduced-motion: reduce){
-*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0ms!important;scroll-behavior:auto!important}
+*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:0s!important;transition-delay:0ms!important;scroll-behavior:auto!important}
 }
