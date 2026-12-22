@@ -1,7 +1,6 @@
-import type { BrowserContext, Page } from "@playwright/test";
-import { createECDH, randomBytes } from "node:crypto";
+import type { Page } from "@playwright/test";
 import postgres from "postgres";
-import { BASE_URL, createUser, E2E_DB_URL, expect, ipHeaders, lastCode, newContact, newUsername, pay, SITE_URL, test, unique } from "./helpers";
+import { asks, BASE_URL, createUser, E2E_DB_URL, endpointHere, expect, fakePushService, ipHeaders, lastCode, newContact, newUsername, pay, SITE_URL, test } from "./helpers";
 
 // The full browser in its headless mode, not the headless shell: the shell refuses notifications whatever is granted.
 test.use({ channel: "chromium" });
@@ -188,48 +187,7 @@ test("fits 320 px, a phone and a laptop, light and dark", async ({ page }) => {
   }
 });
 
-/**
- * A headless browser has no push service to subscribe with, and the suite sends nothing to one. So the page's
- * PushManager is replaced: a subscription is made up (a real push service's address shape) and kept in localStorage
- * with the key it was made with. How often the page asked is kept in a cookie, so clearing storage leaves it.
- * A headless browser also reports permission as refused, so the question is replaced too: unasked until the page
- * asks, then allowed. The context is granted the permission for real, so the service worker can show notifications.
- */
-async function fakePushService(context: BrowserContext): Promise<string> {
-  const ecdh = createECDH("prime256v1");
-  ecdh.generateKeys();
-  const base = `https://fcm.googleapis.com/fcm/send/e2e-${unique()}`;
-  await context.grantPermissions(["notifications"], { origin: BASE_URL });
-  await context.addInitScript(
-    ({ base, p256dh, auth }) => {
-      const KEY = "e2e-push-subscription";
-      const wrap = (raw: string | null) => {
-        if (!raw) return null;
-        const { key, ...json } = JSON.parse(raw) as { endpoint: string; keys: Record<string, string>; key: number[] };
-        const options = { applicationServerKey: new Uint8Array(key).buffer };
-        return { endpoint: json.endpoint, options, toJSON: () => json, unsubscribe: async () => (localStorage.removeItem(KEY), true) };
-      };
-      if (!("PushManager" in window)) return;
-      const asks = () => Number(/(?:^|; )e2e-asks=(\d+)/.exec(document.cookie)?.[1] ?? 0);
-      Object.defineProperty(Notification, "permission", { get: () => (asks() ? "granted" : "default") });
-      Notification.requestPermission = async () => ((document.cookie = `e2e-asks=${asks() + 1}; path=/`), "granted");
-      PushManager.prototype.getSubscription = async () => wrap(localStorage.getItem(KEY)) as PushSubscription | null;
-      PushManager.prototype.subscribe = async (options) => {
-        const key = Array.from(new Uint8Array(options?.applicationServerKey as ArrayBuffer));
-        localStorage.setItem(KEY, JSON.stringify({ endpoint: `${base}-${Math.random().toString(36).slice(2)}`, keys: { p256dh, auth }, key }));
-        return wrap(localStorage.getItem(KEY)) as PushSubscription;
-      };
-    },
-    { base, p256dh: ecdh.getPublicKey("base64url"), auth: randomBytes(16).toString("base64url") },
-  );
-  return base;
-}
-
-/** How many times the page has asked for permission. */
-const asks = (page: Page): Promise<number> => page.evaluate(() => Number(/(?:^|; )e2e-asks=(\d+)/.exec(document.cookie)?.[1] ?? 0));
 const kept = (page: Page): Promise<string | null> => page.evaluate(() => localStorage.getItem("settle.push"));
-const endpointHere = (page: Page): Promise<string | null> =>
-  page.evaluate(() => (JSON.parse(localStorage.getItem("e2e-push-subscription") ?? "null") as { endpoint: string } | null)?.endpoint ?? null);
 const onThisDevice = (page: Page) => toggle(page, "On this device");
 
 /** Shows the device part of the page in the screenshots. */

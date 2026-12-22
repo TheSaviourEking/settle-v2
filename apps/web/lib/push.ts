@@ -92,17 +92,22 @@ const choice = {
   },
 };
 
-export async function readDevice(settings: PushSettings): Promise<PushState> {
+/** What this browser can do, told without asking anyone. */
+export function thisDevice(subscribedHere: boolean): Device {
   const can = supported();
-  const sub = can ? await subscription().catch(() => null) : null;
-  return pushState(settings.pushKey, {
+  return {
     supported: can,
     // An iPad on iPadOS calls itself a Mac, and has a touch screen.
     ios: /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
     standalone: window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true,
     permission: can ? Notification.permission : "default",
-    subscribedHere: sub !== null && (await registeredHere(sub, settings)),
-  });
+    subscribedHere,
+  };
+}
+
+export async function readDevice(settings: PushSettings): Promise<PushState> {
+  const sub = supported() ? await subscription().catch(() => null) : null;
+  return pushState(settings.pushKey, thisDevice(sub !== null && (await registeredHere(sub, settings))));
 }
 
 /** A request that has had no answer by now is given up on. */

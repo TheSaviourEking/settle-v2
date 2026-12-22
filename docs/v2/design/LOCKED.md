@@ -109,3 +109,6 @@ What Phase 9 builds differs from settle-comms.html here. The plan's decisions D1
 - **The statement is a page in the app that prints,** not a PDF file.
 - **SMS codes end with the app's own address,** so phones offer the code on the right site.
 - **Drawn in settle-app.html for this:** `share`, `statement`, `home.home` with the notifications card, `settings.notify` and `recover.device`, each with its states.
+- **The Home card** (`home.home.card`) sits above Activity, after the first payment. It appears only where a press can work: the server has a push key and this browser has push and has not been asked. Not in an iPhone browser tab (Settings says how to add Settle to the home screen), and not once permission is granted or blocked.
+- **The card's outcome stays in the card,** not in the drawn toast (the app has none): "Notifications are on for this device." A dismissed question, a refusal or a failed save says notifications aren't on.
+- **"Not now" is about the browser, not the person.** It is one cookie holding nothing about anyone, it survives signing out, and the next person on that browser isn't offered the card either. Settings has the switch.

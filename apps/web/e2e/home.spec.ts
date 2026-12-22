@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import postgres from "postgres";
-import { createUser, expect, ipHeaders, newContact, newUsername, pay, test, BASE_URL, E2E_DB_URL, SITE_URL } from "./helpers";
+import { asks, createUser, endpointHere, expect, fakePushService, ipHeaders, newContact, newUsername, pay, test, BASE_URL, E2E_DB_URL, SITE_URL } from "./helpers";
 
 const FOUR_HUNDRED = "400000000"; // $400.00 in micro-units
 /** Payment links are written with this environment's site. */
@@ -412,4 +412,228 @@ test("a brand-new user sees Cash out and Send disabled until the first payment",
   await expect(page.getByRole("main").getByRole("button", { name: "Cash out" })).toBeDisabled();
   await expect(page.getByRole("main").getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await expect(page.getByText("Cash out and Send open after your first payment.")).toBeVisible();
+});
+
+// The card on Home that offers notifications after the first payment.
+
+const card = (page: Page) => page.getByRole("region", { name: "Know the moment you're paid" });
+/** Present at all, shown or only holding its place. */
+const anyCard = (page: Page) => page.locator(".nudge");
+const turnOn = (page: Page) => card(page).getByRole("button", { name: "Turn on" });
+const notNow = (page: Page) => card(page).getByRole("button", { name: "Not now" });
+const registered = async (page: Page): Promise<number> => ((await (await page.request.get("/api/v1/notifications")).json()) as { pushHere: string[] }).pushHere.length;
+
+/** Pays the person signed in, and waits until it has been credited. */
+async function paid(page: Page, username: string): Promise<void> {
+  await pay(page, username, "Hans Becker", FOUR_HUNDRED);
+  await expect.poll(async () => ((await (await page.request.get("/api/v1/activity")).json()) as { items: unknown[] }).items.length, { timeout: 20_000 }).toBe(1);
+}
+
+/** Home, opened by a person who has been paid. */
+async function paidHome(page: Page): Promise<string> {
+  const username = await signedIn(page);
+  await paid(page, username);
+  await page.goto("/home");
+  await expect(page.getByTestId("activity").getByText("Hans Becker")).toBeVisible();
+  return username;
+}
+
+test("the card shows after the first payment and not before", async ({ page }) => {
+  await fakePushService(page.context());
+  const username = await signedIn(page);
+  const read = page.waitForResponse("**/api/v1/notifications");
+  await page.goto("/home");
+  await (await read).finished();
+  await expect(page.getByTestId("balance").getByRole("img", { name: "$0.00" })).toBeVisible();
+  await expect(anyCard(page)).toHaveCount(0);
+
+  await pay(page, username, "Hans Becker", FOUR_HUNDRED);
+  const moment = page.getByRole("dialog", { name: "Money arrives" });
+  await expect(moment).toBeVisible({ timeout: 20_000 });
+  await moment.getByRole("button", { name: "Done" }).click();
+  await expect(card(page)).toBeVisible();
+  await expect(card(page)).toContainText("Get a notification on this device when money arrives.");
+
+  // Nothing is asked or subscribed until the press.
+  expect(await asks(page)).toBe(0);
+  expect(await endpointHere(page)).toBeNull();
+  await turnOn(page).focus();
+  await page.keyboard.press("Enter");
+  const done = card(page).getByRole("status");
+  await expect(done).toHaveText("Notifications are on for this device.");
+  await expect(card(page).getByRole("button")).toHaveCount(0);
+  // The buttons are gone: the keyboard is left on what replaced them, not on the page's body.
+  await expect(card(page)).toBeFocused();
+  expect(await asks(page)).toBe(1);
+  expect(await registered(page)).toBe(1);
+
+  await page.reload();
+  await expect(page.getByTestId("activity").getByText("Hans Becker")).toBeVisible();
+  await expect(anyCard(page)).toHaveCount(0);
+});
+
+test("Not now hides it for good on this browser", async ({ page }) => {
+  await fakePushService(page.context());
+  const contact = newContact();
+  const username = newUsername();
+  await createUser(page.request, contact, username);
+  await paid(page, username);
+  await page.goto("/home");
+  await notNow(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(anyCard(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Activity" })).toBeFocused();
+  expect(await asks(page)).toBe(0);
+  await page.reload();
+  await expect(page.getByTestId("activity").getByText("Hans Becker")).toBeVisible();
+  await expect(anyCard(page)).toHaveCount(0);
+
+  // It holds no name, id or contact.
+  const kept = (await page.context().cookies()).find((c) => c.name === "settle_push_card");
+  expect(kept?.value).toBe("no");
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("settle");
+
+  // Signing out clears what the site stored in this browser; the choice about this browser stays.
+  expect((await page.request.post("/api/v1/auth/signout", { headers: { origin: BASE_URL } })).ok()).toBe(true);
+  await page.evaluate(() => localStorage.clear());
+  const second = { contact: newContact(), username: newUsername() };
+  await createUser(page.request, second.contact, second.username);
+  await paid(page, second.username);
+  await page.goto("/home");
+  await expect(page.getByTestId("activity").getByText("Hans Becker")).toBeVisible();
+  await expect(anyCard(page)).toHaveCount(0);
+});
+
+test("it never shows when permission is already granted or blocked, or push is unsupported", async ({ browser }) => {
+  const cases: [string, () => void][] = [
+    ["granted", () => Object.defineProperty(Notification, "permission", { configurable: true, get: () => "granted" })],
+    ["blocked", () => Object.defineProperty(Notification, "permission", { configurable: true, get: () => "denied" })],
+    ["unsupported", () => void delete (window as { PushManager?: unknown }).PushManager],
+  ];
+  for (const [name, arrange] of cases) {
+    const context = await browser.newContext({ baseURL: BASE_URL, extraHTTPHeaders: ipHeaders(), reducedMotion: "reduce" });
+    await fakePushService(context);
+    await context.addInitScript(arrange);
+    const page = await context.newPage();
+    await paidHome(page);
+    await expect(anyCard(page), name).toHaveCount(0);
+    await context.close();
+  }
+});
+
+test("it never shows in an iPhone browser tab", async ({ browser }) => {
+  const context = await browser.newContext({
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+    baseURL: BASE_URL,
+    extraHTTPHeaders: ipHeaders(),
+    reducedMotion: "reduce",
+  });
+  await fakePushService(context);
+  const page = await context.newPage();
+  await paidHome(page);
+  await expect(anyCard(page)).toHaveCount(0);
+  await context.close();
+});
+
+test("it never shows where push isn't set up, or when the settings can't be read", async ({ page }) => {
+  await fakePushService(page.context());
+  await page.route("**/api/v1/notifications", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...((await response.json()) as object), pushKey: null, pushOwner: null } });
+  });
+  await paidHome(page);
+  await expect(anyCard(page)).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
+  await page.route("**/api/v1/notifications", (route) => route.abort());
+  await page.reload();
+  await expect(page.getByTestId("activity").getByText("Hans Becker")).toBeVisible();
+  await expect(anyCard(page)).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+});
+
+test("Home doesn't wait for the card, and nothing moves when it appears", async ({ page }) => {
+  await fakePushService(page.context());
+  const username = await signedIn(page);
+  await paid(page, username);
+  let release = (): void => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route("**/api/v1/notifications", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/home");
+  const row = page.getByTestId("activity").getByText("Hans Becker");
+  await expect(row).toBeVisible();
+  // Its place is held, unseen and unheard.
+  await expect(anyCard(page)).toBeHidden();
+  await expect(card(page)).toHaveCount(0);
+  await page.locator(".app-viewin").first().evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const where = async () => [await page.getByTestId("balance").boundingBox(), await row.boundingBox()];
+  const before = await where();
+  release();
+  await expect(card(page)).toBeVisible();
+  expect(await where()).toEqual(before);
+});
+
+test("a question that is dismissed or refused, or a save that fails, is never called on", async ({ browser }) => {
+  for (const [answer, says] of [
+    ["default", "Notifications weren't turned on."],
+    ["denied", "Notifications are blocked in this browser. You can allow them in your browser's settings."],
+    ["unsaved", "Notifications weren't turned on. We couldn't reach Settle."],
+  ] as const) {
+    const context = await browser.newContext({ baseURL: BASE_URL, extraHTTPHeaders: ipHeaders(), reducedMotion: "reduce" });
+    await fakePushService(context);
+    if (answer !== "unsaved") {
+      await context.addInitScript((result) => {
+        let permission = "default";
+        Object.defineProperty(Notification, "permission", { configurable: true, get: () => permission });
+        Notification.requestPermission = async () => (permission = result) as NotificationPermission;
+      }, answer);
+    }
+    const page = await context.newPage();
+    await paidHome(page);
+    if (answer === "unsaved") await page.route("**/api/v1/notifications/push", (route) => route.abort());
+    await turnOn(page).click();
+    await expect(card(page).getByRole("status"), answer).toContainText(says);
+    await expect(card(page)).not.toContainText("Notifications are on");
+    expect(await registered(page)).toBe(0);
+    expect(await endpointHere(page)).toBeNull();
+    if (answer === "denied") {
+      await expect(turnOn(page)).toHaveCount(0);
+      await card(page).getByRole("button", { name: "Close" }).click();
+      await expect(anyCard(page)).toHaveCount(0);
+    } else {
+      // It can be tried again from here.
+      await expect(turnOn(page)).toBeVisible();
+      await expect(turnOn(page)).toBeFocused();
+    }
+    await context.close();
+  }
+});
+
+// Set SHOTS_DIR to also save screenshots.
+test("Home with the card fits 320, 390 and 1440 with a long name, light and dark", async ({ page }) => {
+  await fakePushService(page.context());
+  const username = await signedIn(page);
+  await paid(page, username);
+  const sql = postgres(E2E_DB_URL, { max: 1, onnotice: () => {} });
+  try {
+    await sql`update users set display_name = 'Oluwaseunfunmilayo Adebayo-Ogunleyebamidele' where username = ${username}`;
+  } finally {
+    await sql.end();
+  }
+  if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: width > 1000 ? 900 : 844 });
+      await page.goto("/home");
+      await expect(card(page)).toBeVisible();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${scheme} at ${width}`).toBeLessThanOrEqual(0);
+      // The shared button rule would stretch and heighten it.
+      expect((await turnOn(page).boundingBox())?.height).toBe(44);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/home-card-${width}-${scheme}.png`, fullPage: true });
+    }
+  }
 });
