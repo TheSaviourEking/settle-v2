@@ -177,32 +177,38 @@ out, and the balance at each end. Months run on Lagos time and every figure come
 works, whatever the settings; printing it (or saving it as a PDF from the print window) gives black on white. The month
 we are in has no statement yet.
 
-**The email.** From 08:00 Lagos on the 1st, the worker queues one `notify.statement` notice for each person who had
+**The email.** From 08:00 Lagos on the 1st to the end of the 7th, the worker queues one `notify.statement` notice for each person who had
 money move in the month just ended, has an email address and has the statement switch on. The notice holds the person's
 id and the month, nothing else; the figures are read when it is sent. Someone who turns the switch off before then gets
 nothing. With "Hide amounts" on, the email says only that the statement is ready. There is no SMS.
+
+The email has the month's movements, never an opening or closing balance: the page has those. No email goes out for a
+month where every row would read nothing (dust only, or a cash-out sent and refunded inside it).
 
 - At most 200 are queued a minute, across all workers, and they are sent on their own lane so sign-in codes and money
   notices don't wait behind them. 10,000 people take about 50 minutes to queue.
 - One notice per person per month: its key is `statement:{user}:{month}`. Restarting or running two workers can't
   send a second one.
-- A worker that was down on the 1st catches up when it returns, for the month just ended only. Older months are never
-  sent.
+- A worker that was down on the 1st catches up when it returns, up to the end of the 7th. From the 8th nothing for
+  that month is queued or sent, and a notice still waiting is completed unsent (`outbox.notify_skipped`, `too_late`).
 - When a month is finished the worker records `statements.done:{month}`. Someone who switches the email on, or adds an
   email address, after that gets it from the next month.
-- **The first deploy sends the month just ended**, whatever day of the month it is. To send nothing until the next
-  1st, mark that month done **before** deploying (change the month to the one just ended):
+- A send that fails is tried again after 5 minutes, 30 minutes, 2, 4 and 8 hours, never at a time past the window. A
+  send whose outcome is unknown is retried too, so a person can get it twice.
+- A statement that can't be built (the rows don't reach the ledger) alerts as `statement.build_failed`, with the
+  person's id, the month and the kind of fault, and is dead-lettered at once. Tell the developer; the page for that
+  month fails too until it is fixed.
 
-  ```sh
-  # on the box, in deploy/, as the deploy user; set env to staging or production
-  env=staging
-  docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
-    insert into worker_heartbeats (name, at) values ('"'"'statements.done:2026-11'"'"', now()) on conflict (name) do nothing"'
-  ```
+**A label in a finished month can change.** Money back that reaches us before its cash-out is in the books as sent
+shows as "Cash-out returned", "From a later month"; a payment first taken as money paid to the person can later be
+matched to their cash-out. The balances never move, and a "From a later month" label changes no total. Matching a
+payment to a cash-out that left in the same month takes it out of both money in and money out.
 
 To see how far a month has got (`dead` means it was given up on):
 
 ```sh
+# on the box, in deploy/, as the deploy user; set env to staging or production
+env=staging
 docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
   select payload ->> '"'"'month'"'"' as month, status, count(*) from outbox
   where topic = '"'"'notify.statement'"'"' group by 1, 2 order by 1, 2"'
