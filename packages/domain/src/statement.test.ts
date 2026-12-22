@@ -1,6 +1,6 @@
 import { usd, type JournalDraft } from "@settle/contracts";
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { userAvailable, userReserved } from "./ledger/accounts.js";
 import { adjustmentEntry } from "./ledger/adjustmentEntries.js";
 import { depositEntry } from "./ledger/entry.js";
@@ -64,6 +64,9 @@ const ZERO: Statement = {
   adjustments: null,
   closing: 0n,
 };
+
+// The property tests take about 0.3 s on a laptop and more than the default 5 s on the CI runner.
+vi.setConfig({ testTimeout: 30_000 });
 
 describe("Lagos months", () => {
   it("23:59:59.999 Lagos belongs to the month, 00:00:00.000 to the next", () => {
