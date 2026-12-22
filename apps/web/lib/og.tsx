@@ -313,7 +313,7 @@ export async function ogResponse(load: (signal: AbortSignal) => Promise<Drawing 
 
 async function drawAnswer(card: Drawing | null, plain: Drawing, origin: string): Promise<Response> {
   try {
-    if (card) return png(await drawCard(card, origin), card.kind === "receipt" ? FOREVER : DAY);
+    if (card) return png(await drawCard(card, origin), DAY);
   } catch {
     console.error("og.draw.failed", card?.kind);
   }

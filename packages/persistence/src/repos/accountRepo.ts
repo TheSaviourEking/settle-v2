@@ -133,6 +133,11 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
       return row ?? null;
     },
 
+    async signedUpAt(userId) {
+      const [row] = await tx.select({ at: users.createdAt }).from(users).where(eq(users.id, userId));
+      return row?.at ?? null;
+    },
+
     async lockCashoutProfile(userId) {
       // FOR NO KEY UPDATE, not FOR UPDATE: it still serialises two confirms for one user, but it does not block the
       // FOR KEY SHARE that Postgres takes on this row for a foreign-key check. A step-up verify updates its code row

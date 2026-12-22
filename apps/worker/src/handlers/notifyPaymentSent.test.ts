@@ -43,7 +43,7 @@ describe("notify.payment_sent", () => {
     expect(m).toMatchObject({ channel: "email", template: "payment_sent" });
     expect(m?.data).toMatchObject({ recipient: "Tunde Bakare", amount: "50.00", fee: "0.05", total: "50.05", note: "Photos", serial: s.serial, receipt: "true", instant: "true" });
     const r = renderNotification("payment_sent", m?.data ?? {}, { app: "https://app.settle.test", site: "https://settle.test" });
-    expect(r.subject).toBe("You sent Tunde $50.05");
+    expect(r.subject).toBe("You sent Tunde Bakare $50.05");
     expect(r.text).toContain(`https://settle.test/r/${s.serial}`);
     expect(await sentTo(s.recipientEmail)).toEqual([]);
     for (const secret of [to, "Tunde", "50.05"]) expect(JSON.stringify(h.logs)).not.toContain(secret);

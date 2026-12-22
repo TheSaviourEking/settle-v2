@@ -1,4 +1,5 @@
-import { newId, renderNotification } from "@settle/contracts";
+import { newId, parseUsd, renderNotification } from "@settle/contracts";
+import { userAvailable } from "@settle/domain";
 import { FixedClock } from "@settle/fakes";
 import type { OutboxMessage } from "@settle/persistence";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -120,6 +121,34 @@ describe("notify.compliance", () => {
     expect(r.html).toContain("Verify your NIN and BVN");
   });
 
+  it("limit_reached queued by a refusal below the limit says so; at the limit it says the limit was reached", async () => {
+    await seedConfig(h);
+    const clock = new FixedClock(NOW);
+    const p = await seedPayout(h, clock, { amount: "199.99", credit: "300.00" });
+    await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }));
+    const [below] = await sentOf("limit_reached");
+    expect(below?.data).toMatchObject({ under: "true", moved: "199.99", tier: "1", t1: "200" });
+    expect(renderNotification("limit_reached", below?.data ?? {}, ORIGINS).subject).toBe("That would go over today's limit");
+    // The same day's money out, against a limit it equals exactly.
+    await h.t.owner`update payouts set amount_usd = ${parseUsd("200.00").toString()} where user_id = ${p.userId}`;
+    await mark();
+    await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }));
+    const [at] = await sentOf("limit_reached");
+    expect(at?.data).not.toHaveProperty("under");
+    expect(renderNotification("limit_reached", at?.data ?? {}, ORIGINS).subject).toBe("You've reached today's limit");
+  });
+
+  it("limit_reached with nothing moved today does not say the limit was reached", async () => {
+    await seedConfig(h);
+    const userId = await seedUser(h);
+    // Sign-up opens the balance account; `seedUser` does not.
+    await h.deps().uow.run((r) => r.ledger.ensureAccount(userAvailable(userId), "user_available"));
+    await notifyCompliance(h.deps({ clock: new FixedClock(NOW) }), msg({ template: "limit_reached", userId, day: "2026-12-08" }));
+    const [m] = await sentOf("limit_reached");
+    expect(m?.data).toMatchObject({ under: "true", moved: "0.00" });
+    expect(renderNotification("limit_reached", m?.data ?? {}, ORIGINS).text).toContain("You haven't moved any money today, and your limit is $200 a day.");
+  });
+
   it("limit_reached names the IDs Tier 2 asks for", async () => {
     await seedConfig(h);
     const clock = new FixedClock(NOW);
@@ -143,6 +172,8 @@ describe("notify.compliance", () => {
     const clock = new FixedClock(NOW);
     const p = await seedPayout(h, clock, { amount: "200.00", credit: "300.00" });
     await h.t.owner`update users set tier = 2 where id = ${p.userId}`;
+    // At Tier 2's daily limit.
+    await h.t.owner`update payouts set amount_usd = ${parseUsd("2000.00").toString()} where user_id = ${p.userId}`;
     const holds = (kind: "nin" | "bvn", number: string) => h.deps().uow.run((r) => r.compliance.setIdNumber(p.userId, kind, number, NOW));
     await holds("nin", "12345678902");
     // A NIN only, with the flag on: Tier 3 waits for the BVN, so nothing is asked.

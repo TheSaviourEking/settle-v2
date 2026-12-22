@@ -63,7 +63,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("preview images", () => {
   it("draws a person, a fixed link and a receipt at 1200x630 with their cache times", async () => {
-    const images = [await png(await person("ada"), DAY), await png(await link("ada", SLUG), DAY), await png(await receipt(SERIAL_NO), FOREVER)];
+    const images = [await png(await person("ada"), DAY), await png(await link("ada", SLUG), DAY), await png(await receipt(SERIAL_NO), DAY)];
     expect(new Set(images.map((i) => i.toString("base64"))).size).toBe(3);
   });
 
@@ -108,7 +108,7 @@ describe("preview images", () => {
       const calls = fakeApi({ profile: { ...ADA, displayName }, link: { ...LINK, note: "🎉🔥💸 張 ₦ 👍🏽" }, receipt: { ...RECEIPT, payerName: displayName, recipient: { username: "ada", displayName } } });
       await png(await person("ada"), DAY);
       await png(await link("ada", SLUG), DAY);
-      await png(await receipt(SERIAL_NO), FOREVER);
+      await png(await receipt(SERIAL_NO), DAY);
       for (const url of calls) expect(new URL(url).origin).toBe("http://localhost:4000");
     }
   }, 30_000);

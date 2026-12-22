@@ -5,7 +5,7 @@ import { generateMetadata as siteMetadata } from "../app/(site)/layout";
 import { generateMetadata as linkMetadata } from "../app/[username]/[slug]/page";
 import { generateMetadata as personMetadata } from "../app/[username]/page";
 import { generateMetadata as receiptMetadata } from "../app/r/[serial]/page";
-import { previewMeta, receiptCard, siteOrigin } from "./meta";
+import { cardMeta, previewMeta, receiptCard, siteOrigin } from "./meta";
 import { ADA, fakeApi, LINK, RECEIPT, SERIAL_NO, SLUG } from "./og.fixtures";
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers(), cookies: async () => ({ get: () => undefined }) }));
@@ -89,7 +89,7 @@ describe("page tags", () => {
     };
     expect(found.person).toMatch(new RegExp(`^${SITE}/og/u/ada\\?v=[0-9a-f]{12}$`));
     expect(found.link).toMatch(new RegExp(`^${SITE}/og/l/ada/${SLUG}\\?v=[0-9a-f]{12}$`));
-    expect(found.receipt).toBe(`${SITE}/og/r/${SERIAL_NO}`);
+    expect(found.receipt).toMatch(new RegExp(`^${SITE}/og/r/${SERIAL_NO}\\?v=[0-9a-f]{12}$`));
     expect(found.landing).toMatch(new RegExp(`^${SITE}/og/u/settle\\?v=[0-9a-f]{12}$`));
     for (const url of Object.values(found)) expect(url).not.toContain("localhost");
   });
@@ -129,6 +129,12 @@ describe("page tags", () => {
     expect(m.robots).toEqual({ index: false });
     fakeApi({ receipt: { ...RECEIPT, payerName: null } });
     expect((await receipt(SERIAL_NO)).description).toMatch(/^Someone paid Ada Okonkwo/);
+  });
+
+  it("a receipt's picture gets a new address when what it shows changes, as when a payer's name arrives later", () => {
+    const image = (payerName: string | null) => JSON.stringify(cardMeta(receiptCard({ ...RECEIPT, payerName })).openGraph?.images);
+    expect(image(null)).not.toBe(image("Hans Becker"));
+    expect(image("Hans Becker")).toBe(image("Hans Becker"));
   });
 
   it("dates a receipt as Lagos reads it, in the description and on the card", async () => {

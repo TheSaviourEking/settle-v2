@@ -72,7 +72,7 @@ export function cardMeta(card: Card, o: { verified?: boolean; slug?: string } = 
       return previewMeta({ title: "Settle", description: PLAIN_DESCRIPTION, image: `/og/u/settle?v=${version(card)}`, alt: "Settle", index: true });
     case "receipt": {
       const { serial, amount, payer, name, date } = card;
-      return previewMeta({ title: `Receipt: ${amount} to ${name}`, description: `${payer} paid ${name} on ${date}. ${serial}.`, image: `/og/r/${serial}`, alt: `Receipt ${serial} with the payment's Mark`, index: false });
+      return previewMeta({ title: `Receipt: ${amount} to ${name}`, description: `${payer} paid ${name} on ${date}. ${serial}.`, image: `/og/r/${serial}?v=${version(card)}`, alt: `Receipt ${serial} with the payment's Mark`, index: false });
     }
     default: {
       const first = firstWord(card.name);

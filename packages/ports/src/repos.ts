@@ -133,6 +133,8 @@ export interface AccountRepo {
   ticketIsLive(tokenSha256: string, now: Date): Promise<boolean>;
   /** The signed-in user's own profile. Null if the user does not exist. */
   getProfile(userId: string): Promise<{ username: string; displayName: string; tier: number; walletStatus: WalletStatus } | null>;
+  /** When the user signed up. Null if the user does not exist. */
+  signedUpAt(userId: string): Promise<Date | null>;
   /**
    * The same as `getCashoutProfile`, but takes the user's row lock (`SELECT ... FOR NO KEY UPDATE`) for the
    * rest of the transaction: the per-user mutex that serialises confirming cash-outs. Take it first.

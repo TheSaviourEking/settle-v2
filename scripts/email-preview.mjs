@@ -41,6 +41,8 @@ const samples = [
   ["limit-tier-1", "limit_reached", { ...limit, nextTier: "2", nextAsk: "Verify your NIN and BVN" }],
   ["limit-tier-2", "limit_reached", { ...limit, moved: "2,000.00", tier: "2", nextTier: "3", nextAsk: "Add an ID document" }],
   ["limit-no-ask", "limit_reached", { ...limit, moved: "2,000.00", tier: "2", nextTier: "", nextAsk: "" }],
+  ["limit-over", "limit_reached", { ...limit, under: "true", moved: "50.00", nextTier: "2", nextAsk: "Verify your NIN and BVN" }],
+  ["limit-over-nothing-moved", "limit_reached", { ...limit, under: "true", moved: "0.00", nextTier: "2", nextAsk: "Verify your NIN and BVN" }],
   ["verified", "identity_verified", { username: "ada", tier: "2", dailyUsd: "2,000", nextDailyUsd: "10,000", idName: "NIN and BVN", verifiedAt: "2026-11-16T14:14:00.000Z", url: origins.app }],
   ["being-checked", "verification_review", {}],
   ["refused-document", "verification_review", { refused: "true", refusedKind: "document" }],

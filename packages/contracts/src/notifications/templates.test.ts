@@ -78,7 +78,7 @@ describe("the designed emails", () => {
 
   it("payment_sent: the total in the subject, the fee itemised, the Mark and View receipt, no SMS", () => {
     const r = render("payment_sent", SENT);
-    expect(r.subject).toBe("You sent Tunde $50.05");
+    expect(r.subject).toBe("You sent Tunde Bakare $50.05");
     expect(preheader(r.html)).toBe("$50.00 for Photos, plus a $0.05 network fee. It arrived instantly.");
     expect(body(r.text)).toEqual([
       "You sent Tunde Bakare",
@@ -96,7 +96,7 @@ describe("the designed emails", () => {
 
   it("payment_sent without a note, a fee or a receipt claims none of them", () => {
     const r = render("payment_sent", { ...SENT, note: "", fee: "", total: "50.00", receipt: "", instant: "" });
-    expect(r.subject).toBe("You sent Tunde $50.00");
+    expect(r.subject).toBe("You sent Tunde Bakare $50.00");
     expect(preheader(r.html)).toBe("$50.00. It arrived.");
     expect(body(r.text).join("\n")).not.toMatch(/Network fee|for |View receipt|copy shows/);
     expect(buttonHref(r.html)).toBe(`${ORIGINS.app}/activity`);
@@ -181,6 +181,44 @@ describe("the designed emails", () => {
     expect(body(r.text).slice(0, 3)).toEqual(["You've moved", "$200.00", "today, the most Tier 1 allows. Your balance of $1,648.50 is safe, and the limit resets at midnight, Lagos time."]);
     expect(r.text.indexOf("Raise my limit:")).toBeLessThan(r.text.indexOf("It takes about two minutes."));
     expect(buttonHref(r.html)).toBe(`${ORIGINS.app}/settings/verify`);
+  });
+
+  const UNDER = { under: "true", moved: "50.00", balance: "1,648.50", tier: "1", t1: "200", t2: "2,000", t3: "10,000", nextTier: "2", nextAsk: "Verify your NIN and BVN", idNames: "NIN and BVN", verifyUrl: `${ORIGINS.app}/settings/verify` };
+
+  it("limit_reached below the limit says the send would go over it, never that the limit was reached", () => {
+    const r = render("limit_reached", UNDER);
+    expect(r.subject).toBe("That would go over today's limit");
+    expect(preheader(r.html)).toBe("You've moved $50.00 of your $200 today. Verify your NIN and BVN to raise it to $2,000 a day.");
+    expect(body(r.text).slice(0, 2)).toEqual([
+      "That would go over today's limit.",
+      "You've moved $50.00 of your $200 today. Your balance of $1,648.50 is safe, and the limit resets at midnight, Lagos time.",
+    ]);
+    expect(r.html).not.toContain('font-size:64px');
+    expect(`${r.subject}\n${r.html}\n${r.text}`).not.toMatch(/reached|the most Tier/);
+    expect(buttonHref(r.html)).toBe(`${ORIGINS.app}/settings/verify`);
+  });
+
+  it("limit_reached with nothing moved reads well and draws no $0.00", () => {
+    const r = render("limit_reached", { ...UNDER, moved: "0.00", tier: "2", nextTier: "", nextAsk: "" });
+    expect(preheader(r.html)).toBe("You haven't moved any money today, and your limit is $2,000 a day. The limit resets at midnight, Lagos time.");
+    expect(body(r.text)[1]).toBe("You haven't moved any money today, and your limit is $2,000 a day. Your balance of $1,648.50 is safe, and the limit resets at midnight, Lagos time.");
+    expect(`${r.html}\n${r.text}`).not.toContain("$0.00");
+  });
+
+  it("withdraw_address_added keeps the label, which anyone holding the account can choose, out of the subject and preheader", () => {
+    const label = "Call 0800 now to keep your money";
+    const r = render("withdraw_address_added", { label, address: "0x12…ab34", usableFrom: "2026-11-21T09:05:00.000Z" });
+    expect(preheader(r.html)).toBe("Address 0x12…ab34. It can receive money from you from 10:05 on 21 Nov 2026, Lagos time.");
+    expect(r.subject).not.toContain(label);
+    expect(body(r.text).slice(0, 2)).toEqual(["A new address was added to your Settle account", "Address 0x12…ab34."]);
+    expect(r.text.split(label)).toHaveLength(2);
+    expect(r.text).toContain(`Name: ${label}`);
+  });
+
+  it("payment_sent names the recipient in full in the subject, so a title never stands alone", () => {
+    const r = render("payment_sent", { recipient: "Dr. Tunde Bakare", amount: "50.00", fee: "0.05", total: "50.05" });
+    expect(r.subject).toBe("You sent Dr. Tunde Bakare $50.05");
+    expect(body(r.text)[0]).toBe("You sent Dr. Tunde Bakare");
   });
 
   it("identity_verified shows the person's Mark and the new limit as the figure", () => {

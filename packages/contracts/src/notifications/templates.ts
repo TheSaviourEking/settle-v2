@@ -69,11 +69,12 @@ const stamp = (iso: string): string => (lagosTime(iso) ? `${lagosTime(iso)}, Lag
 /** The Lagos time of day alone, for a step: "18:02". */
 const clock = (iso: string): string => lagosTime(iso).slice(0, 5);
 
-const firstName = (name: string): string => name.split(/\s+/)[0] ?? name;
 
 /**
  * Limits email: the three tiers as rows, the one the person can reach next in strong. Email only. `nextAsk` is what
  * reaching it takes ("Verify your NIN and BVN", "Add an ID document"); with no `nextTier` it asks for nothing.
+ * `under: "true"` is the variant for something refused while today's limit was not yet reached: it says it would go
+ * over, with what has been moved, and never the refused amount. Data without it reads as the limit reached.
  */
 function renderLimitReached(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
   const d = (k: string): string => data[k] ?? "";
@@ -86,13 +87,18 @@ function renderLimitReached(data: Record<string, string>, origins: MessageOrigin
     next === "3"
       ? "It takes a few minutes: your address, a photo of your ID document and a selfie. A person checks it, most within an hour."
       : "It takes about two minutes. We check your numbers against your name and keep only the numbers, encrypted.";
+  const under = d("under") === "true";
+  const daily = d(`t${d("tier")}`);
+  const soFar = d("moved") === "0.00" ? `You haven't moved any money today, and your limit is $${daily} a day.` : `You've moved $${d("moved")} of your $${daily} today.`;
+  const safe = `Your balance of $${d("balance")} is safe, and the limit resets at midnight, Lagos time.`;
+  const raise = next ? `${ask} to raise it to $${d(`t${next}`)} a day.` : "";
+  const subject = under ? "That would go over today's limit" : "You've reached today's limit";
   return email(origins, "limits", {
-    subject: "You've reached today's limit",
-    pre: next ? `Your money is safe. ${ask} to raise it to $${d(`t${next}`)} a day.` : "Your money is safe. The limit resets at midnight, Lagos time.",
+    subject,
+    pre: `${under ? soFar : "Your money is safe."} ${raise || "The limit resets at midnight, Lagos time."}`,
     blocks: [
-      eyebrow("You've moved"),
-      figure("$", d("moved")),
-      lede(`today, the most Tier ${d("tier")} allows. Your balance of $${d("balance")} is safe, and the limit resets at midnight, Lagos time.`),
+      // Below the limit there is no figure: a large "moved today" would read as the limit, or as "$0.00".
+      ...(under ? [heading(`${subject}.`), lede(`${soFar} ${safe}`)] : [eyebrow("You've moved"), figure("$", d("moved")), lede(`today, the most Tier ${d("tier")} allows. ${safe}`)]),
       small("Getting paid isn't affected. People can keep paying your link, and the money lands in your balance as usual."),
       rows([row("1", "Tier 1, bank name verified"), row("2", `Tier 2, ${idNames}`), row("3", "Tier 3, ID document")]),
       ...(next ? [button("Raise my limit", d("verifyUrl")), small(after)] : []),
@@ -314,11 +320,12 @@ export function lagosTime(iso: string): string {
 function renderWithdrawAddressAdded(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
   const label = data["label"]?.trim() ?? "";
   const address = data["address"] ?? "";
-  const named = label ? `${label} ${address}` : address;
   const subject = "A new address was added to your Settle account";
   const when = `It can receive money from you from ${lagosTime(data["usableFrom"] ?? "")}, Lagos time.`;
   const act = "If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.";
-  const mail = email(origins, "security", { subject, pre: named, blocks: [heading(subject), lede(named), lede(when), lede(act), rows([["Name", label], ["Address", address, undefined, "whole"]])] });
+  // The label is whatever the holder of the account typed, so it is never where a lock screen or an inbox list shows it.
+  const named = `Address ${address}.`;
+  const mail = email(origins, "security", { subject, pre: `${named} ${when}`, blocks: [heading(subject), lede(named), lede(when), lede(act), rows([["Name", label], ["Address", address, undefined, "whole"]])] });
   return { ...mail, sms: addressAddedSms(subject, address, when, act) };
 }
 
@@ -433,7 +440,7 @@ function renderPaymentSent(data: Record<string, string>, origins: MessageOrigins
   const serial = d("serial");
   const receipt = d("receipt") === "true";
   return email(origins, "money", {
-    subject: `You sent ${firstName(recipient)} $${d("total")}`,
+    subject: `You sent ${recipient} $${d("total")}`,
     pre: `$${d("amount")}${note ? ` for ${note}` : ""}${fee ? `, plus a $${fee} network fee` : ""}. It arrived${d("instant") === "true" ? " instantly" : ""}.`,
     blocks: [
       eyebrow(`You sent ${recipient}`),
