@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { json, signUpUser, useApi, type User } from "../testing/harness.js";
 
 const api = useApi();
-const DEFAULTS = { requests: true, limits: true, statement: true, hideAmounts: false, hasEmail: true };
+const DEFAULTS = { requests: true, limits: true, statement: true, hideAmounts: false, hasEmail: true, pushKey: null, pushHere: [] };
 let ada: User;
 let bob: User;
 beforeEach(async () => {
@@ -24,8 +24,8 @@ describe("notification routes", () => {
     const res = await patch({ requests: false });
     expect(res.status).toBe(200);
     expect(await json(res)).toEqual({ ...DEFAULTS, requests: false });
-    expect(await json(await patch({ limits: false, statement: false, hideAmounts: true }))).toEqual({ requests: false, limits: false, statement: false, hideAmounts: true, hasEmail: true });
-    expect(await read(ada)).toEqual({ requests: false, limits: false, statement: false, hideAmounts: true, hasEmail: true });
+    expect(await json(await patch({ limits: false, statement: false, hideAmounts: true }))).toEqual({ ...DEFAULTS, requests: false, limits: false, statement: false, hideAmounts: true });
+    expect(await read(ada)).toEqual({ ...DEFAULTS, requests: false, limits: false, statement: false, hideAmounts: true });
     expect(await read(bob)).toEqual(DEFAULTS);
   });
 
@@ -41,5 +41,11 @@ describe("notification routes", () => {
     }
     expect(await read(ada)).toEqual(DEFAULTS);
     expect(await read(bob)).toEqual(DEFAULTS);
+  });
+
+  it("with no push keys, offers none and saves none", async () => {
+    const device = { endpoint: "https://fcm.googleapis.com/fcm/send/x", p256dh: `B${"A".repeat(86)}`, auth: "A".repeat(22) };
+    expect((await api.call("POST", "/v1/notifications/push", { cookie: ada.token, json: device })).status).toBe(400);
+    expect(await api.t.owner`select 1 from push_subscriptions`).toHaveLength(0);
   });
 });

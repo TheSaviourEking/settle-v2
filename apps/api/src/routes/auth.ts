@@ -3,7 +3,7 @@ import { RequestCodeBody, VerifyCodeBody } from "@settle/contracts";
 import { Hono } from "hono";
 import { ApiError, parseJson, unwrap } from "../middleware/errors.js";
 import { ipOf } from "../middleware/rateLimit.js";
-import { clearSessionCookie, originIfPresent, requireSession, setSessionCookie, wantsBodyToken } from "../middleware/session.js";
+import { clearSessionCookie, dropReplacedPush, originIfPresent, requireSession, setSessionCookie, wantsBodyToken } from "../middleware/session.js";
 import type { AppDeps, AppEnv } from "../types.js";
 
 /** Email if it has an @, otherwise a phone number: the use case validates either strictly. */
@@ -34,6 +34,7 @@ export function authRoutes(deps: AppDeps): Hono<AppEnv> {
     );
     if (r.kind === "signup") return c.json({ kind: "signup" as const, ticket: r.ticket });
     if (bodyToken) return c.json({ kind: "session" as const, token: r.token });
+    await dropReplacedPush(c, deps);
     setSessionCookie(c, r.token);
     return c.json({ kind: "session" as const });
   });

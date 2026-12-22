@@ -6,7 +6,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { logOf } from "../log.js";
 import { parseJson, unwrap } from "../middleware/errors.js";
 import { limitByIp, RATE } from "../middleware/rateLimit.js";
-import { originIfPresent, setSessionCookie } from "../middleware/session.js";
+import { dropReplacedPush, originIfPresent, setSessionCookie } from "../middleware/session.js";
 import { parseUpload, photosOf } from "../middleware/upload.js";
 import type { AppDeps, AppEnv } from "../types.js";
 import { toContact, userAgentOf } from "./auth.js";
@@ -89,7 +89,10 @@ export function recoveryRoutes(deps: AppDeps): Hono<AppEnv> {
   app.post("/recovery/verify", origin, async (c) => {
     const body = await parseJson(c, RecoveryVerifyBody);
     const o = await recoveryVerify(rdeps, tokenOf(c), { code: body.code, userAgent: userAgentOf(c.req.header("user-agent")) });
-    if (o.kind === "ok" && o.value.session !== undefined) setSessionCookie(c, o.value.session);
+    if (o.kind === "ok" && o.value.session !== undefined) {
+      await dropReplacedPush(c, deps);
+      setSessionCookie(c, o.value.session);
+    }
     return answer(c, o);
   });
 

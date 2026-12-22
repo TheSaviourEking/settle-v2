@@ -1,4 +1,4 @@
-import { resolveSession } from "@settle/application";
+import { dropPushOfSession, resolveSession } from "@settle/application";
 import { createHash } from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -14,6 +14,22 @@ const cookieOpts = { httpOnly: true, secure: true, sameSite: "Lax", path: "/" } 
 
 export function setSessionCookie(c: Context, token: string): void {
   setCookie(c, SESSION_COOKIE, token, { ...cookieOpts, maxAge: SESSION_MAX_AGE_S });
+}
+
+/**
+ * Call before setting a new session cookie: the person it replaces stops getting notifications on this browser, so
+ * theirs never reach whoever uses it next. A failure never blocks the sign-in; the web app also checks its own
+ * subscription when it opens.
+ */
+export async function dropReplacedPush(c: Context, deps: Pick<AppDeps, "uow" | "clock" | "logger">): Promise<void> {
+  const token = getCookie(c, SESSION_COOKIE);
+  if (!token) return;
+  try {
+    const session = await resolveSession(deps, token);
+    if (session) await dropPushOfSession(deps, session.sessionId);
+  } catch (e) {
+    deps.logger?.warn("push.drop_replaced", { errorName: e instanceof Error ? e.name : "unknown" });
+  }
 }
 
 export function clearSessionCookie(c: Context): void {

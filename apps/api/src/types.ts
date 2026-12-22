@@ -1,6 +1,6 @@
 import type { Env } from "@settle/config";
 import type { Asset, Chain } from "@settle/contracts";
-import type { FakeChain, FakeFlagOverlay, FakeKyc, FakeNotifier, FakeOfframp, FakeScreening, FakeUsers, FakeVault } from "@settle/fakes";
+import type { FakeChain, FakeFlagOverlay, FakeKyc, FakeNotifier, FakeOfframp, FakePush, FakeScreening, FakeUsers, FakeVault } from "@settle/fakes";
 import type { BankDirectory, Clock, KycProvider, Logger, Notifier, OfframpProvider, ProviderHint, RandomSource, ScreeningProvider, UnitOfWork, WalletProvider } from "@settle/ports";
 
 export type AppEnv = {
@@ -13,11 +13,11 @@ export type AppEnv = {
   };
 };
 
-export type Fakes = { chain: FakeChain; notifier: FakeNotifier; wallet: WalletProvider; vault: FakeVault; offramp: FakeOfframp; flags: FakeFlagOverlay; screening: FakeScreening; users: FakeUsers; kyc: FakeKyc };
+export type Fakes = { chain: FakeChain; notifier: FakeNotifier; wallet: WalletProvider; vault: FakeVault; offramp: FakeOfframp; flags: FakeFlagOverlay; screening: FakeScreening; users: FakeUsers; kyc: FakeKyc; push: FakePush };
 
 /** Everything the HTTP layer needs. Built by compose.ts; the routes know no provider by name. */
 export type AppDeps = {
-  env: Pick<Env, "webOrigin" | "siteOrigin" | "publicApiPrefix" | "trustProxy" | "enableTestRoutes" | "chainHookSecret" | "providers" | "settleEnv" | "testRoutesKey">;
+  env: Pick<Env, "webOrigin" | "siteOrigin" | "publicApiPrefix" | "trustProxy" | "enableTestRoutes" | "chainHookSecret" | "providers" | "settleEnv" | "testRoutesKey" | "webPush">;
   uow: UnitOfWork;
   clock: Clock;
   random: RandomSource;

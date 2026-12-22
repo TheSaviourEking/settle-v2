@@ -3,7 +3,7 @@ import { SignupBody } from "@settle/contracts";
 import { Hono } from "hono";
 import { parseJson, unwrap } from "../middleware/errors.js";
 import { ipOf, limitByIp, RATE } from "../middleware/rateLimit.js";
-import { originIfPresent, setSessionCookie, wantsBodyToken } from "../middleware/session.js";
+import { dropReplacedPush, originIfPresent, setSessionCookie, wantsBodyToken } from "../middleware/session.js";
 import type { AppDeps, AppEnv } from "../types.js";
 import { userAgentOf } from "./auth.js";
 
@@ -21,6 +21,7 @@ export function signupRoutes(deps: AppDeps): Hono<AppEnv> {
     );
     // Like verify: the session and nothing else. No client needs, or may hold, a user id.
     if (bodyToken) return c.json({ kind: "session" as const, token: r.token });
+    await dropReplacedPush(c, deps);
     setSessionCookie(c, r.token);
     return c.json({ kind: "session" as const });
   });

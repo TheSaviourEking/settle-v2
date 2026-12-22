@@ -121,6 +121,9 @@ export function testRoutes(fakes: Fakes, deps: Pick<AppDeps, "env" | "uow" | "cl
     return c.json({ ripe: true as const });
   });
 
+  /** What the worker's fake push sender was handed: e2e gives it to the browser's service worker itself. */
+  app.get("/_test/pushes", async (c) => c.json({ pushes: await fakes.push.sent() }));
+
   app.get("/_test/last-code", async (c) => {
     const contact = c.req.query("contact")?.trim();
     if (!contact) throw new ApiError("VALIDATION", "contact is required");
