@@ -13,7 +13,7 @@ showed no picture. Messages about money are also what people who steal accounts 
   functions with no template service, so they are tested like other code.
 - **SMS is for codes and security only.** It carries no amount and no text a person typed: an attacker can choose a
   wallet's label, and it must not appear inside our own warning. Email keeps such text, escaped.
-- **No marketing email, and no email to people without an account.** Someone asked for money by a link hears of it from
+- **No marketing email, and no request email to people without an account.** Someone asked for money by a link hears of it from
   the person asking.
 - **Links come from the environment.** The app's and site's addresses are passed to the renderer; no address is written
   into the templates, so staging never links to production.

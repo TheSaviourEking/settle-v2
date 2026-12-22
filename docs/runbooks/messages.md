@@ -6,9 +6,10 @@ they are never pasted into a chat, a ticket or this repository.
 
 ## 1. What is sent
 
-- **Email**: codes, security notices, money in, money out, cash-outs, limits and verification results.
+- **Email**: codes, welcome, security notices, money in, money out, payment requests, cash-outs, limits, verification
+  results, and invites to the admin console.
 - **SMS**: codes and security notices only. An SMS never carries an amount, a name or any text a person typed.
-- **Nothing else.** There is no marketing email, and nobody without an account is emailed about a request.
+- There is no marketing email, and nobody without an account is emailed about a request.
 
 A person who signed up by phone and has no email gets no message about a payment; they see it in the app.
 
@@ -63,8 +64,9 @@ In `env/{environment}.env`, and the email lines again in `env/{environment}.admi
 A missing key stops the api, worker or admin-api at start and the log names it. Production refuses `fake` and `none` for
 both `EMAIL_PROVIDER` and `SMS_PROVIDER`.
 
-**Staging** keeps `PROVIDERS=fake` (no real money) and can still send real email: `EMAIL_PROVIDER` is separate. The smoke
-test's `@smoke.settle.test` addresses always go to the fake store, never to a provider. Every other address on staging
+**Staging** keeps `PROVIDERS=fake` (no real money) and can still send real email: `EMAIL_PROVIDER` is separate. While
+test routes are on (`ENABLE_TEST_ROUTES=true`), the smoke test's `@smoke.settle.test` addresses go to the fake store and
+never to a provider. Every other address on staging
 then gets real email, so use only inboxes you own.
 
 The new values take effect when the containers are recreated: deploy again ([deploy.md](deploy.md)). A plain
@@ -97,7 +99,17 @@ the right name. Then open Share in the app on a real phone and send the picture 
   them.
 - Pictures are drawn on our server, at most 2 at a time in each `web` process with 20 waiting; after that it answers
   `503` with `Retry-After`. There is **no per-visitor limit** on `/og/*` and `/m/*`: the Caddy image we run has no rate
-  limiter. If one visitor keeps those pages busy, block their address in the server's firewall and plan a limiter.
+  limiter. If one visitor keeps those pages busy, block their address in Caddy and plan a limiter. The server's own
+  firewall (`ufw`) does **not** stop them, because Docker publishes Caddy's ports around it. Add these lines as the
+  first ones inside the `(site)` block of `deploy/Caddyfile`, with their address, then apply the change as in
+  [server.md](server.md), step 8 (on the Dallas box, inside each Settle block of V1's Caddyfile instead):
+
+  ```
+  @blocked remote_ip 203.0.113.7
+  handle @blocked {
+  	abort
+  }
+  ```
 
 ## 6. After the first deploy of this release
 
