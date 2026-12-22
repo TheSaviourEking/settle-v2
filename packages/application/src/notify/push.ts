@@ -17,7 +17,7 @@ import {
   type PushData,
   type PushMessage,
 } from "@settle/contracts";
-import { describeDevice, lagosDayStart } from "@settle/domain";
+import { describeDevice, lagosDayStart, moneyOutBlock } from "@settle/domain";
 import type { Clock, PushKeys, PushSender, Repos, UnitOfWork } from "@settle/ports";
 import { lagosDay, limitText, raiseAsk } from "../compliance/notices.js";
 import { sha256Hex } from "../identity/crypto.js";
@@ -140,6 +140,13 @@ async function read(r: Repos, p: PushPayload, now: Date, notMeTokenSecret: strin
         // Untrue once the limit resets at Lagos midnight.
         maxAgeS: Math.floor((lagosDayStart(now).getTime() + 86_400_000 - now.getTime()) / 1000),
       };
+    }
+    case "unfrozen": {
+      const profile = await r.accounts.getCashoutProfile(p.userId);
+      if (!profile) return "not_found";
+      // Held again since: untrue now.
+      if (moneyOutBlock(profile, now) !== null) return "moved_on";
+      return { data: { id: p.subjectId } };
     }
     case "new_device": {
       const s = await r.identity.sessionById(p.subjectId);

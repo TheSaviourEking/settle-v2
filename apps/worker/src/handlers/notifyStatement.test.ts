@@ -91,11 +91,12 @@ describe("notify.statement", () => {
     expect(h.logs).toEqual([{ event: "statement.build_failed", userId, month: "2026-11", kind: "no_statement" }]);
   });
 
-  it("retries a failed send over hours, and never past the send window", async () => {
+  const refusing: Notifier = { send: async () => ({ kind: "rejected", code: "PROVIDER_UNAVAILABLE", message: "x" }) };
+
+  it("retries a definite failure over hours, and never past the send window", async () => {
     const userId = await ada();
-    const unknown: Notifier = { send: async () => ({ kind: "unknown", evidence: "timeout" }) };
     const at = (now: string, attempts: number) =>
-      notifyStatement(deps({ notifier: unknown, clock: { now: () => new Date(now) } }), { ...msg({ userId, month: "2026-10" }), attempts });
+      notifyStatement(deps({ notifier: refusing, clock: { now: () => new Date(now) } }), { ...msg({ userId, month: "2026-10" }), attempts });
     const waits: number[] = [];
     for (let attempts = 0; attempts < 5; attempts++) {
       const action = await at("2026-11-01T07:00:00Z", attempts);
@@ -104,20 +105,27 @@ describe("notify.statement", () => {
     }
     expect(waits.map((ms) => ms / 60_000)).toEqual([5, 30, 120, 240, 480]);
     // The last one is the last.
-    expect(await at("2026-11-01T07:00:00Z", 5)).toEqual({ do: "fail", error: "notifier outcome unknown", maxAttempts: 6 });
+    expect(await at("2026-11-01T07:00:00Z", 5)).toEqual({ do: "fail", error: "sender unavailable", maxAttempts: 6 });
     // A retry that would land on or after the 8th is not scheduled: the message is dead now.
-    expect(await at("2026-11-07T21:30:00Z", 2)).toEqual({ do: "fail", error: "notifier outcome unknown", maxAttempts: 3 });
+    expect(await at("2026-11-07T21:30:00Z", 2)).toEqual({ do: "fail", error: "sender unavailable", maxAttempts: 3 });
     expect(await at("2026-11-07T21:30:00Z", 1)).toMatchObject({ do: "fail", maxAttempts: 6, retryInMs: 30 * 60_000 });
-    // A send that throws is retried the same way.
-    const throwing: Notifier = { send: async () => Promise.reject(new Error("socket ada.private@example.com")) };
-    expect(await notifyStatement(deps({ notifier: throwing }), msg({ userId, month: "2026-10" }))).toEqual({ do: "fail", error: "statement email failed: Error", maxAttempts: 6, retryInMs: 300_000 });
   });
 
-  it("retries an unknown outcome, drops a refusal, and dead-letters what it cannot read", async () => {
+  it("never sends again when it may have arrived: an unknown outcome or a send that threw", async () => {
     const userId = await ada();
-    const answering = (kind: "unknown" | "rejected"): Notifier => ({ send: async () => (kind === "unknown" ? { kind, evidence: "timeout" } : { kind, code: "BAD", message: "refused" }) });
-    expect(await notifyStatement(deps({ notifier: answering("unknown") }), msg({ userId, month: "2026-10" }))).toMatchObject({ do: "fail", maxAttempts: 6 });
-    expect(await notifyStatement(deps({ notifier: answering("rejected") }), msg({ userId, month: "2026-10" }))).toEqual({ do: "complete" });
+    const unsure: Notifier[] = [{ send: async () => ({ kind: "unknown", evidence: "timeout" }) }, { send: async () => Promise.reject(new Error("socket ada.private@example.com")) }];
+    for (const notifier of unsure) {
+      h.logs.length = 0;
+      expect(await notifyStatement(deps({ notifier }), msg({ userId, month: "2026-10" }))).toEqual({ do: "complete" });
+      expect(h.logs).toContainEqual({ event: "outbox.notify_unknown", topic: "notify.statement", key: "k" });
+      expect(JSON.stringify(h.logs)).not.toContain(EMAIL);
+    }
+  });
+
+  it("drops a refusal, and dead-letters what it cannot read", async () => {
+    const userId = await ada();
+    const refused: Notifier = { send: async () => ({ kind: "rejected", code: "NOTIFY_REJECTED", message: "refused" }) };
+    expect(await notifyStatement(deps({ notifier: refused }), msg({ userId, month: "2026-10" }))).toEqual({ do: "complete" });
     for (const bad of [null, {}, { userId }, { userId: "x", month: "2026-10" }, { userId, month: "October" }]) {
       expect(await notifyStatement(deps(), msg(bad))).toMatchObject({ do: "fail", maxAttempts: 1 });
     }

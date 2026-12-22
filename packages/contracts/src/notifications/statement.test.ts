@@ -55,6 +55,12 @@ describe("monthly_statement", () => {
     expect(render({ ...OCTOBER, adjustment: "−4.00" }).text).toContain("Adjustment, made by Settle: −$4.00");
   });
 
+  it("does not show a payment count of zero", () => {
+    const text = render({ ...OCTOBER, paidCount: "0", paidIn: "0.02" }).text;
+    expect(text).toContain("Paid to you: +$0.02");
+    expect(text).not.toContain("0 payments");
+  });
+
   it("never shows a balance, even if one is handed to it", () => {
     const r = render({ ...OCTOBER, opening: "1,423.50", closing: "1,848.45" });
     for (const part of [r.subject, pre(r.html), r.html, r.text]) {

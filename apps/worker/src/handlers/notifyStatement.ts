@@ -16,8 +16,9 @@ export const statementRetryInMs = (msg: OutboxMessage): number | undefined => RE
 /**
  * Emails one person their month (email only). The message carries the person's id and the month; the switch, the
  * address and the figures are read when it is sent, and after the 7th nothing is. A statement that can't be built is
- * a fault in the books or the code: it alerts and is dead-lettered at once. A failed send is retried over hours, never
- * to a time past the send window. Only topic, key, the person's id and the month are logged.
+ * a fault in the books or the code: it alerts and is dead-lettered at once. A send that definitely failed is retried
+ * over hours, never to a time past the send window; one whose outcome is unknown (or that threw) is not sent again,
+ * since copies are worse than one possibly missed and the page has it. Only topic, key, the person's id and the month are logged.
  */
 export async function notifyStatement(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
   const p = (typeof msg.payload === "object" && msg.payload !== null ? msg.payload : {}) as Record<string, unknown>;
@@ -48,15 +49,19 @@ export async function notifyStatement(deps: WorkerDeps, msg: OutboxMessage): Pro
     deps.log.info("outbox.notify_skipped", { topic: msg.topic, key: msg.key, reason: notice.reason });
     return complete;
   }
+  const mayHaveArrived = (): Action => {
+    deps.log.warn("outbox.notify_unknown", { topic: msg.topic, key: msg.key });
+    return complete;
+  };
+  let sent: Awaited<ReturnType<typeof deps.notifier.send>>;
   try {
-    const sent = await deps.notifier.send({ channel: "email", to: notice.to, template: "monthly_statement", data: notice.data });
-    if (sent.kind === "ok") return complete;
-    if (sent.kind === "rejected") {
-      deps.log.warn("outbox.notify_rejected", { topic: msg.topic, key: msg.key });
-      return complete;
-    }
-  } catch (e) {
-    return again(`statement email failed: ${errorName(e)}`);
+    sent = await deps.notifier.send({ channel: "email", to: notice.to, template: "monthly_statement", data: notice.data });
+  } catch {
+    return mayHaveArrived();
   }
-  return again("notifier outcome unknown");
+  if (sent.kind === "unknown") return mayHaveArrived();
+  if (sent.kind === "ok") return complete;
+  if (sent.code === "PROVIDER_UNAVAILABLE") return again("sender unavailable");
+  deps.log.warn("outbox.notify_rejected", { topic: msg.topic, key: msg.key });
+  return complete;
 }

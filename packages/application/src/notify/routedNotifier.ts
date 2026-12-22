@@ -24,6 +24,8 @@ export function createRoutedNotifier(o: {
       const mail = { to: m.to, subject: r.subject, text: r.text, html: r.html };
       const first = await o.email.send(mail);
       if (!o.emailFallback || !shouldFallBack(first)) return first;
+      // A statement is never sent a second time when the first may have arrived; the page has it.
+      if (m.template === "monthly_statement" && first.kind === "unknown") return first;
       return o.emailFallback.send(mail);
     },
   };

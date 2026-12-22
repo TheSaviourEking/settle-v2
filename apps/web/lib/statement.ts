@@ -9,6 +9,8 @@ type Figures = {
   cashedOut: string;
   cashOutReturned: string;
   cashOutReturnedLater: string;
+  /** False: no month is named for the row above. */
+  returnedLaterMonth: boolean;
   sent: string;
   withdrawn: string;
   networkFees: string;
@@ -54,14 +56,14 @@ export function statementPage(view: StatementView): { title: string; closingLabe
   const out = (v: string) => moved(-BigInt(v));
   const rows: StatementRow[] = [
     { label: "Opening balance", note: `1 ${name}`, value: balance(s.opening), strong: true },
-    { label: "Paid to you", note: `${s.paidIn.count} ${s.paidIn.count === 1 ? "payment" : "payments"}`, value: into(s.paidIn.total) },
+    { label: "Paid to you", ...(s.paidIn.count === 0 ? {} : { note: `${s.paidIn.count} ${s.paidIn.count === 1 ? "payment" : "payments"}` }), value: into(s.paidIn.total) },
     { label: "From people on Settle", value: into(s.receivedFromPeople) },
     { label: "Cashed out", value: out(s.cashedOut) },
   ];
   // Rows the design does not draw appear only in a month that has them.
   if (s.cashOutReturned !== "0") rows.push({ label: "Cash-out returned", note: "From an earlier month", value: into(s.cashOutReturned) });
-  // Back before the cash-out was in the books as sent: it leaves in a later month's "Cashed out".
-  if (s.cashOutReturnedLater !== "0") rows.push({ label: "Cash-out returned", note: "From a later month", value: into(s.cashOutReturnedLater) });
+  // Back before the cash-out was in the books as sent: it leaves in a later month's "Cashed out", once it is.
+  if (s.cashOutReturnedLater !== "0") rows.push({ label: "Cash-out returned", ...(s.returnedLaterMonth ? { note: "From a later month" } : {}), value: into(s.cashOutReturnedLater) });
   rows.push({ label: "Sent to people", value: out(s.sent) });
   if (s.withdrawn !== "0") rows.push({ label: "Withdrawn", note: "To saved addresses", value: out(s.withdrawn) });
   rows.push({ label: "Network fees", value: out(s.networkFees) });

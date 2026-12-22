@@ -17,7 +17,7 @@ const LIMIT = { left: "20", daily: "200", ask: "Verify your NIN and BVN", nextDa
 
 const ALL: Array<[PushEvent, PushData]> = [
   ["paid", PAID], ["cashout_done", DONE], ["cashout_slow", SLOW], ["cashout_returned", BACK],
-  ["received", RECEIVED], ["request", REQUEST], ["new_device", DEVICE], ["limit_near", LIMIT],
+  ["received", RECEIVED], ["request", REQUEST], ["new_device", DEVICE], ["limit_near", LIMIT], ["unfrozen", { id: "u1:1" }],
 ];
 
 describe("push copy, as the design's PUSH table", () => {
@@ -29,6 +29,11 @@ describe("push copy, as the design's PUSH table", () => {
     expect(words(shown("request", REQUEST))).toEqual(["Tunde requested $25.00", "For Prints. Tap to review and pay."]);
     expect(words(shown("new_device", DEVICE))).toEqual(["New sign-in on a Pixel 8", "At 21:40, Lagos time. If this wasn't you, tap to sign it out."]);
     expect(words(shown("limit_near", LIMIT))).toEqual(["$20 left of today's $200", "Verify your NIN and BVN to raise it to $2,000 a day."]);
+  });
+
+  it("money can leave again, the same hidden or shown", () => {
+    expect(words(shown("unfrozen", { id: "u1:1" }))).toEqual(["Money can leave your account again", "You can cash out, send and withdraw again."]);
+    expect(hidden("unfrozen", { id: "u1:1" })).toEqual(shown("unfrozen", { id: "u1:1" }));
   });
 
   it("the taking-longer notice, which the table only names", () => {

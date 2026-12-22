@@ -4,7 +4,7 @@
  */
 import { arrivedIn } from "./duration.js";
 import { emailShell, type Block, type MessageOrigins, type Row } from "./email.js";
-import { accountFrozenSms, addressAddedSms, codeSms, contactChangedSms, recoveryCompleteSms } from "./sms.js";
+import { accountFrozenSms, accountUnfrozenSms, addressAddedSms, codeSms, contactChangedSms, recoveryCompleteSms } from "./sms.js";
 
 /** Template ids and the exact copy for each. Vendor-neutral: adapters send what this renders. */
 export type NotifyTemplate =
@@ -31,6 +31,8 @@ export type NotifyTemplate =
   | "recovery_complete"
   /** Security: "It wasn't me" froze the account. Email and SMS. */
   | "account_frozen"
+  /** Security: an unfreeze; money can leave again. Email, else SMS. */
+  | "account_unfrozen"
   /** An admin was invited to Settle Admin. Email only. */
   | "admin_invite"
   /** Security: the account was opened on a device it had not used. Email only. */
@@ -80,6 +82,7 @@ const clock = (iso: string): string => lagosTime(iso).slice(0, 5);
  * reaching it takes ("Verify your NIN and BVN", "Add an ID document"); with no `nextTier` it asks for nothing.
  * `under: "true"` is the variant for something refused while today's limit was not yet reached: it says it would go
  * over, with what has been moved, and never the refused amount. Data without it reads as the limit reached.
+ * `released: "true"`: reached, but some of it has come back since, so no figure is shown as today's.
  */
 function renderLimitReached(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
   const d = (k: string): string => data[k] ?? "";
@@ -103,7 +106,11 @@ function renderLimitReached(data: Record<string, string>, origins: MessageOrigin
     pre: `${under ? soFar : "Your money is safe."} ${raise || "The limit resets at midnight, Lagos time."}`,
     blocks: [
       // Below the limit there is no figure: a large "moved today" would read as the limit, or as "$0.00".
-      ...(under ? [heading(`${subject}.`), lede(`${soFar} ${safe}`)] : [eyebrow("You've moved"), figure("$", d("moved")), lede(`today, the most Tier ${d("tier")} allows. ${safe}`)]),
+      ...(under
+        ? [heading(`${subject}.`), lede(`${soFar} ${safe}`)]
+        : d("released") === "true"
+          ? [heading(`${subject}.`), lede(`You reached today's limit earlier. ${safe}`)]
+          : [eyebrow("You've moved"), figure("$", d("moved")), lede(`today, the most Tier ${d("tier")} allows. ${safe}`)]),
       small("Getting paid isn't affected. People can keep paying your link, and the money lands in your balance as usual."),
       rows([row("1", "Tier 1, bank name verified"), row("2", `Tier 2, ${idNames}`), row("3", "Tier 3, ID document")]),
       ...(next ? [button("Raise my limit", d("verifyUrl")), small(after)] : []),
@@ -230,6 +237,14 @@ function renderAccountFrozen(origins: MessageOrigins): RenderedNotification {
     ],
   });
   return { ...mail, sms: accountFrozenSms };
+}
+
+/** Sent when an unfreeze leaves nothing holding money. No reason, case or staff name. */
+function renderAccountUnfrozen(origins: MessageOrigins): RenderedNotification {
+  const subject = "Money can leave your account again";
+  const body = "We've finished checking your account. You can cash out, send and withdraw again.";
+  const mail = email(origins, "security", { subject, pre: body, blocks: [heading(`${subject}.`), lede(body)] });
+  return { ...mail, sms: accountUnfrozenSms };
 }
 
 /**
@@ -521,7 +536,7 @@ function renderStatement(data: Record<string, string>, origins: MessageOrigins):
     blocks: [
       eyebrow(`${name} ${year}`),
       rows([
-        row(`Paid to you, ${count} ${count === "1" ? "payment" : "payments"}`, into(d("paidIn"))),
+        row(count === "0" ? "Paid to you" : `Paid to you, ${count} ${count === "1" ? "payment" : "payments"}`, into(d("paidIn"))),
         row("From people on Settle", into(d("people"))),
         row("Cashed out", out(d("cashedOut"))),
         row("Cash-out returned", into(d("returned"))),
@@ -555,6 +570,7 @@ export function renderNotification(template: NotifyTemplate, data: Record<string
   if (template === "contact_changed") return renderContactChanged(data, origins);
   if (template === "recovery_complete") return renderRecoveryComplete(data, origins);
   if (template === "account_frozen") return renderAccountFrozen(origins);
+  if (template === "account_unfrozen") return renderAccountUnfrozen(origins);
   if (template === "new_sign_in") return renderNewSignIn(data, origins);
   if (template === "admin_invite") return renderAdminInvite(data, origins);
   if (template === "welcome") return renderWelcome(data, origins);

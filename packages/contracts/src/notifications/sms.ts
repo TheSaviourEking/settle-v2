@@ -66,3 +66,5 @@ export const recoveryCompleteSms = (unlock: string): string => toGsm7(`Settle: y
 /** "We'll message you": this may be read by someone with no email on the account. */
 export const accountFrozenSms =
   "Settle: we stopped the change to your sign-in details. Your money is safe, but it can't leave your account while we check. We'll message you.";
+
+export const accountUnfrozenSms = "Settle: we've finished checking your account. You can cash out, send and withdraw again.";

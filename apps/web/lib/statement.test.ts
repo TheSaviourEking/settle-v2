@@ -9,6 +9,7 @@ const shown: StatementView["shown"] = {
   cashedOut: "2500000000",
   cashOutReturned: "0",
   cashOutReturnedLater: "0",
+  returnedLaterMonth: false,
   sent: "314800000",
   withdrawn: "0",
   networkFees: "250000",
@@ -50,9 +51,14 @@ describe("statementPage", () => {
   });
 
   it("says which way money back went: from an earlier month, or from a later one", () => {
-    expect(lines({ cashOutReturnedLater: "100000000" })).toContain("Cash-out returned|From a later month|+100.00");
-    const both = lines({ cashOutReturned: "40000000", cashOutReturnedLater: "100000000" });
+    expect(lines({ cashOutReturnedLater: "100000000", returnedLaterMonth: true })).toContain("Cash-out returned|From a later month|+100.00");
+    const both = lines({ cashOutReturned: "40000000", cashOutReturnedLater: "100000000", returnedLaterMonth: true });
     expect(both.filter((l) => l.startsWith("Cash-out returned"))).toEqual(["Cash-out returned|From an earlier month|+40.00", "Cash-out returned|From a later month|+100.00"]);
+  });
+
+  it("says no month while the cash-out is not in the books, or was made in the same month", () => {
+    expect(lines({ cashOutReturnedLater: "100000000" })).toContain("Cash-out returned||+100.00");
+    expect(page({ cashOutReturnedLater: "100000000" }).rows.find((r) => r.label === "Cash-out returned")).not.toHaveProperty("note");
   });
 
   it("says a row may differ by a cent from Activity, only when rounding changed a row", () => {
@@ -68,7 +74,7 @@ describe("statementPage", () => {
     const zero = { opening: "0", paidIn: { count: 0, total: "0" }, receivedFromPeople: "0", cashedOut: "0", sent: "0", networkFees: "0", closing: "0" };
     expect(lines(zero)).toEqual([
       "Opening balance|1 October|$0.00",
-      "Paid to you|0 payments|0.00",
+      "Paid to you||0.00",
       "From people on Settle||0.00",
       "Cashed out||0.00",
       "Sent to people||0.00",

@@ -24,13 +24,13 @@ async function after(userId: string, ms: number): Promise<FixedClock> {
 const skips = () => h.logs.filter((l) => l.event === "outbox.notify_skipped").map((l) => l["reason"]);
 
 describe("notify.account", () => {
-  it("welcomes an email contact by first name, with their link and Mark", async () => {
+  it("welcomes an email contact by their whole name, with their link and Mark", async () => {
     const userId = await readyUser();
     h.logs.length = 0;
     expect(await notifyAccount(h.deps(), welcome(userId))).toEqual({ do: "complete" });
     const m = (await h.notifier.sent()).at(-1);
     expect(m).toMatchObject({ channel: "email", to: EMAIL, template: "welcome" });
-    expect(m?.data).toEqual({ username: "ada", name: "Ada" });
+    expect(m?.data).toEqual({ username: "ada", name: "Ada Okonkwo" });
     expect(renderNotification("welcome", m?.data ?? {}, { app: "https://app.settle.test", site: "https://settle.test" }).subject).toBe("Your link is ready: settle.test/ada");
     expect(JSON.stringify(h.logs)).not.toContain(EMAIL);
   });

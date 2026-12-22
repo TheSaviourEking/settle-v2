@@ -71,6 +71,7 @@ describe("statementFor", () => {
       cashedOut: 2_500n * M,
       cashOutReturned: 0n,
       cashOutReturnedLater: 0n,
+      returnedLaterMonth: false,
       sent: 314_800_000n,
       withdrawn: 0n,
       networkFees: 250_000n,
@@ -150,6 +151,19 @@ describe("statementFor", () => {
     // October's totals do not move; November has the money leaving.
     expect(await read(ada, "2026-10")).toMatchObject({ cashOutReturned: 0n, cashOutReturnedLater: 100n * M, closing: 600n * M });
     expect(await read(ada, "2026-11")).toMatchObject({ opening: 600n * M, cashedOut: 100n * M, cashOutReturnedLater: 0n, closing: 500n * M });
+  });
+
+  it("names no month for money back until its cash-out is posted later, and was made in an earlier one", async () => {
+    await paid("2026-08-01T10:00:00Z", ada, 500n);
+    const po = await payoutRow(t.owner, ada, 100n * M);
+    await t.owner`update payouts set created_at = '2026-09-30T10:00:00Z' where id = ${po}`;
+    const p = { payoutId: po, userId: ada, amount: usd(100n * M) };
+    await post("2026-09-30T10:00:00Z", payoutReserveEntry(p));
+    await post("2026-10-30T10:00:00Z", payoutReleaseEntry(p));
+    await paid("2026-10-31T10:00:00Z", ada, 100n, { payoutId: po });
+    expect(await read(ada, "2026-10")).toMatchObject({ cashOutReturnedLater: 100n * M, returnedLaterMonth: false });
+    await post("2026-11-02T10:00:00Z", payoutLateSentEntry({ ...p, holderKey: HOLDER }));
+    expect(await read(ada, "2026-10")).toMatchObject({ cashOutReturnedLater: 100n * M, returnedLaterMonth: true });
   });
 
   it("is one person's money only", async () => {

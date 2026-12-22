@@ -25,6 +25,7 @@ const SAMPLES: Record<NotifyTemplate, Array<Record<string, string>>> = {
   contact_changed: [{ what: "email", changedAt: "2026-12-08T13:32:00.000Z", until: "2026-12-09T13:32:00.000Z", token: "TKN_abc-123" }],
   recovery_complete: [{ until: "2026-12-09T13:32:00.000Z" }],
   account_frozen: [{}],
+  account_unfrozen: [{}],
   new_sign_in: [{ device: "Chrome on Android", at: "2026-12-22T20:40:00.000Z", token: "TKN_abc-123" }, { device: "a new device", at: "2026-12-22T20:40:00.000Z", token: "TKN_abc-123" }],
   admin_invite: [{ inviter: "Ada", role: "Operations", link: "https://admin.example.test/join#t=abc" }],
   welcome: [{ username: "ada", name: "Ada" }],
@@ -108,7 +109,7 @@ describe("every template on the shell", () => {
     const money = "You get emails about money in and out so nothing moves without you knowing. They can't be turned off.";
     const security = "Security emails can't be turned off.";
     for (const t of ["payment_received", "payment_sent", "cashout_done", "cashout_slow", "cashout_returned"] as const) expect(foot(t), t).toContain(money);
-    for (const t of ["withdraw_address_added", "identity_verified", "verification_review", "contact_changed", "recovery_complete", "account_frozen"] as const) {
+    for (const t of ["withdraw_address_added", "identity_verified", "verification_review", "contact_changed", "recovery_complete", "account_frozen", "account_unfrozen"] as const) {
       expect(foot(t), t).toContain(security);
     }
     expect(foot("welcome")).toContain("You created a Settle account with this email address.");

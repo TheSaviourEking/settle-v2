@@ -56,6 +56,7 @@ const ZERO: Statement = {
   cashedOut: 0n,
   cashOutReturned: 0n,
   cashOutReturnedLater: 0n,
+  returnedLaterMonth: false,
   sent: 0n,
   withdrawn: 0n,
   networkFees: 0n,
@@ -170,6 +171,11 @@ describe("statement rows", () => {
   it("money back before its cash-out is posted is from a later month, not an earlier one", () => {
     const s = of(move(deposit(payout.amount), { deposit: { fromPerson: false, refundOf: { payoutId: "po1", amount: payout.amount, leftBefore: false } } }));
     expect(s).toEqual({ ...ZERO, cashOutReturnedLater: 100_000_000n, closing: 100_000_000n });
+    // "From a later month" only when every such cash-out is in the books in a later month, made before this one.
+    const back = (laterMonth: boolean, id: string) => move(deposit(payout.amount), { deposit: { fromPerson: false, refundOf: { payoutId: id, amount: payout.amount, leftBefore: false, laterMonth } } });
+    expect(of(back(true, "a")).returnedLaterMonth).toBe(true);
+    expect(of(back(false, "a")).returnedLaterMonth).toBe(false);
+    expect(of(back(true, "a"), back(false, "b")).returnedLaterMonth).toBe(false);
     expect(statementTotals(s)).toEqual({ in: 100_000_000n, out: 0n });
   });
 

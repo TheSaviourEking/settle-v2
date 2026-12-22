@@ -559,7 +559,8 @@ export type StatementEntry = {
   net: bigint;
   payoutId: string | null;
   transferKind: "send" | "withdraw" | null;
-  deposit: { fromPerson: boolean; refundOf: { payoutId: string; amount: bigint; leftBefore: boolean } | null } | null;
+  /** `laterMonth`: the cash-out it is money back of was made before this month and is in the books as sent after it. */
+  deposit: { fromPerson: boolean; refundOf: { payoutId: string; amount: bigint; leftBefore: boolean; laterMonth?: boolean } | null } | null;
 };
 
 /** Monthly statements, read from the ledger and never from the balance mirror. Times are the entries' ledger times. */

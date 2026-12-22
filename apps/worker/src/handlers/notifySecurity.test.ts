@@ -339,3 +339,42 @@ describe("notify.security for a new sign-in", () => {
     }
   });
 });
+
+describe("notify.security: account_unfrozen", () => {
+  const payload = (userId: string, channel: "email" | "sms" = "email") => ({ template: "account_unfrozen", userId, channel });
+  const sentFor = async () => (await h.notifier.sent()).filter((m) => m.template === "account_unfrozen");
+
+  it("tells the person's current contacts that money can leave again, and nothing else", async () => {
+    const userId = await seedUser(h);
+    await h.deps().uow.run((r) => r.accounts.insertContact({ userId, contact: { kind: "phone", value: PHONE } }));
+    const before = (await sentFor()).length;
+    expect(await notifySecurity(h.deps(), msg(payload(userId)))).toEqual({ do: "complete" });
+    expect(await notifySecurity(h.deps(), msg(payload(userId, "sms")))).toEqual({ do: "complete" });
+    const sent = (await sentFor()).slice(before);
+    expect(sent.map((m) => [m.channel, m.to, m.data])).toEqual([
+      ["email", EMAIL, {}],
+      ["sms", PHONE, {}],
+    ]);
+    const r = renderNotification("account_unfrozen", {}, ORIGINS);
+    expect(r.subject).toBe("Money can leave your account again");
+    expect(r.text).toContain("We've finished checking your account. You can cash out, send and withdraw again.");
+    expect(r.sms).toBe("Settle: we've finished checking your account. You can cash out, send and withdraw again.");
+    expect(smsLength(r.sms)).toBeLessThanOrEqual(160);
+  });
+
+  it("sends nothing if money is held again by the time it goes", async () => {
+    const userId = await seedUser(h);
+    await h.t.owner`update users set frozen_at = now() where id = ${userId}`;
+    const before = (await sentFor()).length;
+    h.logs.length = 0;
+    expect(await notifySecurity(h.deps(), msg(payload(userId)))).toEqual({ do: "complete" });
+    expect((await sentFor()).length).toBe(before);
+    expect(h.logs).toContainEqual({ event: "outbox.notify_skipped", topic: "notify.security", key: "k", reason: "held_again" });
+  });
+
+  it("is retried like the other recovery notices", async () => {
+    const userId = await seedUser(h);
+    const unsure = h.deps({ notifier: { send: async () => ({ kind: "unknown", evidence: "timeout" }) } });
+    expect(await notifySecurity(unsure, msg(payload(userId)))).toMatchObject({ do: "fail", maxAttempts: SECURITY_RECOVERY_MAX_ATTEMPTS });
+  });
+});

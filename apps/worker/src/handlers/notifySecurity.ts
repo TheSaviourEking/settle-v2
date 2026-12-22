@@ -1,11 +1,11 @@
-import { CONTACT_CHANGE_TEMPLATES, contactChangeNotice, signInNotice, withdrawAddressNotice, type ContactChangeTemplate, type SecurityPayload } from "@settle/application";
+import { CONTACT_CHANGE_TEMPLATES, contactChangeNotice, signInNotice, unfrozenNotice, withdrawAddressNotice, type ContactChangeTemplate, type SecurityPayload } from "@settle/application";
 import type { OutboxMessage } from "@settle/persistence";
 import type { ContactRef } from "@settle/ports";
 import { complete, failWith, type Action, type WorkerDeps } from "../types.js";
 import { NOTIFY_MAX_ATTEMPTS } from "./notifyPaymentReceived.js";
 
 /**
- * Retries for the recovery notices (`contact_changed`, `recovery_complete`, `account_frozen`) and `new_sign_in`. With the outbox's
+ * Retries for the recovery notices (`contact_changed`, `recovery_complete`, `account_frozen`), `account_unfrozen` and `new_sign_in`. With the outbox's
  * backoff (doubling, capped at 15 minutes) 20 attempts span about three hours, so a mail outage or a worker
  * missing its secret is ridden out rather than dropped; a notice that still dies alerts a person
  * (`notifySecurityDead`). `withdraw_address_added` keeps the notices' usual budget.
@@ -25,6 +25,7 @@ function parse(payload: unknown): SecurityPayload | null {
   if (template === "withdraw_address_added") {
     return isUuid(p["userId"]) && isUuid(p["addressId"]) ? { template, userId: p["userId"], addressId: p["addressId"], channel } : null;
   }
+  if (template === "account_unfrozen") return isUuid(p["userId"]) ? { template, userId: p["userId"], channel } : null;
   if (template === "new_sign_in") return channel === "email" && isUuid(p["sessionId"]) ? { template, sessionId: p["sessionId"], channel } : null;
   return isChangeTemplate(template) && isUuid(p["changeId"]) ? { template, changeId: p["changeId"], channel } : null;
 }
@@ -32,11 +33,18 @@ function parse(payload: unknown): SecurityPayload | null {
 type Notice = { to: ContactRef[]; data: Record<string, string> };
 
 /** Who the notice goes to and what it says, or the action that ends the message without sending. */
-async function noticeFor(deps: WorkerDeps, n: SecurityPayload): Promise<Notice | Action> {
+async function noticeFor(deps: WorkerDeps, msg: OutboxMessage, n: SecurityPayload): Promise<Notice | Action> {
   if (n.template === "withdraw_address_added") {
     const data = await withdrawAddressNotice(deps, n.userId, n.addressId);
     if (!data) return failWith("withdraw address not found", 1);
     return { to: await deps.uow.run((r) => r.accounts.contactsOf(n.userId)), data };
+  }
+  if (n.template === "account_unfrozen") {
+    const notice = await unfrozenNotice(deps, n.userId);
+    if (notice.ok) return { to: notice.recipients, data: {} };
+    if (notice.reason === "no_user") return failWith("user not found", 1);
+    deps.log.info("outbox.notify_skipped", { topic: msg.topic, key: msg.key, reason: notice.reason });
+    return complete;
   }
   if (n.template === "new_sign_in") {
     const notice = await signInNotice(deps, n.sessionId);
@@ -62,18 +70,18 @@ async function noticeFor(deps: WorkerDeps, n: SecurityPayload): Promise<Notice |
 /** The retry budget of one security message: long for the recovery notices, the usual one otherwise. */
 export function securityMaxAttempts(msg: OutboxMessage): number {
   const template = (msg.payload as Record<string, unknown> | null)?.["template"];
-  return isChangeTemplate(template) || template === "new_sign_in" ? SECURITY_RECOVERY_MAX_ATTEMPTS : NOTIFY_MAX_ATTEMPTS;
+  return isChangeTemplate(template) || template === "new_sign_in" || template === "account_unfrozen" ? SECURITY_RECOVERY_MAX_ATTEMPTS : NOTIFY_MAX_ATTEMPTS;
 }
 
 /**
  * A recovery notice that died means someone was never told their sign-in details changed (or that recovery
- * finished, or the account froze, or their account was opened on a new device): alert a person, with the topic, the
- * template and the change or session id only.
+ * finished, or the account froze or was unfrozen, or their account was opened on a new device): alert a person, with the
+ * topic, the template and the change, session or user id only.
  */
 export async function notifySecurityDead(deps: WorkerDeps, msg: OutboxMessage): Promise<void> {
   const n = parse(msg.payload);
   if (!n || n.template === "withdraw_address_added") return;
-  const subject = n.template === "new_sign_in" ? { sessionId: n.sessionId } : { changeId: n.changeId };
+  const subject = n.template === "new_sign_in" ? { sessionId: n.sessionId } : n.template === "account_unfrozen" ? { userId: n.userId } : { changeId: n.changeId };
   deps.reporter.capture(new Error("security notice dead-lettered"), { topic: "notify.security", template: n.template, ...subject });
 }
 
@@ -86,6 +94,7 @@ export async function notifySecurityDead(deps: WorkerDeps, msg: OutboxMessage): 
  *  - `contact_changed`, `account_frozen`: the contacts the recovery replaced, from the change's own snapshot.
  *    `contact_changed` carries the not-me link, its token derived here from the change id (D13).
  *  - `recovery_complete`: the change's new contact.
+ *  - `account_unfrozen`: the account's current contacts; nothing if money is held again by now.
  *  - `new_sign_in` (email only): the account's current contacts, with the link that signs that device out.
  * Nothing about the person, the address, a contact or a token is logged. Notifier outcomes are handled like the
  * other notices.
@@ -93,7 +102,7 @@ export async function notifySecurityDead(deps: WorkerDeps, msg: OutboxMessage): 
 export async function notifySecurity(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
   const n = parse(msg.payload);
   if (!n) return failWith("malformed notify.security payload", 1);
-  const notice = await noticeFor(deps, n);
+  const notice = await noticeFor(deps, msg, n);
   if ("do" in notice) return notice;
   const kind = n.channel === "email" ? "email" : "phone";
   const to = notice.to.filter((c) => c.kind === kind);

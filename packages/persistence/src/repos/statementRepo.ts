@@ -14,6 +14,7 @@ type Row = {
   refund_payout_id: string | null;
   refund_amount: string | null;
   left_before: boolean | null;
+  later_month: boolean | null;
 };
 
 export function createStatementRepo(tx: Tx): StatementRepo {
@@ -50,7 +51,13 @@ export function createStatementRepo(tx: Tx): StatementRepo {
             select 1 from journal_entries l
             where l.idempotency_key in ('payout:' || d.payout_id::text || ':sent', 'payout:' || d.payout_id::text || ':late_sent',
                 'payout:' || d.payout_id::text || ':complete')
-              and l.created_at < ${start.toISOString()}::timestamptz)) as left_before
+              and l.created_at < ${start.toISOString()}::timestamptz)) as left_before,
+          -- Whether it was made before the month and left after it: only then is "from a later month" plainly true.
+          (d.payout_id is not null and po.created_at < ${start.toISOString()}::timestamptz and exists (
+            select 1 from journal_entries l
+            where l.idempotency_key in ('payout:' || d.payout_id::text || ':sent', 'payout:' || d.payout_id::text || ':late_sent',
+                'payout:' || d.payout_id::text || ':complete')
+              and l.created_at >= ${end.toISOString()}::timestamptz)) as later_month
         from mine
         join journal_entries e on e.id = mine.entry_id
         left join deposits d on e.kind = 'deposit' and d.chain = e.cause ->> 'chain' and d.tx_hash = e.cause ->> 'txHash'
@@ -73,7 +80,7 @@ export function createStatementRepo(tx: Tx): StatementRepo {
                   fromPerson: r.from_person === true,
                   refundOf:
                     r.refund_payout_id && r.refund_amount !== null
-                      ? { payoutId: r.refund_payout_id, amount: BigInt(r.refund_amount), leftBefore: r.left_before === true }
+                      ? { payoutId: r.refund_payout_id, amount: BigInt(r.refund_amount), leftBefore: r.left_before === true, laterMonth: r.later_month === true }
                       : null,
                 },
         }),

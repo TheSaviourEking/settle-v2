@@ -32,6 +32,7 @@ describe("GET /v1/statements/:month", () => {
       cashedOut: "0",
       cashOutReturned: "0",
       cashOutReturnedLater: "0",
+      returnedLaterMonth: false,
       sent: "0",
       withdrawn: "0",
       networkFees: "0",

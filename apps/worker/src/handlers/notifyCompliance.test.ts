@@ -154,6 +154,31 @@ describe("notify.compliance", () => {
     expect(renderNotification("limit_reached", at?.data ?? {}, ORIGINS).subject).toBe("You've reached today's limit");
   });
 
+  it("limit_reached says what was true when it was queued, not what the balance says when it is sent", async () => {
+    await seedConfig(h);
+    const clock = new FixedClock(NOW);
+    const p = await seedPayout(h, clock, { amount: "200.00", credit: "300.00" });
+    const send = async (limit: "reached" | "over") => {
+      await mark();
+      await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08", limit }));
+      const [m] = await sentOf("limit_reached");
+      return { data: m?.data, mail: renderNotification("limit_reached", m?.data ?? {}, ORIGINS) };
+    };
+    // At the limit now, but queued by a refusal below it.
+    expect((await send("over")).mail.subject).toBe("That would go over today's limit");
+    const atLimit = await send("reached");
+    expect(atLimit.mail.subject).toBe("You've reached today's limit");
+    expect(atLimit.mail.text).toContain("$200.00");
+    // Some of it has since come back: still "reached", with no smaller figure passed off as the limit.
+    await h.t.owner`update payouts set amount_usd = ${parseUsd("150.00").toString()} where user_id = ${p.userId}`;
+    const released = await send("reached");
+    expect(released.data).toMatchObject({ released: "true" });
+    expect(released.mail.subject).toBe("You've reached today's limit");
+    expect(released.mail.text).toContain("You reached today's limit earlier. Your balance of $100.00 is safe, and the limit resets at midnight, Lagos time.");
+    expect(`${released.mail.text} ${released.mail.html}`).not.toMatch(/\$150|You've moved/);
+    expect((await send("over")).mail.text).toContain("You've moved $150.00 of your $200 today.");
+  });
+
   it("limit_reached with nothing moved today does not say the limit was reached", async () => {
     await seedConfig(h);
     const userId = await seedUser(h);

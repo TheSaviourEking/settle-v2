@@ -7,8 +7,8 @@ import { arrivedIn } from "./duration.js";
 import { z } from "zod";
 import type { MessageOrigins } from "./email.js";
 
-export type PushEvent = "paid" | "received" | "cashout_done" | "cashout_slow" | "cashout_returned" | "request" | "new_device" | "limit_near";
-export const PUSH_EVENTS: readonly PushEvent[] = ["paid", "received", "cashout_done", "cashout_slow", "cashout_returned", "request", "new_device", "limit_near"];
+export type PushEvent = "paid" | "received" | "cashout_done" | "cashout_slow" | "cashout_returned" | "request" | "new_device" | "limit_near" | "unfrozen";
+export const PUSH_EVENTS: readonly PushEvent[] = ["paid", "received", "cashout_done", "cashout_slow", "cashout_returned", "request", "new_device", "limit_near", "unfrozen"];
 
 /**
  * `id` names what the notice is about (the tag is built from it). The rest per event: `payer`/`sender`/`requester`
@@ -48,6 +48,7 @@ export const PUSH_MAX_AGE_S: Record<PushEvent, number> = {
   request: DAY,
   new_device: DAY,
   limit_near: DAY,
+  unfrozen: DAY,
 };
 const URGENCY: Record<PushEvent, PushUrgency> = {
   paid: "high",
@@ -58,6 +59,7 @@ const URGENCY: Record<PushEvent, PushUrgency> = {
   request: "normal",
   new_device: "high",
   limit_near: "normal",
+  unfrozen: "high",
 };
 
 /** User text as one plain line: no control characters and nothing that reverses the reading order. */
@@ -154,6 +156,9 @@ function words(event: PushEvent, data: PushData, hide: boolean): Words {
         path: d("token") ? `/not-me/device?t=${encodeURIComponent(d("token"))}` : "/settings",
         tag: `signin-${d("id")}`,
       };
+    case "unfrozen":
+      // No amounts and no names, so hiding changes nothing.
+      return { title: "Money can leave your account again", body: "You can cash out, send and withdraw again.", path: "/home", tag: `unfrozen-${d("id")}` };
     case "limit_near": {
       const ask = d("ask");
       return {

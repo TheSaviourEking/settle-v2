@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { ReactElement } from "react";
 import { hostOf, linkText } from "./config";
 import { inDrawSlot } from "./drawQueue";
-import { firstWord, PLAIN, type Card } from "./meta";
+import { PLAIN, type Card } from "./meta";
 import { SERIAL } from "./pay";
 import { requestLinkOrigin } from "./server";
 import { PICTURE_SIZES, type PictureFormat } from "./share";
@@ -161,7 +161,7 @@ const button = (text: string): ReactElement => (
   </div>
 );
 
-const payLabel = (name: string, username: string): string => fitText(`Pay ${drawable(firstWord(name)) || `@${username}`}`, 30, SAFE - 100);
+export const payLabel = (name: string, username: string): string => fitText(`Pay ${drawable(name) || `@${username}`}`, 30, SAFE - 100);
 
 function body(card: Card, host: string): ReactElement[] {
   const name = (text: string, username: string): string => drawable(text) || `@${username}`;

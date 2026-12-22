@@ -1,5 +1,5 @@
 import { formatUsd, parseUsd, usd, type FeatureFlags, type NotifyTemplate } from "@settle/contracts";
-import { lagosDayStart, missingTier2Ids, tiersOpenAbove, userAvailable } from "@settle/domain";
+import { lagosDayStart, missingTier2Ids, moneyOutBlock, tiersOpenAbove, userAvailable } from "@settle/domain";
 import type { CheckKind, Clock, ContactRef, ErrorReporter, Logger, Repos, UnitOfWork } from "@settle/ports";
 import { createHmac } from "node:crypto";
 import { sha256Hex } from "../identity/crypto.js";
@@ -25,10 +25,11 @@ export type CompliancePayload =
    */
   | { template: "verification_review"; userId: string; checkId: string; refused?: true; refusedKind?: "document" | "id" | "id_pair" }
   /**
-   * The money-out limit of the Lagos day `day` (`YYYY-MM-DD`) was reached, or something was refused because it would
-   * go over it: which of the two is read at send time. Once per user and day (D17).
+   * The money-out limit of the Lagos day `day` (`YYYY-MM-DD`) was reached (`limit: "reached"`), or something was
+   * refused because it would go over it (`"over"`), as it stood when queued. Without `limit` (queued before it was
+   * recorded) which of the two is read at send time. Once per user and day (D17).
    */
-  | { template: "limit_reached"; userId: string; day: string };
+  | { template: "limit_reached"; userId: string; day: string; limit?: "reached" | "over" };
 
 export type ComplianceNotice =
   | { send: true; to: string; template: CompliancePayload["template"]; data: Record<string, string> }
@@ -105,9 +106,12 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
     const { nextTier, idNames, ask } = await raiseAsk(r, p.userId, profile.tier, flags);
     const moved = await moneyOutToday(r, p.userId, now);
     // A refusal queues this notice too, and it can come with the day's limit not yet reached: the words then differ.
-    const under = moved < parseUsd(tiers[String(profile.tier) as "1" | "2" | "3"].dailyUsd);
+    const below = moved < parseUsd(tiers[String(profile.tier) as "1" | "2" | "3"].dailyUsd);
+    const under = p.limit === undefined ? below : p.limit === "over";
     return send({
       ...(under ? { under: "true" } : {}),
+      // Reached when it was queued, and some of it has since come back: today's figure is no longer the limit.
+      ...(p.limit === "reached" && below ? { released: "true" } : {}),
       moved: bare(formatUsd(moved)),
       balance: bare(formatUsd(usd(await r.ledger.balance(userAvailable(p.userId))))),
       tier: String(profile.tier),
@@ -120,6 +124,23 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
       nextAsk: ask,
       verifyUrl: `${deps.webOrigin}/settings/verify`,
     });
+  });
+}
+
+/**
+ * Who the "money can leave again" notice goes to: the account's contacts now. `held_again` when a freeze or a lock
+ * stops money by the time it is sent, so it is never untrue.
+ */
+export async function unfrozenNotice(
+  deps: { uow: UnitOfWork; clock: Clock },
+  userId: string,
+): Promise<{ ok: true; recipients: ContactRef[] } | { ok: false; reason: "no_user" | "held_again" }> {
+  const now = deps.clock.now();
+  return deps.uow.run(async (r) => {
+    const profile = await r.accounts.getCashoutProfile(userId);
+    if (!profile) return { ok: false, reason: "no_user" };
+    if (moneyOutBlock(profile, now) !== null) return { ok: false, reason: "held_again" };
+    return { ok: true, recipients: await r.accounts.contactsOf(userId) };
   });
 }
 

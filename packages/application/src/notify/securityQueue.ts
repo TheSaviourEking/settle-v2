@@ -8,9 +8,11 @@ export const NOTIFY_SECURITY = "notify.security";
  *  - `withdraw_address_added` goes to the account's current contacts.
  *  - The recovery notices name a contact change: `contact_changed` and `account_frozen` go to the contacts it
  *    replaced, `recovery_complete` to its new contact (read from the change, never the account's contacts now).
+ *  - `account_unfrozen` goes to the account's current contacts, on the one channel chosen when it was queued.
  *  - `new_sign_in` names the session: the device, the time and the link's token are read and derived when it is sent.
  */
 export type SecurityPayload =
   | { template: "withdraw_address_added"; userId: string; addressId: string; channel: "email" | "sms" }
   | { template: "contact_changed" | "recovery_complete" | "account_frozen"; changeId: string; channel: "email" | "sms" }
+  | { template: "account_unfrozen"; userId: string; channel: "email" | "sms" }
   | { template: "new_sign_in"; sessionId: string; channel: "email" };

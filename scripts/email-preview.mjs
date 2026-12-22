@@ -56,6 +56,7 @@ const samples = [
   ["contact-changed", "contact_changed", { what: "phone number", masked: "···3017", changedAt: "2026-11-16T20:14:00.000Z", until: "2026-11-17T20:14:00.000Z", token: "sample-token" }],
   ["recovery-complete", "recovery_complete", { until: "2026-11-17T20:14:00.000Z" }],
   ["account-frozen", "account_frozen", {}],
+  ["account-unfrozen", "account_unfrozen", {}],
   ["address-added", "withdraw_address_added", { label: "Ledger", address: "0x12…ab34", usableFrom: "2026-11-21T09:05:00.000Z" }],
   ["new-sign-in", "new_sign_in", { device: "Chrome on Android", at: "2026-12-22T20:40:00.000Z", token: "sample-token" }],
   ["new-sign-in-unsure", "new_sign_in", { device: "a new device", at: "2026-12-22T20:40:00.000Z", token: "sample-token" }],

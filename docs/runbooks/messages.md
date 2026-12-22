@@ -143,12 +143,13 @@ and count before changing anything; sending again days late can confuse people m
 
 **The new sign-in email is the exception: send it again.** It is queued as `notify.security` with the template
 `new_sign_in`, an old worker does not know it, and it warns someone that another person may be in their account. Its link
-still works. Once the new worker is running, find them:
+still works. Once the new worker is running, find the ones of the last day (older ones are not news any more):
 
 ```sh
 docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
   select id, attempts, created_at, last_error from outbox
   where status = '"'"'dead'"'"' and topic = '"'"'notify.security'"'"' and payload ->> '"'"'template'"'"' = '"'"'new_sign_in'"'"'
+    and created_at > now() - interval '"'"'1 day'"'"'
   order by created_at"'
 ```
 
@@ -157,7 +158,8 @@ and queue them again (nothing else is touched; there is no tool for this, so it 
 ```sh
 docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
   update outbox set status = '"'"'pending'"'"', attempts = 0, available_at = now(), last_error = null, leased_until = null, leased_by = null
-  where status = '"'"'dead'"'"' and topic = '"'"'notify.security'"'"' and payload ->> '"'"'template'"'"' = '"'"'new_sign_in'"'"'"'
+  where status = '"'"'dead'"'"' and topic = '"'"'notify.security'"'"' and payload ->> '"'"'template'"'"' = '"'"'new_sign_in'"'"'
+    and created_at > now() - interval '"'"'1 day'"'"'"'
 ```
 
 It answers `UPDATE` with the number of rows. Run the first statement again a few minutes later; it should list none.

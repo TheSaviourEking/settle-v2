@@ -441,7 +441,7 @@ describe("limits across directions", () => {
     // And one refusal.
     expect(codeOf(await confirmSend(late))).toBe("LIMIT_EXCEEDED");
     expect(await limitNotices()).toHaveLength(1);
-    expect(await complianceMail()).toEqual([{ key: `limit_reached:${ADA}:2026-11-19`, payload: { template: "limit_reached", userId: ADA, day: "2026-11-19" } }]);
+    expect(await complianceMail()).toEqual([{ key: `limit_reached:${ADA}:2026-11-19`, payload: { template: "limit_reached", userId: ADA, day: "2026-11-19", limit: "reached" } }]);
   });
 
   it("a refused confirm still records the limit notice", async () => {
@@ -451,7 +451,8 @@ describe("limits across directions", () => {
     expect(await limitNotices()).toHaveLength(0);
     expect(codeOf(await confirmSend(late))).toBe("LIMIT_EXCEEDED");
     expect(await limitNotices()).toEqual([{ user_id: ADA, lagos_day: "2026-11-19", kind: "reached" }]);
-    expect(await complianceMail()).toHaveLength(1);
+    // $150 of $200 moved: the refused send would have gone over, and the notice records that.
+    expect((await complianceMail()).map((m) => m.payload)).toMatchObject([{ limit: "over" }]);
   });
 
   it.each(["cash-out", "send"] as const)("a lost limit notice is recorded by a retried %s confirm, once", async (kind) => {
@@ -490,7 +491,7 @@ describe("limits across directions", () => {
     await credit(ADA, parseUsd("1000"));
     must(await confirmCash(await cashQuote("150")));
     expect(codeOf(await quoteSend(sendDeps(), ADA, { username: "bob", amount: parseUsd("100") }))).toBe("LIMIT_EXCEEDED");
-    expect(await complianceMail()).toEqual([{ key: `limit_reached:${ADA}:2026-11-19`, payload: { template: "limit_reached", userId: ADA, day: "2026-11-19" } }]);
+    expect(await complianceMail()).toEqual([{ key: `limit_reached:${ADA}:2026-11-19`, payload: { template: "limit_reached", userId: ADA, day: "2026-11-19", limit: "over" } }]);
   });
 
   it("a confirm at 23:10Z reaches the limit of the next Lagos day", async () => {

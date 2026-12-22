@@ -25,7 +25,9 @@ function parse(payload: unknown): CompliancePayload | null {
   }
   if (template === "limit_reached") {
     const day = p["day"];
-    return typeof day === "string" && DAY.test(day) ? { template, userId, day } : null;
+    const limit = p["limit"];
+    if (typeof day !== "string" || !DAY.test(day) || (limit !== undefined && limit !== "reached" && limit !== "over")) return null;
+    return { template, userId, day, ...(limit === undefined ? {} : { limit }) };
   }
   if (template !== "identity_verified") return null;
   const kind = KINDS.find((k) => k === p["kind"]);

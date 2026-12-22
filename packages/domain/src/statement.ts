@@ -84,7 +84,13 @@ export type StatementMovement = {
    * For a deposit: whether another person on Settle sent it, and the cash-out it is the money back of (with that
    * cash-out's amount), if it is one. `leftBefore`: that cash-out's money left before this month began.
    */
-  deposit: { fromPerson: boolean; refundOf: { payoutId: string; amount: bigint; leftBefore: boolean } | null } | null;
+  deposit: { fromPerson: boolean; refundOf: {
+      payoutId: string;
+      amount: bigint;
+      leftBefore: boolean;
+      /** The cash-out is in the books as sent in a month after this one, and was made before this one. */
+      laterMonth?: boolean;
+    } | null } | null;
 };
 
 /** Micro-USD. Every row but `adjustments` and `broughtOver` is a magnitude; those two are signed. */
@@ -97,6 +103,8 @@ export type Statement = {
   cashOutReturned: bigint;
   /** Money back before its cash-out is in the books as sent: the month it leaves is a later one. */
   cashOutReturnedLater: bigint;
+  /** Whether all of `cashOutReturnedLater` may be said to be "from a later month": see `refundOf.laterMonth`. */
+  returnedLaterMonth: boolean;
   sent: bigint;
   withdrawn: bigint;
   networkFees: bigint;
@@ -121,6 +129,7 @@ export function statementOf(opening: bigint, movements: readonly StatementMoveme
     cashedOut: 0n,
     cashOutReturned: 0n,
     cashOutReturnedLater: 0n,
+    returnedLaterMonth: false,
     sent: 0n,
     withdrawn: 0n,
     networkFees: 0n,
@@ -147,7 +156,10 @@ export function statementOf(opening: bigint, movements: readonly StatementMoveme
           const back = m.net < refund.amount ? m.net : refund.amount;
           if (left.has(refund.payoutId)) s.cashedOut -= back;
           else if (refund.leftBefore) s.cashOutReturned += back;
-          else s.cashOutReturnedLater += back;
+          else {
+            s.returnedLaterMonth = (s.cashOutReturnedLater === 0n || s.returnedLaterMonth) && refund.laterMonth === true;
+            s.cashOutReturnedLater += back;
+          }
           if (m.net > back) paid(m.net - back);
         } else if (m.deposit?.fromPerson) s.receivedFromPeople += m.net;
         else paid(m.net);
@@ -252,6 +264,7 @@ export function wholeCents(s: Statement): Statement {
     cashedOut: -cashedOut,
     cashOutReturned: returned,
     cashOutReturnedLater: returnedLater,
+    returnedLaterMonth: s.returnedLaterMonth,
     sent: -sent,
     withdrawn: -withdrawn,
     networkFees: -fees,
