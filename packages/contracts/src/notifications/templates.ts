@@ -340,7 +340,7 @@ function renderRequestReceived(data: Record<string, string>, origins: MessageOri
   const subject = `${requester} requested $${data["amount"] ?? ""}${note ? ` for ${note}` : ""}`;
   const pre = "Tap to review and pay.";
   const url = data["url"] ?? "";
-  return email(origins, undefined, { subject, pre, blocks: [heading(subject), lede(pre), button("Review request", url)] });
+  return email(origins, "requests", { subject, pre, blocks: [heading(subject), lede(pre), button("Review request", url)] });
 }
 
 function renderWelcome(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {

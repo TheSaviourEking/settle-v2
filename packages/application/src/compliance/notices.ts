@@ -4,6 +4,7 @@ import type { CheckKind, Clock, ContactRef, ErrorReporter, Logger, UnitOfWork } 
 import { createHmac } from "node:crypto";
 import { sha256Hex } from "../identity/crypto.js";
 import { isId } from "../links/links.js";
+import { prefsOf } from "../notify/prefs.js";
 import { moneyOutToday } from "../payouts/options.js";
 import { DOCUMENT_NAME, ID_NAMES, tier2IdsPhrase } from "./country.js";
 
@@ -31,8 +32,11 @@ export type CompliancePayload =
 
 export type ComplianceNotice =
   | { send: true; to: string; template: CompliancePayload["template"]; data: Record<string, string> }
-  /** Nothing to send: no such user, no email contact (this mail is email only), or a limit notice for a day that has ended. */
-  | { send: false; reason: "no_user" | "no_email" | "moved_on" };
+  /**
+   * Nothing to send: no such user, no email contact (this mail is email only), a limit notice for a day that has ended,
+   * or one to a person who has switched Limits off.
+   */
+  | { send: false; reason: "no_user" | "no_email" | "moved_on" | "turned_off" };
 
 /** The Lagos calendar day of `now` (UTC+1, no daylight saving), as `YYYY-MM-DD`. */
 export const lagosDay = (now: Date): string => new Date(lagosDayStart(now).getTime() + 3_600_000).toISOString().slice(0, 10);
@@ -60,6 +64,8 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
     if (!profile) return { send: false, reason: "no_user" };
     const email = (await r.accounts.contactsOf(p.userId)).find((c) => c.kind === "email");
     if (!email) return { send: false, reason: "no_email" };
+    // Read at send time. Identity results have no switch: they always go.
+    if (p.template === "limit_reached" && !(await prefsOf(r, p.userId)).limits) return { send: false, reason: "turned_off" };
     const send = (data: Record<string, string>): ComplianceNotice => ({ send: true, to: email.value, template: p.template, data });
     if (p.template === "verification_review") {
       if (!p.refused) return send({});

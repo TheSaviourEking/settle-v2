@@ -55,6 +55,25 @@ describe("notify.request_received", () => {
     expect(JSON.stringify(h.logs)).not.toContain(BOB_PHONE);
   });
 
+  it("requests off: the request email is skipped and the request still shows in the app", async () => {
+    const ada = await seedUser(h);
+    const to = await bob({ kind: "email", value: BOB_EMAIL });
+    const linkId = await request(ada, to);
+    const before = (await h.notifier.sent()).length;
+    h.logs.length = 0;
+    // Switched off after the notice was queued: the switch is read when it is sent.
+    await h.deps().uow.run((r) => r.accounts.setNotificationPrefs(to, { requests: false }, new Date()));
+    expect(await notifyRequestReceived(h.deps(), msg({ linkId }))).toEqual({ do: "complete" });
+    expect((await h.notifier.sent()).length).toBe(before);
+    expect(h.logs).toContainEqual({ event: "outbox.notify_skipped", topic: "notify.request_received", key: "k", reason: "turned_off" });
+    const forYou = await h.deps().uow.run((r) => r.links.listForYou(to, new Date()));
+    expect(forYou.map((x) => x.id)).toEqual([linkId]);
+    // Another switch leaves this one alone, and back on sends again.
+    await h.deps().uow.run((r) => r.accounts.setNotificationPrefs(to, { requests: true, limits: false }, new Date()));
+    await notifyRequestReceived(h.deps(), msg({ linkId }));
+    expect((await h.notifier.sent()).length).toBe(before + 1);
+  });
+
   it("a request already paid, closed, expired or dismissed is not announced", async () => {
     const ada = await seedUser(h);
     const to = await bob({ kind: "email", value: BOB_EMAIL });

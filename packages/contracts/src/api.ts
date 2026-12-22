@@ -120,6 +120,14 @@ export const PrivacyBody = z
   .object({ showMemberSince: z.boolean().optional(), showPaymentsReceived: z.boolean().optional() })
   .strict()
   .refine((b) => b.showMemberSince !== undefined || b.showPaymentsReceived !== undefined, "set at least one switch");
+/** `GET` and `PATCH /v1/notifications`. Strict: money and security messages have no switch to send. */
+const notificationFields = { requests: z.boolean(), limits: z.boolean(), statement: z.boolean(), hideAmounts: z.boolean() };
+export const NotificationPrefsBody = z
+  .object(notificationFields)
+  .partial()
+  .strict()
+  .refine((b) => Object.values(b).some((v) => v !== undefined), "set at least one switch");
+export const NotificationPrefsResponse = z.object(notificationFields).strict();
 export const CreateIntentBody = z.object({
   slug: z.string().regex(/^[a-z0-9]{1,32}$/).optional(),
   payerName: z.string().max(200),

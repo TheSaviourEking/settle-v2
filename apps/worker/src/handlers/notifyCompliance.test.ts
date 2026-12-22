@@ -121,6 +121,22 @@ describe("notify.compliance", () => {
     expect(r.html).toContain("Verify your NIN and BVN");
   });
 
+  it("limits off: limit_reached is skipped, identity_verified still goes", async () => {
+    await seedConfig(h);
+    const clock = new FixedClock(NOW);
+    const p = await seedPayout(h, clock, { amount: "200.00", credit: "1848.50" });
+    await h.deps().uow.run((r) => r.accounts.setNotificationPrefs(p.userId, { requests: false, limits: false, statement: false }, NOW));
+    h.logs.length = 0;
+    expect(await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }))).toEqual({ do: "complete" });
+    expect(await sentOf("limit_reached")).toEqual([]);
+    expect(h.logs).toContainEqual({ event: "outbox.notify_skipped", topic: "notify.compliance", key: "k", reason: "turned_off" });
+    // Identity results always go.
+    await notifyCompliance(h.deps({ clock }), msg({ template: "identity_verified", userId: p.userId, checkId: newId(), kind: "nin", tier: 2, verifiedAt: NOW.toISOString() }));
+    await notifyCompliance(h.deps({ clock }), msg({ template: "verification_review", userId: p.userId, checkId: newId() }));
+    expect(await sentOf("identity_verified")).toHaveLength(1);
+    expect(await sentOf("verification_review")).toHaveLength(1);
+  });
+
   it("limit_reached queued by a refusal below the limit says so; at the limit it says the limit was reached", async () => {
     await seedConfig(h);
     const clock = new FixedClock(NOW);

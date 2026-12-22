@@ -93,11 +93,30 @@ describe("every template on the shell", () => {
     }
     expect(foot("welcome")).toContain("You created a Settle account with this email address.");
     expect(foot("limit_reached")).toContain("You get limit emails so a payment is never turned away without you knowing.");
-    expect(foot("limit_reached")).not.toContain("Settings, Notifications");
     expect(foot("sign_in_code")).toContain("Someone asked for a Settle code for this email address.");
     expect(foot("step_up_code")).toContain("Someone asked for a Settle code for this email address.");
-    // A request can be switched off and an invite is not about an account yet: neither claims a reason.
-    for (const t of ["request_received", "admin_invite"] as const) expect(foot(t), t).not.toMatch(/turned off|You get|You asked/);
+    // An invite is not about an account yet: it claims no reason.
+    expect(foot("admin_invite")).not.toMatch(/turned off|You get|You asked/);
+  });
+
+  it("says where an email that can be switched off is switched off, on this environment's app", () => {
+    for (const [template, why] of [
+      ["limit_reached", "You get limit emails so a payment is never turned away without you knowing."],
+      ["request_received", "You get these emails when someone on Settle asks you for money."],
+    ] as const) {
+      for (const origins of [STAGING, { site: "https://settle.example", app: "https://app.settle.example" }]) {
+        const r = renderNotification(template, SAMPLES[template][0] ?? {}, origins);
+        const url = `${origins.app}/settings/notifications`;
+        expect(r.text).toContain(`${why} Turn them off in Settings, Notifications: ${url}\n`);
+        expect(r.html).toContain(`Turn them off in <a href="${url}"`);
+        expect(r.html).toContain(">Settings, Notifications</a>.");
+      }
+    }
+    // Nothing that cannot be switched off sends people to the switches.
+    for (const t of ["payment_received", "identity_verified", "verification_review", "sign_in_code", "welcome", "admin_invite", "account_frozen"] as const) {
+      const r = renderNotification(t, SAMPLES[t][0] ?? {}, STAGING);
+      expect(`${r.text} ${r.html}`, t).not.toContain("settings/notifications");
+    }
   });
 
   it("keeps one-time links out of the inbox preview", () => {

@@ -161,6 +161,10 @@ export interface AccountRepo {
   getPrivacy(userId: string): Promise<Privacy | null>;
   /** Changes only the switches given; returns the result. Null if the user does not exist. */
   setPrivacy(userId: string, change: Partial<Privacy>): Promise<Privacy | null>;
+  /** The person's notification switches, or null when they have never changed one. */
+  getNotificationPrefs(userId: string): Promise<NotificationPrefs | null>;
+  /** Changes only the switches given (a first write takes the defaults for the rest); returns them all. */
+  setNotificationPrefs(userId: string, change: Partial<NotificationPrefs>, now: Date): Promise<NotificationPrefs>;
   /** Where to reach the user: their email if they have one, else their phone. Null if they have no contact. */
   contactOf(userId: string): Promise<ContactRef | null>;
   /** Every way to reach the user, at most one per kind: email first, then phone. For security notices. */
@@ -218,6 +222,9 @@ export interface AccountRepo {
 }
 
 export type Privacy = { showMemberSince: boolean; showPaymentsReceived: boolean };
+
+/** Which messages a person wants. Money and security messages have no switch. `hideAmounts` is for lock screens. */
+export type NotificationPrefs = { requests: boolean; limits: boolean; statement: boolean; hideAmounts: boolean };
 
 export type LinkStatus = "open" | "paid" | "closed";
 

@@ -15,6 +15,7 @@ import { linkRoutes } from "./routes/links.js";
 import { limitRoutes } from "./routes/limits.js";
 import { meRoutes } from "./routes/me.js";
 import { notMeRoutes } from "./routes/notMe.js";
+import { notificationRoutes } from "./routes/notifications.js";
 import { peopleRoutes } from "./routes/people.js";
 import { publicRoutes } from "./routes/public.js";
 import { receiptRoutes } from "./routes/receipts.js";
@@ -102,6 +103,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   v1.route("/", signupRoutes(deps));
   v1.route("/", bankRoutes(deps));
   v1.route("/", meRoutes(deps));
+  v1.route("/", notificationRoutes(deps));
   v1.route("/", activityRoutes(deps));
   v1.route("/", linkRoutes(deps));
   v1.route("/", cashoutRoutes(deps));

@@ -111,6 +111,7 @@ export function SettingsList() {
               </div>
             </div>
             <div className="nrows">
+              <Row path={path} href="/settings/notifications" label="Notifications" meta="Email" />
               <Row path={path} href="/settings/limits" label="Limits" meta={daily === undefined ? `Tier ${me.tier}` : `Tier ${me.tier}, ${dailyText(daily)} a day`} />
               <Row path={path} href="/settings/verify" label="Verify" meta={me.tier >= 2 ? `Verified, Tier ${me.tier}` : "Raise your limit"} />
               <Row path={path} href="/settings/recovery" label="Recovery" meta="Ways back in" />
