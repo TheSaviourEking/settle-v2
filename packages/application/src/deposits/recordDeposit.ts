@@ -27,7 +27,7 @@ import type { Payable } from "../links/intents.js";
 import { payoutTx } from "../payouts/applyTransition.js";
 import { linkRefund } from "../payouts/returns.js";
 import { writeSendReceipt } from "../transfers/applyTransition.js";
-import { enqueuePush } from "../notify/push.js";
+import { enqueuePush } from "../notify/pushQueue.js";
 
 export const DEPOSIT_HINT_TOPIC = "deposit.hint";
 export const PAYMENT_RECEIVED_TOPIC = "notify.payment_received";

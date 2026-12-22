@@ -2,7 +2,7 @@ import { newId, ok, rejected, type Outcome, type Usd } from "@settle/contracts";
 import { lagosDayStart, validateUsername } from "@settle/domain";
 import { cleanText } from "./text.js";
 import type { Clock, PaymentLink, RandomSource, UnitOfWork } from "@settle/ports";
-import { enqueuePush } from "../notify/push.js";
+import { enqueuePush } from "../notify/pushQueue.js";
 
 export type LinkDeps = { uow: UnitOfWork; clock: Clock; random: RandomSource };
 

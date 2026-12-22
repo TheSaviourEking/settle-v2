@@ -7,7 +7,7 @@ import { isId } from "../links/links.js";
 import { bankNames, corridorOf, minCashout, moneyOutToday, type CashoutDeps } from "./options.js";
 import { cashoutHint, limitRefusal } from "./quote.js";
 import { refuse } from "./refusal.js";
-import { notePushLimitNear } from "../notify/push.js";
+import { notePushLimitNear } from "../notify/pushLimit.js";
 
 export type ConfirmDeps = CashoutDeps & { pepper: string; random: SerialRandom };
 export type Confirmed = { payoutId: string; serial: string; state: PayoutState };

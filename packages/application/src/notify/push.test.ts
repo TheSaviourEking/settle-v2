@@ -4,7 +4,9 @@ import { useTestDb } from "@settle/persistence/testing";
 import type { PushSender } from "@settle/ports";
 import { depositEntry, holder, userAvailable } from "@settle/domain";
 import { beforeEach, describe, expect, it } from "vitest";
-import { deliverPush, enqueuePush, notePushLimitNear, NOTIFY_PUSH, parsePushPayload, pushDevicesHere, removePushSubscription, savePushSubscription, type PushPayload } from "./push.js";
+import { deliverPush, pushDevicesHere, removePushSubscription, savePushSubscription } from "./push.js";
+import { enqueuePush, NOTIFY_PUSH, parsePushPayload, type PushPayload } from "./pushQueue.js";
+import { notePushLimitNear } from "./pushLimit.js";
 import { setNotificationPrefs } from "./prefs.js";
 
 const t = useTestDb();
@@ -40,14 +42,18 @@ async function run(push: PushSender | null = sender): Promise<string[]> {
     const next = (await queued()).find((m) => !done.has(m.key));
     if (!next) return results;
     done.add(next.key);
-    const r = await deliverPush(deps(push), parsePushPayload(next.payload)!);
+    const r = await deliverPush(deps(push), nn(parsePushPayload(next.payload)));
     results.push(r.do === "retry" ? "retry" : (r.skipped ?? "done"));
   }
+}
+function nn<T>(v: T | null | undefined): T {
+  if (v === null || v === undefined) throw new Error("missing");
+  return v;
 }
 const only = async () => {
   const sent = await sender.sent();
   expect(sent).toHaveLength(1);
-  return sent[0]!;
+  return nn(sent[0]);
 };
 
 async function receipt(o: { userId?: string; payer?: string | null; note?: string | null; amount?: string } = {}): Promise<string> {
@@ -212,10 +218,10 @@ describe("deliverPush", () => {
   it("a device that signs out between the fan-out and its send gets nothing", async () => {
     await enqueue("paid", await receipt());
     const [first] = await queued();
-    await deliverPush(deps(), first!.payload);
+    await deliverPush(deps(), nn(first).payload);
     await t.owner`update sessions set revoked_at = ${NOW} where id = ${adaSession}`;
     const [, device] = await queued();
-    expect(await deliverPush(deps(), device!.payload)).toEqual({ do: "done", skipped: "no_device" });
+    expect(await deliverPush(deps(), nn(device).payload)).toEqual({ do: "done", skipped: "no_device" });
     expect(await sender.sent()).toEqual([]);
   });
 

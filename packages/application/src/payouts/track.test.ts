@@ -1,7 +1,7 @@
 import { newId, ngn, parseUsd, usd } from "@settle/contracts";
 import { depositEntry, holder, payoutReserveEntry, userAvailable, userReserved } from "@settle/domain";
 import { createFakeChain, createFakeOfframp, FixedClock, memoryStore, type FakeChain, type FakeOfframp } from "@settle/fakes";
-import { pushKeys, pushOn, useTestDb } from "@settle/persistence/testing";
+import { pushOn, useTestDb } from "@settle/persistence/testing";
 import type { ErrorReporter, Logger, PayoutRecord, RandomSource, Repos } from "@settle/ports";
 import { randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";

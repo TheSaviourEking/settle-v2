@@ -13,7 +13,7 @@ import {
 import type { ChainObserver, Clock, ErrorReporter, Logger, RandomSource, Repos, TransferPatch, TransferRecord, UnitOfWork } from "@settle/ports";
 import { payoutHolder, payoutWallet } from "../payouts/applyTransition.js";
 import { PAYMENT_SENT_TOPIC } from "./notify.js";
-import { enqueuePush } from "../notify/push.js";
+import { enqueuePush } from "../notify/pushQueue.js";
 
 /** What every transfer job needs. `random` draws a receipt serial only when the send's own is taken. */
 export type TransferJobDeps = { uow: UnitOfWork; clock: Clock; log: Logger; reporter: ErrorReporter; random: RandomSource };

@@ -15,7 +15,7 @@ import {
   type PayoutEvent,
 } from "@settle/domain";
 import type { Clock, ErrorReporter, Logger, PayoutPatch, PayoutRecord, Repos, UnitOfWork } from "@settle/ports";
-import { enqueuePush } from "../notify/push.js";
+import { enqueuePush } from "../notify/pushQueue.js";
 
 /** The worker topic that funds an initiated payout: sends the deposit, at most once. */
 export const PAYOUT_FUND = "payout.fund";

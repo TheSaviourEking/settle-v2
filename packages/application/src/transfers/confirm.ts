@@ -8,7 +8,7 @@ import { moneyOutToday } from "../payouts/options.js";
 import { refuse } from "../payouts/refusal.js";
 import { perTxOf, sendLimitRefusal, type SendDeps } from "./quote.js";
 import { screenRefusal, usableAddress, withdrawalsAllowed } from "./withdrawAddresses.js";
-import { notePushLimitNear } from "../notify/push.js";
+import { notePushLimitNear } from "../notify/pushLimit.js";
 
 /** `screening` re-checks a withdrawal's address at every confirm (P4 D10). */
 export type ConfirmTransferDeps = SendDeps & { pepper: string; random: SerialRandom; screening: ScreeningProvider };

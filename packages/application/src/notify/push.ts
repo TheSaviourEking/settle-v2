@@ -10,14 +10,11 @@ import {
   formatUsd,
   isPushEndpoint,
   parseUsd,
-  PUSH_EVENTS,
   PUSH_MAX_AGE_S,
   renderPush,
   usd,
   type PushData,
-  type PushEvent,
   type PushMessage,
-  type Usd,
 } from "@settle/contracts";
 import { lagosDayStart } from "@settle/domain";
 import type { Clock, PushKeys, PushSender, Repos, UnitOfWork } from "@settle/ports";
@@ -26,45 +23,11 @@ import { sha256Hex } from "../identity/crypto.js";
 import { moneyOutToday } from "../payouts/options.js";
 import { dataFor, stillTrue, type CashoutKind } from "../payouts/notify.js";
 import { prefsOf } from "./prefs.js";
+import { isNear } from "./pushLimit.js";
+import { NOTIFY_PUSH, type PushPayload } from "./pushQueue.js";
 
-export const NOTIFY_PUSH = "notify.push";
 /** Devices per person: registering one more drops the oldest. */
 export const PUSH_DEVICES_MAX = 10;
-
-/** What goes in the outbox: ids, the event and when it was queued. Never a name, an amount or an address. */
-export type PushPayload = { event: PushEvent; userId: string; subjectId: string; at: string; deviceId?: string };
-
-export function parsePushPayload(payload: unknown): PushPayload | null {
-  if (typeof payload !== "object" || payload === null) return null;
-  const p = payload as Record<string, unknown>;
-  const event = PUSH_EVENTS.find((e) => e === p["event"]);
-  const { userId, subjectId, at, deviceId } = p;
-  if (!event || typeof userId !== "string" || typeof subjectId !== "string" || typeof at !== "string" || Number.isNaN(Date.parse(at))) return null;
-  if (deviceId !== undefined && typeof deviceId !== "string") return null;
-  return { event, userId, subjectId, at, ...(deviceId === undefined ? {} : { deviceId }) };
-}
-
-/**
- * Queues a push, in the caller's transaction, for someone who has a device with push on. Nobody can have one without
- * the push keys set, so with no keys nothing is queued.
- */
-export async function enqueuePush(r: Repos, n: { event: PushEvent; userId: string; subjectId: string; now: Date }): Promise<void> {
-  if ((await r.push.live(n.userId, n.now)).length === 0) return;
-  const payload: PushPayload = { event: n.event, userId: n.userId, subjectId: n.subjectId, at: n.now.toISOString() };
-  await r.outbox.enqueue({ topic: NOTIFY_PUSH, key: `${n.event}:${n.subjectId}`, payload });
-}
-
-/** Whether a day's money out is close to the daily limit: 90% of it or more. */
-const isNear = (used: Usd, daily: Usd): boolean => used * 10n >= daily * 9n;
-
-/**
- * In a money-out's own transaction: once per Lagos day, when the day's total (this one included) is close to the
- * daily limit and the person has Limits on. Push only; the limit's email is unchanged.
- */
-export async function notePushLimitNear(r: Repos, n: { userId: string; usedAfter: Usd; daily: Usd; now: Date }): Promise<void> {
-  if (!isNear(n.usedAfter, n.daily) || !(await prefsOf(r, n.userId)).limits) return;
-  await enqueuePush(r, { event: "limit_near", userId: n.userId, subjectId: `${n.userId}:${lagosDay(n.now)}`, now: n.now });
-}
 
 export async function savePushSubscription(deps: { uow: UnitOfWork; clock: Clock }, userId: string, sessionId: string, keys: PushKeys): Promise<boolean> {
   if (!isPushEndpoint(keys.endpoint)) return false;

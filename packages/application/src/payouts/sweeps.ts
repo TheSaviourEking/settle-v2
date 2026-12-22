@@ -1,6 +1,6 @@
 import type { PayoutState } from "@settle/contracts";
 import { NOTIFY_CASHOUT, payoutTx, type PayoutJobDeps } from "./applyTransition.js";
-import { enqueuePush } from "../notify/push.js";
+import { enqueuePush } from "../notify/pushQueue.js";
 
 /**
  * A payout sitting this long in a state that should not last (never funded, at the provider with no
