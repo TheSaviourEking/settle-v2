@@ -56,4 +56,16 @@ describe("notify.payment_received", () => {
     expect(r.text).toContain("This mark is drawn from the receipt number");
     expect(r.text).not.toContain("copy shows");
   });
+
+  it("a phone-only person is not texted, whatever an earlier queued job says: it completes without sending", async () => {
+    const userId = await seedUser(h, { contact: { kind: "phone", value: "+2348012345678" } });
+    const before = (await h.notifier.sent()).length;
+    for (const via of [{}, { via: "send", note: "Logo" }]) {
+      h.logs.length = 0;
+      expect(await notifyPaymentReceived(h.deps(), msg({ userId, depositId: null, serial: "STL-NONE-0003", amount: "5000000", payerName: "Chidi", ...via }))).toEqual({ do: "complete" });
+      expect(h.logs).toContainEqual(expect.objectContaining({ event: "outbox.notify_skipped", reason: "no_email" }));
+      expect(JSON.stringify(h.logs)).not.toContain("+2348012345678");
+    }
+    expect((await h.notifier.sent()).length).toBe(before);
+  });
 });

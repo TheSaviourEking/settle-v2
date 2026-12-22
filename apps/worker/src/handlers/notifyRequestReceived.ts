@@ -7,10 +7,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Tells a Settle user someone asked them for money. The message carries only the link id; the requester's display
- * name, the amount and the note are read here, when it is sent (never their email or phone). It goes to the
- * requested user's email if they have one, else their phone. A request that is no longer open (paid, closed, expired
- * or dismissed) is not announced. Notifier outcomes are handled like the other notices; nothing is logged but the
- * topic and key.
+ * name, the amount and the note are read here, when it is sent (never their email or phone). It goes by email only,
+ * as it holds an amount: a phone-only person's job completes without sending. A request that is no longer open (paid,
+ * closed, expired or dismissed) is not announced. Notifier outcomes are handled like the other notices; nothing is
+ * logged but the topic and key.
  */
 export async function notifyRequestReceived(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
   const p = msg.payload;
@@ -27,8 +27,12 @@ export async function notifyRequestReceived(deps: WorkerDeps, msg: OutboxMessage
     return complete;
   }
   if (!contact) return failWith("user has no contact", 1);
+  if (contact.kind !== "email") {
+    deps.log.info("outbox.notify_skipped", { topic: msg.topic, key: msg.key, reason: "no_email" });
+    return complete;
+  }
   const sent = await deps.notifier.send({
-    channel: contact.kind === "email" ? "email" : "sms",
+    channel: "email",
     to: contact.value,
     template: "request_received",
     data: {

@@ -139,7 +139,7 @@ describe("composeWorker with PROVIDERS=real", () => {
       // Notifier: email to the primary sender, sms to the sms sender.
       const msg = { template: "payment_received" as const, data: { payer: "Bola", amount: "$5.00" } };
       expect((await deps.notifier.send({ ...msg, channel: "email", to: "ada@example.com" })).kind).toBe("ok");
-      expect((await deps.notifier.send({ ...msg, channel: "sms", to: "+2348000000000" })).kind).toBe("ok");
+      expect((await deps.notifier.send({ template: "recovery_complete", data: {}, channel: "sms", to: "+2348000000000" })).kind).toBe("ok");
       expect(p.calls.filter((c) => c.host === HOSTS.zepto || c.host === HOSTS.brevo).map((c) => `${c.host} ${c.path}`)).toEqual([
         `${HOSTS.zepto} /v1.1/email`,
         `${HOSTS.brevo} /v3/transactionalSMS/sms`,

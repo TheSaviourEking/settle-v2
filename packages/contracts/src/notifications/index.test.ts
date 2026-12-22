@@ -10,14 +10,14 @@ describe("renderNotification", () => {
     expect(r.subject).toBe("Your Settle code is 482 913");
     expect(r.text).toContain("It expires in 10 minutes. If you didn't ask for it, you can ignore this email.");
     expect(r.html).toContain("482 913");
-    expect(r.sms).toBe("Your Settle code is 482913. It expires in 10 minutes.");
+    expect(r.sms).toBe("Your Settle code is 482 913. It expires in 10 minutes. Don't share it with anyone.\n\n@app.settle.test #482913");
   });
   it("payment_received names the payer and the receipt", () => {
     const r = renderNotification("payment_received", { payer: "Ada", amount: "$12.00", serial: "S-001" });
     expect(r.subject).toBe("Ada paid you $12.00");
     expect(r.html).toContain('<span style="display:none">It&#39;s in your balance now. Receipt S-001.</span>');
     expect(r.text).toContain("Receipt S-001\n");
-    expect(r.sms).toBe("Ada paid you $12.00. It's in your balance now. Receipt S-001.");
+    expect(r.sms).toBe("");
   });
   it("payment_received without a payer name says Someone, and omits a missing receipt", () => {
     const r = renderNotification("payment_received", { amount: "$12.00" });
@@ -30,7 +30,7 @@ describe("renderNotification", () => {
     expect(r.text).toContain("for Second shooter, Saturday");
     expect(r.text).toContain("Receipt: STL-2P8V-7731");
     expect(r.html).toContain('<span style="display:none">For Second shooter, Saturday. It&#39;s in your balance now.</span>');
-    expect(r.sms).toBe("Ada Okafor sent you $50.00. For Second shooter, Saturday. It's in your balance now.");
+    expect(r.sms).toBe("");
   });
   it("payment_received via a send without a note or a name", () => {
     const r = renderNotification("payment_received", { amount: "$50.00", via: "send" });
@@ -88,7 +88,7 @@ describe("renderNotification", () => {
     expect(r.html).toContain("If this wasn&#39;t you, remove it in Settings now.");
     // A security message goes by SMS too.
     expect(r.sms).toContain("A new address was added to your Settle account");
-    expect(r.sms).toContain("My Ledger 0x12…ab34");
+    expect(r.sms).toContain("My Ledger 0x12...ab34");
     expect(r.sms).toContain("10:05 on 21 Nov 2026, Lagos time");
     expect(r.sms).toContain("It can receive money from you from 10:05 on 21 Nov 2026, Lagos time.");
     expect(r.sms).toContain("If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.");
@@ -96,7 +96,7 @@ describe("renderNotification", () => {
   it("withdraw_address_added without a label shows the shortened address alone, and escapes the label", () => {
     const plain = renderNotification("withdraw_address_added", { address: "0x12…ab34", usableFrom: "2026-12-31T23:30:00.000Z" });
     expect(plain.text).toContain("It can receive money from you from 00:30 on 1 Jan 2027, Lagos time.");
-    expect(plain.sms).toContain("account: 0x12…ab34.");
+    expect(plain.sms).toContain("account: 0x12...ab34.");
     const odd = renderNotification("withdraw_address_added", { label: "<b>x</b>", address: "0x12…ab34", usableFrom: "2026-11-21T09:05:00.000Z" });
     expect(odd.html).not.toContain("<b>x</b>");
   });
@@ -106,7 +106,7 @@ describe("renderNotification", () => {
     expect(r.text).toContain("Tap to review and pay.");
     expect(r.text).toContain("https://app.example/requests");
     expect(r.html).toContain('href="https://app.example/requests"');
-    expect(r.sms).toBe("Ada Okafor requested $50.00 for Second shooter. Tap to review and pay. https://app.example/requests");
+    expect(r.sms).toBe("");
   });
   it("request_received without a note has no 'for', and escapes the name and note", () => {
     const plain = renderNotification("request_received", { requester: "Ada", amount: "5.00", url: "https://app.example/requests" });
@@ -293,7 +293,7 @@ describe("Phase 5 copy (Task 11)", () => {
     expect(r.text).toContain("You told us the recent change to your sign-in details wasn't you. We put your old sign-in details back and signed out every device.");
     expect(r.text).toContain("Money can't leave your account while we check. You can still sign in, your balance is safe, and getting paid works as normal.");
     expect(r.text).toContain("We'll email you when money can leave again. If you need us sooner, email support@settleme.cash.");
-    expect(r.sms).toBe("Settle: we stopped the change to your sign-in details. Your money is safe, but it can't leave your account while we check. We'll email you.");
+    expect(r.sms).toBe("Settle: we stopped the change to your sign-in details. Your money is safe, but it can't leave your account while we check. We'll message you.");
     for (const t of [r.text, r.sms]) {
       expect(t).not.toMatch(/within a day|help you back in/);
     }

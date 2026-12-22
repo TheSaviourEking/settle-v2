@@ -29,7 +29,8 @@ function parse(payload: unknown): Payload | null {
 }
 
 /**
- * Tells the user they were paid. A notifier `rejected` is permanent (retrying would only spam), so
+ * Tells the user they were paid, by email only: the message holds an amount, so a phone-only person's job
+ * completes without sending. A notifier `rejected` is permanent (retrying would only spam), so
  * it completes; `unknown` may or may not have been delivered, so it is retried a bounded number of times.
  * Nothing here (contact, amount, name) is ever logged or stored in an error.
  */
@@ -52,9 +53,13 @@ export async function notifyPaymentReceived(deps: WorkerDeps, msg: OutboxMessage
     // Permanent, but not silent: dead-letter it so it stays visible.
     return failWith("user has no contact", 1);
   }
-  // Only the email shows these: a payer's receipt and its link's note, or who sent it. An SMS keeps its own words.
+  if (contact.kind !== "email") {
+    deps.log.info("outbox.notify_skipped", { topic: msg.topic, key: msg.key, reason: "no_email" });
+    return complete;
+  }
+  // A payer's receipt and its link's note, or who sent it.
   const extra: Record<string, string> = {};
-  if (contact.kind === "email" && details) {
+  if (details) {
     if (n.via === "send") {
       if (details.senderUsername) extra["from"] = details.senderUsername;
     } else {
@@ -66,7 +71,7 @@ export async function notifyPaymentReceived(deps: WorkerDeps, msg: OutboxMessage
   // With no name, `payer` is left out: the template says "Someone" and promises nobody a copy of the receipt.
   const payer = receiptName ?? n.payerName;
   const sent = await deps.notifier.send({
-    channel: contact.kind === "email" ? "email" : "sms",
+    channel: "email",
     to: contact.value,
     template: "payment_received",
     data: {

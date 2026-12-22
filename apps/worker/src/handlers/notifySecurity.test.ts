@@ -1,4 +1,4 @@
-import { newId, renderNotification } from "@settle/contracts";
+import { newId, renderNotification, smsLength } from "@settle/contracts";
 import type { OutboxMessage } from "@settle/persistence";
 import type { ContactRef } from "@settle/ports";
 import { createHash, createHmac } from "node:crypto";
@@ -123,6 +123,11 @@ describe("notify.security for recovery", () => {
       const r = renderNotification(m.template, m.data, ORIGINS);
       expect(r.text).toContain(`https://app.settle.test/not-me?t=${token}`);
       expect(r.sms).toContain(`app.settle.test/not-me?t=${token}`);
+      for (const host of ["app.settleme.cash", "v2-staging-app.settleme.cash"]) {
+        const { sms } = renderNotification(m.template, m.data, { app: `https://${host}`, site: "https://settleme.cash" });
+        expect(sms.endsWith(`${host}/not-me?t=${token}`)).toBe(true);
+        expect(smsLength(sms)).toBeLessThanOrEqual(306);
+      }
       expect(`${r.text} ${r.html} ${r.sms}`).not.toContain(NEW_EMAIL);
     }
     const logged = JSON.stringify(h.logs);

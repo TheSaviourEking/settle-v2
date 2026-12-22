@@ -43,14 +43,16 @@ describe("notify.request_received", () => {
     expect(JSON.stringify(h.logs)).not.toContain(BOB_EMAIL);
   });
 
-  it("texts a phone contact", async () => {
+  it("a phone-only person is not texted: the job completes without sending", async () => {
     const ada = await seedUser(h);
     const to = await bob({ kind: "phone", value: BOB_PHONE });
     const linkId = await request(ada, to, { note: null });
-    await notifyRequestReceived(h.deps(), msg({ linkId }));
-    const m = (await h.notifier.sent()).at(-1);
-    expect(m).toMatchObject({ channel: "sms", to: BOB_PHONE });
-    expect(m?.data).toEqual({ requester: "Ada Okonkwo", amount: "25.00", url: "http://localhost:3000/requests" });
+    const before = (await h.notifier.sent()).length;
+    h.logs.length = 0;
+    expect(await notifyRequestReceived(h.deps(), msg({ linkId }))).toEqual({ do: "complete" });
+    expect((await h.notifier.sent()).length).toBe(before);
+    expect(h.logs).toContainEqual(expect.objectContaining({ event: "outbox.notify_skipped", reason: "no_email" }));
+    expect(JSON.stringify(h.logs)).not.toContain(BOB_PHONE);
   });
 
   it("a request already paid, closed, expired or dismissed is not announced", async () => {

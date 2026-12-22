@@ -1,18 +1,22 @@
-/** The words and block order of every email, from the comms design. Each also says what, if anything, goes by SMS. */
+/**
+ * The words and block order of every email, from the comms design. Each also says what, if anything, goes by SMS:
+ * codes and security notices only. An empty `sms` means the template never goes by SMS.
+ */
 import { emailShell, type Block, type MessageOrigins, type Row } from "./email.js";
-import { accountFrozenSms, addressAddedSms, codeSms, contactChangedSms, paidSms, recoveryCompleteSms, requestSms } from "./sms.js";
+import { accountFrozenSms, addressAddedSms, codeSms, contactChangedSms, recoveryCompleteSms } from "./sms.js";
 
 /** Template ids and the exact copy for each. Vendor-neutral: adapters send what this renders. */
 export type NotifyTemplate =
   | "sign_in_code"
   | "step_up_code"
+  /** Money arrived. Email only: it holds an amount. */
   | "payment_received"
   | "cashout_done"
   | "cashout_slow"
   | "cashout_returned"
   /** Security: a withdrawal address was added. Email and SMS. */
   | "withdraw_address_added"
-  /** Someone asked this Settle user for money. Email to an email contact, SMS to a phone contact. */
+  /** Someone asked this Settle user for money. Email only: it holds an amount. */
   | "request_received"
   /** Limits: a Tier 2 or 3 check passed. Email only. */
   | "identity_verified"
@@ -43,7 +47,7 @@ export interface RenderedNotification {
 /** The footer reason; `undefined` gives none. */
 type Foot = Parameters<typeof emailShell>[0]["foot"];
 
-/** An email from its blocks. A message that also goes by SMS adds `sms`. */
+/** An email from its blocks. A code or security notice also sets `sms`. */
 function email(origins: MessageOrigins, foot: Foot, o: { subject: string; pre: string; blocks: Block[] }): RenderedNotification {
   return { subject: o.subject, ...emailShell({ origins, subject: o.subject, pre: o.pre, blocks: o.blocks, foot }), sms: "" };
 }
@@ -315,7 +319,7 @@ function renderWithdrawAddressAdded(data: Record<string, string>, origins: Messa
   const when = `It can receive money from you from ${lagosTime(data["usableFrom"] ?? "")}, Lagos time.`;
   const act = "If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.";
   const mail = email(origins, "security", { subject, pre: named, blocks: [heading(subject), lede(named), lede(when), lede(act), rows([["Name", label], ["Address", address, undefined, "whole"]])] });
-  return { ...mail, sms: addressAddedSms(subject, named, when, act) };
+  return { ...mail, sms: addressAddedSms({ subject, label, address, when, act }) };
 }
 
 /**
@@ -329,8 +333,7 @@ function renderRequestReceived(data: Record<string, string>, origins: MessageOri
   const subject = `${requester} requested $${data["amount"] ?? ""}${note ? ` for ${note}` : ""}`;
   const pre = "Tap to review and pay.";
   const url = data["url"] ?? "";
-  const mail = email(origins, undefined, { subject, pre, blocks: [heading(subject), lede(pre), button("Review request", url)] });
-  return { ...mail, sms: requestSms(subject, pre, url) };
+  return email(origins, undefined, { subject, pre, blocks: [heading(subject), lede(pre), button("Review request", url)] });
 }
 
 function renderWelcome(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
@@ -361,7 +364,7 @@ function renderWelcome(data: Record<string, string>, origins: MessageOrigins): R
 
 /**
  * Money in: a payer's payment, or `via: send` from another Settle user. The receipt's Mark and button are there only
- * with a `serial`. A phone-only person gets the SMS, whose words are the subject and one line.
+ * with a `serial`.
  */
 function renderPaymentReceived(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
   const d = (k: string): string => data[k] ?? "";
@@ -378,7 +381,7 @@ function renderPaymentReceived(data: Record<string, string>, origins: MessageOri
   const inBalance = note ? `For ${note}. It's in your balance now.` : "It's in your balance now.";
   const pre = !send && serial ? `${inBalance} Receipt ${serial}.` : inBalance;
   const from = d("from");
-  const mail = email(origins, "money", {
+  return email(origins, "money", {
     subject,
     pre,
     blocks: send
@@ -416,9 +419,6 @@ function renderPaymentReceived(data: Record<string, string>, origins: MessageOri
           ...view,
         ],
   });
-  // The SMS line is its own: the note reaches it only for a send.
-  const line = send ? inBalance : serial ? `It's in your balance now. Receipt ${serial}.` : "It's in your balance now.";
-  return { ...mail, sms: paidSms(subject, line) };
 }
 
 /**
@@ -458,7 +458,7 @@ export function renderNotification(template: NotifyTemplate, data: Record<string
     const spaced = code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
     const pre = "It expires in 10 minutes. If you didn't ask for it, you can ignore this email.";
     const blocks: Block[] = [...(template === "sign_in_code" ? [eyebrow("Use this code to sign in to Settle.")] : []), { kind: "code", code: spaced }, lede(pre)];
-    return { ...email(origins, "account", { subject: `Your Settle code is ${spaced}`, pre, blocks }), sms: codeSms(code) };
+    return { ...email(origins, "account", { subject: `Your Settle code is ${spaced}`, pre, blocks }), sms: codeSms(spaced, code, origins.app) };
   }
   if (template === "cashout_done" || template === "cashout_slow" || template === "cashout_returned") return renderCashout(template, data, origins);
   if (template === "withdraw_address_added") return renderWithdrawAddressAdded(data, origins);
