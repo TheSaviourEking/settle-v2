@@ -72,6 +72,12 @@ describe("scrubEvent and the database driver's own words", () => {
     expect(out.exception?.values?.[0]?.value).toContain(PUSH_QUERY);
   });
 
+  it("cuts any quoted value from a database error in the chain, by its type", () => {
+    const value = `cannot read "${NAME}" in column "name"`;
+    const out = scrubEvent({ type: undefined, exception: { values: [{ type: "PostgresError", value }, { type: "Error", value: 'no route for "home"' }] } });
+    expect(out.exception?.values?.map((v) => v.value)).toEqual(['cannot read "[redacted]"', 'no route for "home"']);
+  });
+
   it("hides values in a detail field, and keeps which column and what was wrong", () => {
     expect(redact({ detail: `Key (endpoint)=(${ENDPOINT}) already exists.` })).toEqual({ detail: "Key (endpoint)=([redacted]) already exists." });
     expect(redact({ detail: `Key (user_id, name)=(1, ${NAME} (home)) is not present in table "users".` })).toEqual({ detail: 'Key (user_id, name)=([redacted]) is not present in table "users".' });

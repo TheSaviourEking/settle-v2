@@ -31,14 +31,37 @@ const QUERY_PARAMS = /((?:\r?\n|\\n)(?:[ \t]|\\t)*)params:[\s\S]*$/;
 const KEY_VALUES = /\b([Kk]ey \([^=\n]*?\))=\(([\s\S]*)/;
 const KEY_ENDING = /\) (already exists|is not present in table "[^"\n]*"|is still referenced from table "[^"\n]*")\.?$/;
 const FAILING_ROW = /(Failing row contains )\([\s\S]*/;
-const BAD_INPUT = /(invalid input (?:syntax|value) for [^:\n]*: )"[\s\S]*"/;
+/** The value a database could not read. The quote may be escaped, as inside a JSON string. */
+const BAD_INPUT = /((?:invalid input (?:syntax|value) for [^:\n]*|date\/time field value out of range|malformed [a-z]+ literal): )(\\?")[\s\S]*\2/;
+const OUT_OF_RANGE = /(\bvalue )(\\?")[\s\S]*\2(?= is out of range)/;
 
 function cutDatabaseValues(s: string): string {
   return s
     .replace(QUERY_PARAMS, "$1params: [redacted]")
     .replace(KEY_VALUES, (_all, key: string, rest: string) => `${key}=([redacted]${KEY_ENDING.exec(rest)?.[0] ?? ")"}`)
     .replace(FAILING_ROW, "$1([redacted])")
-    .replace(BAD_INPUT, '$1"[redacted]"');
+    .replace(BAD_INPUT, "$1$2[redacted]$2")
+    .replace(OUT_OF_RANGE, "$1$2[redacted]$2");
+}
+
+const NAME_BEFORE = /\b(?:table|column|relation|constraint|index|sequence|schema|view|function|trigger|type) $/;
+const NAME = /^"[A-Za-z0-9_.$]+"/;
+
+/**
+ * A database error's own message: a quoted word is kept only as the name of a table, column, constraint or the like.
+ * From the first other quote to the last one is a value, whatever it holds.
+ */
+function cutQuotedValues(message: string): string {
+  let at = message.indexOf('"');
+  while (at !== -1) {
+    const name = NAME_BEFORE.test(message.slice(0, at)) ? NAME.exec(message.slice(at)) : null;
+    if (!name) {
+      const last = message.lastIndexOf('"');
+      return `${message.slice(0, at)}"${REDACTED}"${last === at ? "" : message.slice(last + 1)}`;
+    }
+    at = message.indexOf('"', at + name[0].length);
+  }
+  return message;
 }
 
 function redactString(s: string): string {
@@ -51,7 +74,7 @@ function redactString(s: string): string {
 }
 
 /** A database error's own fields that can quote any value it was given, in words no pattern can pick apart. */
-const DATABASE_QUOTES_KEY = /^(detail|where)$/;
+const DATABASE_QUOTES_KEY = /^(detail|where|hint|internal_?query)$/i;
 
 /** An error from the database driver, as thrown or as flattened into a plain object. */
 function isDatabaseError(v: object): boolean {
@@ -88,7 +111,7 @@ function redactUnsafe(value: unknown, seen: Set<object>, depth: number): unknown
   try {
     if (Array.isArray(value)) return value.map((v) => redactValue(v, seen, depth + 1));
     if (value instanceof Error) {
-      const out: Record<string, unknown> = { name: value.name, message: redactString(value.message) };
+      const out: Record<string, unknown> = { name: value.name, message: redactString(isDatabaseError(value) ? cutQuotedValues(value.message) : value.message) };
       const code = (value as { code?: unknown }).code;
       if (code !== undefined) out["code"] = errorCode(value, code, seen, depth + 1);
       if (value.cause !== undefined) out["cause"] = redactValue(value.cause, seen, depth + 1);
@@ -108,6 +131,7 @@ function redactUnsafe(value: unknown, seen: Set<object>, depth: number): unknown
         continue;
       }
       if ((isQuery && QUERY_VALUES_KEY.test(k)) || (isDatabase && DATABASE_QUOTES_KEY.test(k) && v !== undefined)) out[k] = REDACTED;
+      else if (isDatabase && k === "message" && typeof v === "string") out[k] = redactString(cutQuotedValues(v));
       else out[k] = k === "code" ? errorCode(value, v, seen, depth + 1) : redactEntry(k, v, seen, depth + 1);
     }
     return out;

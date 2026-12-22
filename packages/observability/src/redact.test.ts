@@ -137,6 +137,37 @@ describe("redact", () => {
     expect(redact('{"m":"Failed query: x\\n\\tparams: Adaeze"}')).not.toContain("Adaeze");
   });
 
+  it.each([
+    ['date/time field value out of range: "Adaeze"', 'date/time field value out of range: "[redacted]"'],
+    ['malformed array literal: "{"Adaeze", "x"', 'malformed array literal: "[redacted]"'],
+    ['value "Adaeze" is out of range for type integer', 'value "[redacted]" is out of range for type integer'],
+  ])("cuts the value out of a database's words wherever they are: %s", (message, clean) => {
+    expect(redact(message)).toBe(clean);
+    expect(redact({ note: message })).toEqual({ note: clean });
+    expect(redact(JSON.stringify({ message }))).not.toContain("Adaeze");
+  });
+
+  it.each([
+    ['something new about "Adaeze "the" one": see "Okafor"', 'something new about "[redacted]"'],
+    ['cannot read "Adaeze', 'cannot read "[redacted]"'],
+    ['null value in column "name" of relation "users" violates not-null constraint', undefined],
+    ['update or delete on table "users" violates foreign key constraint "sends_user_fk" on table "sends"', undefined],
+    ['new row for relation "users" violates check constraint "name_len"', undefined],
+  ])("cuts any quoted value from a database error's message and keeps names: %s", (message, clean = message) => {
+    expect(redact(Object.assign(new Error(message), { name: "PostgresError" }))).toMatchObject({ message: clean });
+    expect(redact({ severity: "ERROR", message })).toMatchObject({ message: clean });
+  });
+
+  it("leaves quoted words in any other error alone", () => {
+    expect(redact(new Error('no route for "home"'))).toMatchObject({ message: 'no route for "home"' });
+  });
+
+  it("redacts the hint and the inner query of a database error", () => {
+    const quoted = { hint: 'Perhaps you meant "Adaeze".', internal_query: "SELECT 'Adaeze'", internalQuery: "SELECT 'Adaeze'" };
+    expect(redact({ name: "PostgresError", message: "x", ...quoted })).toMatchObject({ hint: "[redacted]", internal_query: "[redacted]", internalQuery: "[redacted]" });
+    expect(redact({ hint: "press Continue" })).toEqual({ hint: "press Continue" });
+  });
+
   it("redacts the whole detail and where of a database error, and keeps its code and message", () => {
     const fields = { code: "23505", detail: "Key (lower(name))=(Adaeze) conflicts with Adaeze.", where: "PL/pgSQL function f(Adaeze) line 3" };
     // As an error reporter flattens one.
