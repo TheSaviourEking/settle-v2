@@ -5,7 +5,7 @@ export * from "./errors.js";
 export * from "./chains.js";
 export * from "./ledger.js";
 export * from "./api.js";
-export * from "./notifications.js";
+export * from "./notifications/index.js";
 export * from "./config.js";
 export * from "./payouts.js";
 export * from "./transfers.js";

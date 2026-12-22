@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { renderNotification } from "./notifications.js";
+import { renderNotification as render, type NotifyTemplate } from "./index.js";
+
+const ORIGINS = { app: "https://app.settle.test", site: "https://settle.test" };
+const renderNotification = (template: NotifyTemplate, data: Record<string, string>) => render(template, data, ORIGINS);
 
 describe("renderNotification", () => {
   it("sign_in_code spaces the code after the third digit", () => {
@@ -111,10 +114,10 @@ describe("renderNotification", () => {
   it("contact_changed renders the not-me link in email and SMS", () => {
     const r = renderNotification("contact_changed", { what: "email", changedAt: "2026-12-08T13:32:00.000Z", until: "2026-12-09T13:32:00.000Z", masked: "a···@gmail.com", token: "TKN_abc-123" });
     expect(r.subject).toBe("Your Settle sign-in details changed");
-    expect(r.text).toContain("https://settleme.cash/not-me?t=TKN_abc-123");
-    expect(r.html).toContain('href="https://settleme.cash/not-me?t=TKN_abc-123"');
+    expect(r.text).toContain("https://app.settle.test/not-me?t=TKN_abc-123");
+    expect(r.html).toContain('href="https://app.settle.test/not-me?t=TKN_abc-123"');
     expect(r.sms).toContain("not-me?t=TKN_abc-123");
-    expect(r.sms).toMatch(/^Settle: your sign-in details changed at 14:32 on 8 Dec 2026\. Money can't leave your account until 14:32 on 9 Dec 2026\. Not you\? Open settleme\.cash\/not-me\?t=TKN_abc-123$/);
+    expect(r.sms).toMatch(/^Settle: your sign-in details changed at 14:32 on 8 Dec 2026\. Money can't leave your account until 14:32 on 9 Dec 2026\. Not you\? Open app\.settle\.test\/not-me\?t=TKN_abc-123$/);
     expect(r.text).toContain("Getting paid works as normal.");
   });
   it("limit_reached renders the next tier as the strong row", () => {
@@ -302,7 +305,9 @@ describe("admin_invite", () => {
   it("admin_invite renders the link and the role, with no exclamation mark", () => {
     const r = renderNotification("admin_invite", { inviter: "Ada", role: "Operations", link: "https://admin.settleme.cash/invite/abc" });
     expect(r.subject).toBe("You're invited to Settle Admin");
-    expect(r.text).toBe("Ada invited you to Settle Admin as Operations. Create your passkey within 48 hours: https://admin.settleme.cash/invite/abc. If you weren't expecting this, you can ignore this email.");
+    expect(r.text).toBe(
+      "You're invited to Settle Admin\n\nAda invited you to Settle Admin as Operations. Create your passkey within 48 hours: https://admin.settleme.cash/invite/abc. If you weren't expecting this, you can ignore this email.\n\nSettle will never ask for your sign-in code. https://settle.test",
+    );
     expect(r.html).toContain("https://admin.settleme.cash/invite/abc");
     expect(r.sms).toBe("");
     expect(`${r.subject}${r.text}`).not.toContain("!");

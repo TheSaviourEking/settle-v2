@@ -10,7 +10,7 @@ const sender = (out: Outcome<void>) => {
 };
 const msg = { channel: "email" as const, to: "a@example.com", template: "sign_in_code" as const, data: { code: "482913" } };
 const mk = (email: EmailSender, emailFallback?: EmailSender, sms: SmsSender = sender(ok(undefined)).s) =>
-  createRoutedNotifier({ email, ...(emailFallback ? { emailFallback } : {}), sms, render: renderNotification });
+  createRoutedNotifier({ email, ...(emailFallback ? { emailFallback } : {}), sms, render: (t, d) => renderNotification(t, d, { app: "https://app.settle.test", site: "https://settle.test" }) });
 
 describe("routed notifier", () => {
   it("falls back to the second email sender on unknown", async () => {

@@ -394,6 +394,13 @@ describe("the admin service's environment (loadAdminEnv)", () => {
     expect(loadAdminEnv(stagingAdmin).brevo).toMatchObject({ apiKey: "bk", fromEmail: "x@settle.test" });
   });
 
+  it("takes the app's and the site's addresses for its emails, each the console's own when unset", () => {
+    expect(loadAdminEnv(admin)).toMatchObject({ webOrigin: "https://admin.settle.test", siteOrigin: "https://admin.settle.test" });
+    expect(loadAdminEnv({ ...admin, WEB_ORIGIN: "", SITE_ORIGIN: "" })).toMatchObject({ webOrigin: "https://admin.settle.test", siteOrigin: "https://admin.settle.test" });
+    expect(loadAdminEnv({ ...admin, WEB_ORIGIN: "https://app.settle.test/", SITE_ORIGIN: "https://settle.test/x" })).toMatchObject({ webOrigin: "https://app.settle.test", siteOrigin: "https://settle.test" });
+    expect(errorOf(() => loadAdminEnv({ ...admin, SITE_ORIGIN: "not a url" }))).toContain("SITE_ORIGIN");
+  });
+
   it("the admin env refuses any DATABASE_APP_URL", () => {
     const msg = errorOf(() => loadAdminEnv({ ...admin, DATABASE_APP_URL: "postgres://settle_app_login:secret-pw@localhost/settle" }));
     expect(msg).toContain("DATABASE_APP_URL");

@@ -18,7 +18,7 @@ import {
   withSmokeSink,
 } from "@settle/application";
 import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
-import { renderNotification } from "@settle/contracts";
+import { renderNotification, type NotifyTemplate, type RenderedNotification } from "@settle/contracts";
 import { createFakeBanks, createFakeChain, createFakeFlagOverlay, createFakeKyc, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeUsers, createFakeVault, createFakeWallet } from "@settle/fakes";
 import { assertSharedSecret, createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { observabilityFromEnv } from "@settle/observability";
@@ -129,6 +129,11 @@ function identityProvider(env: Env, log: Logger, http: HttpOpt): { kyc: KycProvi
   return { kyc: createUnconfiguredKyc(), screening: createUnconfiguredScreening() };
 }
 
+/** The notifier's `render`, closed over this deployment's addresses: links in messages never come from code. */
+function rendererFor(env: { webOrigin: string; siteOrigin: string }): (template: NotifyTemplate, data: Record<string, string>) => RenderedNotification {
+  return (template, data) => renderNotification(template, data, { app: env.webOrigin, site: env.siteOrigin });
+}
+
 /**
  * Per channel: `fake` goes to the fake notifier (whose codes /_test/last-code reads), `none` fails
  * closed, and a real sender goes through the router, with the email fallback when one is set.
@@ -154,7 +159,7 @@ function buildChannels(env: Env, fake: () => Notifier, log: Logger, http: HttpOp
     email: emailSender(primary, env, log, http),
     ...(env.email.fallback !== "none" ? { emailFallback: emailSender(env.email.fallback, env, log, http) } : {}),
     sms,
-    render: renderNotification,
+    render: rendererFor(env),
   });
   if (!emailFake && !smsFake) return routed;
   const f = fake();
@@ -167,13 +172,13 @@ function buildChannels(env: Env, fake: () => Notifier, log: Logger, http: HttpOp
  * invites are emailed directly (D29). `fake` goes to the fake notifier, `none` fails closed. Lives here because this
  * is the composition root that may name a provider.
  */
-export function emailOnlyNotifier(env: EmailEnv & { email: Env["email"] }, db: Db, log: Logger, http: HttpOpt = {}): Notifier {
+export function emailOnlyNotifier(env: EmailEnv & Pick<Env, "email" | "webOrigin" | "siteOrigin">, db: Db, log: Logger, http: HttpOpt = {}): Notifier {
   if (env.email.primary === "fake") return createFakeNotifier({ db });
   return createRoutedNotifier({
     email: emailSender(env.email.primary, env, log, http),
     ...(env.email.fallback !== "none" ? { emailFallback: emailSender(env.email.fallback, env, log, http) } : {}),
     sms: unconfiguredSms,
-    render: renderNotification,
+    render: rendererFor(env),
   });
 }
 

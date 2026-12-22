@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { seedUser, useWorker } from "../testing/harness.js";
 import { notifyRequestReceived } from "./notifyRequestReceived.js";
 
+const ORIGINS = { app: "https://app.settle.test", site: "https://settle.test" };
+
 const h = useWorker();
 const msg = (payload: unknown): OutboxMessage => ({ id: newId(), topic: "notify.request_received", key: "k", payload, attempts: 0 });
 const BOB_EMAIL = "bob.private@example.com";
@@ -35,7 +37,7 @@ describe("notify.request_received", () => {
     const m = (await h.notifier.sent()).at(-1);
     expect(m).toMatchObject({ channel: "email", to: BOB_EMAIL, template: "request_received" });
     expect(m?.data).toEqual({ requester: "Ada Okonkwo", amount: "25.00", note: "Rent", url: "http://localhost:3000/requests" });
-    const r = renderNotification("request_received", m?.data ?? {});
+    const r = renderNotification("request_received", m?.data ?? {}, ORIGINS);
     expect(r.subject).toBe("Ada Okonkwo requested $25.00 for Rent");
     expect(`${r.text} ${r.html} ${r.sms} ${JSON.stringify(m?.data)}`).not.toContain("ada@example.com");
     expect(JSON.stringify(h.logs)).not.toContain(BOB_EMAIL);

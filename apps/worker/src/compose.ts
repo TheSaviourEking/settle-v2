@@ -20,7 +20,7 @@ import {
   withSmokeSink,
 } from "@settle/application";
 import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
-import { renderNotification, type Chain } from "@settle/contracts";
+import { renderNotification, type Chain, type NotifyTemplate, type RenderedNotification } from "@settle/contracts";
 import {
   createFakeChain,
   createFakeFlagOverlay,
@@ -146,6 +146,11 @@ function identityProvider(env: Env, log: Logger, http: HttpOpt): { kyc: KycProvi
   return { kyc: createUnconfiguredKyc(), screening: createUnconfiguredScreening() };
 }
 
+/** The notifier's `render`, closed over this deployment's addresses: links in messages never come from code. */
+function rendererFor(env: Env): (template: NotifyTemplate, data: Record<string, string>) => RenderedNotification {
+  return (template, data) => renderNotification(template, data, { app: env.webOrigin, site: env.siteOrigin });
+}
+
 /** Per channel: `fake` to the fake notifier, `none` fails closed, a real sender via the router (with the email fallback). */
 function buildNotifier(env: Env, fake: () => Notifier, log: Logger, http: HttpOpt): Notifier {
   const base = buildChannels(env, fake, log, http);
@@ -168,7 +173,7 @@ function buildChannels(env: Env, fake: () => Notifier, log: Logger, http: HttpOp
     email: emailSender(primary, env, log, http),
     ...(env.email.fallback !== "none" ? { emailFallback: emailSender(env.email.fallback, env, log, http) } : {}),
     sms,
-    render: renderNotification,
+    render: rendererFor(env),
   });
   if (!emailFake && !smsFake) return routed;
   const f = fake();

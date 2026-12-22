@@ -7,6 +7,8 @@ import { runOutboxOnce } from "../loops/outbox.js";
 import { EMAIL, enqueue, NOT_ME_SECRET, outboxRows, seedUser, useWorker } from "../testing/harness.js";
 import { notifySecurity, SECURITY_RECOVERY_MAX_ATTEMPTS } from "./notifySecurity.js";
 
+const ORIGINS = { app: "https://app.settle.test", site: "https://settle.test" };
+
 const h = useWorker();
 const PHONE = "+2348030000000";
 const ADDRESS = "0x12cdef0000000000000000000000000000aaab34";
@@ -38,7 +40,7 @@ describe("notify.security", () => {
     ]);
     for (const m of sent) {
       expect(m.data).toEqual({ label: "Cold store", address: "0x12…ab34", usableFrom: "2026-11-21T09:00:00.000Z" });
-      const r = renderNotification(m.template, m.data);
+      const r = renderNotification(m.template, m.data, ORIGINS);
       expect(r.subject).toBe("A new address was added to your Settle account");
       expect(`${r.text} ${r.sms}`).toContain("10:00 on 21 Nov 2026, Lagos time");
       expect(`${r.text} ${r.html} ${r.sms}`).not.toContain(ADDRESS);
@@ -118,9 +120,9 @@ describe("notify.security for recovery", () => {
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     for (const m of sent) {
       expect(m.data).toEqual({ token, changedAt: CHANGED_AT.toISOString(), until: HOLD_UNTIL.toISOString(), what: "email", masked: "t···@example.net" });
-      const r = renderNotification(m.template, m.data);
-      expect(r.text).toContain(`https://settleme.cash/not-me?t=${token}`);
-      expect(r.sms).toContain(`settleme.cash/not-me?t=${token}`);
+      const r = renderNotification(m.template, m.data, ORIGINS);
+      expect(r.text).toContain(`https://app.settle.test/not-me?t=${token}`);
+      expect(r.sms).toContain(`app.settle.test/not-me?t=${token}`);
       expect(`${r.text} ${r.html} ${r.sms}`).not.toContain(NEW_EMAIL);
     }
     const logged = JSON.stringify(h.logs);
