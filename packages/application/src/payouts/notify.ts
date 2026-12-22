@@ -15,7 +15,7 @@ export type CashoutNotice =
  * Where each notice still tells the truth. A release notice holds only while the payout is still `failed`
  * (on the late path it has since gone `returning`: the refund notice that follows says it instead).
  */
-function stillTrue(kind: CashoutKind, via: ReturnedVia | undefined, s: PayoutState): boolean {
+export function stillTrue(kind: CashoutKind, via: ReturnedVia | undefined, s: PayoutState): boolean {
   if (kind === "done") return s === "completed";
   if (kind === "slow") return !TERMINAL_PAYOUT_STATES.includes(s) && s !== "returning";
   if (via === "release") return s === "failed";
@@ -46,7 +46,7 @@ function bankParts(label: string): { bank: string; last4: string } {
   return at < 0 ? { bank: label, last4: "" } : { bank: label.slice(0, at), last4: label.slice(at + 4) };
 }
 
-function dataFor(kind: CashoutKind, p: PayoutRecord, webOrigin: string): Record<string, string> {
+export function dataFor(kind: CashoutKind, p: PayoutRecord, webOrigin: string): Record<string, string> {
   const { bank, last4 } = bankParts(p.bankLabel);
   const startedAt = p.createdAt.toISOString();
   if (kind === "slow") return { ngnNet: bare(formatNgn(p.ngnNetKobo)), bank, last4, startedAt };

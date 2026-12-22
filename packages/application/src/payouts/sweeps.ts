@@ -1,5 +1,6 @@
 import type { PayoutState } from "@settle/contracts";
 import { NOTIFY_CASHOUT, payoutTx, type PayoutJobDeps } from "./applyTransition.js";
+import { enqueuePush } from "../notify/push.js";
 
 /**
  * A payout sitting this long in a state that should not last (never funded, at the provider with no
@@ -26,6 +27,7 @@ export async function sendSlowNotices(deps: PayoutJobDeps, limit: number): Promi
       if (now.getTime() - p.createdAt.getTime() <= risk.slowNoticeSeconds * 1000) return false;
       if (!(await r.payouts.markSlowNotified(p.id, now))) return false;
       await r.outbox.enqueue({ topic: NOTIFY_CASHOUT, key: `${p.id}:slow`, payload: { payoutId: p.id, kind: "slow" }, availableAt: now });
+      await enqueuePush(r, { event: "cashout_slow", userId: p.userId, subjectId: p.id, now });
       return true;
     });
     if (queued) sent++;

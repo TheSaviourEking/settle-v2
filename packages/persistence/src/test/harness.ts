@@ -1,3 +1,4 @@
+import { newId } from "@settle/contracts";
 import type { Logger, UnitOfWork } from "@settle/ports";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach } from "vitest";
@@ -23,6 +24,20 @@ export type TestDb = {
   /** Connection URL of this worker's database as the owner (for DDL such as test-only schemas). */
   readonly ownerUrl: string;
 };
+
+/** A signed-in device with push on, as subscribing would leave it. Returns its session. */
+export async function pushOn(t: TestDb, userId: string): Promise<string> {
+  const sessionId = newId();
+  await t.owner`insert into sessions (id, user_id, token_sha256, user_agent, expires_at) values (${sessionId}, ${userId}, ${sessionId}, 'ua', '2100-01-01')`;
+  await t.owner`insert into push_subscriptions (id, user_id, session_id, endpoint, p256dh, auth, created_at)
+    values (${newId()}, ${userId}, ${sessionId}, ${`https://fcm.googleapis.com/fcm/send/${sessionId}`}, 'p', 'a', now())`;
+  return sessionId;
+}
+
+/** The queued pushes' keys, in order. */
+export async function pushKeys(t: TestDb): Promise<string[]> {
+  return (await t.owner<{ key: string }[]>`select key from outbox where topic = 'notify.push' order by created_at, key`).map((r) => r.key);
+}
 
 /**
  * Per-package, per-worker database (see `testDbNames`), cloned from the package's migrated

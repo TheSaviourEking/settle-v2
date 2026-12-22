@@ -27,6 +27,7 @@ import type { Payable } from "../links/intents.js";
 import { payoutTx } from "../payouts/applyTransition.js";
 import { linkRefund } from "../payouts/returns.js";
 import { writeSendReceipt } from "../transfers/applyTransition.js";
+import { enqueuePush } from "../notify/push.js";
 
 export const DEPOSIT_HINT_TOPIC = "deposit.hint";
 export const PAYMENT_RECEIVED_TOPIC = "notify.payment_received";
@@ -280,6 +281,7 @@ async function recordTransfer(
       key: `deposit:${depositId}`,
       payload: paymentReceivedPayload(owner.userId, depositId, serial, amount, intent?.payerName ?? null),
     });
+    await enqueuePush(r, { event: "paid", userId: owner.userId, subjectId: depositId, now: at.now });
     return "credited";
   });
   if (credit.received) await noteReceived(deps, credit.received);

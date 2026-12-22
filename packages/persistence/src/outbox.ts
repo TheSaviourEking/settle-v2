@@ -44,11 +44,12 @@ function toJson(payload: unknown): string {
  * Leases up to `limit` due messages for `leaseMs`, oldest first. Concurrent claimers never get
  * the same message: rows are locked FOR UPDATE SKIP LOCKED, and a row another claimer leased
  * in the meantime fails the re-checked lease condition. A message whose lease expires (worker
- * crash) is claimable again, so delivery is at-least-once: handlers must be idempotent.
+ * crash) is claimable again, so delivery is at-least-once: handlers must be idempotent. `only` and `except` split the
+ * queue by topic into lanes, so a slow sender in one never holds up the other.
  */
 export async function claimBatch(
   db: Db,
-  opts: { limit: number; leaseMs: number; workerId: string },
+  opts: { limit: number; leaseMs: number; workerId: string; only?: readonly string[]; except?: readonly string[] },
 ): Promise<OutboxMessage[]> {
   boundedInt("limit", opts.limit);
   boundedInt("leaseMs", opts.leaseMs, MAX_LEASE_MS);
@@ -56,6 +57,8 @@ export async function claimBatch(
     with picked as (
       select id from outbox
       where status = 'pending' and available_at <= now() and (leased_until is null or leased_until < now())
+        ${opts.only ? sql`and topic in (${topicList(opts.only)})` : sql``}
+        ${opts.except ? sql`and topic not in (${topicList(opts.except)})` : sql``}
       order by available_at, id
       limit ${opts.limit}
       for update skip locked
@@ -121,6 +124,8 @@ export async function fail(db: Db, id: string, error: string, opts: { maxAttempt
     returning status`);
   return rows[0]?.status ?? "lost";
 }
+
+const topicList = (topics: readonly string[]) => sql.join(topics.map((t) => sql`${t}`), sql`, `);
 
 const MAX_LEASE_MS = 3_600_000; // 1 h
 const MAX_INT4 = 2_147_483_647;

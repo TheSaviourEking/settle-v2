@@ -1,0 +1,53 @@
+import { newId } from "@settle/contracts";
+import type { PushRepo } from "@settle/ports";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import type { Tx } from "../db.js";
+import { pushSubscriptions as subs, sessions } from "../schema/index.js";
+
+/** Browser push subscriptions. Nothing here is ever logged. */
+export function createPushRepo(tx: Tx): PushRepo {
+  const device = { id: subs.id, endpoint: subs.endpoint, p256dh: subs.p256dh, auth: subs.auth };
+  /** Only a subscription whose own session is live: a signed-out, revoked or expired one gets nothing. */
+  const liveOf = (userId: string, now: Date) =>
+    tx
+      .select(device)
+      .from(subs)
+      .innerJoin(sessions, and(eq(sessions.id, subs.sessionId), eq(sessions.userId, subs.userId)))
+      .where(and(eq(subs.userId, userId), isNull(sessions.revokedAt), gt(sessions.expiresAt, now)));
+
+  return {
+    async save({ userId, sessionId, endpoint, p256dh, auth, now }, max) {
+      await tx
+        .insert(subs)
+        .values({ id: newId(), userId, sessionId, endpoint, p256dh, auth, createdAt: now })
+        .onConflictDoUpdate({ target: subs.endpoint, set: { userId, sessionId, p256dh, auth, createdAt: now } });
+      await tx.execute(sql`
+        delete from push_subscriptions where user_id = ${userId}
+          and id not in (select id from push_subscriptions where user_id = ${userId} order by created_at desc, id desc limit ${max})`);
+    },
+    async remove(userId, endpoint) {
+      await tx.delete(subs).where(and(eq(subs.userId, userId), eq(subs.endpoint, endpoint)));
+    },
+    async removeById(id) {
+      await tx.delete(subs).where(eq(subs.id, id));
+    },
+    async removeOfSession(sessionId) {
+      await tx.delete(subs).where(eq(subs.sessionId, sessionId));
+    },
+    async live(userId, now) {
+      return liveOf(userId, now).orderBy(subs.createdAt, subs.id);
+    },
+    async liveOne(id, userId, now) {
+      const [row] = await tx
+        .select(device)
+        .from(subs)
+        .innerJoin(sessions, and(eq(sessions.id, subs.sessionId), eq(sessions.userId, subs.userId)))
+        .where(and(eq(subs.id, id), eq(subs.userId, userId), isNull(sessions.revokedAt), gt(sessions.expiresAt, now)));
+      return row ?? null;
+    },
+    async endpointsOfSession(sessionId) {
+      const rows = await tx.select({ endpoint: subs.endpoint }).from(subs).where(eq(subs.sessionId, sessionId));
+      return rows.map((r) => r.endpoint);
+    },
+  };
+}

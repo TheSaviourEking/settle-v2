@@ -460,7 +460,7 @@ export interface DepositRepo {
    * What the "you were paid" email adds to a deposit's receipt: its serial and time, the note of the payment link it
    * paid, and the username of the Settle user who sent it. Null without a receipt.
    */
-  receiptDetails(depositId: string): Promise<{ serial: string; note: string | null; senderUsername: string | null; createdAt: Date } | null>;
+  receiptDetails(depositId: string): Promise<{ serial: string; note: string | null; senderUsername: string | null; sendNote: string | null; createdAt: Date } | null>;
   /** The serial of the recipient's receipt for a send, or null while there is none. */
   receiptOfTransfer(transferId: string): Promise<string | null>;
   /**
@@ -1835,6 +1835,7 @@ export interface Repos {
   admin: AdminRepo;
   recon: ReconRepo;
   adjustments: AdjustmentRepo;
+  push: PushRepo;
   compliance: ComplianceRepo;
   sanctions: SanctionsRepo;
   recovery: RecoveryRepo;
@@ -1855,4 +1856,26 @@ export interface Repos {
 /** One transaction per `run`: READ COMMITTED plus explicit locks. Rolls back if `fn` throws. */
 export interface UnitOfWork {
   run<T>(fn: (r: Repos) => Promise<T>): Promise<T>;
+}
+
+/** What a browser gave when it subscribed. */
+export type PushKeys = { endpoint: string; p256dh: string; auth: string };
+export type PushDevice = PushKeys & { id: string };
+
+/**
+ * Browser push subscriptions. Each belongs to the session that made it and is live only while that session is
+ * (unrevoked, `expiresAt > now`, the same user's).
+ */
+export interface PushRepo {
+  /** Saves the address for this user and session, moving it from whoever had it; keeps the person's newest `max`. */
+  save(s: PushKeys & { userId: string; sessionId: string; now: Date }, max: number): Promise<void>;
+  /** Only the person's own. */
+  remove(userId: string, endpoint: string): Promise<void>;
+  removeById(id: string): Promise<void>;
+  removeOfSession(sessionId: string): Promise<void>;
+  /** The person's live subscriptions, oldest first. */
+  live(userId: string, now: Date): Promise<PushDevice[]>;
+  /** Subscription `id`, only if it is still this person's and live. */
+  liveOne(id: string, userId: string, now: Date): Promise<PushDevice | null>;
+  endpointsOfSession(sessionId: string): Promise<string[]>;
 }

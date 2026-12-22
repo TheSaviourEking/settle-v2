@@ -7,6 +7,7 @@ import { isId } from "../links/links.js";
 import { bankNames, corridorOf, minCashout, moneyOutToday, type CashoutDeps } from "./options.js";
 import { cashoutHint, limitRefusal } from "./quote.js";
 import { refuse } from "./refusal.js";
+import { notePushLimitNear } from "../notify/push.js";
 
 export type ConfirmDeps = CashoutDeps & { pepper: string; random: SerialRandom };
 export type Confirmed = { payoutId: string; serial: string; state: PayoutState };
@@ -187,6 +188,7 @@ export async function confirmCashout(deps: ConfirmDeps, userId: string, i: { quo
       if (!(await r.payouts.markQuoteUsed(quote.id, at))) throw new Error(`quote ${quote.id} was used under the user lock`);
       await r.outbox.enqueue({ topic: PAYOUT_INITIATE, key: payoutId, payload: { payoutId }, availableAt: at });
       reached = tierLimits !== undefined && usedToday + quote.amountUsd >= parseUsd(tierLimits.dailyUsd);
+      if (tierLimits) await notePushLimitNear(r, { userId, usedAfter: usd(usedToday + quote.amountUsd), daily: parseUsd(tierLimits.dailyUsd), now: at });
       return ok({ payoutId, serial, state: "reserved" });
     });
   } catch (e) {

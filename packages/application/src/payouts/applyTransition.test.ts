@@ -1,7 +1,7 @@
 import { newId, ngn, parseUsd, usd } from "@settle/contracts";
 import { depositEntry, holder, payoutReserveEntry, userAvailable, userReserved } from "@settle/domain";
 import { FixedClock } from "@settle/fakes";
-import { useTestDb } from "@settle/persistence/testing";
+import { pushKeys, pushOn, useTestDb } from "@settle/persistence/testing";
 import type { ErrorReporter, Logger, PayoutRecord } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyTransition, payoutTx, type TransitionContext } from "./applyTransition.js";
@@ -66,6 +66,14 @@ const outbox = async () => (await t.owner<{ topic: string; key: string }[]>`sele
 const events = async () => (await t.owner<{ n: number }[]>`select count(*)::int as n from payout_events where payout_id = ${payoutId}`)[0]?.n;
 
 describe("applyTransition", () => {
+  it("queues a push with the cash-out email, for someone with push on", async () => {
+    await pushOn(t, ADA);
+    const p = await read();
+    await t.uow.run((r) => applyTransition(r, p, { t: "initiated", mode: "deposit_address", driftOk: false }, ctx({ patch: { failureReason: "drift" } })));
+    expect(await pushKeys(t)).toEqual([`cashout_returned:${payoutId}:release`]);
+    expect(await outbox()).toEqual([`notify.cashout ${payoutId}:returned:release`, `notify.push cashout_returned:${payoutId}:release`]);
+  });
+
   it("moves the payout and runs its effects in the caller's transaction, stamped with the context's time", async () => {
     const p = await read();
     const a = await t.uow.run((r) => applyTransition(r, p, { t: "initiated", mode: "deposit_address", driftOk: false }, ctx({ patch: { failureReason: "drift" } })));

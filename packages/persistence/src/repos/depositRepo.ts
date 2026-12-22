@@ -147,7 +147,7 @@ export function createDepositRepo(tx: Tx): DepositRepo {
 
     async receiptDetails(depositId) {
       const [row] = await tx
-        .select({ serial: receipts.serial, note: paymentLinks.note, senderUsername: users.username, createdAt: receipts.createdAt })
+        .select({ serial: receipts.serial, note: paymentLinks.note, senderUsername: users.username, sendNote: transfers.note, createdAt: receipts.createdAt })
         .from(receipts)
         .leftJoin(paymentLinks, eq(paymentLinks.id, receipts.linkId))
         .leftJoin(transfers, eq(transfers.id, receipts.transferId))

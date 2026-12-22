@@ -128,7 +128,13 @@ export const NotificationPrefsBody = z
   .strict()
   .refine((b) => Object.values(b).some((v) => v !== undefined), "set at least one switch");
 /** `hasEmail` is read-only: these messages go by email, and an account may have none. */
-export const NotificationPrefsResponse = z.object({ ...notificationFields, hasEmail: z.boolean() }).strict();
+/**
+ * `pushKey`: the public key a browser subscribes with, or null when push isn't set up. `pushHere`: the SHA-256 (hex) of
+ * each push address registered to the session that is asking, so a browser can tell whether its own is one of them.
+ */
+export const NotificationPrefsResponse = z
+  .object({ ...notificationFields, hasEmail: z.boolean(), pushKey: z.string().nullable(), pushHere: z.array(z.string()) })
+  .strict();
 export const CreateIntentBody = z.object({
   slug: z.string().regex(/^[a-z0-9]{1,32}$/).optional(),
   payerName: z.string().max(200),

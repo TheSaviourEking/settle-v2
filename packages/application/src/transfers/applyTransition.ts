@@ -13,6 +13,7 @@ import {
 import type { ChainObserver, Clock, ErrorReporter, Logger, RandomSource, Repos, TransferPatch, TransferRecord, UnitOfWork } from "@settle/ports";
 import { payoutHolder, payoutWallet } from "../payouts/applyTransition.js";
 import { PAYMENT_SENT_TOPIC } from "./notify.js";
+import { enqueuePush } from "../notify/push.js";
 
 /** What every transfer job needs. `random` draws a receipt serial only when the send's own is taken. */
 export type TransferJobDeps = { uow: UnitOfWork; clock: Clock; log: Logger; reporter: ErrorReporter; random: RandomSource };
@@ -146,6 +147,7 @@ export async function writeSendReceipt(
     payload: { userId: d.userId, depositId: d.depositId, serial, amount: d.amount.toString(), payerName, note: t.note, via: "send" },
     availableAt: d.now,
   });
+  await enqueuePush(r, { event: "received", userId: d.userId, subjectId: d.depositId, now: d.now });
   return serial;
 }
 

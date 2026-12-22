@@ -1,7 +1,7 @@
 import { newId, ngn, parseUsd, usd, type Usd } from "@settle/contracts";
 import { depositEntry, holder, payoutReserveEntry, settleNetworkCosts, userAvailable, userReserved } from "@settle/domain";
 import { createFakeChain, createFakeNotifier, createFakeScreening, createFakeWallet, FAKE_FEE_SINK, FixedClock, memoryStore, type FakeChain, type FakeStore } from "@settle/fakes";
-import { useTestDb } from "@settle/persistence/testing";
+import { pushKeys, pushOn, useTestDb } from "@settle/persistence/testing";
 import type { Logger, ObservedTransfer, Repos, TransferCursor, TransferRecord, UnitOfWork, WalletProvider } from "@settle/ports";
 import { randomBytes, randomInt } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -757,6 +757,7 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
   });
 
   it("a send recorded before its deposit: the deposit links itself and carries the send's serial", async () => {
+    await pushOn(t, TUNDE);
     const tr = await confirmSend("50", { note: "Second shooter, Saturday" });
     await sendTransfer(sendDeps(), tr.id);
     expect(await hint(await sentTx())).toBe("credited");
@@ -764,6 +765,7 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
     expect((await depositOf(tr.id)).rows.map((d) => d.transfer_id)).toEqual([tr.id]);
     expect(await receipts()).toEqual([sendReceipt(tr)]);
     expect(await notices()).toEqual([expect.objectContaining({ userId: TUNDE, serial: tr.serial, amount: "50000000", payerName: "Ada Okafor", note: "Second shooter, Saturday", via: "send" })]);
+    expect(await pushKeys(t)).toEqual([`received:${(await depositOf(tr.id)).rows[0]?.id}`]);
   });
 
   it("a send's receipt counts toward payments received", async () => {
@@ -917,6 +919,7 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
   });
 
   it("an unexplained Settle-origin deposit gets a receipt and a review alert", async () => {
+    await pushOn(t, TUNDE);
     // Money from Ada's wallet that no send accounts for.
     const p = await chainTx(parseUsd("7"));
     expect(await hint(p.txHash)).toBe("credited");
@@ -930,6 +933,7 @@ describe("the recipient is credited once, by the deposit (D7)", () => {
     const [d] = await t.owner<{ id: string; review_flagged_at: Date | null }[]>`select id, review_flagged_at from deposits where user_id = ${TUNDE}`;
     expect(d?.review_flagged_at).toEqual(NOW);
     expect(alerts).toEqual([{ depositId: d?.id }]);
+    expect(await pushKeys(t)).toEqual([`paid:${d?.id}`]);
   });
 
   it("a Settle-origin deposit its send could explain waits, then gets a receipt and an alert after 7 days", async () => {

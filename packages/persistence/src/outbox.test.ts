@@ -267,3 +267,14 @@ describe("outbox worker", () => {
     expect(again[0]?.attempts).toBe(0);
   });
 });
+
+describe("claimBatch lanes", () => {
+  it("one lane takes only its topics, the other everything else", async () => {
+    await enqueue(2, "money");
+    await enqueue(3, "notify.push");
+    const rest = await claimBatch(ctx.db, { ...LEASE, except: ["notify.push"] });
+    expect(rest.map((m) => m.topic)).toEqual(["money", "money"]);
+    const push = await claimBatch(ctx.db, { ...LEASE, workerId: "w2", only: ["notify.push"] });
+    expect(push.map((m) => m.topic)).toEqual(["notify.push", "notify.push", "notify.push"]);
+  });
+});

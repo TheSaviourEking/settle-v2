@@ -1,6 +1,6 @@
 import { parseUsd, usd } from "@settle/contracts";
 import { FixedClock } from "@settle/fakes";
-import { useTestDb } from "@settle/persistence/testing";
+import { pushKeys, pushOn, useTestDb } from "@settle/persistence/testing";
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { closeLink, createLink, dismissRequest, listLinks, listRequests, SLUG_ALPHABET, type LinkDeps } from "./links.js";
@@ -161,6 +161,14 @@ describe("requests addressed to a user", () => {
     const after = await rows(REQ);
     expect(after).toHaveLength(1);
     expect(after[0]?.payload).toEqual({ linkId: r.value.linkId });
+  });
+
+  it("queues a push with the request email, for someone with push on", async () => {
+    await addUsers();
+    await pushOn(t, U2);
+    const r = await createLink(deps(), U1, { amount: parseUsd("25"), requestFrom: "bob" });
+    if (r.kind !== "ok") throw new Error(JSON.stringify(r));
+    expect(await pushKeys(t)).toEqual([`request:${r.value.linkId}`]);
   });
 
   it("a link without requestFrom queues no notice", async () => {

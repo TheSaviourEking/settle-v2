@@ -15,6 +15,7 @@ import {
   type PayoutEvent,
 } from "@settle/domain";
 import type { Clock, ErrorReporter, Logger, PayoutPatch, PayoutRecord, Repos, UnitOfWork } from "@settle/ports";
+import { enqueuePush } from "../notify/push.js";
 
 /** The worker topic that funds an initiated payout: sends the deposit, at most once. */
 export const PAYOUT_FUND = "payout.fund";
@@ -121,10 +122,12 @@ async function runEffect(r: Repos, p: PayoutRecord, effect: PayoutEffect, ctx: T
       return;
     case "notify_done":
       await r.outbox.enqueue({ topic: NOTIFY_CASHOUT, key: `${p.id}:done`, payload: { payoutId: p.id, kind: "done" }, availableAt: ctx.now });
+      await enqueuePush(r, { event: "cashout_done", userId: p.userId, subjectId: p.id, now: ctx.now });
       return;
     case "notify_returned": {
       const via: ReturnedVia = effects.includes("post_release") ? "release" : "refund";
       await r.outbox.enqueue({ topic: NOTIFY_CASHOUT, key: `${p.id}:returned:${via}`, payload: { payoutId: p.id, kind: "returned", via }, availableAt: ctx.now });
+      await enqueuePush(r, { event: "cashout_returned", userId: p.userId, subjectId: `${p.id}:${via}`, now: ctx.now });
       return;
     }
     case "flag_review":

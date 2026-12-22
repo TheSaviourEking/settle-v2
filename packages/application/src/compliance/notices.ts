@@ -1,6 +1,6 @@
 import { formatUsd, parseUsd, usd, type FeatureFlags, type NotifyTemplate } from "@settle/contracts";
 import { lagosDayStart, missingTier2Ids, tiersOpenAbove, userAvailable } from "@settle/domain";
-import type { CheckKind, Clock, ContactRef, ErrorReporter, Logger, UnitOfWork } from "@settle/ports";
+import type { CheckKind, Clock, ContactRef, ErrorReporter, Logger, Repos, UnitOfWork } from "@settle/ports";
 import { createHmac } from "node:crypto";
 import { sha256Hex } from "../identity/crypto.js";
 import { isId } from "../links/links.js";
@@ -44,12 +44,24 @@ export const lagosDay = (now: Date): string => new Date(lagosDayStart(now).getTi
 /** Symbols are part of the copy: amounts go in bare ("1,648.50"). */
 const bare = (formatted: string): string => formatted.replace(/^\$/, "");
 /** A configured limit as copy shows it: "2000.00" as "2,000". */
-const limitText = (decimal: string): string => bare(formatUsd(parseUsd(decimal))).replace(/\.00$/, "");
+export const limitText = (decimal: string): string => bare(formatUsd(parseUsd(decimal))).replace(/\.00$/, "");
 
 /** The tier the person could verify for next, if it is switched on: "" when there is none. */
 function nextTierOf(tier: number, flags: FeatureFlags): "" | "2" | "3" {
   const next = tiersOpenAbove(tier, flags)[0];
   return next === undefined ? "" : next === 2 ? "2" : "3";
+}
+
+/**
+ * What a person can be asked for to raise their limit, read in the caller's transaction: the next tier and what it
+ * takes, or neither. A user at Tier 2 or above still missing a Tier 2 ID is asked for nothing: Tier 3 waits for the
+ * ID, and a money moment never asks for it (D20).
+ */
+export async function raiseAsk(r: Repos, userId: string, tier: number, flags: FeatureFlags): Promise<{ nextTier: "" | "2" | "3"; ask: string; idNames: string }> {
+  const missing = tier >= 2 ? missingTier2Ids(await r.compliance.kycStatus(userId), flags.tier2RequiresBvn) : [];
+  const nextTier = missing.length > 0 ? "" : nextTierOf(tier, flags);
+  const idNames = tier2IdsPhrase(flags.tier2RequiresBvn);
+  return { nextTier, idNames, ask: nextTier === "2" ? `Verify your ${idNames}` : nextTier === "3" ? `Add an ${DOCUMENT_NAME}` : "" };
 }
 
 /**
@@ -89,11 +101,8 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
         url: deps.webOrigin,
       });
     }
-    // A user at Tier 2 or above still missing a Tier 2 ID is asked for nothing: Tier 3 waits for the ID, and a
-    // money moment never asks for it (D20). The email says when the limit resets.
-    const missing = profile.tier >= 2 ? missingTier2Ids(await r.compliance.kycStatus(p.userId), flags.tier2RequiresBvn) : [];
-    const nextTier = missing.length > 0 ? "" : nextTierOf(profile.tier, flags);
-    const idNames = tier2IdsPhrase(flags.tier2RequiresBvn);
+    // With nothing to ask for, the email says when the limit resets.
+    const { nextTier, idNames, ask } = await raiseAsk(r, p.userId, profile.tier, flags);
     const moved = await moneyOutToday(r, p.userId, now);
     // A refusal queues this notice too, and it can come with the day's limit not yet reached: the words then differ.
     const under = moved < parseUsd(tiers[String(profile.tier) as "1" | "2" | "3"].dailyUsd);
@@ -108,7 +117,7 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
       nextTier,
       // The Tier 2 row of the table, and what the next tier asks for.
       idNames,
-      nextAsk: nextTier === "2" ? `Verify your ${idNames}` : nextTier === "3" ? `Add an ${DOCUMENT_NAME}` : "",
+      nextAsk: ask,
       verifyUrl: `${deps.webOrigin}/settings/verify`,
     });
   });
