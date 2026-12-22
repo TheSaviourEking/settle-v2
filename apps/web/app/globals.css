@@ -377,6 +377,8 @@ span.shot.on{background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,tran
 .kv dt .s{display:block;font-size:13px;color:var(--ink-3)}
 .st-about{margin-top:16px}
 .st-print{margin-top:32px}
+.st-who{display:none;margin-bottom:24px;font-size:14px;overflow-wrap:anywhere}
+.st-brand{font-weight:500;font-size:18px}
 
 /* Printed: black on white, the rows and nothing to press. Said for the dark theme too, however it was chosen. */
 @media print{
@@ -386,6 +388,7 @@ span.shot.on{background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,tran
 :root:has(.statement) .shell{display:block;min-height:0}
 :root:has(.statement) .shell .statement,.statement{min-height:0;max-width:none;padding:0}
 .statement>.app-viewin{margin:0 auto;animation:none}
+.statement .st-who{display:block}
 .statement .kv>div>*{break-inside:avoid}
 }
 

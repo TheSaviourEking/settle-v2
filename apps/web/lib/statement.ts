@@ -1,28 +1,30 @@
 /** The monthly statement's words and rows (design view `statement.month`). Amounts stay whole strings and BigInt. */
 import { usdText } from "./cashout";
 
-/** `GET /v1/statements/:month`, the part the page draws: whole cents that add up, in micro-units. */
-export type StatementView = {
-  month: string;
-  shown: {
-    opening: string;
-    paidIn: { count: number; total: string };
-    receivedFromPeople: string;
-    cashedOut: string;
-    cashOutReturned: string;
-    sent: string;
-    withdrawn: string;
-    networkFees: string;
-    broughtOver: string;
-    adjustments: string | null;
-    closing: string;
-  };
+/** Micro-USD as strings, as the API sends money. */
+type Figures = {
+  opening: string;
+  paidIn: { count: number; total: string };
+  receivedFromPeople: string;
+  cashedOut: string;
+  cashOutReturned: string;
+  cashOutReturnedLater: string;
+  sent: string;
+  withdrawn: string;
+  networkFees: string;
+  broughtOver: string;
+  adjustments: string | null;
+  closing: string;
 };
+
+/** `GET /v1/statements/:month`: the ledger's exact figures, and `shown`, whole cents that add up, which is drawn. */
+export type StatementView = Figures & { month: string; shown: Figures };
 
 export type StatementRow = { label: string; note?: string; value: string; strong?: true };
 
 export const STATEMENT = {
   about: "Cash-out fees come out of the naira you receive, so they aren't in this list. Months run on Lagos time.",
+  rounded: "Rows are rounded to the cent so they add up, so one can differ by a cent from Activity.",
   print: "Print or save as PDF",
 } as const;
 
@@ -38,7 +40,12 @@ function moved(micros: bigint): string {
   return micros === 0n ? text : `${micros < 0n ? MINUS : "+"}${text}`;
 }
 
-export function statementPage({ month, shown: s }: StatementView): { title: string; closingLabel: string; closing: string; rows: StatementRow[] } {
+/** Every row that moves money, as one string each, to see whether rounding changed any. */
+const movements = (f: Figures): string =>
+  [f.paidIn.total, f.receivedFromPeople, f.cashedOut, f.cashOutReturned, f.cashOutReturnedLater, f.sent, f.withdrawn, f.networkFees, f.broughtOver, f.adjustments].join();
+
+export function statementPage(view: StatementView): { title: string; closingLabel: string; closing: string; rows: StatementRow[]; about: string } {
+  const { month, shown: s } = view;
   const year = Number(month.slice(0, 4));
   const n = Number(month.slice(5, 7));
   const name = MONTHS[n - 1] ?? "";
@@ -53,11 +60,14 @@ export function statementPage({ month, shown: s }: StatementView): { title: stri
   ];
   // Rows the design does not draw appear only in a month that has them.
   if (s.cashOutReturned !== "0") rows.push({ label: "Cash-out returned", note: "From an earlier month", value: into(s.cashOutReturned) });
+  // Back before the cash-out was in the books as sent: it leaves in a later month's "Cashed out".
+  if (s.cashOutReturnedLater !== "0") rows.push({ label: "Cash-out returned", note: "From a later month", value: into(s.cashOutReturnedLater) });
   rows.push({ label: "Sent to people", value: out(s.sent) });
   if (s.withdrawn !== "0") rows.push({ label: "Withdrawn", note: "To saved addresses", value: out(s.withdrawn) });
   rows.push({ label: "Network fees", value: out(s.networkFees) });
   if (s.broughtOver !== "0") rows.push({ label: "Balance brought over", note: "Made by Settle", value: into(s.broughtOver) });
   if (s.adjustments !== null) rows.push({ label: "Adjustment", note: "Made by Settle", value: into(s.adjustments) });
   rows.push({ label: "Closing balance", note: lastDay, value: balance(s.closing), strong: true });
-  return { title: `${name} ${year}`, closingLabel: `Closing balance, ${lastDay}`, closing: balance(s.closing), rows };
+  const about = movements(view) === movements(s) ? STATEMENT.about : `${STATEMENT.about} ${STATEMENT.rounded}`;
+  return { title: `${name} ${year}`, closingLabel: `Closing balance, ${lastDay}`, closing: balance(s.closing), rows, about };
 }

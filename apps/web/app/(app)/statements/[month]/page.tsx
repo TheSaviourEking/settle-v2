@@ -14,13 +14,17 @@ export default function Statement() {
   const router = useRouter();
   const { month } = useParams<{ month: string }>();
   const [view, setView] = useState<StatementView>();
+  const [me, setMe] = useState<{ displayName: string; username: string }>();
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string>();
 
   const load = useCallback(() => {
     setError(undefined);
-    api<StatementView>(`/statements/${encodeURIComponent(month)}`)
-      .then(setView)
+    Promise.all([api<StatementView>(`/statements/${encodeURIComponent(month)}`), api<{ displayName: string; username: string }>("/me")])
+      .then(([statement, who]) => {
+        setMe(who);
+        setView(statement);
+      })
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.code === "UNAUTHENTICATED") router.replace("/signin");
         else if (e instanceof ApiError && e.code === "NOT_FOUND") setMissing(true);
@@ -31,7 +35,7 @@ export default function Statement() {
   useEffect(load, [load]);
 
   if (missing) notFound();
-  if (!view) {
+  if (!view || !me) {
     return (
       <Screen className="app-col">
         <TopBar back="/home" />
@@ -58,6 +62,13 @@ export default function Statement() {
     <Screen className="app-col is-list statement">
       <TopBar />
       <div className="app-viewin">
+        {/* On paper only: whose statement this is. */}
+        <div className="st-who">
+          <p className="st-brand">Settle</p>
+          <p>
+            {me.displayName}, @{me.username}
+          </p>
+        </div>
         <div className="flowhead">
           <h1>{page.title}</h1>
           <Link href="/home" className="stl-btn stl-btn-quiet">
@@ -72,7 +83,7 @@ export default function Statement() {
         </div>
         <dl className="kv">
           {page.rows.map((r) => (
-            <div key={r.label} className={r.strong ? "strong" : undefined}>
+            <div key={`${r.label} ${r.note ?? ""}`} className={r.strong ? "strong" : undefined}>
               <dt>
                 {r.label}
                 {r.note ? <span className="s">{r.note}</span> : null}
@@ -81,7 +92,7 @@ export default function Statement() {
             </div>
           ))}
         </dl>
-        <p className="small st-about">{STATEMENT.about}</p>
+        <p className="small st-about">{page.about}</p>
         <button type="button" className="stl-btn stl-btn-line stl-btn-block st-print" onClick={() => window.print()}>
           {STATEMENT.print}
         </button>

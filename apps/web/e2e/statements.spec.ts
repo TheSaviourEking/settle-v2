@@ -108,6 +108,8 @@ test("a month with movement, and the same month with an adjustment; it prints bl
   expect(await rows(page)).toEqual(designed);
   await expect(page.getByText("Cash-out fees come out of the naira you receive, so they aren't in this list. Months run on Lagos time.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Print or save as PDF" })).toBeVisible();
+  // Whose statement it is goes on paper only.
+  await expect(page.locator(".st-who")).toBeHidden();
   await shots(page, "statement");
 
   const l = await ledger();
@@ -125,6 +127,9 @@ test("a month with movement, and the same month with an adjustment; it prints bl
   await expect(page.getByRole("navigation")).toBeHidden();
   await expect(page.getByRole("button").filter({ visible: true })).toHaveCount(0);
   await expect(page.getByRole("link").filter({ visible: true })).toHaveCount(0);
+  await expect(page.locator(".st-who")).toBeVisible();
+  const [who] = await sql<{ display_name: string; username: string }[]>`select display_name, username from users where id = ${userId}`;
+  await expect(page.locator(".st-who")).toHaveText(`Settle${who?.display_name}, @${who?.username}`, { useInnerText: false });
   const paper = await page.evaluate(() => [getComputedStyle(document.body).backgroundColor, getComputedStyle(document.querySelector(".kv dd") as Element).color]);
   expect(paper).toEqual(["rgb(255, 255, 255)", "rgb(0, 0, 0)"]);
   if (SHOTS) {
@@ -132,6 +137,22 @@ test("a month with movement, and the same month with an adjustment; it prints bl
     await page.screenshot({ path: `${SHOTS}/statement-print.png`, fullPage: true });
     await page.pdf({ path: `${SHOTS}/statement-print.pdf`, format: "A4" });
   }
+});
+
+test("money back before its cash-out is posted says a later month, and a rounded row is explained", async ({ page }) => {
+  const userId = await oldAccount(page, sql);
+  const l = await ledger();
+  const m = monthBack(1);
+  // Two payments with a fraction of a cent each: cut to cents, one row gets the cent they make together.
+  await l.depositAt(sql, m.day(3), { userId, amount: 10_005_000n });
+  await l.depositAt(sql, m.day(4), { userId, amount: 20_005_000n, fromSettle: true });
+  const payoutId = await l.payoutRow(sql, userId, 5n * M);
+  await l.depositAt(sql, m.day(6), { userId, amount: 5n * M, payoutId });
+  await page.goto(`/statements/${m.month}`);
+  await expect(page.getByTestId("statement-closing")).toHaveText("$35.01");
+  expect(await rows(page)).toContain("Cash-out returned From a later month | +5.00");
+  await expect(page.getByText("Rows are rounded to the cent so they add up, so one can differ by a cent from Activity.")).toBeVisible();
+  await shots(page, "statement-later");
 });
 
 test("an empty month shows its rows at nothing", async ({ page }) => {

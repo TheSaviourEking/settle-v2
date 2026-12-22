@@ -8,6 +8,7 @@ const shown: StatementView["shown"] = {
   receivedFromPeople: "300000000",
   cashedOut: "2500000000",
   cashOutReturned: "0",
+  cashOutReturnedLater: "0",
   sent: "314800000",
   withdrawn: "0",
   networkFees: "250000",
@@ -15,7 +16,9 @@ const shown: StatementView["shown"] = {
   adjustments: null,
   closing: "1848450000",
 };
-const page = (over: Partial<StatementView["shown"]> = {}, month = "2026-10") => statementPage({ month, shown: { ...shown, ...over } });
+/** The ledger's exact figures are `shown`'s unless a test says otherwise. */
+const page = (over: Partial<StatementView["shown"]> = {}, month = "2026-10", exact: Partial<StatementView["shown"]> = {}) =>
+  statementPage({ ...shown, ...over, ...exact, month, shown: { ...shown, ...over } });
 const lines = (over: Partial<StatementView["shown"]> = {}, month?: string) => page(over, month).rows.map((r) => [r.label, r.note ?? "", r.value].join("|"));
 
 describe("statementPage", () => {
@@ -44,6 +47,21 @@ describe("statementPage", () => {
     expect(got).toContain("Cash-out returned|From an earlier month|+40.00");
     expect(got).toContain("Withdrawn|To saved addresses|\u22128.00");
     expect(got).toContain("Balance brought over|Made by Settle|+1.00");
+  });
+
+  it("says which way money back went: from an earlier month, or from a later one", () => {
+    expect(lines({ cashOutReturnedLater: "100000000" })).toContain("Cash-out returned|From a later month|+100.00");
+    const both = lines({ cashOutReturned: "40000000", cashOutReturnedLater: "100000000" });
+    expect(both.filter((l) => l.startsWith("Cash-out returned"))).toEqual(["Cash-out returned|From an earlier month|+40.00", "Cash-out returned|From a later month|+100.00"]);
+  });
+
+  it("says a row may differ by a cent from Activity, only when rounding changed a row", () => {
+    const plain = "Cash-out fees come out of the naira you receive, so they aren't in this list. Months run on Lagos time.";
+    expect(page().about).toBe(plain);
+    expect(page({}, "2026-10", { networkFees: "249000" }).about).toBe(`${plain} Rows are rounded to the cent so they add up, so one can differ by a cent from Activity.`);
+    expect(page({}, "2026-10", { paidIn: { count: 9, total: "2939999999" } }).about).toContain("differ by a cent");
+    // The balances are cut to the cent as the app shows them everywhere: that changes no row.
+    expect(page({}, "2026-10", { closing: "1848450001", opening: "1423500001" }).about).toBe(plain);
   });
 
   it("an empty month keeps the designed rows at nothing, without a sign", () => {
