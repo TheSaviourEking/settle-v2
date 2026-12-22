@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { dropStaleSubscription, pushState, type Device } from "./push";
+import { noEmailText, notifyMeta, pushState, readDevice, syncPush, turnOffPush, turnOnPush, type Device } from "./push";
 
 const on: Device = { supported: true, ios: false, standalone: false, permission: "granted", subscribedHere: true };
 
@@ -24,40 +24,198 @@ describe("pushState", () => {
   });
 });
 
-describe("dropStaleSubscription", () => {
-  const ENDPOINT = "https://fcm.googleapis.com/fcm/send/x";
-  const sha = createHash("sha256").update(ENDPOINT).digest("hex");
+const KEY = Buffer.alloc(65, 4).toString("base64url");
+const OTHER_KEY = Buffer.alloc(65, 5).toString("base64url");
+const ENDPOINT = "https://fcm.googleapis.com/fcm/send/x";
+const sha = (v: string) => createHash("sha256").update(v).digest("hex");
+const ADA = "a".repeat(43);
+const BOB = "b".repeat(43);
+const MARK = "settle.push";
 
-  function browser(answer: { status: number; body: unknown }, subscribed = true) {
-    const unsubscribe = vi.fn(async () => true);
-    const subscription = subscribed ? { endpoint: ENDPOINT, unsubscribe } : null;
-    vi.stubGlobal("navigator", { serviceWorker: { getRegistration: async () => ({ pushManager: { getSubscription: async () => subscription } }) } });
-    const fetch = vi.fn(async () => new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "content-type": "application/json" } }));
-    vi.stubGlobal("fetch", fetch);
-    return { unsubscribe, fetch };
-  }
-  afterEach(() => void vi.unstubAllGlobals());
+interface Fake {
+  /** The key the browser's subscription was made with; undefined for no subscription. */
+  subscribedWith?: string | undefined;
+  permission?: NotificationPermission;
+  mark?: string;
+  /** What GET /v1/notifications answers. */
+  settings?: { pushKey?: string | null; pushOwner?: string | null; pushHere?: string[] };
+  status?: number;
+  postStatus?: number;
+  deleteStatus?: number;
+  /** Runs while the browser is subscribing. */
+  during?: () => void;
+  noStorage?: boolean;
+}
 
-  it("unsubscribes a browser whose subscription this session did not register", async () => {
-    const b = browser({ status: 200, body: { pushKey: "key", pushHere: [] } });
-    await dropStaleSubscription();
+function browser(f: Fake = {}) {
+  const store = new Map<string, string>(f.mark ? [[MARK, f.mark]] : []);
+  const unsubscribe = vi.fn(async () => {
+    current = null;
+    return true;
+  });
+  const made = (key: Uint8Array) => ({
+    endpoint: ENDPOINT,
+    options: { applicationServerKey: key.slice().buffer },
+    toJSON: () => ({ endpoint: ENDPOINT, keys: { p256dh: "p", auth: "a" } }),
+    unsubscribe,
+  });
+  let current: ReturnType<typeof made> | null = f.subscribedWith ? made(new Uint8Array(Buffer.from(f.subscribedWith, "base64url"))) : null;
+  const subscribe = vi.fn(async (o: { applicationServerKey: Uint8Array }) => {
+    f.during?.();
+    return (current = made(o.applicationServerKey));
+  });
+  const registration = { pushManager: { getSubscription: async () => current, subscribe } };
+  const requestPermission = vi.fn(async () => "granted" as const);
+  const notification = { permission: f.permission ?? "granted", requestPermission };
+  vi.stubGlobal("navigator", {
+    userAgent: "test",
+    platform: "test",
+    maxTouchPoints: 0,
+    serviceWorker: { getRegistration: async () => registration, register: async () => registration, ready: Promise.resolve(registration) },
+  });
+  vi.stubGlobal("Notification", notification);
+  vi.stubGlobal("window", { PushManager: {}, Notification: notification, matchMedia: () => ({ matches: false }), dispatchEvent: () => true });
+  const refuse = () => {
+    throw new DOMException("no", "SecurityError");
+  };
+  vi.stubGlobal(
+    "localStorage",
+    f.noStorage
+      ? { getItem: refuse, setItem: refuse, removeItem: refuse }
+      : { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) },
+  );
+  const calls: { method: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit = {}) => {
+    const method = init.method ?? "GET";
+    calls.push({ method, body: init.body ? (JSON.parse(init.body as string) as unknown) : undefined });
+    const status = (method === "POST" ? f.postStatus : method === "DELETE" ? f.deleteStatus : f.status) ?? 200;
+    const body = status === 200 ? { pushKey: KEY, pushOwner: ADA, pushHere: [], ...f.settings } : { error: { code: "INTERNAL", message: "x" } };
+    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  });
+  return { unsubscribe, subscribe, requestPermission, calls, posts: () => calls.filter((c) => c.method === "POST"), mark: () => store.get(MARK), store };
+}
+afterEach(() => void vi.unstubAllGlobals());
+
+describe("a subscription made with another push key", () => {
+  const settings = { pushKey: KEY, pushOwner: ADA, pushHere: [sha(ENDPOINT)] };
+  it("is not on", async () => {
+    browser({ subscribedWith: OTHER_KEY });
+    expect(await readDevice(settings)).toBe("off");
+    browser({ subscribedWith: KEY });
+    expect(await readDevice(settings)).toBe("on");
+  });
+  it("is dropped when the app opens", async () => {
+    const b = browser({ subscribedWith: OTHER_KEY, settings });
+    await syncPush();
     expect(b.unsubscribe).toHaveBeenCalled();
   });
-  it("keeps this session's own", async () => {
-    const b = browser({ status: 200, body: { pushKey: "key", pushHere: [sha] } });
-    await dropStaleSubscription();
-    expect(b.unsubscribe).not.toHaveBeenCalled();
+  it("is made again with the new key for the person who had it on", async () => {
+    const b = browser({ subscribedWith: OTHER_KEY, mark: ADA, settings });
+    await syncPush();
+    expect(b.posts()).toHaveLength(1);
+    expect(await readDevice(settings)).toBe("on");
   });
-  it("does nothing when it cannot tell", async () => {
-    for (const answer of [{ status: 500, body: {} }, { status: 401, body: { error: { code: "UNAUTHENTICATED", message: "x" } } }, { status: 200, body: { pushKey: null, pushHere: [] } }]) {
-      const b = browser(answer);
-      await dropStaleSubscription();
+});
+
+describe("syncPush", () => {
+  it("unsubscribes a browser whose subscription this session did not register", async () => {
+    const b = browser({ subscribedWith: KEY });
+    await syncPush();
+    expect(b.unsubscribe).toHaveBeenCalled();
+    expect(b.posts()).toHaveLength(0);
+  });
+  it("keeps this session's own", async () => {
+    const b = browser({ subscribedWith: KEY, settings: { pushHere: [sha(ENDPOINT)] } });
+    await syncPush();
+    expect(b.unsubscribe).not.toHaveBeenCalled();
+    expect(b.posts()).toHaveLength(0);
+  });
+  it("changes nothing when it cannot tell", async () => {
+    for (const f of [{ status: 500 }, { status: 401 }, { settings: { pushKey: null, pushOwner: null } }]) {
+      const b = browser({ subscribedWith: KEY, mark: ADA, ...f });
+      await syncPush();
       expect(b.unsubscribe).not.toHaveBeenCalled();
+      expect(b.posts()).toHaveLength(0);
+      expect(b.mark()).toBe(ADA);
     }
   });
-  it("asks nothing of a browser that never subscribed", async () => {
-    const b = browser({ status: 200, body: {} }, false);
-    await dropStaleSubscription();
-    expect(b.fetch).not.toHaveBeenCalled();
+  it("asks nothing of a browser that never turned push on", async () => {
+    const b = browser();
+    await syncPush();
+    expect(b.calls).toHaveLength(0);
+  });
+  it("turns push on again for the same person, without asking", async () => {
+    const b = browser({ mark: ADA });
+    await syncPush();
+    expect(b.posts()).toEqual([{ method: "POST", body: { endpoint: ENDPOINT, p256dh: "p", auth: "a", owner: ADA } }]);
+    expect(b.requestPermission).not.toHaveBeenCalled();
+    expect(b.mark()).toBe(ADA);
+  });
+  it("registers nothing for another person, and leaves the first person's choice", async () => {
+    const b = browser({ mark: ADA, settings: { pushOwner: BOB } });
+    await syncPush();
+    expect(b.subscribe).not.toHaveBeenCalled();
+    expect(b.posts()).toHaveLength(0);
+    expect(b.mark()).toBe(ADA);
+  });
+  it("forgets the choice once permission is no longer granted", async () => {
+    for (const permission of ["default", "denied"] as const) {
+      const b = browser({ mark: ADA, permission });
+      await syncPush();
+      expect(b.mark()).toBeUndefined();
+      expect(b.subscribe).not.toHaveBeenCalled();
+    }
+  });
+  it("sends nothing when the choice is forgotten while it is subscribing", async () => {
+    const b = browser({ mark: ADA, during: () => b.store.delete(MARK) });
+    await syncPush();
+    expect(b.posts()).toHaveLength(0);
+    expect(b.unsubscribe).toHaveBeenCalled();
+  });
+  it("leaves the browser unsubscribed when the save fails", async () => {
+    const b = browser({ mark: ADA, postStatus: 500 });
+    await syncPush();
+    expect(b.unsubscribe).toHaveBeenCalled();
+  });
+  it("stays off where the browser keeps nothing", async () => {
+    const b = browser({ noStorage: true });
+    await syncPush();
+    expect(b.subscribe).not.toHaveBeenCalled();
+  });
+});
+
+describe("the choice kept in the browser", () => {
+  it("is kept once push is turned on", async () => {
+    const b = browser();
+    await turnOnPush(KEY, ADA);
+    expect(b.mark()).toBe(ADA);
+    expect(b.posts()[0]?.body).toMatchObject({ owner: ADA });
+  });
+  it("is not kept when turning on fails", async () => {
+    const b = browser({ postStatus: 500 });
+    await expect(turnOnPush(KEY, ADA)).rejects.toThrow();
+    expect(b.mark()).toBeUndefined();
+  });
+  it("is forgotten on switching off, even when the API cannot be told", async () => {
+    for (const f of [{ subscribedWith: KEY }, { subscribedWith: KEY, deleteStatus: 500 }, {}]) {
+      const b = browser({ mark: ADA, ...f });
+      await turnOffPush().catch(() => {});
+      expect(b.mark()).toBeUndefined();
+    }
+  });
+});
+
+describe("what the pages say", () => {
+  const BASE = "Your account doesn't have an email yet, so nothing is emailed to you. Some security notices still come by text message.";
+  it("promises requests only when they are on", () => {
+    expect(noEmailText("off", true, true)).toBe(`${BASE} Turn on notifications below to hear about money and requests.`);
+    expect(noEmailText("off", true, false)).toBe(`${BASE} Turn on notifications below to hear about money.`);
+    expect(noEmailText("on", true, true)).toBe(`${BASE} Money and requests reach this device as notifications.`);
+    expect(noEmailText("on", true, false)).toBe(`${BASE} Money notifications reach this device.`);
+    expect(noEmailText("blocked", true, true)).toBe(BASE);
+  });
+  it("names this device on the settings row only when push is on here", () => {
+    expect(notifyMeta("on")).toBe("Email and this device");
+    for (const state of ["off", "blocked", "iphone", "none"] as const) expect(notifyMeta(state)).toBe("Email");
   });
 });

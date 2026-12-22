@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TopBar } from "../../../../components/TopBar";
 import { api, ApiError } from "../../../../lib/api";
-import { readDevice, turnOffPush, turnOnPush, type PushSettings, type PushState } from "../../../../lib/push";
+import { noEmailText, readDevice, syncPush, turnOffPush, turnOnPush, type PushSettings, type PushState } from "../../../../lib/push";
 
 interface Settings extends PushSettings {
   requests: boolean;
@@ -38,15 +38,6 @@ const CHOICES: Choice[] = [
 const CLOSE_TOO = "Devices with notifications on also hear when you're close.";
 
 const HIDE: Choice = { key: "hideAmounts", id: "nt-hide", label: "Hide amounts on the lock screen", line: "Notifications say you were paid, not who paid or how much." };
-
-/** For an account with no email: what reaches it instead, as this device stands. */
-function noEmailText(device: PushState, pushSetUp: boolean): string {
-  if (!pushSetUp) return "These go to your email, and your account doesn't have one yet. Some security notices still come by text message.";
-  const base = "Your account doesn't have an email yet, so nothing is emailed to you. Some security notices still come by text message.";
-  if (device === "off") return `${base} Turn on notifications below to hear about money and requests.`;
-  if (device === "on") return `${base} Money and requests reach this device as notifications.`;
-  return base;
-}
 
 /** A request that has had no answer by now is given up on, so the page never stays waiting. */
 const TIMEOUT_MS = 10_000;
@@ -100,6 +91,8 @@ export default function NotificationSettings() {
     inFlight.current = true;
     setLoading(true);
     try {
+      // First, so that the switch is drawn as this device will stand.
+      await syncPush();
       await show(await read());
       setLoadError(undefined);
       setUnknown(undefined);
@@ -166,7 +159,8 @@ export default function NotificationSettings() {
 
   async function toggleDevice() {
     const key = settings?.pushKey;
-    if (inFlight.current || !key) return;
+    const owner = settings?.pushOwner;
+    if (inFlight.current || !key || !owner) return;
     const on = device !== "on";
     inFlight.current = true;
     setSaving("device");
@@ -175,7 +169,7 @@ export default function NotificationSettings() {
     let message: string | undefined;
     try {
       // Nothing is awaited before this: the browser asks for permission only on the press itself.
-      await (on ? turnOnPush(key) : turnOffPush());
+      await (on ? turnOnPush(key, owner) : turnOffPush());
     } catch (e) {
       message = failure(e);
     }
@@ -264,7 +258,7 @@ export default function NotificationSettings() {
           )
         ) : (
           <>
-            {settings.hasEmail === false ? <p className="app-note">{noEmailText(device, settings.pushKey !== null)}</p> : null}
+            {settings.hasEmail === false ? <p className="app-note">{noEmailText(device, settings.pushKey !== null, settings.requests)}</p> : null}
             {unsaved ? (
               <>
                 <p role="alert" className="app-warn app-note">

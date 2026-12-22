@@ -93,6 +93,9 @@ What Phase 9 builds differs from settle-comms.html here. The plan's decisions D1
 - **A notification opens the thing it is about:** a payment its receipt, a cash-out its activity page, a request the Requests page, the limit notice Verify or Limits.
 - **Push wording settle-comms.html doesn't draw:** the slow cash-out reads "Your cash-out is taking longer", and a payment with no note leaves the note out.
 - **A device's notifications belong to the sign-in that turned them on.** They stop when that sign-in ends, and when someone else signs in on the same browser.
+- **They come back for the same person only.** Sign-ins end after 30 days, so when the person who turned push on in a browser signs in there again, and the browser still allows notifications, it is registered again without asking. The browser keeps one mark for this: a keyed hash made by the server, holding no username, contact or id. When anything is unsure, push stays off.
+- **What forgets that choice:** switching the device off (they said no); signing out on purpose (they are leaving this browser, and the sign-out answer clears what the site stored there); notifications no longer allowed in the browser's settings (the browser withdrew it); clearing the site's data; and someone else turning push on in that browser (one choice is kept, the latest).
+- **What does not forget it:** a session expiring, the session being ended from elsewhere (recovery, "It wasn't me"), since nothing comes back without a fresh sign-in as that person; and another person merely signing in, who is never registered.
 - **With no email on the account, the settings page says nothing is emailed,** and points to notifications where this device can have them.
 - **No request emails to people who aren't on Settle.** Requests go to usernames; anyone else gets the link from the person who made it.
 - **Emails never show a balance or a payer's city.** The limit email keeps its balance line.

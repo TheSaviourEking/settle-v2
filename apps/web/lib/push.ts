@@ -19,6 +19,8 @@ export interface PushSettings {
   pushKey: string | null;
   /** The SHA-256 of each address this session registered. */
   pushHere: string[];
+  /** Stands for the person signed in; a browser keeps it to know them again. Null when push is not set up. */
+  pushOwner?: string | null;
 }
 
 export function pushState(key: string | null, d: Device): PushState {
@@ -42,6 +44,54 @@ async function subscription(): Promise<PushSubscription | null> {
   return (await registration?.pushManager.getSubscription()) ?? null;
 }
 
+const keyBytes = (base64url: string): Uint8Array<ArrayBuffer> => {
+  const binary = atob(base64url.replaceAll("-", "+").replaceAll("_", "/"));
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+};
+
+/**
+ * Whether this session registered the subscription and it was made with the key in use now. One made with an earlier
+ * key is never delivered to.
+ */
+async function registeredHere(sub: PushSubscription, s: PushSettings): Promise<boolean> {
+  if (!s.pushKey) return false;
+  const used = sub.options?.applicationServerKey;
+  if (!used) return false;
+  const made = new Uint8Array(used);
+  const key = keyBytes(s.pushKey);
+  if (made.length !== key.length || !made.every((byte, i) => byte === key[i])) return false;
+  return s.pushHere.includes(await sha256Hex(sub.endpoint));
+}
+
+/**
+ * The person who turned push on in this browser, so that it comes back when they sign in again (sessions end after
+ * 30 days). Where the browser keeps nothing, nothing comes back.
+ */
+const MARK = "settle.push";
+const choice = {
+  read(): string | null {
+    try {
+      return localStorage.getItem(MARK);
+    } catch {
+      return null;
+    }
+  },
+  keep(owner: string): void {
+    try {
+      localStorage.setItem(MARK, owner);
+    } catch {
+      // Not kept: they turn it on again by hand.
+    }
+  },
+  forget(): void {
+    try {
+      localStorage.removeItem(MARK);
+    } catch {
+      // A browser that refuses this refuses the read too.
+    }
+  },
+};
+
 export async function readDevice(settings: PushSettings): Promise<PushState> {
   const can = supported();
   const sub = can ? await subscription().catch(() => null) : null;
@@ -51,7 +101,7 @@ export async function readDevice(settings: PushSettings): Promise<PushState> {
     ios: /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1),
     standalone: window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true,
     permission: can ? Notification.permission : "default",
-    subscribedHere: sub !== null && settings.pushHere.includes(await sha256Hex(sub.endpoint)),
+    subscribedHere: sub !== null && (await registeredHere(sub, settings)),
   });
 }
 
@@ -66,17 +116,27 @@ function withDeadline<T>(work: Promise<T>): Promise<T> {
   return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
 }
 
-const keyBytes = (base64url: string): Uint8Array<ArrayBuffer> => {
-  const binary = atob(base64url.replaceAll("-", "+").replaceAll("_", "/"));
-  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
-};
+/** The settings row names this device only when push is on in it. */
+export const notifyMeta = (state: PushState): string => (state === "on" ? "Email and this device" : "Email");
+
+/** For an account with no email: what reaches it instead, as this device and the Requests switch stand. */
+export function noEmailText(device: PushState, pushSetUp: boolean, requests: boolean): string {
+  if (!pushSetUp) return "These go to your email, and your account doesn't have one yet. Some security notices still come by text message.";
+  const base = "Your account doesn't have an email yet, so nothing is emailed to you. Some security notices still come by text message.";
+  if (device === "off") return `${base} Turn on notifications below to hear about money${requests ? " and requests" : ""}.`;
+  if (device === "on") return `${base} ${requests ? "Money and requests reach this device as notifications." : "Money notifications reach this device."}`;
+  return base;
+}
+
+/** Told to the parts of the page that say whether this device has push. */
+export const PUSH_CHANGED = "settle:push";
+const changed = () => void window.dispatchEvent(new Event(PUSH_CHANGED));
 
 /**
- * Turns push on. Call it from the press itself: a browser asks for permission only then. A dismissed or refused
- * question changes nothing. The browser subscribes afresh, so one an earlier person left behind is never reused.
+ * Subscribes this browser afresh, so one an earlier person left behind is never reused, and registers it for the
+ * session. `stillWanted` is asked just before it is sent.
  */
-export async function turnOnPush(key: string): Promise<void> {
-  if ((await Notification.requestPermission()) !== "granted") return;
+async function register(key: string, owner: string, stillWanted: () => boolean): Promise<void> {
   const sub = await withDeadline(
     (async () => {
       await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
@@ -85,11 +145,15 @@ export async function turnOnPush(key: string): Promise<void> {
       return registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
     })(),
   );
+  if (!stillWanted()) {
+    await sub.unsubscribe();
+    return;
+  }
   const { endpoint, keys } = sub.toJSON();
   try {
     await api("/notifications/push", {
       method: "POST",
-      body: JSON.stringify({ endpoint, p256dh: keys?.["p256dh"], auth: keys?.["auth"] }),
+      body: JSON.stringify({ endpoint, p256dh: keys?.["p256dh"], auth: keys?.["auth"], owner }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (e) {
@@ -100,26 +164,63 @@ export async function turnOnPush(key: string): Promise<void> {
   }
 }
 
-/** Turns push off: the API forgets the subscription first, so "off" is never shown while it is still sent to. */
+/**
+ * Turns push on. Call it from the press itself: a browser asks for permission only then. A dismissed or refused
+ * question changes nothing.
+ */
+export async function turnOnPush(key: string, owner: string): Promise<void> {
+  if ((await Notification.requestPermission()) !== "granted") return;
+  await register(key, owner, () => true);
+  choice.keep(owner);
+  changed();
+}
+
+/**
+ * Turns push off. The choice is forgotten first, whatever follows. The API forgets the subscription before the
+ * browser does, so "off" is never shown while it is still sent to.
+ */
 export async function turnOffPush(): Promise<void> {
+  choice.forget();
   const sub = await subscription();
   if (!sub) return;
   await api("/notifications/push", { method: "DELETE", body: JSON.stringify({ endpoint: sub.endpoint }), signal: AbortSignal.timeout(TIMEOUT_MS) });
   await sub.unsubscribe();
+  changed();
 }
 
-/**
- * Run when the signed-in app opens: a subscription this session did not register belongs to an earlier sign-in,
- * perhaps another person's, so this browser drops it. When that cannot be told, nothing is changed.
- */
-export async function dropStaleSubscription(): Promise<void> {
+async function sync(): Promise<void> {
   try {
-    if (!("serviceWorker" in navigator)) return;
-    const sub = await subscription();
-    if (!sub) return;
-    const { pushKey, pushHere } = await api<PushSettings>("/notifications", { signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (pushKey && !pushHere.includes(await sha256Hex(sub.endpoint))) await sub.unsubscribe();
+    if (!supported()) return;
+    const granted = Notification.permission === "granted";
+    if (!granted) choice.forget();
+    let sub = await subscription();
+    if (!sub && !choice.read()) return;
+    const settings = await api<PushSettings>("/notifications", { signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const { pushKey, pushOwner } = settings;
+    if (!pushKey) return;
+    if (sub && !(await registeredHere(sub, settings))) {
+      await sub.unsubscribe();
+      sub = null;
+    }
+    if (sub || !granted || !pushOwner || choice.read() !== pushOwner) return;
+    // The same person, back again. Asked once more before sending: another tab may have switched it off.
+    await register(pushKey, pushOwner, () => choice.read() === pushOwner);
+    changed();
   } catch {
-    // Signed out, offline or unsupported: the API's own session check still holds.
+    // Signed out, offline or refused: nothing is turned on, and the API's own session check still holds.
   }
+}
+
+let syncing: Promise<void> | undefined;
+
+/**
+ * Run when the signed-in app opens, and before a page says what this device does. A subscription this session did not
+ * register, or one made with an earlier key, is dropped. Then, when the person signed in is the one who turned push
+ * on here and permission still stands, it is registered again without asking. Anyone else gets nothing.
+ */
+export function syncPush(): Promise<void> {
+  syncing ??= sync().finally(() => {
+    syncing = undefined;
+  });
+  return syncing;
 }

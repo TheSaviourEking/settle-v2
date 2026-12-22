@@ -1,7 +1,7 @@
 import type { BrowserContext, Page } from "@playwright/test";
 import { createECDH, randomBytes } from "node:crypto";
 import postgres from "postgres";
-import { BASE_URL, createUser, E2E_DB_URL, expect, ipHeaders, newContact, newUsername, pay, SITE_URL, test, unique } from "./helpers";
+import { BASE_URL, createUser, E2E_DB_URL, expect, ipHeaders, lastCode, newContact, newUsername, pay, SITE_URL, test, unique } from "./helpers";
 
 // The full browser in its headless mode, not the headless shell: the shell refuses notifications whatever is granted.
 test.use({ channel: "chromium" });
@@ -190,7 +190,8 @@ test("fits 320 px, a phone and a laptop, light and dark", async ({ page }) => {
 
 /**
  * A headless browser has no push service to subscribe with, and the suite sends nothing to one. So the page's
- * PushManager is replaced: a subscription is made up (a real push service's address shape), kept in localStorage.
+ * PushManager is replaced: a subscription is made up (a real push service's address shape) and kept in localStorage
+ * with the key it was made with. How often the page asked is kept in a cookie, so clearing storage leaves it.
  * A headless browser also reports permission as refused, so the question is replaced too: unasked until the page
  * asks, then allowed. The context is granted the permission for real, so the service worker can show notifications.
  */
@@ -204,16 +205,18 @@ async function fakePushService(context: BrowserContext): Promise<string> {
       const KEY = "e2e-push-subscription";
       const wrap = (raw: string | null) => {
         if (!raw) return null;
-        const json = JSON.parse(raw) as { endpoint: string; keys: Record<string, string> };
-        return { endpoint: json.endpoint, toJSON: () => json, unsubscribe: async () => (localStorage.removeItem(KEY), true) };
+        const { key, ...json } = JSON.parse(raw) as { endpoint: string; keys: Record<string, string>; key: number[] };
+        const options = { applicationServerKey: new Uint8Array(key).buffer };
+        return { endpoint: json.endpoint, options, toJSON: () => json, unsubscribe: async () => (localStorage.removeItem(KEY), true) };
       };
       if (!("PushManager" in window)) return;
-      const ASKED = "e2e-asked-to-notify";
-      Object.defineProperty(Notification, "permission", { get: () => (localStorage.getItem(ASKED) ? "granted" : "default") });
-      Notification.requestPermission = async () => (localStorage.setItem(ASKED, "yes"), "granted");
+      const asks = () => Number(/(?:^|; )e2e-asks=(\d+)/.exec(document.cookie)?.[1] ?? 0);
+      Object.defineProperty(Notification, "permission", { get: () => (asks() ? "granted" : "default") });
+      Notification.requestPermission = async () => ((document.cookie = `e2e-asks=${asks() + 1}; path=/`), "granted");
       PushManager.prototype.getSubscription = async () => wrap(localStorage.getItem(KEY)) as PushSubscription | null;
-      PushManager.prototype.subscribe = async () => {
-        localStorage.setItem(KEY, JSON.stringify({ endpoint: `${base}-${Math.random().toString(36).slice(2)}`, keys: { p256dh, auth } }));
+      PushManager.prototype.subscribe = async (options) => {
+        const key = Array.from(new Uint8Array(options?.applicationServerKey as ArrayBuffer));
+        localStorage.setItem(KEY, JSON.stringify({ endpoint: `${base}-${Math.random().toString(36).slice(2)}`, keys: { p256dh, auth }, key }));
         return wrap(localStorage.getItem(KEY)) as PushSubscription;
       };
     },
@@ -222,7 +225,9 @@ async function fakePushService(context: BrowserContext): Promise<string> {
   return base;
 }
 
-const asked = (page: Page): Promise<boolean> => page.evaluate(() => localStorage.getItem("e2e-asked-to-notify") !== null);
+/** How many times the page has asked for permission. */
+const asks = (page: Page): Promise<number> => page.evaluate(() => Number(/(?:^|; )e2e-asks=(\d+)/.exec(document.cookie)?.[1] ?? 0));
+const kept = (page: Page): Promise<string | null> => page.evaluate(() => localStorage.getItem("settle.push"));
 const endpointHere = (page: Page): Promise<string | null> =>
   page.evaluate(() => (JSON.parse(localStorage.getItem("e2e-push-subscription") ?? "null") as { endpoint: string } | null)?.endpoint ?? null);
 const onThisDevice = (page: Page) => toggle(page, "On this device");
@@ -253,15 +258,18 @@ async function turnedOn(page: Page): Promise<void> {
 test("this device is turned on and off, and off removes the subscription", async ({ page }) => {
   await fakePushService(page.context());
   await signedIn(page);
-  await page.goto("/settings");
-  await expect(page.getByRole("link", { name: /Notifications/ })).toContainText("Email and this device");
   await page.goto("/settings/notifications");
   await expect(page.getByRole("main").getByText("Get a notification when money arrives.")).toBeVisible();
+  // At a laptop's width the list sits beside the page: it names this device only while push is on here.
+  const row = page.getByRole("link", { name: /Notifications/ });
+  await expect(row).toContainText("Email");
+  await expect(row).not.toContainText("this device");
   // Nothing is asked or subscribed until the press.
-  expect(await asked(page)).toBe(false);
+  expect(await asks(page)).toBe(0);
   expect(await endpointHere(page)).toBeNull();
   await deviceShots(page, "notify-off");
   await turnedOn(page);
+  await expect(row).toContainText("Email and this device");
   await expect(page.getByRole("main").getByText("You'll get a notification when money arrives.")).toBeVisible();
   expect(((await saved(page)) as { pushHere: string[] }).pushHere).toHaveLength(1);
   await deviceShots(page, "notify-on");
@@ -272,6 +280,7 @@ test("this device is turned on and off, and off removes the subscription", async
   await expect(onThisDevice(page)).not.toBeChecked();
   await expect.poll(() => endpointHere(page)).toBeNull();
   expect(((await saved(page)) as { pushHere: string[] }).pushHere).toEqual([]);
+  await expect(row).not.toContainText("this device");
 });
 
 test("a save that fails leaves this device off, and says so", async ({ page }) => {
@@ -290,6 +299,7 @@ test("a refused permission says it is blocked", async ({ page }) => {
   await signedIn(page);
   await page.goto("/settings/notifications");
   await expect(page.getByRole("main").getByText("Blocked in this browser")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Notifications/ })).not.toContainText("this device");
   await expect(page.getByText(`Allow notifications for ${new URL(BASE_URL).host} in your browser's settings, then come back here.`)).toBeVisible();
   await expect(onThisDevice(page)).toHaveCount(0);
   await expect(toggle(page, "Hide amounts on the lock screen")).toBeVisible();
@@ -360,6 +370,8 @@ async function arriveAndPress(page: Page, endpoint: string | null): Promise<{ no
   await cdp.send("ServiceWorker.deliverPushMessage", { origin: BASE_URL, registrationId: registrationId as string, data: JSON.stringify({ title, body, url, tag }) });
   const shown = () =>
     page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => ({ title: n.title, body: n.body, url: (n.data as { url: string }).url })));
+  // Not at once: a look made while the notification is still being stored can leave the list empty for good.
+  await page.waitForTimeout(1000);
   await expect.poll(shown).toEqual([{ title, body, url }]);
 
   // A press can't be made on the system's notification, and a made-up one may not open a window: the worker's
@@ -425,6 +437,116 @@ test("a second person in the same browser never gets the first person's notifica
     expect(await devicesOf(bob)).toBe(0);
   } finally {
     await sql.end();
+  }
+});
+
+/** Signs a person who has an account in again, on the page's own context. */
+async function signInAgain(page: Page, contact: string): Promise<void> {
+  const headers = { origin: BASE_URL };
+  expect((await page.request.post("/api/v1/auth/code", { data: { contact }, headers })).ok()).toBe(true);
+  const code = await lastCode(page.request, contact);
+  expect((await page.request.post("/api/v1/auth/verify", { data: { contact, code }, headers })).ok()).toBe(true);
+}
+
+/** Sessions, and what is saved for them, read and ended in the database. */
+async function database() {
+  const sql = postgres(E2E_DB_URL);
+  return {
+    expire: (username: string) => sql`update sessions set expires_at = now() - interval '1 minute' where user_id = (select id from users where username = ${username})`,
+    /** Devices registered for a sign-in of theirs that still stands. */
+    liveDevices: async (username: string): Promise<number> =>
+      (await sql`select 1 from push_subscriptions p join sessions s on s.id = p.session_id join users u on u.id = p.user_id
+        where u.username = ${username} and s.revoked_at is null and s.expires_at > now()`).length,
+    end: () => sql.end(),
+  };
+}
+
+/** A person with push turned on in this browser. */
+async function withPushOn(page: Page): Promise<{ username: string; contact: string }> {
+  await fakePushService(page.context());
+  const who = { username: newUsername(), contact: newContact() };
+  await createUser(page.request, who.contact, who.username);
+  await turnedOn(page);
+  return who;
+}
+
+test("the same person signing in again after their session expired gets notifications back, unasked", async ({ page }) => {
+  const ada = await withPushOn(page);
+  const db = await database();
+  try {
+    // What the browser keeps tells nothing about who it is.
+    const mark = (await kept(page)) as string;
+    expect(mark).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    for (const known of [ada.username, ada.contact.split("@")[0] as string]) expect(mark).not.toContain(known);
+    await db.expire(ada.username);
+    await page.goto("/settings/notifications");
+    await expect(page).toHaveURL(/\/signin/);
+    expect(await db.liveDevices(ada.username)).toBe(0);
+
+    await signInAgain(page, ada.contact);
+    await page.goto("/home");
+    await expect.poll(() => db.liveDevices(ada.username)).toBe(1);
+    await page.goto("/settings/notifications");
+    await expect(onThisDevice(page)).toBeChecked();
+    expect(await asks(page)).toBe(1);
+  } finally {
+    await db.end();
+  }
+});
+
+test("another person signing in there is never registered", async ({ page }) => {
+  const ada = await withPushOn(page);
+  const db = await database();
+  try {
+    await db.expire(ada.username);
+    const bob = newUsername();
+    await createUser(page.request, newContact(), bob);
+    await page.goto("/home");
+    await page.goto("/settings/notifications");
+    await expect(onThisDevice(page)).not.toBeChecked();
+    await expect.poll(() => endpointHere(page)).toBeNull();
+    expect(await db.liveDevices(bob)).toBe(0);
+    expect(await db.liveDevices(ada.username)).toBe(0);
+    // Ada's choice is still hers when she comes back.
+    await signInAgain(page, ada.contact);
+    await page.goto("/settings/notifications");
+    await expect(onThisDevice(page)).toBeChecked();
+    expect(await db.liveDevices(bob)).toBe(0);
+  } finally {
+    await db.end();
+  }
+});
+
+test("after switching off, signing in again turns nothing on", async ({ page }) => {
+  const ada = await withPushOn(page);
+  const db = await database();
+  try {
+    await onThisDevice(page).click();
+    await expect(onThisDevice(page)).not.toBeChecked();
+    expect(await kept(page)).toBeNull();
+    await db.expire(ada.username);
+    await signInAgain(page, ada.contact);
+    await page.goto("/settings/notifications");
+    await expect(onThisDevice(page)).not.toBeChecked();
+    expect(await endpointHere(page)).toBeNull();
+    expect(await db.liveDevices(ada.username)).toBe(0);
+  } finally {
+    await db.end();
+  }
+});
+
+test("after signing out on purpose, signing in again turns nothing on", async ({ page }) => {
+  const ada = await withPushOn(page);
+  const db = await database();
+  try {
+    expect(await page.evaluate(async () => (await fetch("/api/v1/auth/signout", { method: "POST" })).status)).toBe(200);
+    await expect.poll(() => kept(page)).toBeNull();
+    await signInAgain(page, ada.contact);
+    await page.goto("/settings/notifications");
+    await expect(onThisDevice(page)).not.toBeChecked();
+    expect(await db.liveDevices(ada.username)).toBe(0);
+  } finally {
+    await db.end();
   }
 });
 
