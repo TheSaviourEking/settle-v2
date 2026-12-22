@@ -266,6 +266,8 @@ test("Share waits for the square picture, without changing size", async ({ page 
   await page.goto("/share");
   const share = page.getByRole("button", { name: "Share", exact: true });
   await expect(share).toBeDisabled();
+  // The page slides up 6px as it opens, for one frame even with motion reduced: measure once it has settled.
+  await page.locator(".app-viewin").first().evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
   const before = await share.boundingBox();
   release();
   await expect(share).toBeEnabled();
