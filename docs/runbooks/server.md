@@ -44,7 +44,8 @@ V1 keeps `settleme.cash` until the Phase 10 cutover, so production runs on a tem
 point the A record at the box. The smoke test refuses any host without `staging` or `localhost` in it, so it
 never touches production.
 
-Marketing email uses a separate subdomain (`news.settleme.cash`); it is not set up here.
+The sender's mail records (SPF, DKIM, DMARC) are in [messages.md](messages.md), section 2. There is no marketing email. If
+there ever is, it gets a separate subdomain (`news.settleme.cash`), which is not set up.
 
 ## 3. Run bootstrap (once, as root)
 
@@ -146,7 +147,7 @@ refuses to start, before it fetches or builds anything, when an app or admin hos
 | Wallet | `ONSWITCH_API_KEY`, `ONSWITCH_STAGING_ACCOUNT` |
 | Identity checks | `KYC_API_KEY`, `KYC_APP_ID`: the identity provider's live secret key and app id, filled in on the server by the founder. Both or neither: with either empty, identity checks and person screening fail closed (no tier is raised) and the api and worker each log `kyc.unconfigured` at boot. |
 | Escrow | `ESCROW_PUBLIC_KEY_PEM`, `ESCROW_KEY_ID` (from the key ceremony: [escrow-exit.md](escrow-exit.md)) |
-| Email and SMS | `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`, `SES_FROM_EMAIL`, `ZEPTOMAIL_TOKEN`, `ZEPTOMAIL_FROM_EMAIL`, `BREVO_API_KEY`, `BREVO_FROM_EMAIL` |
+| Email and SMS | `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`, `SES_FROM_EMAIL`, `ZEPTOMAIL_TOKEN`, `ZEPTOMAIL_FROM_EMAIL`, `BREVO_API_KEY`, `BREVO_FROM_EMAIL`: which to fill and how to check them, [messages.md](messages.md), section 3 |
 | Optional overrides | `ZEPTOMAIL_HOST` (EU-region ZeptoMail accounts use `api.zeptomail.eu`), `SES_REGION`, `SES_CONFIGURATION_SET`, `SES_FROM_NAME`, `ZEPTOMAIL_FROM_NAME`, `BREVO_FROM_NAME`, `BREVO_SMS_SENDER`, `BASE_SCAN_MAX_BLOCKS`. Left empty, each takes its default. |
 | Monitoring | `SENTRY_DSN` |
 | Staging only | `ENABLE_TEST_ROUTES=true`, `TEST_ROUTES_KEY` (at least 32 random characters) |
