@@ -322,16 +322,16 @@ async function arriveAndPress(page: Page, endpoint: string | null): Promise<{ no
   const notice = sent as Sent;
   const { title, body, url, tag } = notice;
 
-  // The worker's showNotification, told apart once it has finished: a look made while the notification is still being
-  // stored can leave the list empty for good.
+  // What the worker shows is taken from its own showNotification, once that has finished. The system's list is not
+  // read back: headless, a look made while the notification is still being stored can leave it empty for good.
   const serviceWorker = page.context().serviceWorkers()[0] ?? (await page.context().waitForEvent("serviceworker"));
   await serviceWorker.evaluate(() => {
-    const scope = self as unknown as { registration: ServiceWorkerRegistration; shownOne?: boolean };
+    const scope = self as unknown as { registration: ServiceWorkerRegistration; shown?: { title: string; body?: string; data: { url: string } } };
     const show = scope.registration.showNotification.bind(scope.registration);
-    scope.shownOne = false;
-    scope.registration.showNotification = async (t, o) => {
-      await show(t, o);
-      scope.shownOne = true;
+    delete scope.shown;
+    scope.registration.showNotification = async (title, o) => {
+      await show(title, o);
+      scope.shown = { title, body: o?.body ?? "", data: o?.data as { url: string } };
     };
   });
 
@@ -344,24 +344,27 @@ async function arriveAndPress(page: Page, endpoint: string | null): Promise<{ no
   await expect.poll(() => registrationId).toBeDefined();
   await cdp.send("ServiceWorker.deliverPushMessage", { origin: BASE_URL, registrationId: registrationId as string, data: JSON.stringify({ title, body, url, tag }) });
   const shown = () =>
-    page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => ({ title: n.title, body: n.body, url: (n.data as { url: string }).url })));
-  await expect.poll(() => serviceWorker.evaluate(() => (self as unknown as { shownOne?: boolean }).shownOne)).toBe(true);
-  await expect.poll(shown).toEqual([{ title, body, url }]);
+    serviceWorker.evaluate(() => {
+      const last = (self as unknown as { shown?: { title: string; body: string; data: { url: string } } }).shown;
+      return last ? { title: last.title, body: last.body, url: last.data.url } : null;
+    });
+  await expect.poll(shown).toEqual({ title, body, url });
 
   // A press can't be made on the system's notification, and a made-up one may not open a window: the worker's
   // openWindow is replaced to record what it was asked for, and that address is then opened.
   const opened = await serviceWorker.evaluate(async () => {
     const scope = self as unknown as {
       clients: { openWindow: (url: string) => Promise<null>; matchAll: () => Promise<unknown[]> };
-      registration: ServiceWorkerRegistration;
+      shown: { data: { url: string } };
       dispatchEvent(e: Event): boolean;
     };
     const urls: string[] = [];
     scope.clients.openWindow = async (url) => (urls.push(url), null);
     scope.clients.matchAll = async () => [];
-    const [notification] = await scope.registration.getNotifications();
-    const Press = (self as unknown as { NotificationEvent: new (type: string, init: object) => Event }).NotificationEvent;
-    scope.dispatchEvent(new Press("notificationclick", { notification }));
+    // A click event as the worker reads it, carrying what it showed.
+    const press = new Event("notificationclick");
+    Object.defineProperties(press, { notification: { value: { data: scope.shown.data, close: () => {} } }, waitUntil: { value: () => {} } });
+    scope.dispatchEvent(press);
     await new Promise((resolve) => setTimeout(resolve, 200));
     return urls;
   });
