@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../lib/api";
 import { GENERIC_ERROR } from "../../lib/admin/copy";
 import { useAdmin } from "./AdminContext";
+import { focusSoon } from "./focusSoon";
 import { SudoLine } from "./SudoLine";
 
 type Side = { label: string; value: ReactNode; sub?: string };
@@ -45,10 +46,7 @@ export function ReviewConfirm(p: ReviewConfirmProps) {
   const showSudo = needSudo || lapsed(me.sudoUntil);
   const ready = typed.trim() === WORD && !showSudo && !busy;
 
-  useEffect(() => {
-    const t = setTimeout(() => input.current?.focus(), 60);
-    return () => clearTimeout(t);
-  }, []);
+  useEffect(() => focusSoon(() => input.current, 60), []);
 
   const go = async () => {
     setBusy(true);

@@ -18,7 +18,7 @@ function Host() {
       <button type="button" onClick={() => setOpen(true)}>
         Freeze user
       </button>
-      <ConfirmInPlace open={open} title="Freeze Ada?" button="Freeze" sudo={false} onConfirm={async () => {}} onCancel={() => setOpen(false)} />
+      <ConfirmInPlace open={open} title="Freeze Ada?" button="Freeze" sudo={false} extra={<input aria-label="Amount" />} onConfirm={async () => {}} onCancel={() => setOpen(false)} />
     </AdminContext.Provider>
   );
 }
@@ -35,6 +35,18 @@ describe("<ConfirmInPlace>", () => {
     await settle();
     expect(m.container.querySelector("textarea")).toBeNull();
     expect(document.activeElement).toBe(opener);
+    await m.unmount();
+  });
+
+  it("never takes focus from a field the admin already moved to", async () => {
+    const m = await mount(<Host />);
+    const opener = must(m.container.querySelector("button"));
+    opener.focus();
+    await act(async () => opener.click());
+    const amount = must(m.container.querySelector("input"));
+    amount.focus();
+    await settle();
+    expect(document.activeElement).toBe(amount);
     await m.unmount();
   });
 });
