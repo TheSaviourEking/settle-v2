@@ -140,6 +140,33 @@ function renderIdentityVerified(data: Record<string, string>, origins: MessageOr
 }
 
 /**
+ * What a refused check says, in the refusal email and on the Limits page (which shows it to someone with no email).
+ * `id_pair` names the two IDs by their config labels only, never a person's name; without the labels it names neither.
+ * `onLimits` is the Limits page itself, where "try again" is here and not in Settings.
+ */
+export function verificationRefusalWords(
+  kind: "document" | "id" | "id_pair",
+  labels: { ninLabel?: string | undefined; bvnLabel?: string | undefined } = {},
+  onLimits = false,
+): { title: string; first: string; then: string } {
+  const title = "We couldn't verify your details";
+  const kept = "so your limits stay as they were. Your balance is safe, and getting paid works as normal.";
+  if (kind === "id") return { title, first: `We couldn't verify your details, ${kept}`, then: "If you think this is wrong, email support@settleme.cash and a person will look at it again." };
+  if (kind === "id_pair") {
+    const nin = labels.ninLabel?.trim();
+    const bvn = labels.bvnLabel?.trim();
+    return nin && bvn
+      ? { title, first: `We couldn't confirm that your ${bvn} belongs to the person on your ${nin}, ${kept}`, then: `If your ${bvn} and ${nin} records differ, email support@settleme.cash.` }
+      : { title, first: `We couldn't confirm that your two IDs belong to the same person, ${kept}`, then: "If your ID records differ, email support@settleme.cash." };
+  }
+  return {
+    title,
+    first: `The photos of your ID document didn't pass the check, ${kept}`,
+    then: `You can try again ${onLimits ? "from this page" : "from Settings, Limits"}. Take each photo in good light, with the whole ID document in view.`,
+  };
+}
+
+/**
  * `refused: "true"` is the variant for a check that did not pass (a document refused, or a check a person rejected),
  * one per `refusedKind`: `document` (also a refusal queued before the kind existed), `id` (an ID held by the person
  * screen) and `id_pair` (two IDs whose records did not agree). Only the document variant talks about photos, and the
@@ -148,26 +175,11 @@ function renderIdentityVerified(data: Record<string, string>, origins: MessageOr
  * neither.
  */
 function renderVerificationReview(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
-  const kept = "so your limits stay as they were. Your balance is safe, and getting paid works as normal.";
   if (data["refused"] === "true") {
     const kind = data["refusedKind"];
-    const subject = "We couldn't verify your details";
-    const refusal = (first: string, then: string): RenderedNotification =>
-      email(origins, "security", { subject, pre: "Your money is safe and your limits are unchanged.", blocks: [heading(`${subject}.`), lede(first), small(then)] });
-    if (kind === "id") {
-      return refusal(`We couldn't verify your details, ${kept}`, "If you think this is wrong, email support@settleme.cash and a person will look at it again.");
-    }
-    if (kind === "id_pair") {
-      const nin = data["ninLabel"]?.trim();
-      const bvn = data["bvnLabel"]?.trim();
-      return nin && bvn
-        ? refusal(`We couldn't confirm that your ${bvn} belongs to the person on your ${nin}, ${kept}`, `If your ${bvn} and ${nin} records differ, email support@settleme.cash.`)
-        : refusal(`We couldn't confirm that your two IDs belong to the same person, ${kept}`, "If your ID records differ, email support@settleme.cash.");
-    }
-    return refusal(
-      `The photos of your ID document didn't pass the check, ${kept}`,
-      "You can try again from Settings, Limits. Take each photo in good light, with the whole ID document in view.",
-    );
+    const words = verificationRefusalWords(kind === "id" || kind === "id_pair" ? kind : "document", data);
+    const subject = words.title;
+    return email(origins, "security", { subject, pre: "Your money is safe and your limits are unchanged.", blocks: [heading(`${subject}.`), lede(words.first), small(words.then)] });
   }
   // The D4 in-review words: a screen review, a partial BVN match or a document with a person.
   return email(origins, "security", {

@@ -1,12 +1,13 @@
 "use client";
 
+import { verificationRefusalWords } from "@settle/contracts";
 import { Screen } from "@settle/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type CSSProperties } from "react";
 import { TopBar } from "../../../../components/TopBar";
 import { api, ApiError } from "../../../../lib/api";
-import { DOCUMENT_NAME, joinIdNames } from "../../../../lib/copy";
+import { DOCUMENT_NAME, ID_NAMES, joinIdNames } from "../../../../lib/copy";
 import { limitsCopy, loadFailure, tierRows, type LimitsView, type TierRow, type VerificationView } from "../../../../lib/verify";
 
 /** What a tier row offers. Every way up goes through `/settings/verify`, which routes by tier. */
@@ -81,6 +82,8 @@ export default function Limits() {
   const rows = tierRows(limits, view);
   const tier2Label = limits.tiers.find((t) => t.tier === 2)?.label ?? "";
   const ids = view.idKinds.length > 0 ? joinIdNames(view.idKinds) : tier2Label;
+  // Someone with no email is told here; everyone else had the email.
+  const refused = view.refused ? verificationRefusalWords(view.refused, { ninLabel: ID_NAMES.nin, bvnLabel: ID_NAMES.bvn }, true) : null;
   return (
     <Screen className="app-col">
       <TopBar back="/settings" />
@@ -104,6 +107,15 @@ export default function Limits() {
         </div>
         <h2 className="st-h why-h">What each tier unlocks</h2>
         <p className="small">Cash-outs and sends count together. Getting paid is never paused by a limit.</p>
+        {refused && (
+          <div className="panel" data-testid="limits-refused">
+            <p>
+              <b>{refused.title}.</b>
+            </p>
+            <p>{refused.first}</p>
+            <p className="small">{refused.then}</p>
+          </div>
+        )}
         <div className="tiers">
           {rows.map((r) => (
             <div key={r.tier} className={`tier${r.state === "done" ? " past" : ""}`} data-testid={`tier-${r.tier}`}>

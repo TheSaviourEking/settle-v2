@@ -63,6 +63,11 @@ export type VerificationView = {
   tier3Enabled: boolean;
   /** Whether recovery by a photo of an ID is offered (the provider's; the same as the recovery page's `photo`). */
   recoveryPhoto: boolean;
+  /**
+   * The newest tier check was refused and the person has no email to be told on: which words to show. Null for
+   * anyone with an email, and once a newer check is made or the tier it was for is reached.
+   */
+  refused: "document" | "id" | "id_pair" | null;
 };
 
 // ---- requests -------------------------------------------------------------------------------
@@ -291,6 +296,7 @@ export const VerificationResponse = z
     missing: z.array(z.enum(["nin", "bvn"])),
     tier3Enabled: z.boolean(),
     recoveryPhoto: z.boolean(),
+    refused: z.enum(["document", "id", "id_pair"]).nullable(),
   })
   .strict();
 /** `GET /v1/limits` (`LimitsView`): micro-USD strings. */

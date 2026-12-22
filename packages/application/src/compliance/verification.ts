@@ -1,5 +1,5 @@
 import { ok, type Outcome, type VerificationView } from "@settle/contracts";
-import type { Clock, IdKind, KycProvider, UnitOfWork } from "@settle/ports";
+import type { Clock, IdKind, KycProvider, Repos, UnitOfWork } from "@settle/ports";
 import { refuse } from "../payouts/refusal.js";
 import { recoveryPhotoOffered } from "../recovery/attempt.js";
 import { missingIdsFor } from "./limits.js";
@@ -19,12 +19,28 @@ function idKindsOf(kyc: KycProvider, requiresBvn: boolean): IdKind[] {
 }
 
 /**
- * Settings > Verify: where the person's verification stands. Read in one transaction; nothing personal is read
- * (no number, address or name: `kycStatus` opens nothing).
+ * The refusal to show on the Limits page, for someone with no email (the refusal is an email only). Only a check
+ * that was refused after it was taken in: a document the provider had accepted, or an ID try a person was asked
+ * about (its case). A refusal answered on the spot was already read there. Null once the tier it was for is held.
+ */
+async function refusedOf(r: Repos, userId: string, tier: number): Promise<VerificationView["refused"]> {
+  const check = await r.compliance.latestTierCheck(userId);
+  if (!check || tier >= (check.purpose === "tier3" ? 3 : 2)) return null;
+  if ((await r.accounts.contactsOf(userId)).some((c) => c.kind === "email")) return null;
+  if (check.kind === "document") return check.status === "rejected" && check.providerRef !== null ? "document" : null;
+  if (check.status !== "rejected" && check.status !== "mismatch") return null;
+  if (await r.compliance.caseExists(userId, "id_review", check.checkId)) return "id_pair";
+  return (await r.compliance.caseExists(userId, "person_screen", check.checkId)) ? "id" : null;
+}
+
+/**
+ * Settings > Verify: where the person's verification stands. Read in one transaction; no number, address or name is
+ * read (`kycStatus` opens nothing), and contacts only to see whether there is an email (`refusedOf`).
  *  - `pending`: the newest tier check still with the provider (`pendingCheckOf`: tier2 and tier3 only, never a
  *    recovery check).
  *  - `inReview`: an open case a person is looking at (`IN_REVIEW_CASES`).
  *  - `missing`: the Tier 2 IDs a user at Tier 2 or above lacks under the flag in force (`missingIdsFor`), `[]` at Tier 1.
+ *  - `refused`: see `refusedOf`.
  *  - `recoveryPhoto`: whether recovery by a photo of an ID is offered (`recoveryPhotoOffered`).
  * NOT_FOUND for an unknown user.
  */
@@ -44,6 +60,7 @@ export async function verificationView(deps: VerificationDeps, userId: string): 
       missing: await missingIdsFor(r, userId, profile.tier, flags),
       tier3Enabled: flags.tier3Enabled,
       recoveryPhoto: recoveryPhotoOffered(deps.kyc),
+      refused: await refusedOf(r, userId, profile.tier),
     };
   });
   return view ? ok(view) : refuse("NOT_FOUND", "Not found");

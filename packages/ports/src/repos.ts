@@ -1133,6 +1133,8 @@ export interface ComplianceRepo {
   hasApprovedTier3Document(userId: string): Promise<boolean>;
   /** The user's newest `pending` tier check (purpose `tier2` or `tier3`; never a recovery check), or null. */
   pendingCheckOf(userId: string): Promise<{ checkId: string; since: Date } | null>;
+  /** The user's newest tier check whatever its status, a pair's anchor only (never a recovery check), or null. */
+  latestTierCheck(userId: string): Promise<{ checkId: string; purpose: "tier2" | "tier3"; kind: CheckKind; status: CheckStatus; providerRef: string | null } | null>;
   /**
    * Opens a case. False if one of the same user, kind and subject is already open. A case that opens raises
    * the alert `compliance.case_opened` (ids only) once its transaction commits.

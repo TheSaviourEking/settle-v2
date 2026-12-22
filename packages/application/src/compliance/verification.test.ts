@@ -1,7 +1,7 @@
 import { createFakeKyc, FixedClock, memoryStore } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
 import { newId } from "@settle/contracts";
-import type { CaseKind, KycProvider } from "@settle/ports";
+import type { CaseKind, CheckStatus, KycProvider } from "@settle/ports";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createUnconfiguredKyc } from "./unconfiguredKyc.js";
 import { verificationView } from "./verification.js";
@@ -30,7 +30,7 @@ beforeEach(async () => {
 
 describe("verificationView", () => {
   it("a Tier 1 user: both IDs asked for, nothing pending, in review or missing", async () => {
-    expect(await view()).toEqual({ kind: "ok", value: { tier: 1, pending: null, inReview: false, idKinds: ["nin", "bvn"], missing: [], tier3Enabled: false, recoveryPhoto: true } });
+    expect(await view()).toEqual({ kind: "ok", value: { tier: 1, pending: null, inReview: false, idKinds: ["nin", "bvn"], missing: [], tier3Enabled: false, recoveryPhoto: true, refused: null } });
   });
 
   it("is NOT_FOUND for an unknown user", async () => {
@@ -78,5 +78,66 @@ describe("verificationView", () => {
     const v = await view();
     expect(v).toMatchObject({ value: { pending: { since: NOW.toISOString() } } });
     expect(v.kind === "ok" && v.value.pending?.checkId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+/** The Limits page is the only place someone with no email hears that a check did not pass. */
+describe("verificationView: a refused check", () => {
+  const phone = () => t.owner`insert into contacts (kind, value, user_id) values ('phone', '+2348011111111', ${ADA})`;
+  const check = async (o: { kind?: "document" | "nin"; purpose?: "tier2" | "tier3" | "recovery"; status?: CheckStatus; providerRef?: string | null; at?: Date; caseKind?: CaseKind }) => {
+    const id = newId();
+    const kind = o.kind ?? "document";
+    await t.uow.run(async (r) => {
+      await r.compliance.insertCheck({ id, userId: ADA, purpose: o.purpose ?? (kind === "document" ? "tier3" : "tier2"), kind, number: kind === "nin" ? "12345678902" : null, providerRef: o.providerRef === undefined ? (kind === "document" ? `doc_${id}` : null) : o.providerRef, status: o.status ?? "rejected", createdAt: o.at ?? NOW, decidedAt: o.status === "pending" ? null : NOW, pairCheckId: null, confirmVerdict: null });
+      if (o.caseKind) await r.compliance.openCase({ id: newId(), userId: ADA, kind: o.caseKind, subjectId: id, openedAt: NOW });
+    });
+  };
+  const refused = async () => {
+    const r = await view();
+    return r.kind === "ok" ? r.value.refused : r.kind;
+  };
+
+  beforeEach(async () => {
+    await phone();
+  });
+
+  it("a refused document is shown", async () => {
+    await check({});
+    expect(await refused()).toBe("document");
+  });
+
+  it("a refused ID try a person looked at is shown, by what they were asked about", async () => {
+    await check({ kind: "nin", caseKind: "person_screen" });
+    expect(await refused()).toBe("id");
+    await check({ kind: "nin", status: "mismatch", caseKind: "id_review", at: new Date(NOW.getTime() + 1000) });
+    expect(await refused()).toBe("id_pair");
+  });
+
+  it("is not shown to someone with an email, who was told there", async () => {
+    await check({});
+    await t.owner`insert into contacts (kind, value, user_id) values ('email', 'ada@example.com', ${ADA})`;
+    expect(await refused()).toBeNull();
+  });
+
+  it("is not shown for a refusal answered on the spot", async () => {
+    await check({ providerRef: null });
+    expect(await refused()).toBeNull();
+    await check({ kind: "nin", status: "mismatch", at: new Date(NOW.getTime() + 1000) });
+    expect(await refused()).toBeNull();
+  });
+
+  it("goes once a newer check is made, or the tier it was for is held", async () => {
+    await check({});
+    await check({ status: "pending", at: new Date(NOW.getTime() + 1000) });
+    expect(await refused()).toBeNull();
+    await t.owner`delete from identity_checks`;
+    await check({});
+    await t.owner`update users set tier = 3 where id = ${ADA}`;
+    expect(await refused()).toBeNull();
+  });
+
+  it("a recovery check is never shown", async () => {
+    await check({ purpose: "recovery" });
+    expect(await refused()).toBeNull();
   });
 });

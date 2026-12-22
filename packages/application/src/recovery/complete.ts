@@ -119,7 +119,8 @@ export const RECOVERY_AWAITING_MAX_MS = 7 * 86_400_000;
  *  2. `replaceContact` (false: another user holds it now, so it all rolls back, the attempt goes back to
  *     `contact` and the answer is CONTACT_IN_USE);
  *  3. `extendMoneyOutLock` to now + `recoveryHoldSeconds`;
- *  4. `revokeAllSessions`, after the contact change, so a sign-in in flight is waited for and revoked;
+ *  4. `revokeAllSessions`, after the contact change, so a sign-in in flight is waited for and revoked, and
+ *     `forgetDevices`, so the next sign-in from any other browser is announced (step 6 records this one again);
  *  5. `contact_changed` to each old contact's channel and `recovery_complete` to the new one (ids only);
  *  6. with `session`, a new session for the person.
  * Idempotent per attempt; logs the attempt and change ids only.
@@ -199,6 +200,8 @@ export async function finishRecovery(
       if (!(await r.accounts.replaceContact(userId, newContact.kind, newContact.value))) throw new Stop(contactInUse(), true);
       await r.accounts.extendMoneyOutLock(userId, holdUntil);
       const revoked = await r.accounts.revokeAllSessions(userId, now);
+      // Before the new session, which records this browser again.
+      await r.identity.forgetDevices(userId, now);
       const notices: Array<[SecurityPayload & { changeId: string }, string]> = [];
       for (const channel of new Set(oldContacts.map(channelOf))) notices.push([{ template: "contact_changed", changeId, channel }, `contact_changed:${changeId}:${channel}`]);
       notices.push([{ template: "recovery_complete", changeId, channel: channelOf(newContact) }, `recovery_complete:${changeId}:${channelOf(newContact)}`]);

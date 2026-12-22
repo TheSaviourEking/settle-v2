@@ -28,7 +28,7 @@ export function notMeRoutes(deps: AppDeps): Hono<AppEnv> {
     return c.json({ frozen: true as const, restored });
   });
 
-  // "It wasn't me" for one sign-in: that session only, nothing frozen. Already out, or no link of ours, is NOT_ME_USED.
+  // "It wasn't me" for one sign-in: every sign-in from that device, nothing frozen. Already out, or no link of ours, is NOT_ME_USED.
   app.post("/not-me/device", originIfPresent(deps.env.webOrigin), limitByIp(deps, RATE.notMe), async (c) => {
     const body = await parseJson(c, NotMeBody);
     unwrap(await notMeDevice({ ...deps, log: logOf(deps) }, { token: body.token }));
