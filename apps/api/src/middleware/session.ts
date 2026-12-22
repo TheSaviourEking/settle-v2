@@ -18,18 +18,23 @@ export function setSessionCookie(c: Context, token: string): void {
 }
 
 /** Names the browser, so a sign-in from one the account has not used is announced. It proves nothing and opens nothing. */
-export const DEVICE_COOKIE = "settle_device";
 export const DEVICE_MAX_AGE_S = 365 * 24 * 60 * 60;
 
+/**
+ * `__Host-` on https, so no other host on the domain can set it; plain on http localhost, where the prefix is refused.
+ * Only the setup's own name is read.
+ */
+const deviceCookie = (webOrigin: string): string => (webOrigin.startsWith("https:") ? "__Host-settle_device" : "settle_device");
+
 /** This browser's value, or a fresh one when it has none we made. Set it only once a sign-in has succeeded. */
-export function deviceOf(c: Context, random: RandomSource): string {
-  const held = getCookie(c, DEVICE_COOKIE);
+export function deviceOf(c: Context, random: RandomSource, webOrigin: string): string {
+  const held = getCookie(c, deviceCookie(webOrigin));
   return isDeviceToken(held) ? held : newDeviceToken(random);
 }
 
 /** Host-only on the app. Set again at each sign-in, so a browser in use keeps it. */
-export function setDeviceCookie(c: Context, device: string): void {
-  setCookie(c, DEVICE_COOKIE, device, { ...cookieOpts, maxAge: DEVICE_MAX_AGE_S });
+export function setDeviceCookie(c: Context, device: string, webOrigin: string): void {
+  setCookie(c, deviceCookie(webOrigin), device, { ...cookieOpts, maxAge: DEVICE_MAX_AGE_S });
 }
 
 /**

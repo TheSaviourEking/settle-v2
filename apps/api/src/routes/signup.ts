@@ -13,7 +13,7 @@ export function signupRoutes(deps: AppDeps): Hono<AppEnv> {
   app.post("/signup", originIfPresent(deps.env.webOrigin), limitByIp(deps, RATE.signup), async (c) => {
     const bodyToken = wantsBodyToken(c);
     const body = await parseJson(c, SignupBody);
-    const device = deviceOf(c, deps.random);
+    const device = deviceOf(c, deps.random, deps.env.webOrigin);
     const r = unwrap(
       await signUp(
         { uow: deps.uow, clock: deps.clock, random: deps.random, banks: deps.banks },
@@ -24,7 +24,7 @@ export function signupRoutes(deps: AppDeps): Hono<AppEnv> {
     if (bodyToken) return c.json({ kind: "session" as const, token: r.token });
     await dropReplacedPush(c, deps);
     setSessionCookie(c, r.token);
-    setDeviceCookie(c, device);
+    setDeviceCookie(c, device, deps.env.webOrigin);
     return c.json({ kind: "session" as const });
   });
 

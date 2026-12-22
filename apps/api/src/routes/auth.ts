@@ -24,7 +24,7 @@ export function authRoutes(deps: AppDeps): Hono<AppEnv> {
   app.post("/auth/verify", origin, async (c) => {
     const bodyToken = wantsBodyToken(c);
     const body = await parseJson(c, VerifyCodeBody);
-    const device = deviceOf(c, deps.random);
+    const device = deviceOf(c, deps.random, deps.env.webOrigin);
     const r = unwrap(
       await verifyCode(deps, {
         contact: toContact(body.contact),
@@ -38,7 +38,7 @@ export function authRoutes(deps: AppDeps): Hono<AppEnv> {
     if (bodyToken) return c.json({ kind: "session" as const, token: r.token });
     await dropReplacedPush(c, deps);
     setSessionCookie(c, r.token);
-    setDeviceCookie(c, device);
+    setDeviceCookie(c, device, deps.env.webOrigin);
     return c.json({ kind: "session" as const });
   });
 
