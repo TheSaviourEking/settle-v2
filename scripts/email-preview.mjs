@@ -54,6 +54,10 @@ const samples = [
   ["admin-invite", "admin_invite", { inviter: "Ada", role: "Operations", link: `${origins.app}/join#t=sample` }],
   // The worst a name or a note can be: long, unbroken, an emoji and markup.
   ["long-text", "payment_received", { ...paid, payer: "W".repeat(200), note: `🎉 <a href="https://evil.example">${"Logo design ".repeat(16)}</a>`, amount: "$1,000,000.00" }],
+  // Short words of wide letters are as hard to fit as one long one.
+  ["wide-note", "payment_received", { ...paid, payer: "Chukwuemekammm", note: "WWWWWWWWWWWWWW WWWWWWWWWWWWWW" }],
+  ["wide-label", "withdraw_address_added", { label: "M".repeat(14), address: "0x12…ab34", usableFrom: "2026-11-21T09:05:00.000Z" }],
+  ["anonymous", "payment_received", { amount: "$3.00", serial: "STL-4Q7K-2291", paidAt: paid.paidAt }],
 ];
 
 /** A Mark is an image on the site: here, a circle in the palette's ink, so the layout is the real one. */

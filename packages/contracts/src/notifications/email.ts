@@ -7,8 +7,12 @@
 /** Where links go (ADR 0015): app pages on `app`, images, receipts and the public site on `site`. Origins, no trailing slash. */
 export type MessageOrigins = { app: string; site: string };
 
-/** A labelled line. "strong" marks the one the message is about. */
-export type Row = [label: string, value: string, emphasis?: "strong"];
+/**
+ * A labelled line. "strong" marks the one the message is about. "whole" is for a value we wrote or formatted ourselves
+ * (an amount, a serial, a date, a rate): it wraps between words only. Without it a value may break anywhere, which is
+ * what anything a person typed needs.
+ */
+export type Row = [label: string, value: string, emphasis?: "strong" | undefined, fit?: "whole"];
 
 /** Sizes in CSS pixels; the image is asked for at twice that. */
 export type MarkSize = 20 | 44 | 52 | 64 | 72 | 88;
@@ -25,7 +29,8 @@ export type Block =
   | { kind: "rows"; rows: Row[] }
   /** The label is when ("18:02", "now"), the value what happened. */
   | { kind: "steps"; rows: Row[] }
-  | { kind: "seal"; serial: string; size: 64 | 88; why: string }
+  /** `label` names the serial, "Receipt" unless said; `why` is a line under it. */
+  | { kind: "seal"; serial: string; size: 64 | 88; label?: "Receipt" | "Reference"; why?: string }
   /** A person's Mark; `seed` is their username. `beside` sets who they are next to it. */
   | { kind: "mark"; seed: string; size: MarkSize; beside?: { name: string; line: string } }
   | { kind: "button" | "link"; label: string; url: string };
@@ -105,9 +110,6 @@ function figureSize(size: number, whole: string, small: string): number {
 /** A code cannot wrap either: it is fitted the same way. */
 const codeSize = (code: string): number => Math.min(56, Math.floor(FIGURE_WIDTH / (code.length * CODE_EM)));
 
-/** A word of a row's value up to this long ("STL-4Q7K-2291", "₦14,166,740.00") is never split. */
-const SHORT_WORD = 14;
-
 type Part = { html: string; text: string };
 
 const lines = (rows: Row[]): string => rows.map(([k, v]) => `${k}: ${v}`).join("\n");
@@ -157,12 +159,12 @@ function renderBlock(b: Block, site: string, after: Block["kind"] | undefined): 
     case "rows": {
       const cell = `padding:12px 0;border-top:1px solid ${LIGHT.soft};${FONT};font-size:14.5px`;
       // The card breaks inside words so that a long one cannot widen it, which would also split "$10,000" or "From" when
-      // the other column is long. Labels (our own, short) and values of short words wrap between words only.
-      const html = b.rows.map(([k, v, em]) => {
+      // the other column is long. Labels (our own, short) and values marked "whole" wrap between words only.
+      const html = b.rows.map(([k, v, em, fit]) => {
         const weight = em ? ";font-weight:500" : "";
         return (
           `<tr><td class="hair ${em ? "ink" : "ink2"}" style="${cell};word-break:normal;color:${em ? LIGHT.ink : LIGHT.ink2}${weight}">${esc(k)}</td>` +
-          `<td class="hair ink" align="right" style="${cell};padding-left:16px;text-align:right${v.split(" ").every((w) => w.length <= SHORT_WORD) ? ";word-break:normal" : ""};color:${LIGHT.ink}${weight}">${em ? `<strong>${esc(v)}</strong>` : esc(v)}</td></tr>`
+          `<td class="hair ink" align="right" style="${cell};padding-left:16px;text-align:right${fit === "whole" ? ";word-break:normal" : ""};color:${LIGHT.ink}${weight}">${em ? `<strong>${esc(v)}</strong>` : esc(v)}</td></tr>`
         );
       });
       const end = `<tr><td class="hair" colspan="2" style="border-top:1px solid ${LIGHT.soft};font-size:1px;line-height:1px">&nbsp;</td></tr>`;
@@ -180,15 +182,16 @@ function renderBlock(b: Block, site: string, after: Block["kind"] | undefined): 
     }
     case "seal": {
       const column = b.size + 20;
+      const label = b.label ?? "Receipt";
       return {
-        text: `Receipt ${b.serial}\n${b.why}`,
+        text: [`${label} ${b.serial}`, b.why].filter(Boolean).join("\n"),
         html:
           gap(28) +
           table(
             `<tr><td width="${column}" valign="middle" style="width:${column}px">${mark(site, b.serial, b.size, `Payment mark for ${b.serial}`, false)}</td><td valign="middle">` +
-              p("ink3", "margin:0;font-size:12px", "Receipt") +
+              p("ink3", "margin:0;font-size:12px", label) +
               p("ink", "margin:2px 0 0;font-size:14px;font-weight:500;letter-spacing:.04em", esc(b.serial)) +
-              p("ink2", "margin:6px 0 0;font-size:13px;line-height:1.45", esc(b.why)) +
+              (b.why ? p("ink2", "margin:6px 0 0;font-size:13px;line-height:1.45", esc(b.why)) : "") +
               `</td></tr>`,
           ),
       };

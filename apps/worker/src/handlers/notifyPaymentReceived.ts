@@ -63,13 +63,15 @@ export async function notifyPaymentReceived(deps: WorkerDeps, msg: OutboxMessage
     }
     extra["paidAt"] = details.createdAt.toISOString();
   }
+  // With no name, `payer` is left out: the template says "Someone" and promises nobody a copy of the receipt.
+  const payer = receiptName ?? n.payerName;
   const sent = await deps.notifier.send({
     channel: contact.kind === "email" ? "email" : "sms",
     to: contact.value,
     template: "payment_received",
     data: {
       amount: formatUsd(usd(BigInt(n.amount))),
-      payer: receiptName ?? n.payerName ?? "Someone",
+      ...(payer ? { payer } : {}),
       ...(n.via === "send" ? { via: "send", ...(n.serial ? { serial: n.serial } : {}), ...(n.note ? { note: n.note } : {}) } : {}),
       ...extra,
     },

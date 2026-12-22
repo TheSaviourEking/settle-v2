@@ -74,7 +74,7 @@ const firstName = (name: string): string => name.split(/\s+/)[0] ?? name;
 function renderLimitReached(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
   const d = (k: string): string => data[k] ?? "";
   const next = d("nextTier");
-  const row = (n: "1" | "2" | "3", label: string): Row => (next === n ? [label, `$${d(`t${n}`)} a day`, "strong"] : [label, `$${d(`t${n}`)} a day`]);
+  const row = (n: "1" | "2" | "3", label: string): Row => [label, `$${d(`t${n}`)} a day`, next === n ? "strong" : undefined, "whole"];
   const idNames = d("idNames") || "ID";
   // A notice rendered from data without `nextAsk` asks for the Tier 2 IDs, as it did before.
   const ask = d("nextAsk") || `Verify your ${idNames}`;
@@ -108,9 +108,9 @@ function renderIdentityVerified(data: Record<string, string>, origins: MessageOr
       figure("$", d("dailyUsd")),
       lede(`a day. Your ${idName} matched the name on your bank account, so payers now see Identity verified on your link.`),
       rows([
-        ["Verified", stamp(d("verifiedAt"))],
-        ["Daily limit", `$${d("dailyUsd")}`, "strong"],
-        ["Next", d("nextDailyUsd") ? `Add an ID document for $${d("nextDailyUsd")} a day` : ""],
+        ["Verified", stamp(d("verifiedAt")), undefined, "whole"],
+        ["Daily limit", `$${d("dailyUsd")}`, "strong", "whole"],
+        ["Next", d("nextDailyUsd") ? `Add an ID document for $${d("nextDailyUsd")} a day` : "", undefined, "whole"],
       ]),
       ...(d("url") ? [button("Open Settle", d("url"))] : []),
     ],
@@ -246,13 +246,13 @@ function renderCashout(template: "cashout_done" | "cashout_slow" | "cashout_retu
         figure("₦", d("ngnOut"), 56),
         lede(`It arrived in ${seconds}.`),
         rows([
-          ["You sent", `$${d("amount")}`],
-          ["Rate", `$1 = ₦${d("rate")}`],
-          [`Fee, ${d("feePercent")}% set by Settle`, `₦${d("fee")}`],
-          ["You got", `₦${d("got")}`, "strong"],
-          ["Arrived", stamp(d("arrivedAt"))],
+          ["You sent", `$${d("amount")}`, undefined, "whole"],
+          ["Rate", `$1 = ₦${d("rate")}`, undefined, "whole"],
+          [`Fee, ${d("feePercent")}% set by Settle`, `₦${d("fee")}`, undefined, "whole"],
+          ["You got", `₦${d("got")}`, "strong", "whole"],
+          ["Arrived", stamp(d("arrivedAt")), undefined, "whole"],
         ]),
-        ...(d("serial") ? [{ kind: "seal", serial: d("serial"), size: 64, why: "Your bank statement shows this receipt number." } as const] : []),
+        ...(d("serial") ? [{ kind: "seal", serial: d("serial"), size: 64, label: "Reference" } as const] : []),
         button("Open Activity", activity),
       ],
     });
@@ -267,8 +267,8 @@ function renderCashout(template: "cashout_done" | "cashout_slow" | "cashout_retu
         lede("Most cash-outs land in seconds. This one is waiting for the bank to confirm, which can take up to 25 minutes."),
         { kind: "steps", rows: [...started, ["now", `Waiting for ${d("bank")} to confirm`, "strong"]] },
         rows([
-          ["Where your money is", "Held for this transfer"],
-          ["If the bank says no", "Back in your balance, in full"],
+          ["Where your money is", "Held for this transfer", undefined, "whole"],
+          ["If the bank says no", "Back in your balance, in full", undefined, "whole"],
         ]),
         small("Either way nothing is lost. We'll email you the moment it lands, or the moment it's back. You don't need to do anything."),
         { kind: "link", label: "See the status", url: activity },
@@ -314,7 +314,7 @@ function renderWithdrawAddressAdded(data: Record<string, string>, origins: Messa
   const subject = "A new address was added to your Settle account";
   const when = `It can receive money from you from ${lagosTime(data["usableFrom"] ?? "")}, Lagos time.`;
   const act = "If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.";
-  const mail = email(origins, "security", { subject, pre: named, blocks: [heading(subject), lede(named), lede(when), lede(act), rows([["Name", label], ["Address", address]])] });
+  const mail = email(origins, "security", { subject, pre: named, blocks: [heading(subject), lede(named), lede(when), lede(act), rows([["Name", label], ["Address", address, undefined, "whole"]])] });
   return { ...mail, sms: addressAddedSms(subject, named, when, act) };
 }
 
@@ -387,8 +387,8 @@ function renderPaymentReceived(data: Record<string, string>, origins: MessageOri
           value,
           about,
           rows([
-            ["Arrived", stamp(d("paidAt"))],
-            ["Receipt", serial],
+            ["Arrived", stamp(d("paidAt")), undefined, "whole"],
+            ["Receipt", serial, undefined, "whole"],
           ]),
           ...view,
         ]
@@ -403,7 +403,7 @@ function renderPaymentReceived(data: Record<string, string>, origins: MessageOri
                   serial,
                   size: 88,
                   why: d("payer").trim()
-                    ? `${firstName(payer)}'s copy shows this exact mark. That's how you both know it's the same payment.`
+                    ? "Their copy shows this exact mark. That's how you both know it's the same payment."
                     : "This mark is drawn from the receipt number, so it can't be moved onto another payment.",
                 } as const,
               ]
@@ -411,7 +411,7 @@ function renderPaymentReceived(data: Record<string, string>, origins: MessageOri
           rows([
             ["From", payer],
             ["Note", note],
-            ["Paid", stamp(d("paidAt"))],
+            ["Paid", stamp(d("paidAt")), undefined, "whole"],
           ]),
           ...view,
         ],
@@ -439,12 +439,12 @@ function renderPaymentSent(data: Record<string, string>, origins: MessageOrigins
       eyebrow(`You sent ${recipient}`),
       figure("$", d("amount")),
       ...(note ? [lede(`for ${note}`)] : []),
-      ...(receipt ? [{ kind: "seal", serial, size: 64, why: `${firstName(recipient)}'s copy shows this exact mark.` } as const] : []),
+      ...(receipt ? [{ kind: "seal", serial, size: 64, why: "Their copy shows this exact mark." } as const] : []),
       rows([
         ["To", d("username") ? `${recipient}, @${d("username")}` : recipient],
-        ["Network fee", fee ? `$${fee}` : ""],
-        ["Total", `$${d("total")}`, "strong"],
-        ["Arrived", stamp(d("sentAt"))],
+        ["Network fee", fee ? `$${fee}` : "", undefined, "whole"],
+        ["Total", `$${d("total")}`, "strong", "whole"],
+        ["Arrived", stamp(d("sentAt")), undefined, "whole"],
       ]),
       receipt ? button("View receipt", `${origins.site}/r/${serial}`) : button("Open Activity", `${origins.app}/activity`),
     ],

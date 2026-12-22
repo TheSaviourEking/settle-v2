@@ -1,4 +1,4 @@
-import { newId, usd } from "@settle/contracts";
+import { newId, renderNotification, usd } from "@settle/contracts";
 import type { OutboxMessage } from "@settle/persistence";
 import { describe, expect, it } from "vitest";
 import { seedUser, useWorker } from "../testing/harness.js";
@@ -40,5 +40,20 @@ describe("notify.payment_received", () => {
     await notifyPaymentReceived(h.deps(), msg({ userId, depositId: null, serial: "STL-NONE-0002", amount: "12000000", payerName: "Hans" }));
     const m = (await h.notifier.sent()).at(-1);
     expect(m?.data).toEqual({ amount: "$12.00", payer: "Hans" });
+  });
+
+  it("an anonymous payment leaves the payer out, so the email promises nobody a copy", async () => {
+    const userId = await seedUser(h);
+    const depositId = await seedCreditedDeposit(h, { userId, address: `0x${"3".repeat(40)}`, providerAccountId: "fake-acct-anon" }, usd(3_000_000n), new Date());
+    await h.deps().uow.run((r) =>
+      r.deposits.insertReceipt({ id: newId(), serial: "STL-7H3D-5120", depositId, userId, linkId: null, intentId: null, payerName: null, amount: usd(3_000_000n), createdAt: new Date() }),
+    );
+    await notifyPaymentReceived(h.deps(), msg({ userId, depositId, serial: "STL-7H3D-5120", amount: "3000000", payerName: null }));
+    const data = (await h.notifier.sent()).at(-1)?.data ?? {};
+    expect(data).not.toHaveProperty("payer");
+    const r = renderNotification("payment_received", data, { app: "https://app.settle.test", site: "https://settle.test" });
+    expect(r.subject).toBe("Someone paid you $3.00");
+    expect(r.text).toContain("This mark is drawn from the receipt number");
+    expect(r.text).not.toContain("copy shows");
   });
 });

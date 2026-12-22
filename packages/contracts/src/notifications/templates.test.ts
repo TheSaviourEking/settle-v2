@@ -44,7 +44,7 @@ describe("the designed emails", () => {
       "Hans Becker paid you",
       "$400.00",
       "for Logo design",
-      "Receipt STL-4Q7K-2291\nHans's copy shows this exact mark. That's how you both know it's the same payment.",
+      "Receipt STL-4Q7K-2291\nTheir copy shows this exact mark. That's how you both know it's the same payment.",
       "From: Hans Becker\nNote: Logo design\nPaid: 12:04 on 16 Nov 2026, Lagos time",
       `View receipt: ${ORIGINS.site}/r/STL-4Q7K-2291`,
     ]);
@@ -84,7 +84,7 @@ describe("the designed emails", () => {
       "You sent Tunde Bakare",
       "$50.00",
       "for Photos",
-      "Receipt STL-7H3D-5120\nTunde's copy shows this exact mark.",
+      "Receipt STL-7H3D-5120\nTheir copy shows this exact mark.",
       "To: Tunde Bakare, @tunde\nNetwork fee: $0.05\nTotal: $50.05\nArrived: 10:15 on 16 Nov 2026, Lagos time",
       `View receipt: ${ORIGINS.site}/r/STL-7H3D-5120`,
     ]);
@@ -111,11 +111,35 @@ describe("the designed emails", () => {
       "₦566,696.00",
       "It arrived in 7 seconds.",
       "You sent: $400.00\nRate: $1 = ₦1,416.74\nFee, 0.8% set by Settle: ₦4,533.57\nYou got: ₦566,696.00\nArrived: 18:02 on 16 Nov 2026, Lagos time",
-      "Receipt STL-9M2C-0448\nYour bank statement shows this receipt number.",
+      "Reference STL-9M2C-0448",
       `Open Activity: ${ORIGINS.app}/activity`,
     ]);
     expect(buttonHref(r.html)).toBe(`${ORIGINS.app}/activity`);
     expect(r.text).not.toContain("/r/");
+  });
+
+  it("names nobody by a first name under a seal: a title or an article is not one", () => {
+    for (const payer of ["Dr. Hans", "The Acme Co"]) {
+      const got = render("payment_received", { payer, amount: "$1.00", serial: "STL-4Q7K-2291" });
+      const sent = render("payment_sent", { recipient: payer, amount: "1.00", total: "1.00", serial: "STL-4Q7K-2291", receipt: "true" });
+      for (const r of [got, sent]) expect(r.text).toContain("Their copy shows this exact mark.");
+      for (const r of [got, sent]) expect(r.text).not.toContain("'s copy");
+    }
+  });
+
+  it("lets every row of user text break, and keeps the values we format whole", () => {
+    const value = (html: string, text: string) => [...html.matchAll(/<td class="hair ink" align="right" style="([^"]*)">(?:<strong>)?([^<]*)/g)].find((m) => m[2] === text)?.[1];
+    const word = "M".repeat(14);
+    const added = render("withdraw_address_added", { label: word, address: "0x12…ab34", usableFrom: "2026-11-21T09:05:00.000Z" });
+    const got = render("payment_received", { payer: "Chukwuemekammm", amount: "$1.00", serial: "STL-4Q7K-2291", note: word, paidAt: "2026-11-16T11:04:00.000Z" });
+    const sent = render("payment_sent", { recipient: word, amount: "1.00", fee: "0.10", total: "1.10", sentAt: "2026-11-16T11:04:00.000Z" });
+    for (const [r, text] of [[added, word], [got, word], [got, "Chukwuemekammm"], [sent, word]] as const) {
+      expect(value(r.html, text)).toBeDefined();
+      expect(value(r.html, text)).not.toContain("word-break");
+    }
+    for (const [r, text] of [[added, "0x12…ab34"], [got, "12:04 on 16 Nov 2026, Lagos time"], [sent, "$0.10"], [sent, "$1.10"]] as const) {
+      expect(value(r.html, text)).toContain("word-break:normal");
+    }
   });
 
   it("cashout_slow: the steps so far, both outcomes, and a quiet link rather than a button", () => {

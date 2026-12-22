@@ -236,8 +236,8 @@ describe("emailShell blocks", () => {
     for (const style of labels) expect(style).toContain("word-break:normal");
   });
 
-  it("breaks inside a value only when one of its words is too long for the line", () => {
-    const { html } = emailShell({ origins: STAGING, subject: "s", pre: "p", blocks: [{ kind: "rows", rows: [["Limit", "$10,000 a day"], ["From", "W".repeat(40)]] }] });
+  it("keeps a value whole only when its row says so, however short its words", () => {
+    const { html } = emailShell({ origins: STAGING, subject: "s", pre: "p", blocks: [{ kind: "rows", rows: [["Limit", "$10,000 a day", undefined, "whole"], ["Name", "M".repeat(14)]] }] });
     const values = [...html.matchAll(/<td class="hair ink" align="right" style="([^"]*)"/g)].map((m) => m[1] ?? "");
     expect(values[0]).toContain("word-break:normal");
     expect(values[1]).not.toContain("word-break");
