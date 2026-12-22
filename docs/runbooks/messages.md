@@ -196,13 +196,14 @@ sent and refunded inside it, or only a balance brought over.
   that month is queued or sent, and a notice still waiting is completed unsent (`outbox.notify_skipped`, `too_late`).
 - When a month is finished the worker records `statements.done:{month}`. Someone who switches the email on, or adds an
   email address, after that gets it from the next month.
-- A send that definitely failed is tried again after 5 minutes, 30 minutes, 2, 4 and 8 hours, never at a time past the
-  window. One whose outcome is unknown (no answer, say) is not sent again, so a person may miss the email; it is logged
-  as `outbox.notify_unknown`, and their page has the statement.
-- A statement that can't be built (the rows don't reach the ledger) alerts as `statement.build_failed`, with the
+- A send that definitely failed (a refused key, a rate limit, no connection to the provider, at both senders) is tried
+  again after 5 minutes, 30 minutes, 2, 4 and 8 hours, never at a time past the window. One whose outcome is unknown (no
+  answer, or the worker's 30 seconds ran out once sending had started) is not sent again, so a person may miss the email;
+  it is logged as `outbox.notify_unknown`, and their page has the statement.
+- A statement that can't be built (the rows don't reach the ledger) or turned into an email (`render`) alerts as `statement.build_failed`, with the
   person's id, the month and the kind of fault, and is dead-lettered at once. Tell the developer; the page for that
-  month fails too until it is fixed. Any other error while building one (the database, say) is retried on the same
-  times first, and raises the same alert when the tries run out.
+  month fails too until it is fixed. Any other error while building one (the database, say, or
+  running out of time) is retried on the same times first, and raises the same alert, once, when the tries run out.
 
 **A label in a finished month can change.** Money back that reaches us before its cash-out is in the books as sent
 shows as "Cash-out returned"; "From a later month" is added when that cash-out was made before the month and is booked

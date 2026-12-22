@@ -1,12 +1,19 @@
+import { statementNotice } from "@settle/application";
 import { newId, renderNotification, usd } from "@settle/contracts";
-import { depositEntry } from "@settle/domain";
+import { depositEntry, StatementError } from "@settle/domain";
 import type { OutboxMessage } from "@settle/persistence";
 import { depositAt, journalAt } from "@settle/persistence/testing";
 import type { Notifier } from "@settle/ports";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { runOutboxOnce } from "../loops/outbox.js";
 import { enqueue, outboxRows, useWorker } from "../testing/harness.js";
 import { notifyStatement } from "./notifyStatement.js";
+
+// The real thing, wrapped so that one test can hand the handler figures no template can render.
+vi.mock("@settle/application", async (original) => {
+  const real = await original<typeof import("@settle/application")>();
+  return { ...real, statementNotice: vi.fn(real.statementNotice) };
+});
 
 const ORIGINS = { app: "https://app.settle.test", site: "https://settle.test" };
 const EMAIL = "ada.private@example.com";
@@ -123,6 +130,17 @@ describe("notify.statement", () => {
     }
   });
 
+  it("a statement that can't be rendered was never sent: it alerts and is dead-lettered, not taken as perhaps arrived", async () => {
+    const userId = await ada();
+    const sends: unknown[] = [];
+    vi.mocked(statementNotice).mockResolvedValueOnce({ send: true, to: EMAIL, data: null as never });
+    h.logs.length = 0;
+    const notifier: Notifier = { send: async (m) => (sends.push(m), { kind: "ok", value: undefined }) };
+    expect(await notifyStatement(deps({ notifier }), msg({ userId, month: "2026-10" }))).toMatchObject({ do: "fail", maxAttempts: 1 });
+    expect(sends).toEqual([]);
+    expect(h.logs).toEqual([{ event: "statement.build_failed", userId, month: "2026-10", kind: "render" }]);
+  });
+
   /** The books cannot be read: not a StatementError, the sort that passes. */
   const down = (): Parameters<typeof h.deps>[0] => ({ uow: { run: async () => Promise.reject(Object.assign(new Error("connection to ada.private@example.com lost"), { name: "PostgresError" })) } });
 
@@ -155,29 +173,52 @@ describe("notify.statement", () => {
       expect(minutesAhead(row?.in_future_s)).toBe(5);
     });
 
-    it("so does a handler that timed out", async () => {
-      const { row, alerts } = await pass({ notifier: hanging }, 1);
+    const stuck = { uow: { run: () => new Promise<never>(() => {}) } };
+
+    it("so does a statement whose build timed out", async () => {
+      const { row, alerts } = await pass(stuck, 1);
       expect(row).toMatchObject({ status: "pending", attempts: 2 });
       expect(minutesAhead(row?.in_future_s)).toBe(30);
       expect(alerts).toEqual([]);
     });
 
-    it("a timeout is never retried past the send window", async () => {
-      const { row } = await pass({ notifier: hanging, clock: { now: () => new Date("2026-11-07T22:30:00Z") } }, 1);
+    it("a build that timed out is never retried past the send window", async () => {
+      const { row } = await pass({ ...stuck, clock: { now: () => new Date("2026-11-07T22:30:00Z") } }, 1);
       expect(row).toMatchObject({ status: "dead", attempts: 2 });
     });
 
+    it("a send that timed out may have arrived: it is done, and never sent again", async () => {
+      const { row, alerts } = await pass({ notifier: hanging });
+      expect(row).toMatchObject({ status: "done", attempts: 0 });
+      expect(alerts).toEqual([]);
+      expect(h.logs).toContainEqual(expect.objectContaining({ event: "outbox.notify_unknown", topic: "notify.statement" }));
+    });
+
+    it.each([
+      ["the database's", Object.assign(new Error("x"), { name: "PostgresError" })],
+      ["the books'", new StatementError("unknown_entry", "rows")],
+    ])("a build that hung, then failed with %s error after it was given up on, alerts once", async (_whose, error) => {
+      let give: (e: Error) => void = () => {};
+      const { alerts } = await pass({ uow: { run: () => new Promise<never>((_, reject) => (give = reject)) } }, 5);
+      give(error);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(alerts).toHaveLength(1);
+      expect(h.logs.filter((l) => l.event === "statement.build_failed")).toHaveLength(1);
+    });
+
+    it("a build that finished after it was given up on is not sent: the next try sends it", async () => {
+      const sends: unknown[] = [];
+      const slow = { run: async (fn: never) => (await new Promise((r) => setTimeout(r, 500)), h.deps().uow.run(fn)) } as never;
+      const { row } = await pass({ uow: slow, notifier: { send: async (m) => (sends.push(m), { kind: "ok", value: undefined }) } });
+      expect(row).toMatchObject({ status: "pending", attempts: 1 });
+      await new Promise((r) => setTimeout(r, 2500));
+      expect(sends).toEqual([]);
+    });
+
     it("a statement that never finishes building alerts once it is dead", async () => {
-      const stuck = { uow: { run: () => new Promise<never>(() => {}) } };
       const { userId, row, alerts } = await pass(stuck, 5);
       expect(row?.status).toBe("dead");
       expect(alerts).toEqual([{ event: "statement.build_failed", userId, month: "2026-10", kind: "timeout" }]);
-    });
-
-    it("a send that times out for the last time is not a statement that could not be built", async () => {
-      const { row, alerts } = await pass({ notifier: hanging }, 5);
-      expect(row?.status).toBe("dead");
-      expect(alerts).toEqual([]);
     });
   });
 

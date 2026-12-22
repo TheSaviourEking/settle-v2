@@ -45,6 +45,20 @@ describe("zeptomail email", () => {
     const { f } = fakeFetch(() => new Response("{}", { status: 400 }));
     expect(await mkEmail(f, logger().log).send(mail)).toMatchObject({ kind: "rejected", code: "NOTIFY_REJECTED" });
   });
+  it("a 429 and a connection never made are PROVIDER_UNAVAILABLE: definitely not sent", async () => {
+    const limited = await mkEmail(fakeFetch(() => new Response("{}", { status: 429 })).f, logger().log).send(mail);
+    expect(limited).toMatchObject({ kind: "rejected", code: "PROVIDER_UNAVAILABLE" });
+    for (const code of ["ECONNREFUSED", "ENOTFOUND"]) {
+      const f = (async () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("VENDOR_TEXT"), { code }) }); }) as unknown as typeof fetch;
+      const r = await mkEmail(f, logger().log).send(mail);
+      expect(r).toMatchObject({ kind: "rejected", code: "PROVIDER_UNAVAILABLE" });
+      expect(JSON.stringify(r)).not.toContain("VENDOR_TEXT");
+    }
+  });
+  it("a connection lost after it was made is unknown", async () => {
+    const f = (async () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("x"), { code: "ECONNRESET", syscall: "read" }) }); }) as unknown as typeof fetch;
+    expect((await mkEmail(f, logger().log).send(mail)).kind).toBe("unknown");
+  });
   it("503 is unknown", async () => {
     const { f } = fakeFetch(() => new Response("{}", { status: 503 }));
     expect((await mkEmail(f, logger().log).send(mail)).kind).toBe("unknown");

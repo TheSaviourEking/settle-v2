@@ -1,6 +1,6 @@
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import { ok, rejected, unknown, type Outcome } from "@settle/contracts";
-import type { EmailSender, Logger } from "@settle/ports";
+import { neverConnected, type EmailSender, type Logger } from "@settle/ports";
 
 const DEADLINE_MS = 10_000;
 
@@ -25,7 +25,10 @@ function classify(e: unknown): { outcome: Outcome<void>; reason: string } {
   if (ACCOUNT_DOWN.has(name) || CREDENTIALS.has(name) || (name === "MessageRejected" && SANDBOX.test(err.message ?? ""))) {
     return { outcome: rejected("PROVIDER_UNAVAILABLE", "sender unavailable"), reason: name };
   }
-  if (THROTTLED.has(name) || status >= 500 || status === 429) return { outcome: unknown(`status ${status || name}`), reason: name };
+  // Definitely not sent either, so the router tries the other sender and the caller may try again.
+  if (THROTTLED.has(name) || status === 429) return { outcome: rejected("PROVIDER_UNAVAILABLE", "sender is rate limited"), reason: name };
+  if (neverConnected(e)) return { outcome: rejected("PROVIDER_UNAVAILABLE", "sender could not be reached"), reason: "not_connected" };
+  if (status >= 500) return { outcome: unknown(`status ${status}`), reason: name };
   if (status === 0) return { outcome: unknown("network error"), reason: name };
   return { outcome: rejected("NOTIFY_REJECTED", "sender rejected the message"), reason: name };
 }
