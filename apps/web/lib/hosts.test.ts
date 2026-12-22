@@ -1,0 +1,64 @@
+import { validateUsername } from "@settle/domain";
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { middleware } from "../middleware";
+import { isAppPath, needsSession, otherOrigin, readOrigins } from "./hosts";
+
+const SITE = "https://settleme.cash";
+const APP = "https://app.settleme.cash";
+const both = readOrigins({ WEB_ORIGIN: `${APP}/`, SITE_ORIGIN: SITE });
+
+describe("origins", () => {
+  it("splits only when both are set and differ", () => {
+    expect(both).toEqual({ site: SITE, app: APP });
+    for (const env of [{}, { WEB_ORIGIN: APP }, { SITE_ORIGIN: SITE }, { WEB_ORIGIN: SITE, SITE_ORIGIN: SITE }, { WEB_ORIGIN: "nonsense", SITE_ORIGIN: SITE }]) expect(readOrigins(env)).toEqual({ site: "", app: "" });
+  });
+  it("sends each page to its own address", () => {
+    for (const p of ["/signin", "/signup/bank", "/home", "/settings/limits", "/cash-out", "/not-me", "/recover", "/requests/new"]) {
+      expect(otherOrigin(both, "settleme.cash", p), p).toBe(APP);
+      expect(otherOrigin(both, "app.settleme.cash", p), p).toBeUndefined();
+    }
+    for (const p of ["/pricing", "/check", "/ada", "/ada/k3f9", "/r/STL-4Q7K-2291", "/homely", "/signins"]) {
+      expect(otherOrigin(both, "settleme.cash", p), p).toBeUndefined();
+      expect(otherOrigin(both, "app.settleme.cash", p), p).toBe(SITE);
+    }
+    expect(otherOrigin(both, "app.settleme.cash", "/admin")).toBeUndefined();
+    expect(otherOrigin(both, "admin.settleme.cash", "/ada")).toBeUndefined();
+    expect(otherOrigin({ site: "", app: "" }, "localhost:3000", "/home")).toBeUndefined();
+  });
+  it("no app address can be somebody's payment link", () => {
+    for (const p of ["home", "activity", "cash-out", "requests", "send", "settings", "links", "signin", "signup", "recover", "not-me"]) {
+      expect(isAppPath(`/${p}`), p).toBe(true);
+      expect(validateUsername(p).ok, p).toBe(false);
+    }
+    expect(needsSession("/signin")).toBe(false);
+  });
+});
+
+describe("middleware on two addresses", () => {
+  beforeEach(() => {
+    vi.stubEnv("WEB_ORIGIN", APP);
+    vi.stubEnv("SITE_ORIGIN", SITE);
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  const go = (url: string, cookie?: string) => {
+    const u = new URL(url);
+    const res = middleware(new NextRequest(url, { headers: { host: u.host, ...(cookie ? { cookie } : {}) } }));
+    return res.headers.get("location");
+  };
+  it("redirects to the right address, keeping the path and query", () => {
+    expect(go(`${SITE}/not-me?t=abc`)).toBe(`${APP}/not-me?t=abc`);
+    expect(go(`${APP}/ada?amount=400&note=Logo%20design`)).toBe(`${SITE}/ada?amount=400&note=Logo%20design`);
+    expect(go(`${SITE}/ada`)).toBeNull();
+  });
+  it("can't be made to redirect anywhere else", () => {
+    for (const p of ["//evil.example/x", "/\\evil.example", "/@evil.example"]) expect(new URL(go(`${APP}${p}`) ?? SITE).origin, p).toBe(SITE);
+  });
+  it("opens the app on Home when signed in and on sign-in when not", () => {
+    expect(go(`${APP}/`, "settle_session=x")).toBe(`${APP}/home`);
+    expect(go(`${APP}/`)).toBe(`${APP}/signin`);
+    expect(go(`${APP}/cash-out`)).toBe(`${APP}/signin`);
+    expect(go(`${APP}/home`, "settle_session=x")).toBeNull();
+    expect(go(`${SITE}/`)).toBeNull();
+  });
+});

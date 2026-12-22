@@ -174,8 +174,8 @@ describe("compose stacks", () => {
     const norm = (env: string): string => {
       const o = yaml(`deploy/compose.${env}.yml`);
       const text = JSON.stringify(o)
-        .replaceAll("PROD_HOST", "PRODUCTION_HOST").replaceAll(env, "ENV")
-        .replaceAll("PROD_HOST", "PRODUCTION_HOST").replaceAll(env.toUpperCase(), "ENV")
+        .replaceAll(/PROD_(APP_)?HOST/g, "PRODUCTION_$1HOST").replaceAll(env, "ENV")
+        .replaceAll(/PROD_(APP_)?HOST/g, "PRODUCTION_$1HOST").replaceAll(env.toUpperCase(), "ENV")
         .replace(/,"\$\{MIGRATE_ARGS:---with-fakes\}"/g, "");
       return text;
     };
@@ -186,7 +186,7 @@ describe("compose stacks", () => {
   it("the api/worker env examples list every config key the compose override does not set, optional overrides included", async () => {
     const envTs = read("packages/config/src/env.ts");
     const schemaKeys = [...envTs.slice(0, envTs.indexOf(".superRefine")).matchAll(/^ {4}([A-Z][A-Z0-9_]+):/gm)].map((m) => m[1] ?? "");
-    const fromCompose = new Set(["NODE_ENV", "SETTLE_ENV", "TRUST_PROXY", "WEB_ORIGIN", "PUBLIC_API_URL", "DATABASE_URL", "API_PORT", "WORKER_HEALTH_PORT", "ONSWITCH_BASE_URL"]);
+    const fromCompose = new Set(["NODE_ENV", "SETTLE_ENV", "TRUST_PROXY", "WEB_ORIGIN", "SITE_ORIGIN", "PUBLIC_API_URL", "DATABASE_URL", "API_PORT", "WORKER_HEALTH_PORT", "ONSWITCH_BASE_URL"]);
     for (const env of ENVS) {
       const t = read(`deploy/env/${env}.env.example`);
       const names = [...t.matchAll(/^([A-Z][A-Z0-9_]+)=$/gm)].map((m) => m[1] ?? "");
@@ -300,7 +300,7 @@ describe("Caddy: the admin console", () => {
   });
 
   it("the main hosts answer 404 for /admin and /api/admin before any other handle", async () => {
-    for (const host of ["{$PROD_HOST}", "{$STAGING_HOST}"]) {
+    for (const host of ["{$PROD_HOST}, {$PROD_APP_HOST}", "{$STAGING_HOST}, {$STAGING_APP_HOST}"]) {
       const d = site(host).map((x) => `${x.line} | ${x.inner}`);
       expect(d.slice(0, 3), host).toEqual(["import site | ", "handle /admin* | respond 404", "handle /api/admin/* | respond 404"]);
       expect(d[3], host).toMatch(/^handle_path \/api\/\* \| reverse_proxy api-/);
@@ -317,7 +317,7 @@ describe("Caddy: the admin console", () => {
   // CI pulls the image (.github/workflows/ci.yml), so there the test always runs; locally, without docker or the image,
   // it shows as skipped with the reason in its name, never as a silent pass.
   it.skipIf(!CADDY_IMAGE_HERE)(`caddy:2.10.2 loads the Caddyfile and routes each host in the intended order${CADDY_IMAGE_HERE ? "" : " (SKIPPED: docker or the caddy:2.10.2 image is not here; run docker pull caddy:2.10.2)"}`, async () => {
-    const hosts = { PROD_HOST: "v2.example.test", STAGING_HOST: "v2-staging.example.test", PROD_ADMIN_HOST: "admin.example.test", STAGING_ADMIN_HOST: "v2-staging-admin.example.test" };
+    const hosts = { PROD_HOST: "v2.example.test", STAGING_HOST: "v2-staging.example.test", PROD_APP_HOST: "app.example.test", STAGING_APP_HOST: "v2-staging-app.example.test", PROD_ADMIN_HOST: "admin.example.test", STAGING_ADMIN_HOST: "v2-staging-admin.example.test" };
     const r = await run(
       "docker",
       ["run", "--rm", ...Object.entries(hosts).flatMap(([k, v]) => ["-e", `${k}=${v}`]), "-v", `${resolve(root, "deploy")}:/etc/caddy:ro`, "caddy:2.10.2", "caddy", "adapt", "--config", "/etc/caddy/Caddyfile"],
@@ -345,7 +345,8 @@ describe("Caddy: the admin console", () => {
         `/admin* /_next/* -> web-${env}:3000`,
         "* -> 302 /admin",
       ]);
-      expect(order(env === "production" ? "v2.example.test" : "v2-staging.example.test"), env).toEqual([
+      // The site and the app route alike; the console is on neither.
+      for (const host of env === "production" ? ["v2.example.test", "app.example.test"] : ["v2-staging.example.test", "v2-staging-app.example.test"]) expect(order(host), host).toEqual([
         "/api/admin/* -> 404",
         "/admin* -> 404",
         `/api/* -> api-${env}:4000`,
@@ -354,13 +355,24 @@ describe("Caddy: the admin console", () => {
     }
   }, 60_000);
 
-  it("the caddy compose requires PROD_ADMIN_HOST and STAGING_ADMIN_HOST", async () => {
+  it("the caddy compose requires the app and admin hosts", async () => {
     const env = yaml("deploy/caddy/compose.yml").services.caddy.environment;
-    expect(env.PROD_ADMIN_HOST).toBe("${PROD_ADMIN_HOST:?set PROD_ADMIN_HOST in deploy/.env}");
-    expect(env.STAGING_ADMIN_HOST).toBe("${STAGING_ADMIN_HOST:?set STAGING_ADMIN_HOST in deploy/.env}");
     const dotenv = read("deploy/.env.example");
-    expect(dotenv).toMatch(/^PROD_ADMIN_HOST=$/m);
-    expect(dotenv).toMatch(/^STAGING_ADMIN_HOST=$/m);
+    for (const k of ["PROD_APP_HOST", "STAGING_APP_HOST", "PROD_ADMIN_HOST", "STAGING_ADMIN_HOST"]) {
+      expect(env[k]).toBe(`\${${k}:?set ${k} in deploy/.env}`);
+      expect(dotenv).toMatch(new RegExp(`^${k}=$`, "m"));
+    }
+  });
+
+  it("api, worker and web agree on the app's and the site's address, and provider callbacks stay on the site", async () => {
+    for (const [env, v] of [["production", "PROD"], ["staging", "STAGING"]] as const) {
+      const services = yaml(`deploy/compose.${env}.yml`).services;
+      for (const s of ["api", "worker", "web"]) {
+        expect(services[s].environment.WEB_ORIGIN, `${env} ${s}`).toMatch(new RegExp(`^https://\\$\\{${v}_APP_HOST\\b`));
+        expect(services[s].environment.SITE_ORIGIN, `${env} ${s}`).toMatch(new RegExp(`^https://\\$\\{${v}_HOST\\b`));
+      }
+      expect(services.api.environment.PUBLIC_API_URL, env).toBe(`https://\${${v}_HOST}/api`);
+    }
   });
 });
 
@@ -437,8 +449,7 @@ describe("Caddy", () => {
   });
 
   it("serves both hosts, compresses, sets security headers and caps bodies at 1 MB", async () => {
-    expect(caddyfile).toContain("{$PROD_HOST}");
-    expect(caddyfile).toContain("{$STAGING_HOST}");
+    for (const h of ["PROD_HOST", "STAGING_HOST", "PROD_APP_HOST", "STAGING_APP_HOST"]) expect(caddyfile).toContain(`{$${h}}`);
     expect(caddyfile).toMatch(/encode zstd gzip/);
     expect(caddyfile).toMatch(/X-Content-Type-Options "?nosniff/);
     expect(caddyfile).toMatch(/Referrer-Policy "?strict-origin-when-cross-origin/);
@@ -500,6 +511,8 @@ describe("Caddy starts with only staging deployed", () => {
         HOME: process.env["HOME"] ?? "",
         STAGING_HOST: "staging.example.test",
         PROD_HOST: "v2.example.test",
+        STAGING_APP_HOST: "app.staging.example.test",
+        PROD_APP_HOST: "app.example.test",
         STAGING_ADMIN_HOST: "v2-staging-admin.settleme.cash",
         PROD_ADMIN_HOST: "admin.example.test",
       },
@@ -671,7 +684,7 @@ describe("scripts/deploy.sh", () => {
  * with stub git and docker on PATH. `fail` makes the stub docker exit 1 on the first call matching it.
  * Returns the docker calls (each with the SETTLE_TAG, SETTLE_APP_TAG and MIGRATE_ARGS it saw).
  */
-type AdminPrereq = "admin.env" | "PROD_ADMIN_HOST" | "STAGING_ADMIN_HOST";
+type AdminPrereq = "admin.env" | "PROD_APP_HOST" | "STAGING_APP_HOST" | "PROD_ADMIN_HOST" | "STAGING_ADMIN_HOST";
 async function remoteRun(
   env: "staging" | "production",
   opts: { fail?: RegExp; dotenv?: string; omit?: AdminPrereq[]; emptyHost?: AdminPrereq } = {},
@@ -683,9 +696,9 @@ async function remoteRun(
   try {
     const repo = join(dir, "srv", env, "repo");
     mkdirSync(join(repo, "deploy"), { recursive: true });
-    // What the admin console needs on the host (D28): its env file and both admin hosts in deploy/.env.
+    // What the host must have first: the admin console's env file (D28), and the app and admin hosts in deploy/.env.
     const omit = new Set(opts.omit ?? []);
-    const adminHosts = (["STAGING_ADMIN_HOST", "PROD_ADMIN_HOST"] as const)
+    const adminHosts = (["STAGING_APP_HOST", "PROD_APP_HOST", "STAGING_ADMIN_HOST", "PROD_ADMIN_HOST"] as const)
       .filter((k) => !omit.has(k))
       .map((k) => `${k}=${opts.emptyHost === k ? "" : `${k.startsWith("PROD") ? "p" : "s"}a.example.test`}\n`)
       .join("");
@@ -788,9 +801,11 @@ describe("deploy.sh on the host (stub git and docker)", () => {
   });
 });
 
-describe("deploy.sh preflight: the admin console's host prerequisites", () => {
+describe("deploy.sh preflight: the app's and the admin console's host prerequisites", () => {
   it.each([
     ["admin.env", /deploy\/env\/staging\.admin\.env/],
+    ["PROD_APP_HOST", /PROD_APP_HOST/],
+    ["STAGING_APP_HOST", /STAGING_APP_HOST/],
     ["PROD_ADMIN_HOST", /PROD_ADMIN_HOST/],
     ["STAGING_ADMIN_HOST", /STAGING_ADMIN_HOST/],
   ] as const)("refuses before fetching or building when %s is missing, and says which", async (missing, says) => {

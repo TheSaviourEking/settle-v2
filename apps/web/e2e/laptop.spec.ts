@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { BANK, BASE_URL, createUser, expect, ipHeaders, lastCode, newContact, newUsername, pay, test } from "./helpers";
+import { BANK, BASE_URL, createUser, expect, ipHeaders, lastCode, newContact, newUsername, pay, test, SITE_URL } from "./helpers";
 
 // Every customer screen on a laptop: nothing scrolls sideways (also at tablet width), steps sit in the middle of the
 // window and their button is on screen. Set SHOTS_DIR to save each screen at laptop and phone size.
@@ -165,7 +165,7 @@ test("signed in: the menu, two-pane Settings, typed amounts and the payment page
 });
 
 test("dark theme: home, settings and the payment page on a laptop", async ({ page, context }) => {
-  await context.addCookies([{ name: "settle_theme", value: "dark", url: BASE_URL }]);
+  await context.addCookies([BASE_URL, SITE_URL].map((url) => ({ name: "settle_theme", value: "dark", url })));
   const username = newUsername();
   await createUser(page.request, newContact(), username);
   await page.goto("/settings");

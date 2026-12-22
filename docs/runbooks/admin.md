@@ -2,7 +2,7 @@
 
 Design and the reasons behind each rule: ADR 0014. The console is `https://{admin host}/admin`: `admin.settleme.cash`
 for production and `v2-staging-admin.settleme.cash` for staging. It is served by `admin-api` (its own container,
-database login and env file) and by the web app on that host only; the main hosts answer 404 for `/admin`.
+database login and env file) and by the web app on that host only; the site and app hosts answer 404 for `/admin`.
 Reconciliation and adjustments: [reconciliation.md](reconciliation.md). Compliance cases: [compliance.md](compliance.md).
 
 ## 1. Founder actions (outside accounts, once per environment)

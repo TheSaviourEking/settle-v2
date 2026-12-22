@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { AppLink } from "../../components/Origins";
 import { SupportLink } from "../../components/Support";
 import { MarkSvg } from "../../components/site/Marks";
 import { SiteHeader } from "../../components/site/SiteHeader";
@@ -11,14 +11,13 @@ import "./site.css";
 export const metadata: Metadata = process.env["NEXT_PUBLIC_SETTLE_ENV"] === "production" ? {} : { robots: { index: false, follow: false } };
 
 /** The public site (`docs/v2/design/settle-site.html`): the landing page, pricing, security and the receipt check. */
-export default async function SiteLayout({ children }: { children: ReactNode }) {
-  const signedIn = (await cookies()).has("settle_session");
+export default function SiteLayout({ children }: { children: ReactNode }) {
   return (
     <div className="st stl-grain">
       <a className="st-skip" href="#main">
         Skip to content
       </a>
-      <SiteHeader signedIn={signedIn} />
+      <SiteHeader />
       <main id="main">{children}</main>
       <footer className="st-foot">
         <div className="st-wrap">
@@ -54,13 +53,13 @@ export default async function SiteLayout({ children }: { children: ReactNode }) 
               <h2>Your account</h2>
               <ul>
                 <li>
-                  <Link href="/signup">Get your link</Link>
+                  <AppLink href="/signup">Get your link</AppLink>
                 </li>
                 <li>
-                  <Link href="/signin">Sign in</Link>
+                  <AppLink href="/signin">Sign in</AppLink>
                 </li>
                 <li>
-                  <Link href="/recover">Get back into your account</Link>
+                  <AppLink href="/recover">Get back into your account</AppLink>
                 </li>
               </ul>
             </nav>

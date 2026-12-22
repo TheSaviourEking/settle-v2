@@ -29,7 +29,9 @@ export CODE_PEPPER="${CODE_PEPPER:-dev-code-pepper-0123456789abcdefghij}"
 export CHAIN_HOOK_SECRET="${CHAIN_HOOK_SECRET:-dev-chain-hook-secret-0123456789}"
 export NOT_ME_TOKEN_SECRET="${NOT_ME_TOKEN_SECRET:-dev-not-me-token-secret-0123456789abc}"
 export BASE_START_BLOCK="${BASE_START_BLOCK:-1}"
+# One address by default. For the site and the app on two, as deployed: WEB_ORIGIN=http://app.localhost:3000 SITE_ORIGIN=http://site.localhost:3000 pnpm dev
 export WEB_ORIGIN="${WEB_ORIGIN:-http://localhost:3000}"
+export SITE_ORIGIN="${SITE_ORIGIN:-$WEB_ORIGIN}"
 export API_PORT="${API_PORT:-4000}"
 export API_ORIGIN="${API_ORIGIN:-http://localhost:${API_PORT}}"
 export NEXT_TELEMETRY_DISABLED=1

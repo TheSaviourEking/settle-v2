@@ -35,6 +35,7 @@ import {
   type WaitingKind,
 } from "../../lib/recovery";
 import { firstName } from "../../lib/send";
+import { SiteLink } from "../../components/Origins";
 
 /**
  * Every recovery answer: `{}` at the bank form, else `{ step }`. Start and the reload read add `photo`, whether the
@@ -924,9 +925,9 @@ function Waiting({ kind, typed }: { kind: WaitingKind; typed: Typed | null }) {
             : "You can close this page."}
       </p>
       <div className="su-foot">
-        <Link href="/" className="stl-btn stl-btn-line stl-btn-block">
+        <SiteLink href="/" className="stl-btn stl-btn-line stl-btn-block">
           Close
-        </Link>
+        </SiteLink>
       </div>
     </div>
   );

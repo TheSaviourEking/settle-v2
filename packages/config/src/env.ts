@@ -31,7 +31,10 @@ const base = z.object({
     /** App connection: a LOGIN role that is a member of settle_app. */
     DATABASE_APP_URL: z.string().url(),
     CODE_PEPPER: z.string().min(32, "must be at least 32 characters"),
+    /** The customer app's address (`https://app.{host}`): sign-in lives here, so signed-in changes are accepted only from it. */
     WEB_ORIGIN: z.string().url(),
+    /** The public site's address: landing page, payment links, receipts. Defaults to WEB_ORIGIN (one address for both). */
+    SITE_ORIGIN: optUrl,
     /**
      * Public base URL of the api, path included (`https://{host}/api`: Caddy serves the api under /api), used
      * to build webhook callback URLs. Defaults to localhost unless PROVIDERS=real.
@@ -270,6 +273,8 @@ export type Env = {
   codePepper: string;
   /** Normalised to an origin (no path, no trailing slash). */
   webOrigin: string;
+  /** The public site's origin; equal to webOrigin when one address serves both. */
+  siteOrigin: string;
   /** Public base URL of the api with its path (e.g. `https://{host}/api`), no trailing slash. Callback URLs are `${publicApiUrl}/v1/...`. */
   publicApiUrl: string;
   /** The browser-facing path of `/v1` (`/api/v1` by default): what path-scoped cookies are set with. */
@@ -344,6 +349,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     databaseAppUrl: e.DATABASE_APP_URL,
     codePepper: e.CODE_PEPPER,
     webOrigin: new URL(e.WEB_ORIGIN).origin,
+    siteOrigin: new URL(e.SITE_ORIGIN ?? e.WEB_ORIGIN).origin,
     publicApiUrl: (e.PUBLIC_API_URL ?? `http://localhost:${e.API_PORT}`).replace(/\/+$/, ""),
     publicApiPrefix: e.PUBLIC_API_PREFIX,
     apiPort: e.API_PORT,

@@ -15,6 +15,8 @@ services:
     environment:
       PROD_HOST: ${PROD_HOST:?set PROD_HOST in deploy/.env}
       STAGING_HOST: ${STAGING_HOST:?set STAGING_HOST in deploy/.env}
+      PROD_APP_HOST: ${PROD_APP_HOST:?set PROD_APP_HOST in deploy/.env}
+      STAGING_APP_HOST: ${STAGING_APP_HOST:?set STAGING_APP_HOST in deploy/.env}
       PROD_ADMIN_HOST: ${PROD_ADMIN_HOST:?set PROD_ADMIN_HOST in deploy/.env}
       STAGING_ADMIN_HOST: ${STAGING_ADMIN_HOST:?set STAGING_ADMIN_HOST in deploy/.env}
     volumes:

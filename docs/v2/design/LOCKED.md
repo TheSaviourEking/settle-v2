@@ -76,3 +76,9 @@ The source of truth is the existing prototypes. **Copy their tokens, CSS and hel
 - **Naira bank transfer:** marked "Coming soon". It isn't built.
 - **Fees and limits:** come from the config in effect (`GET /v1/pricing`), never typed into the page.
 - **Left out until the founder confirms them:** company details, custody wording, and the Terms, Privacy and Complaints pages.
+
+## Three addresses (2026-12-22)
+- **`settleme.cash`, the site:** landing page, pricing, security, payment links and receipts.
+- **`app.settleme.cash`, the app:** sign-up, sign-in, recovery and everything behind sign-in.
+- **`admin.settleme.cash`, the console:** staff only.
+- **The site never knows who is signed in,** so its header always says "Sign in". Someone already signed in goes straight to Home.

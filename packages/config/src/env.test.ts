@@ -70,6 +70,12 @@ describe("loadEnv basics", () => {
       testRoutesKey: undefined, escrow: undefined, ses: undefined, zeptomail: undefined, brevo: undefined, alchemy: undefined, sentryDsn: undefined,
     });
     expect(e.webOrigin).toBe("http://localhost:3000");
+    expect(e.siteOrigin).toBe("http://localhost:3000"); // one address serves both unless SITE_ORIGIN says otherwise
+  });
+  it("reads the public site's own address", () => {
+    const e = loadEnv({ ...base, WEB_ORIGIN: "https://app.settleme.cash", SITE_ORIGIN: "https://settleme.cash/" });
+    expect([e.webOrigin, e.siteOrigin]).toEqual(["https://app.settleme.cash", "https://settleme.cash"]);
+    expect(() => loadEnv({ ...base, SITE_ORIGIN: "settleme.cash" })).toThrow(/SITE_ORIGIN/);
   });
   it("parses TRUST_PROXY and BASE_START_BLOCK", () => {
     const e = loadEnv({ ...base, TRUST_PROXY: "true", BASE_START_BLOCK: "12345678901234567890" });

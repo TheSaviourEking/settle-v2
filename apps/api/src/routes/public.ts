@@ -39,7 +39,8 @@ export function publicRoutes(deps: AppDeps): Hono<AppEnv> {
     });
   });
 
-  app.post("/public/:username/intents", originIfPresent(deps.env.webOrigin), limitByIp(deps, RATE.intents), async (c) => {
+  // Payment pages are on the public site, so that is the only browser address this is accepted from.
+  app.post("/public/:username/intents", originIfPresent(deps.env.siteOrigin), limitByIp(deps, RATE.intents), async (c) => {
     const body = await parseJson(c, CreateIntentBody);
     const r = unwrap(
       await createIntent(deps, {

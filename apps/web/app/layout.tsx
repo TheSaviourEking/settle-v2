@@ -4,6 +4,8 @@ import { cookies } from "next/headers";
 import type { ReactNode } from "react";
 import "@settle/ui/tokens.css";
 import "@settle/ui/components.css";
+import { OriginsProvider } from "../components/Origins";
+import { readOrigins } from "../lib/hosts";
 import "./globals.css";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist", display: "swap" });
@@ -21,7 +23,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const theme = saved === "light" || saved === "dark" ? saved : undefined;
   return (
     <html lang="en" className={geist.variable} {...(theme ? { "data-theme": theme } : {})} suppressHydrationWarning>
-      <body>{children}</body>
+      <body>
+        <OriginsProvider value={readOrigins(process.env)}>{children}</OriginsProvider>
+      </body>
     </html>
   );
 }

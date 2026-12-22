@@ -4,6 +4,7 @@ import { MarkSvg } from "@settle/ui";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { AppLink } from "../Origins";
 import { ThemeSwitch } from "../ThemeSwitch";
 
 const LINKS = [
@@ -13,8 +14,8 @@ const LINKS = [
   { href: "/check", label: "Check a receipt" },
 ] as const;
 
-/** `signedIn` is only whether a session cookie came with the request; Home's own check decides the rest. */
-export function SiteHeader({ signedIn }: { signedIn: boolean }) {
+/** The site is never told who is signed in. "Sign in" opens the app's Home, which asks for a sign-in only when there is none. */
+export function SiteHeader() {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -64,20 +65,12 @@ export function SiteHeader({ signedIn }: { signedIn: boolean }) {
             <span className="st-top-theme">
               <ThemeSwitch />
             </span>
-            {signedIn ? (
-              <Link href="/home" className="st-btn st-btn-ink">
-                Open Settle
-              </Link>
-            ) : (
-              <>
-                <Link href="/signin" className="st-btn-quiet st-signin">
-                  Sign in
-                </Link>
-                <Link href="/signup" className="st-btn st-btn-ink">
-                  Get your link
-                </Link>
-              </>
-            )}
+            <AppLink href="/home" className="st-btn-quiet st-signin">
+              Sign in
+            </AppLink>
+            <AppLink href="/signup" className="st-btn st-btn-ink">
+              Get your link
+            </AppLink>
             <button ref={button} type="button" className="st-menu-btn" aria-expanded={open} aria-controls="site-menu" onClick={() => setOpen(!open)}>
               {open ? "Close" : "Menu"}
             </button>
@@ -88,13 +81,9 @@ export function SiteHeader({ signedIn }: { signedIn: boolean }) {
         <div className="st-wrap">
           {links}
           <div className="st-mrow">
-            {signedIn ? (
-              <span />
-            ) : (
-              <Link href="/signin" className="st-menu-signin">
-                Sign in
-              </Link>
-            )}
+            <AppLink href="/home" className="st-menu-signin">
+              Sign in
+            </AppLink>
             <ThemeSwitch />
           </div>
         </div>

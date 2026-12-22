@@ -4,8 +4,12 @@ import { expect, test as base, type APIRequestContext, type Page } from "@playwr
 // header through untouched, so each test context gets its own address: the real per-IP limits stay
 // on and tests never share a bucket. The random part keeps repeat runs (inside the one-hour limit
 // window) from reusing the previous run's addresses.
-/** Where the web app is. Default: the local dev server; E2E_BASE_URL points the suite at a running stack (for example Caddy on https://localhost). */
-export const BASE_URL = process.env["E2E_BASE_URL"] ?? "http://localhost:3000";
+/** Where the customer app is. Default: the local server; E2E_BASE_URL points the suite at a running stack (for example Caddy on https://app.localhost). */
+export const BASE_URL = process.env["E2E_BASE_URL"] ?? "http://app.localhost:3000";
+/** The public site: landing page, payment links, receipts. With E2E_BASE_URL set, E2E_SITE_URL names it. */
+export const SITE_URL = process.env["E2E_SITE_URL"] ?? process.env["E2E_BASE_URL"] ?? "http://site.localhost:3000";
+/** The console. Locally on plain localhost, which its passkeys are bound to (ADMIN_RP_ID in playwright.config.ts). */
+export const ADMIN_URL = process.env["E2E_BASE_URL"] ?? "http://localhost:3000";
 /** The e2e database, for the few tests that arrange or inspect state directly. */
 export const E2E_DB_URL = process.env["E2E_DB_URL"] ?? "postgres://settle:settle@localhost:54329/settle_e2e";
 

@@ -1,5 +1,7 @@
-import { BASE_URL, expect, test } from "../helpers";
+import { ADMIN_URL, BASE_URL, expect, test } from "../helpers";
 import { joinAs } from "./console";
+
+test.use({ baseURL: ADMIN_URL });
 
 test("an invited owner joins with a passkey, signs out and signs back in", async ({ page }) => {
   // Signed out, the console sends you to sign in.

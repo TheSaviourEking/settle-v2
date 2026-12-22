@@ -23,8 +23,10 @@ its certificates from Let's Encrypt on the first request:
 | Host | Points at | Used for |
 |---|---|---|
 | `v2-staging.settleme.cash` | the box | staging (V1's staging plan claims `staging.settleme.cash`) |
+| `v2-staging-app.settleme.cash` | the box | the staging customer app |
 | `v2-staging-admin.settleme.cash` | the box | the staging admin console |
 | `v2.settleme.cash` (temporary) | the box | production, until the cutover |
+| `app.settleme.cash` | the box | the production customer app (sign-in and everything behind it) |
 | `admin.settleme.cash` | the box | the production admin console |
 | `settleme.cash` | stays on V1 | moves to the box only at the Phase 10 launch |
 
@@ -117,14 +119,16 @@ cp env/staging.admin.env.example env/staging.admin.env
 chmod 600 .env env/*.env
 ```
 
-`deploy/.env` (interpolation for compose and Caddy; give both checkouts the same four hosts). `scripts/deploy.sh`
-refuses to start, before it fetches or builds anything, when either admin host is missing here or
+`deploy/.env` (interpolation for compose and Caddy; give both checkouts the same six hosts). `scripts/deploy.sh`
+refuses to start, before it fetches or builds anything, when an app or admin host is missing here or
 `env/{environment}.admin.env` does not exist:
 
 | Name | Value |
 |---|---|
 | `STAGING_HOST` | `v2-staging.settleme.cash` |
 | `PROD_HOST` | `v2.settleme.cash` |
+| `STAGING_APP_HOST` | `v2-staging-app.settleme.cash` |
+| `PROD_APP_HOST` | `app.settleme.cash` |
 | `STAGING_ADMIN_HOST` | `v2-staging-admin.settleme.cash` |
 | `PROD_ADMIN_HOST` | `admin.settleme.cash` |
 | `WEB_SENTRY_DSN` | the web project's DSN (optional) |
@@ -254,8 +258,8 @@ the table. To rotate the secret on purpose (every link already sent stops workin
 
 Bootstrap created both Docker networks (`settle-staging`, `settle-production`), so Caddy starts now, **before the
 first deploy** (deploy.sh polls `https://{host}/api/v1/readyz` through it) and with only staging deployed. From the
-production checkout, once its `deploy/.env` has all four hosts (the Caddy compose refuses to start without
-`PROD_ADMIN_HOST` and `STAGING_ADMIN_HOST`), and once all four DNS records point at the box (step 2):
+production checkout, once its `deploy/.env` has all six hosts (the Caddy compose refuses to start without
+any one of them), and once their DNS records point at the box (step 2):
 
 ```sh
 cd /srv/settle/production/repo/deploy/caddy

@@ -1,4 +1,4 @@
-import { BANK, expect, ipHeaders, test, lastCode, newContact, newUsername, BASE_URL } from "./helpers";
+import { BANK, expect, ipHeaders, test, lastCode, newContact, newUsername, BASE_URL, SITE_URL } from "./helpers";
 
 // Every screen at phone width, in both themes: no horizontal scroll. Set SHOTS_DIR to also save screenshots.
 const SHOTS = process.env["SHOTS_DIR"];
@@ -6,7 +6,7 @@ const SHOTS = process.env["SHOTS_DIR"];
 for (const theme of ["light", "dark"] as const) {
   test(`screens fit 400px without sideways scroll (${theme})`, async ({ browser, request }) => {
     const context = await browser.newContext({ viewport: { width: 400, height: 800 }, reducedMotion: "reduce", baseURL: BASE_URL, extraHTTPHeaders: ipHeaders() });
-    await context.addCookies([{ name: "settle_theme", value: theme, url: BASE_URL }]);
+    await context.addCookies([BASE_URL, SITE_URL].map((url) => ({ name: "settle_theme", value: theme, url })));
     const page = await context.newPage();
     const contact = newContact();
 
@@ -17,7 +17,7 @@ for (const theme of ["light", "dark"] as const) {
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${theme}.png`, fullPage: true });
     };
 
-    await page.goto("/");
+    await page.goto(SITE_URL);
     await expect(page.getByRole("heading", { name: /^Get paid by anyone, anywhere\./ })).toBeVisible();
     await check("1-welcome");
 
