@@ -1,4 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono";
+import type { Clock, UnitOfWork } from "@settle/ports";
 import type { AppDeps } from "../types.js";
 import { clientIp } from "./clientIp.js";
 import { ApiError } from "./errors.js";
@@ -28,10 +29,20 @@ export const RATE = {
   kyc: { name: "kyc", limit: 20, windowMs: 60 * 60_000 },
   /** "It wasn't me" presses, per IP: the token is unguessable, this only bounds noise. */
   notMe: { name: "not_me", limit: 20, windowMs: 60 * 60_000 },
+  /**
+   * admin-api's sign-in (`/v1/auth/options` and `/v1/auth/verify`), per IP: every start stores a challenge row, so an
+   * unauthenticated caller is bounded.
+   */
+  adminSignin: { name: "admin_signin", limit: 20, windowMs: 15 * 60_000 },
+  /** admin-api's join routes (`/v1/join/options` and `/v1/join/verify`), per IP, likewise. */
+  adminJoin: { name: "admin_join", limit: 20, windowMs: 15 * 60_000 },
 } as const satisfies Record<string, RateRule>;
 
 /** The caller's normalised address (400 if there is none). Every IP-limited use case receives this. */
-export const ipOf = (c: Context, deps: Pick<AppDeps, "env">): string => clientIp(c, deps.env.trustProxy);
+export const ipOf = (c: Context, deps: { env: Pick<AppDeps["env"], "trustProxy"> }): string => clientIp(c, deps.env.trustProxy);
+
+/** What a per-IP limit needs: the api's and admin-api's deps alike. */
+export type IpLimitDeps = { env: Pick<AppDeps["env"], "trustProxy">; uow: UnitOfWork; clock: Clock };
 
 /**
  * Per-route, per-IP limit on the same `rate_events` table and advisory-lock path the identity
@@ -44,7 +55,7 @@ export const ipOf = (c: Context, deps: Pick<AppDeps, "env">): string => clientIp
 export const RATE_LIMITED_MESSAGE = "Too many requests. Nothing was changed. Try again later.";
 
 export const limitByIp =
-  (deps: Pick<AppDeps, "env" | "uow" | "clock">, rule: RateRule): MiddlewareHandler =>
+  (deps: IpLimitDeps, rule: RateRule): MiddlewareHandler =>
   async (c, next) => {
     const ip = ipOf(c, deps);
     const allowed = await deps.uow.run((r) =>

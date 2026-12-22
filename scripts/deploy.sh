@@ -59,6 +59,28 @@ ENVIRONMENT="$1"
 REF="$2"
 cd "/srv/settle/$ENVIRONMENT/repo"
 
+# Preflight, before anything is fetched or built: what the admin console (admin-api and Caddy's admin hosts)
+# needs on the host. Compose would otherwise fail late, at `run migrate`, on the missing env file.
+# A value as Compose reads it, for this check: CR dropped (a CRLF file), an inline comment and the surrounding blanks
+# cut, then one pair of matching quotes removed, so KEY="" and KEY='' count as empty.
+admin_host() {
+  local v
+  v="$(sed -n "s/^$1=//p" deploy/.env 2>/dev/null | head -1 | tr -d '\r' | sed 's/[[:space:]]#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
+  case "$v" in \"*\") v="${v#\"}"; v="${v%\"}" ;; \'*\') v="${v#\'}"; v="${v%\'}" ;; esac
+  printf '%s' "$v"
+}
+missing=()
+[ -f "deploy/env/$ENVIRONMENT.admin.env" ] || missing+=("deploy/env/$ENVIRONMENT.admin.env (copy deploy/env/$ENVIRONMENT.admin.env.example and fill it in)")
+for key in PROD_ADMIN_HOST STAGING_ADMIN_HOST; do
+  [ -n "$(admin_host "$key")" ] || missing+=("$key in deploy/.env")
+done
+if [ "${#missing[@]}" -gt 0 ]; then
+  echo "deploy: refusing before anything was fetched or built; the admin console needs, on this host:" >&2
+  for m in "${missing[@]}"; do echo "deploy:   - $m" >&2; done
+  echo "deploy: see docs/runbooks/admin.md and docs/runbooks/deploy.md. Nothing was changed." >&2
+  exit 2
+fi
+
 PREVIOUS="$(git rev-parse HEAD)"
 UP=0
 # Before `up -d`: put the checkout back so the tree matches what is running; nothing was recreated.
@@ -118,7 +140,9 @@ cd deploy
 docker network inspect "settle-$ENVIRONMENT" >/dev/null 2>&1 || docker network create "settle-$ENVIRONMENT" >/dev/null
 docker compose -f compose.yml -f compose.$ENVIRONMENT.yml build postgres
 # Migrations first, with the owner connection and the new {env}-{sha} worker image. A failure stops here.
-docker compose -f compose.yml -f compose.$ENVIRONMENT.yml --profile tools run --rm migrate
+# `</dev/null`: `compose run` attaches stdin, and stdin here is the rest of this script (bash -s), so without it
+# the container swallows every line below and the deploy ends, exit 0, with nothing started.
+docker compose -f compose.yml -f compose.$ENVIRONMENT.yml --profile tools run --rm migrate </dev/null
 for app in api worker web; do docker tag "settle-$app:$SETTLE_APP_TAG" "settle-$app:$ENVIRONMENT"; done
 export SETTLE_APP_TAG="$ENVIRONMENT"
 UP=1

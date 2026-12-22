@@ -171,6 +171,10 @@ export const TestKycDocumentResultBody = z
 export const TestKycDecideBody = z.object({ checkId: z.string().uuid(), decision: z.enum(["approve", "reject"]) }).strict();
 /** Fake surface only: how a person with this last name screens. */
 export const TestScreeningPersonBody = z.object({ lastName: z.string().min(1).max(64), result: z.enum(["clear", "review", "blocked"]) }).strict();
+/** Fake surface only: pins an address's token balance on the fake chain, over what its recorded transfers add up to. */
+export const TestChainBalanceBody = z
+  .object({ chain: z.enum(["base", "ethereum", "bsc", "solana"]), address: z.string().min(1).max(128), asset: z.enum(["USDC", "USDT"]), amount: Money })
+  .strict();
 export const TestScreeningBlockBody = z.object({ address: z.string().min(1).max(128) }).strict();
 export const TestTierBody = z.object({ username: z.string().min(1).max(64), tier: z.number().int().min(1).max(3) }).strict();
 export const TestFrozenBody = z.object({ username: z.string().min(1).max(64) }).strict();

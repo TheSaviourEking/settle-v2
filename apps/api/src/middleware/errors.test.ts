@@ -41,6 +41,33 @@ const PHASE5: Array<[string, number]> = [
   ["UPLOAD_INVALID", 422],
 ];
 
+/** Phase 6: reconciliation, adjustments and the admin console. */
+const PHASE6: Array<[string, number]> = [
+  ["ADMIN_SIGNIN_FAILED", 401],
+  ["ADMIN_SESSION_EXPIRED", 401],
+  ["ADMIN_FORBIDDEN", 403],
+  ["ADMIN_SUDO_REQUIRED", 403],
+  ["ADMIN_REASON_REQUIRED", 422],
+  ["ADMIN_REASON_PII", 422],
+  ["ADMIN_INVITE_INVALID", 410],
+  ["ADMIN_LAST_OWNER", 409],
+  ["ADMIN_LAST_PASSKEY", 409],
+  ["RECON_RUNNING", 409],
+  ["RECON_CASE_RESOLVED", 409],
+  ["ADJUSTMENT_SAME_ADMIN", 409],
+  ["ADJUSTMENT_NEEDS_OWNER", 403],
+  ["ADJUSTMENT_NOT_PENDING", 409],
+  ["ADJUSTMENT_INSUFFICIENT", 422],
+  ["ADJUSTMENT_EXPIRED", 410],
+  ["ADJUSTMENT_TOO_LARGE", 422],
+  ["CONFIG_SCHEDULE_PENDING", 409],
+  ["CONFIG_INVALID", 422],
+  ["CONFIG_UNCHANGED", 409],
+  ["CONFIG_CONFIRM_REQUIRED", 422],
+  ["UNFREEZE_REFUSED", 409],
+  ["NOT_FROZEN", 409],
+];
+
 function app(log = vi.fn()) {
   const a = new Hono();
   a.onError(handleError(log));
@@ -50,7 +77,7 @@ function app(log = vi.fn()) {
   const throwing = (code: string) => () => {
     throw new ApiError(code, "msg");
   };
-  for (const code of [...PHASE4.map(([c]) => c), ...PHASE5.map(([c]) => c), "VALIDATION", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "USERNAME_TAKEN", "RATE_LIMITED", "CODE_INVALID", "CODE_EXPIRED", "BANK_ACCOUNT_UNRESOLVED", "PROVIDER_UNAVAILABLE", "PROVIDER_REJECTED", "PAYOUT_DECLINED", "NOTIFY_REJECTED"]) {
+  for (const code of [...PHASE4.map(([c]) => c), ...PHASE5.map(([c]) => c), ...PHASE6.map(([c]) => c), "VALIDATION", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "USERNAME_TAKEN", "RATE_LIMITED", "CODE_INVALID", "CODE_EXPIRED", "BANK_ACCOUNT_UNRESOLVED", "PROVIDER_UNAVAILABLE", "PROVIDER_REJECTED", "PAYOUT_DECLINED", "NOTIFY_REJECTED"]) {
     a.get(`/e/${code}`, throwing(code));
   }
   return { a, log };
@@ -58,7 +85,7 @@ function app(log = vi.fn()) {
 
 describe("error mapping", () => {
   it("every new error code maps to its status", async () => {
-    for (const [code, status] of PHASE5) {
+    for (const [code, status] of [...PHASE5, ...PHASE6]) {
       const res = await app().a.request(`/e/${code}`);
       expect(res.status, code).toBe(status);
     }

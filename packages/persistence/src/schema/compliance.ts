@@ -1,5 +1,5 @@
 import { date, index, integer, pgTable, primaryKey, text, timestamp, unique, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
-import type { CaseKind, CheckKind, CheckPurpose, CheckStatus, RecoveryAttemptStep } from "@settle/ports";
+import type { AuditCategory, CaseKind, CheckKind, CheckPurpose, CheckStatus, RecoveryAttemptStep } from "@settle/ports";
 import { bankAccounts } from "./accounts.js";
 import type { ContactKind } from "./identity.js";
 import { users } from "./identity.js";
@@ -71,6 +71,15 @@ export const opsAudit = pgTable("ops_audit", {
   action: text("action").notNull(),
   subjectId: text("subject_id").notNull(),
   note: text("note"),
+  // 0037 (D17): null on CLI rows, but for `category` on the rows the CLI writes through the application. The app role
+  // may select only the columns above (id to note); these are the admin role's to read.
+  adminId: uuid("admin_id"),
+  category: text("category").$type<AuditCategory>(),
+  target: text("target"),
+  before: text("before"),
+  after: text("after"),
+  requestId: text("request_id"),
+  auth: text("auth"),
 });
 
 export const recoveryAttempts = pgTable("recovery_attempts", {

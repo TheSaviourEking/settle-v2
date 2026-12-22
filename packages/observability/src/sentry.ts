@@ -2,7 +2,7 @@ import * as Sentry from "@sentry/node";
 import type { ErrorReporter } from "@settle/ports";
 import { redact } from "./redact.js";
 
-export const noopReporter: ErrorReporter = { capture: () => {} };
+export const noopReporter: ErrorReporter = { capture: () => {}, message: () => {} };
 
 const DROPPED_HEADERS = new Set(["authorization", "cookie", "set-cookie", "x-settle-ticket", "x-settle-test-key"]);
 /** Any header that names a credential: tickets, tokens, secrets and `*-key` (API, test and idempotency keys). */
@@ -87,7 +87,7 @@ export function scrubTransaction<T extends Sentry.Event>(event: T): T {
 }
 
 export type SentryReporterOptions = {
-  service: "api" | "worker";
+  service: "api" | "worker" | "admin";
   env: string;
   release?: string;
   /** Tests inject one so nothing leaves the process. */
@@ -114,6 +114,10 @@ export function createSentryReporter(dsn: string, opts: SentryReporterOptions): 
         if (context) scope.setExtras(context);
         Sentry.captureException(err);
       });
+    },
+    message(event, context) {
+      // The event is the fingerprint: every occurrence of one alert groups into one issue.
+      Sentry.captureMessage(event, { level: "error", fingerprint: [event], tags: { alert: "true" }, ...(context ? { extra: context } : {}) });
     },
   };
 }

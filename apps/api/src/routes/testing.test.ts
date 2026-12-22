@@ -6,6 +6,7 @@ import { seedMoneyConfig } from "../testing/money.js";
 const TEST_ROUTES: Array<["GET" | "POST", string]> = [
   ["POST", "/v1/_test/chain/emit"],
   ["POST", "/v1/_test/chain/confirm"],
+  ["POST", "/v1/_test/chain/balance"],
   ["GET", "/v1/_test/last-code?contact=ada@example.com"],
   ["POST", "/v1/_test/config/flags"],
   ["POST", "/v1/_test/screening/block"],
@@ -37,6 +38,23 @@ describe("test-only routes with PROVIDERS=fake", () => {
     expect((await api.call("POST", "/v1/_test/chain/confirm", { json: { txHash, n: 12 } })).status).toBe(200);
     expect((await api.call("POST", "/v1/_test/chain/confirm", { json: { txHash: "0xnope", n: 12 } })).status).toBe(404);
     expect((await api.call("POST", "/v1/_test/chain/emit", { json: { to: "x", amount: "-1" } })).status).toBe(400);
+  });
+  it("balance pins an address's balance on the fake chain, over what its transfers add up to", async () => {
+    const to = `0x${"2".repeat(40)}`;
+    const emit = await api.call("POST", "/v1/_test/chain/emit", { json: { to, amount: "50000000" } });
+    const { blockNumber } = (await json(emit)) as { blockNumber: string };
+    const chain = api.composed.services.fakes?.chain;
+    if (!chain) throw new Error("no fake chain");
+    const read = async () => (await chain.tokenBalances("base", [to], BigInt(blockNumber))) as { kind: string; value: Array<{ amount: bigint }> };
+    expect((await read()).value[0]?.amount).toBe(50_000_000n);
+    const res = await api.call("POST", "/v1/_test/chain/balance", { json: { chain: "base", address: to.toUpperCase().replace("0X", "0x"), asset: "USDC", amount: "20000000" } });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ set: true });
+    expect((await read()).value[0]?.amount).toBe(20_000_000n);
+    for (const bad of [{ chain: "mars", address: to, asset: "USDC", amount: "1" }, { chain: "base", address: to, asset: "DAI", amount: "1" }, { chain: "base", address: to, asset: "USDC", amount: "-1" }, { chain: "base", address: to, asset: "USDC", amount: "1", extra: 1 }]) {
+      expect((await api.call("POST", "/v1/_test/chain/balance", { json: bad })).status, JSON.stringify(bad)).toBe(400);
+    }
+    await chain.clearBalances();
   });
 });
 

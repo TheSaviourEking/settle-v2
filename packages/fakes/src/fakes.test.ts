@@ -21,6 +21,8 @@ import {
   memoryStore,
   createFakeFlagOverlay,
   createFakeSanctionsSource,
+  createFakePasskeys,
+  fakePasskey,
   type FakeChain,
 } from "./index.js";
 import {
@@ -30,6 +32,7 @@ import {
   describeOfframpConformance,
   describeWalletProviderConformance,
   kycConformance,
+  passkeysConformance,
   sanctionsSourceConformance,
   screenAddressConformance,
   screenPersonConformance,
@@ -62,6 +65,7 @@ function chainControls(c: () => FakeChain) {
     },
     emitReverted: () => c().emitReverted(),
     failNextLookup: () => c().failNextLookup(),
+    unreadableAddress: async () => `0x${"0".repeat(36)}dead`,
   };
 }
 
@@ -86,6 +90,13 @@ describe("SecretHandoff", () => {
     watched: (chain) => watcher.watched(chain),
   });
 }
+
+// Passkeys are local crypto: the fake is for unit tests only and keeps no state, so it runs once.
+passkeysConformance(() => createFakePasskeys(), "FakePasskeys", {
+  registration: () => ({ response: fakePasskey("cred-1"), challenge: "any", origin: "https://admin.settle.test", rpId: "admin.settle.test" }),
+  assertion: () => ({ response: fakePasskey("cred-1", { counter: 3 }), challenge: "any", origin: "https://admin.settle.test", rpId: "admin.settle.test", signCount: 3 }),
+  assertionWithoutUv: () => ({ response: fakePasskey("cred-1", { counter: 4, uv: false }), challenge: "any", origin: "https://admin.settle.test", rpId: "admin.settle.test" }),
+});
 
 for (const mode of ["memory", "postgres"] as const) {
   describe(`fakes (${mode})`, () => {
@@ -652,6 +663,50 @@ for (const mode of ["memory", "postgres"] as const) {
         expect(r.value.scannedTo).toBe(t.blockNumber);
         const later = await chain.transfersTo("base", [to], t.blockNumber + 1n);
         expect(later.kind === "ok" && later.value.transfers).toEqual([]);
+      });
+    });
+
+    describe("FakeChain tokenBalances", () => {
+      it("the fake reads a wallet's balance from its recorded deposits and transfers out at the pinned block", async () => {
+        const w = addr(41);
+        const other = addr(42);
+        await chain.setHead(9n);
+        await chain.emit({ to: w, amount: usd(100n), blockNumber: 10n });
+        await chain.emit({ from: w, to: other, amount: usd(40n), blockNumber: 12n });
+        const at = async (b: bigint) => {
+          const r = await chain.tokenBalances("base", [w], b);
+          if (r.kind !== "ok") throw new Error("expected ok");
+          return r.value;
+        };
+        expect(await at(9n)).toEqual([{ address: w, asset: "USDC", amount: 0n }]);
+        expect(await at(11n)).toEqual([{ address: w, asset: "USDC", amount: 100n }]);
+        expect(await at(12n)).toEqual([{ address: w, asset: "USDC", amount: 60n }]);
+      });
+      it("setBalance overrides the derived balance and clearBalances restores it", async () => {
+        const w = addr(43);
+        await chain.emit({ to: w, amount: usd(100n) });
+        const head = await chain.head("base");
+        if (head.kind !== "ok") throw new Error("head");
+        const read = async () => {
+          const r = await chain.tokenBalances("base", [w], head.value);
+          return r.kind === "ok" ? r.value[0]?.amount : undefined;
+        };
+        expect(await read()).toBe(100n);
+        await chain.setBalance("base", w, "USDC", usd(7n));
+        expect(await read()).toBe(7n);
+        await chain.setBalance("base", w, "USDC", usd(8n));
+        expect(await read()).toBe(8n);
+        await chain.clearBalances();
+        expect(await read()).toBe(100n);
+        await chain.setBalance("base", w, "USDC", usd(9n));
+        expect(await read()).toBe(9n);
+      });
+      it("an address ending dead is left out, and more than 50 addresses is rejected", async () => {
+        const dead = `0x${"0".repeat(36)}dead`;
+        const r = await chain.tokenBalances("base", [dead, addr(44)], 10n);
+        expect(r).toEqual({ kind: "ok", value: [{ address: addr(44), asset: "USDC", amount: 0n }] });
+        const many = Array.from({ length: 51 }, (_, i) => addr(i + 100));
+        expect((await chain.tokenBalances("base", many, 1n)).kind).toBe("rejected");
       });
     });
 

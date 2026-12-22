@@ -220,6 +220,8 @@ class FakeChain {
   getLogsCalls: Array<{ fromBlock: bigint; toBlock: bigint; recipients: string[] }> = [];
   failNext = false;
   failGetLogsCall: number | null = null;
+  batches: Array<Array<{ id: number; method: string; params: unknown[] }>> = [];
+  hangBatch = false;
 
   private nextLogIndex = 0;
 
@@ -270,7 +272,24 @@ class FakeChain {
       this.failNext = false;
       return json("boom", 500);
     }
-    const req = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
+    const parsed: unknown = JSON.parse(String(init?.body));
+    if (Array.isArray(parsed)) {
+      this.batches.push(parsed as Array<{ id: number; method: string; params: unknown[] }>);
+      if (this.hangBatch) return new Promise<Response>(() => {});
+      return json(
+        (parsed as Array<{ id: number; method: string; params: unknown[] }>).map((item) => {
+          const call = item.params[0] as { to: string; data: string };
+          const address = `0x${call.data.slice(-40)}`;
+          if (address.endsWith("dead")) return { jsonrpc: "2.0", id: item.id, error: { code: -32000, message: "header not found" } };
+          let sum = 0n;
+          for (const tx of this.txs.values())
+            for (const l of tx.logs)
+              if (l.address === call.to && (l.topics[2] ?? "").toLowerCase() === padTopic(address)) sum += BigInt(l.data);
+          return { jsonrpc: "2.0", id: item.id, result: `0x${sum.toString(16).padStart(64, "0")}` };
+        }),
+      );
+    }
+    const req = parsed as { method: string; params: unknown[] };
     if (req.method === "eth_blockNumber") return rpcOk(hex(this.head));
     if (req.method === "eth_getTransactionReceipt") {
       const tx = this.txs.get(String(req.params[0]));
@@ -315,8 +334,111 @@ describeChainObserverConformance(
     failNextLookup: async () => {
       chain.failNext = true;
     },
+    unreadableAddress: async () => `0x${"0".repeat(36)}dead`,
   },
 );
+
+describe("evm observer: tokenBalances", () => {
+  const A = `0x${"11".repeat(20)}`;
+  const B = `0x${"22".repeat(20)}`;
+  const C = `0x${"33".repeat(20)}`;
+  const DEAD = `0x${"0".repeat(36)}dead`;
+
+  it("balances are read at the pinned block", async () => {
+    const c = new FakeChain();
+    c.emitUsdc(A, usd(9_999_498n));
+    const obs = createEvmObserver({ rpc: { base: RPC_URL }, fetch: c.fetch });
+    const r = await obs.tokenBalances("base", [A], 50_000_000n);
+    expect(r).toEqual({ kind: "ok", value: [{ address: A, asset: "USDC", amount: 9_999_498n }] });
+    expect(c.batches).toHaveLength(1);
+    const item = c.batches[0]?.[0];
+    expect(item?.method).toBe("eth_call");
+    expect(item?.params[1]).toBe(`0x${(50_000_000n).toString(16)}`);
+    expect(item?.params[0]).toEqual({ to: USDC, data: `0x70a08231${"0".repeat(24)}${A.slice(2)}` });
+  });
+
+  it("a failed item omits that address and keeps the rest", async () => {
+    const c = new FakeChain();
+    c.emitUsdc(A, usd(5n));
+    const obs = createEvmObserver({ rpc: { base: RPC_URL }, fetch: c.fetch });
+    const r = await obs.tokenBalances("base", [A, DEAD, B], 10n);
+    expect(r).toEqual({
+      kind: "ok",
+      value: [
+        { address: A, asset: "USDC", amount: 5n },
+        { address: B, asset: "USDC", amount: 0n },
+      ],
+    });
+  });
+
+  it("a malformed item result omits that address", async () => {
+    const f: typeof fetch = async (_u, init) => {
+      const sent = JSON.parse(String(init?.body)) as Array<{ id: number }>;
+      return json([
+        { jsonrpc: "2.0", id: sent[0]?.id, result: "0x" },
+        { jsonrpc: "2.0", id: sent[1]?.id, result: "nope" },
+        { jsonrpc: "2.0", id: sent[2]?.id, result: "0x0a" },
+      ]);
+    };
+    const r = await createEvmObserver({ rpc: { base: RPC_URL }, fetch: f }).tokenBalances("base", [A, B, C], 1n);
+    expect(r).toEqual({ kind: "ok", value: [{ address: C, asset: "USDC", amount: 10n }] });
+  });
+
+  it("a batch timeout is unknown", async () => {
+    const c = new FakeChain();
+    c.hangBatch = true;
+    const f: typeof fetch = (u, init) =>
+      new Promise((_res, rej) => {
+        init?.signal?.addEventListener("abort", () => rej(new DOMException("timeout", "TimeoutError")));
+        void c.fetch(u, init);
+      });
+    const obs = createEvmObserver({ rpc: { base: RPC_URL }, fetch: f, timeoutMs: 20 });
+    expect((await obs.tokenBalances("base", [A], 1n)).kind).toBe("unknown");
+  });
+
+  it("a balance scales by the token's decimals (6 -> as-is)", async () => {
+    const token = TOKENS.find((t) => t.chain === "base" && t.asset === "USDC");
+    expect(token?.decimals).toBe(6);
+    const f: typeof fetch = async (_u, init) => {
+      const sent = JSON.parse(String(init?.body)) as Array<{ id: number }>;
+      return json([{ jsonrpc: "2.0", id: sent[0]?.id, result: `0x${(1_234_567n).toString(16).padStart(64, "0")}` }]);
+    };
+    const r = await createEvmObserver({ rpc: { base: RPC_URL }, fetch: f }).tokenBalances("base", [A], 1n);
+    expect(r).toEqual({ kind: "ok", value: [{ address: A, asset: "USDC", amount: 1_234_567n }] });
+  });
+
+  it("more than 50 addresses is rejected before any call", async () => {
+    const c = new FakeChain();
+    const obs = createEvmObserver({ rpc: { base: RPC_URL }, fetch: c.fetch });
+    const many = Array.from({ length: 51 }, (_, i) => `0x${(i + 1).toString(16).padStart(40, "0")}`);
+    const r = await obs.tokenBalances("base", many, 1n);
+    expect(r.kind).toBe("rejected");
+    expect(c.batches).toHaveLength(0);
+    expect((await obs.tokenBalances("base", many.slice(0, 50), 1n)).kind).toBe("ok");
+  });
+
+  it("an unconfigured chain, a bad address or a negative block is rejected", async () => {
+    const obs = createEvmObserver({ rpc: {}, fetch: new FakeChain().fetch });
+    expect((await obs.tokenBalances("base", [A], 1n)).kind).toBe("rejected");
+    const obs2 = createEvmObserver({ rpc: { base: RPC_URL }, fetch: new FakeChain().fetch });
+    expect((await obs2.tokenBalances("base", ["0x12"], 1n)).kind).toBe("rejected");
+    expect((await obs2.tokenBalances("base", [A], -1n)).kind).toBe("rejected");
+  });
+
+  it("parses the recorded batch response", async () => {
+    const rec = JSON.parse(fixture("balanceOf-batch.json")) as { response: unknown };
+    const f: typeof fetch = async () => json(rec.response as object);
+    const addrs = ["0x" + "11".repeat(20), "0x" + "22".repeat(20), "0x" + "33".repeat(20)];
+    const r = await createEvmObserver({ rpc: { base: RPC_URL }, fetch: f }).tokenBalances("base", addrs, 0x2faf080n);
+    expect(r).toEqual({
+      kind: "ok",
+      value: [
+        { address: addrs[0], asset: "USDC", amount: 0x98968an },
+        { address: addrs[1], asset: "USDC", amount: 0n },
+      ],
+    });
+  });
+});
 
 describe("evm observer: transfersTo scanning", () => {
   const addr = (i: number) => `0x${i.toString(16).padStart(40, "0")}`;

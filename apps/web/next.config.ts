@@ -2,6 +2,8 @@ import { withSentryConfig } from "@sentry/nextjs";
 import type { NextConfig } from "next";
 
 const API_ORIGIN = process.env["API_ORIGIN"];
+/** Where the admin console's api runs in development (admin-api, port 4001). Deployed, Caddy routes /api/admin/* on the admin host. */
+const ADMIN_API_ORIGIN = process.env["ADMIN_API_ORIGIN"];
 
 const config: NextConfig = {
   reactStrictMode: true,
@@ -17,8 +19,12 @@ const config: NextConfig = {
   // reverse proxy routes /api/* itself, so with no API_ORIGIN at build time there is no rewrite.
   // The api's PUBLIC_API_PREFIX (default /api/v1) must equal this source prefix and Caddy's handle_path /api/*
   // (deploy/Caddyfile): path-scoped cookies (the recovery cookie) are set with it. Change the three together.
+  // The admin rewrite comes first: /api/admin/v1 must never fall through to the customer api.
   async rewrites() {
-    return API_ORIGIN ? [{ source: "/api/v1/:path*", destination: `${API_ORIGIN}/v1/:path*` }] : [];
+    return [
+      ...(ADMIN_API_ORIGIN ? [{ source: "/api/admin/v1/:path*", destination: `${ADMIN_API_ORIGIN}/v1/:path*` }] : []),
+      ...(API_ORIGIN ? [{ source: "/api/v1/:path*", destination: `${API_ORIGIN}/v1/:path*` }] : []),
+    ];
   },
 };
 

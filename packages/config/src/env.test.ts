@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { loadEnv, loadPiiEnv } from "./env.js";
+import { loadAdminEnv, loadEnv, loadPiiEnv } from "./env.js";
 
 function escrowFixture(bits: number) {
   const { publicKey } = generateKeyPairSync("rsa", { modulusLength: bits });
@@ -358,5 +358,71 @@ describe("identity provider keys", () => {
       expect(loadEnv({ ...prod, ...keys }).kyc, JSON.stringify(keys)).toBeUndefined();
       expect(loadEnv({ ...base, ...keys }).kyc, JSON.stringify(keys)).toBeUndefined();
     }
+  });
+});
+
+describe("the admin service's environment (loadAdminEnv)", () => {
+  const pii = { PII_KEYS: `k1:${Buffer.alloc(32, 1).toString("base64")}`, PII_KEY_CURRENT: "k1" };
+  const admin: Src = {
+    NODE_ENV: "production",
+    SETTLE_ENV: "local",
+    EMAIL_PROVIDER: "fake",
+    DATABASE_ADMIN_URL: "postgres://settle_admin_login:x@localhost:5432/settle",
+    ADMIN_ORIGIN: "https://admin.settle.test/",
+    ADMIN_RP_ID: "admin.settle.test",
+  };
+  const stagingAdmin: Src = { ...admin, SETTLE_ENV: "staging", EMAIL_PROVIDER: "brevo", BREVO_API_KEY: "bk", BREVO_FROM_EMAIL: "x@settle.test", TRUST_PROXY: "true", ...pii };
+  const errorOf = (f: () => unknown): string => {
+    try {
+      f();
+    } catch (e) {
+      return (e as Error).message;
+    }
+    return "";
+  };
+
+  it("loads its own keys, with port 4001 by default and the origin normalised", () => {
+    const e = loadAdminEnv(admin);
+    expect(e).toMatchObject({ settleEnv: "local", databaseAdminUrl: admin["DATABASE_ADMIN_URL"], adminOrigin: "https://admin.settle.test", adminRpId: "admin.settle.test", adminApiPort: 4001 });
+    expect(loadAdminEnv({ ...admin, ADMIN_API_PORT: "4555" }).adminApiPort).toBe(4555);
+    expect(loadAdminEnv(stagingAdmin).brevo).toMatchObject({ apiKey: "bk", fromEmail: "x@settle.test" });
+  });
+
+  it("the admin env refuses any DATABASE_APP_URL", () => {
+    const msg = errorOf(() => loadAdminEnv({ ...admin, DATABASE_APP_URL: "postgres://settle_app_login:secret-pw@localhost/settle" }));
+    expect(msg).toContain("DATABASE_APP_URL");
+    expect(msg).not.toContain("secret-pw");
+    expect(errorOf(() => loadAdminEnv({ ...admin, DATABASE_APP_URL: "" }))).toContain("DATABASE_APP_URL");
+  });
+
+  it("the customer api env schema has no admin database key", () => {
+    const msg = errorOf(() => loadEnv({ ...base, DATABASE_ADMIN_URL: "postgres://settle_admin_login:secret-pw@localhost/settle" }));
+    expect(msg).toContain("DATABASE_ADMIN_URL");
+    expect(msg).not.toContain("secret-pw");
+  });
+
+  it("needs its database, origin and RP id, and the RP id is the origin's host exactly (D28)", () => {
+    for (const k of ["DATABASE_ADMIN_URL", "ADMIN_ORIGIN", "ADMIN_RP_ID"]) expect(errorOf(() => loadAdminEnv(without(admin, k))), k).toContain(k);
+    expect(errorOf(() => loadAdminEnv({ ...admin, ADMIN_RP_ID: "other.test" }))).toContain("ADMIN_RP_ID");
+    // A parent domain would let any sibling host ask for these passkeys.
+    expect(errorOf(() => loadAdminEnv({ ...admin, ADMIN_RP_ID: "settle.test" }))).toContain("ADMIN_RP_ID");
+    expect(loadAdminEnv({ ...admin, ADMIN_ORIGIN: "https://admin.settle.test:8443" }).adminRpId).toBe("admin.settle.test");
+  });
+
+  it("requires the PII keys, TRUST_PROXY and an https origin on staging and production", () => {
+    const noPii = errorOf(() => loadAdminEnv(without(stagingAdmin, "PII_KEYS", "PII_KEY_CURRENT")));
+    expect(noPii).toContain("PII_KEYS");
+    expect(noPii).toContain("PII_KEY_CURRENT");
+    expect(errorOf(() => loadAdminEnv(without(stagingAdmin, "TRUST_PROXY")))).toContain("TRUST_PROXY");
+    expect(errorOf(() => loadAdminEnv({ ...stagingAdmin, ADMIN_ORIGIN: "http://admin.settle.test" }))).toContain("ADMIN_ORIGIN");
+    expect(loadAdminEnv(admin).piiKeys).toEqual({ current: "", keys: {}, order: [] });
+  });
+
+  it("checks the email routing like the api: production refuses fake and none, a sender needs its keys", () => {
+    const prodAdmin = { ...stagingAdmin, SETTLE_ENV: "production" };
+    expect(loadAdminEnv(prodAdmin).settleEnv).toBe("production");
+    for (const p of ["fake", "none"]) expect(errorOf(() => loadAdminEnv({ ...prodAdmin, EMAIL_PROVIDER: p }))).toContain("EMAIL_PROVIDER");
+    expect(errorOf(() => loadAdminEnv(without(stagingAdmin, "BREVO_API_KEY")))).toContain("BREVO_API_KEY");
+    expect(errorOf(() => loadAdminEnv({ ...stagingAdmin, EMAIL_FALLBACK: "brevo" }))).toContain("EMAIL_FALLBACK");
   });
 });

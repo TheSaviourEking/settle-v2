@@ -181,7 +181,7 @@ describe("transfers in activity", () => {
     const { handleDepositHint } = await import("@settle/application");
     const quiet = { info: () => {}, warn: () => {}, error: () => {}, child: () => quiet };
     expect(
-      await handleDepositHint({ uow: s.uow, clock: s.clock, observer: f.chain, random: s.random, payable: s.payable, log: quiet, reporter: { capture: () => {} } }, { chain: "base", txHash: e.txHash, firstSeenAt: s.clock.now() }),
+      await handleDepositHint({ uow: s.uow, clock: s.clock, observer: f.chain, random: s.random, payable: s.payable, log: quiet, reporter: { capture: () => {}, message: () => {} } }, { chain: "base", txHash: e.txHash, firstSeenAt: s.clock.now() }),
     ).toBe("credited");
     await api.t.owner`update deposits set transfer_id = ${transferId} where tx_hash = ${e.txHash}`;
     await api.t.owner`update receipts set transfer_id = ${transferId} where deposit_id = (select id from deposits where tx_hash = ${e.txHash})`;

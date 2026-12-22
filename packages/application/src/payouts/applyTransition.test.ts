@@ -20,7 +20,7 @@ const log: Logger = {
   error: (event, f) => void logs.push({ event, ...f }),
   child: () => log,
 };
-const reporter: ErrorReporter = { capture: (_e, ctx) => void captured.push(ctx) };
+const reporter: ErrorReporter = { capture: (_e, ctx) => void captured.push(ctx), message: () => {} };
 const ctx = (over: Partial<TransitionContext> = {}): TransitionContext => ({ now: new FixedClock(NOW).now(), alerts: [], ...over });
 const deps = () => ({ uow: t.uow, log, reporter });
 

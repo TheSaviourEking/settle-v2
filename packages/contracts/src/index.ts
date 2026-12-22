@@ -9,3 +9,4 @@ export * from "./notifications.js";
 export * from "./config.js";
 export * from "./payouts.js";
 export * from "./transfers.js";
+export * from "./admin.js";

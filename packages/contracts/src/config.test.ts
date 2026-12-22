@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONFIG_SHAPES, limitsConflictWithRisk } from "./config.js";
+import { CONFIG_READ_SHAPES, CONFIG_SHAPES, limitsConflictWithRisk } from "./config.js";
 
 describe("CONFIG_SHAPES", () => {
   it("rejects unknown keys and out-of-range or malformed values", () => {
@@ -144,5 +144,38 @@ describe("sanctions list settings", () => {
     expect(ok({ sanctionsMaxDropPct: 0 })).toBe(false);
     expect(ok({ sanctionsMaxDropPct: 101 })).toBe(false);
     expect(ok({ sanctionsMaxDropPct: 20.5 })).toBe(false);
+  });
+});
+
+describe("reconciliation and adjustment settings", () => {
+  const RECON = { reconInfoBelowUsd: "1.00", reconStuckSeconds: 1800, reconPayoutFeeAllowanceUsd: "0.50", adjustmentOwnerAboveUsd: "100.00", adjustmentMaxUsd: "10000.00" };
+  const ok = (patch: object) => CONFIG_SHAPES.risk_settings.safeParse({ ...risk, ...patch }).success;
+
+  it("adjustmentMaxUsd must be at least adjustmentOwnerAboveUsd", () => {
+    expect(ok({ adjustmentOwnerAboveUsd: "100.00", adjustmentMaxUsd: "100.00" })).toBe(true);
+    expect(ok({ adjustmentOwnerAboveUsd: "100.00", adjustmentMaxUsd: "99.99" })).toBe(false);
+  });
+
+  it("bounds the recon keys", () => {
+    expect(ok({ reconStuckSeconds: 299 })).toBe(false);
+    expect(ok({ reconStuckSeconds: 300 })).toBe(true);
+    expect(ok({ reconStuckSeconds: 86_401 })).toBe(false);
+    expect(ok({ reconInfoBelowUsd: "0.00" })).toBe(false);
+    expect(ok({ reconPayoutFeeAllowanceUsd: "0" })).toBe(false);
+  });
+
+  it("a risk_settings value without the recon keys parses with the seeded defaults", () => {
+    for (const shape of [CONFIG_SHAPES.risk_settings, CONFIG_READ_SHAPES.risk_settings]) {
+      expect(shape.parse(risk)).toMatchObject(RECON);
+      // A stored key wins.
+      expect(shape.parse({ ...risk, reconStuckSeconds: 600, adjustmentMaxUsd: "500.00" })).toMatchObject({ ...RECON, reconStuckSeconds: 600, adjustmentMaxUsd: "500.00" });
+    }
+  });
+
+  it("a risk_settings version stored before 0035 reads the seeded recon defaults", () => {
+    const { sanctionsMinAddresses, sanctionsMaxDropPct, ...before } = risk;
+    void [sanctionsMinAddresses, sanctionsMaxDropPct];
+    const read = CONFIG_READ_SHAPES.risk_settings.parse(before);
+    expect(read).toMatchObject({ ...RECON, sanctionsMinAddresses: 1000 });
   });
 });

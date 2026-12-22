@@ -6,6 +6,8 @@ export type AccountKind =
   | "settle_network_costs"
   | "settle_fee_wallet"
   | "settle_asset_conversion"
+  | "settle_suspense"
+  | "settle_losses"
   | "external";
 
 export type NormalSide = "debit" | "credit";

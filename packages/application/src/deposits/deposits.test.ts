@@ -59,7 +59,7 @@ const deps = (over: Partial<DepositDeps> = {}): DepositDeps => ({
   random: cryptoRandom,
   payable: [{ chain: "base", asset: "USDC" }],
   log: quietLog,
-  reporter: { capture: () => {} },
+  reporter: { capture: () => {}, message: () => {} },
   ...over,
 });
 const pollDeps = (over: Partial<PollDeps> = {}): PollDeps => ({ uow: t.uow, clock, observer: chain, ...over });
@@ -71,6 +71,7 @@ const observerWith = (over: Partial<ChainObserver>): ChainObserver => ({
   txReceipt: (c, h) => chain.txReceipt(c, h),
   transfersInTx: (c, h) => chain.transfersInTx(c, h),
   transfersTo: (c, a, f) => chain.transfersTo(c, a, f),
+  tokenBalances: (c, a, b) => chain.tokenBalances(c, a, b),
   ...over,
 });
 const balance = (userId: string) => t.uow.run((r) => r.ledger.balance(userAvailable(userId)));
@@ -158,6 +159,7 @@ describe("handleDepositHint", () => {
       head: chain.head.bind(chain),
       txReceipt: chain.txReceipt.bind(chain),
       transfersTo: chain.transfersTo.bind(chain),
+      tokenBalances: chain.tokenBalances.bind(chain),
       transfersInTx: async (c, h) => {
         const r = await chain.transfersInTx(c, h);
         if (r.kind !== "ok" || r.value === "not_found") return r;
@@ -307,6 +309,7 @@ describe("handleDepositHint", () => {
       head: chain.head.bind(chain),
       txReceipt: chain.txReceipt.bind(chain),
       transfersTo: chain.transfersTo.bind(chain),
+      tokenBalances: chain.tokenBalances.bind(chain),
       transfersInTx: async (c, h) => {
         const r = await chain.transfersInTx(c, h);
         if (r.kind !== "ok" || r.value === "not_found") return r;
@@ -622,7 +625,7 @@ describe("the receive threshold (D8, D20): flagged, never held", () => {
     };
     const reported: unknown[] = [];
     const e = await confirmed(ADA_ADDR, parseUsd("1500"));
-    expect(await handleDepositHint(deps({ uow: broken, reporter: { capture: (err) => void reported.push(err) } }), hint(e.txHash))).toBe("credited");
+    expect(await handleDepositHint(deps({ uow: broken, reporter: { capture: (err) => void reported.push(err), message: () => {} } }), hint(e.txHash))).toBe("credited");
     expect(await balance(ADA)).toBe(parseUsd("1500"));
     expect(await cases()).toEqual([]);
     expect(reported).toHaveLength(1);
@@ -640,6 +643,7 @@ describe("pollDeposits", () => {
       head: inner.head.bind(inner),
       transfersInTx: inner.transfersInTx.bind(inner),
       txReceipt: inner.txReceipt.bind(inner),
+      tokenBalances: inner.tokenBalances.bind(inner),
       transfersTo: async (c, addresses, fromBlock) => {
         calls.push({ addresses: [...addresses].sort(), fromBlock });
         return inner.transfersTo(c, addresses, fromBlock);

@@ -21,8 +21,8 @@ import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
 import { renderNotification } from "@settle/contracts";
 import { createFakeBanks, createFakeChain, createFakeFlagOverlay, createFakeKyc, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeUsers, createFakeVault, createFakeWallet } from "@settle/fakes";
 import { assertSharedSecret, createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
-import { loggerFromEnv } from "@settle/observability";
-import type { BankDirectory, Clock, EmailSender, KycProvider, Logger, Notifier, OfframpProvider, ScreeningProvider, SmsSender, WalletProvider } from "@settle/ports";
+import { observabilityFromEnv } from "@settle/observability";
+import type { BankDirectory, Clock, EmailSender, ErrorReporter, KycProvider, Logger, Notifier, OfframpProvider, ScreeningProvider, SmsSender, WalletProvider } from "@settle/ports";
 import type { Hono } from "hono";
 import { createApp } from "./app.js";
 import { systemClock, systemRandom } from "./system.js";
@@ -40,6 +40,8 @@ export type ComposeOptions = {
   clock?: Clock;
   log?: (message: string, err: unknown) => void;
   logger?: Logger;
+  /** Tests: the error reporter behind the default logger. Default: Sentry when SENTRY_DSN is set. */
+  reporter?: ErrorReporter;
   /** Tests: the HTTP client of every HTTP provider adapter. Default: the global fetch. */
   fetch?: typeof fetch;
 };
@@ -97,7 +99,10 @@ function need<T>(v: T | undefined, what: string): T {
   return v;
 }
 
-function emailSender(name: Env["email"]["fallback"], env: Env, log: Logger, http: HttpOpt): EmailSender {
+/** The keys a real email sender reads: the api's Env and admin-api's AdminEnv both carry them. */
+type EmailEnv = { ses: Env["ses"]; zeptomail: Env["zeptomail"]; brevo: Pick<NonNullable<Env["brevo"]>, "apiKey" | "fromEmail" | "fromName"> | undefined };
+
+function emailSender(name: Env["email"]["fallback"], env: EmailEnv, log: Logger, http: HttpOpt): EmailSender {
   switch (name) {
     case "ses":
       return createSesEmail({ ...need(env.ses, "SES_ACCESS_KEY_ID, SES_SECRET_ACCESS_KEY or SES_FROM_EMAIL"), log });
@@ -158,13 +163,28 @@ function buildChannels(env: Env, fake: () => Notifier, log: Logger, http: HttpOp
 }
 
 /**
+ * Email only, routed as the api routes it (primary, then the fallback); SMS is unconfigured. For admin-api, whose
+ * invites are emailed directly (D29). `fake` goes to the fake notifier, `none` fails closed. Lives here because this
+ * is the composition root that may name a provider.
+ */
+export function emailOnlyNotifier(env: EmailEnv & { email: Env["email"] }, db: Db, log: Logger, http: HttpOpt = {}): Notifier {
+  if (env.email.primary === "fake") return createFakeNotifier({ db });
+  return createRoutedNotifier({
+    email: emailSender(env.email.primary, env, log, http),
+    ...(env.email.fallback !== "none" ? { emailFallback: emailSender(env.email.fallback, env, log, http) } : {}),
+    sms: unconfiguredSms,
+    render: renderNotification,
+  });
+}
+
+/**
  * The composition root: the only place that names a provider. Each capability is its fake
  * (PROVIDERS=fake) or its real adapter. It never creates the fake schema (`migrate --with-fakes`
  * does), so the api never holds the owner connection.
  */
 export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Composed> {
   assertComposable(env);
-  const logger = opts.logger ?? loggerFromEnv("api", env);
+  const logger = opts.logger ?? observabilityFromEnv("api", env, opts.reporter ? { reporter: opts.reporter } : {}).log;
   const http: HttpOpt = opts.fetch ? { fetch: opts.fetch } : {};
   const db = opts.db ?? createDb(env.databaseAppUrl);
   // The api builds the "It wasn't me" link token's hash and the worker the link: both must hold the same secret.

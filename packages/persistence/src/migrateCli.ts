@@ -1,4 +1,4 @@
-import { appPasswordFrom } from "./appPassword.js";
+import { adminPasswordFrom, appPasswordFrom } from "./appPassword.js";
 import { migrateFakes } from "./fakeSchema.js";
 import { migrate } from "./migrate.js";
 
@@ -28,7 +28,9 @@ export async function runMigrator(
   if (withFakes && settleEnv === "production") throw new Error("--with-fakes is refused when SETTLE_ENV=production");
   if (withFakes && !settleEnv) throw new Error("--with-fakes needs SETTLE_ENV (local, ci or staging)");
   const appPassword = appPasswordFrom(env);
-  const applied = await migrate(url, { appPassword, ...(opts.rotatePassword !== undefined ? { rotatePassword: opts.rotatePassword } : {}) });
+  // Required like DATABASE_APP_PASSWORD; refused before anything is applied.
+  const adminPassword = adminPasswordFrom(env);
+  const applied = await migrate(url, { appPassword, adminPassword, ...(opts.rotatePassword !== undefined ? { rotatePassword: opts.rotatePassword } : {}) });
   if (withFakes) await migrateFakes(url);
   return `${applied.length ? `applied: ${applied.join(", ")}` : "up to date"}${withFakes ? " (fake schema ready)" : ""}`;
 }

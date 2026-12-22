@@ -1,10 +1,13 @@
+import { RECON_PASS_TIMEOUT_MS } from "@settle/application";
 import { createHealthTracker, type HealthLoop, type HealthTracker } from "./health.js";
 import { runRetentionOnce } from "./loops/retention.js";
 import { runChainPollOnce } from "./loops/chainPoll.js";
 import { runOutboxOnce } from "./loops/outbox.js";
 import { createKycPoll } from "./loops/kycPoll.js";
+import { createMonitors } from "./loops/monitors.js";
 import { createSanctionsRefresh, SANCTIONS_PASS_TIMEOUT_MS } from "./loops/sanctions.js";
 import { createPayoutPoll } from "./loops/payoutPoll.js";
+import { createReconTick } from "./loops/recon.js";
 import { createTransferPoll } from "./loops/transferPoll.js";
 import { HandlerTimeout, withTimeout } from "./timeout.js";
 import { errorName } from "./log.js";
@@ -52,7 +55,7 @@ export type Worker = {
   stop(): Promise<void>;
 };
 
-/** Starts the outbox, chain poll, payout poll, transfer poll, document poll, sanctions and retention loops immediately. Closing the database and exiting is the caller's job (main.ts). */
+/** Starts the outbox, chain poll, payout poll, transfer poll, document poll, sanctions, monitors, recon and retention loops (recon after one tick). Closing the database and exiting is the caller's job (main.ts). */
 export function createWorker(deps: WorkerDeps): Worker {
   let stopping = false;
   /** Aborted by stop(): work that can be cut short (the sanctions list download) ends at once. */
@@ -75,6 +78,9 @@ export function createWorker(deps: WorkerDeps): Worker {
   const payoutMs = deps.payoutPollIntervalMs ?? DEFAULTS.payoutPollIntervalMs;
   const kycMs = deps.kycPollIntervalMs ?? DEFAULTS.kycPollIntervalMs;
   const sanctionsMs = deps.sanctionsIntervalMs ?? DEFAULTS.sanctionsIntervalMs;
+  const monitorsMs = deps.monitorsIntervalMs ?? DEFAULTS.monitorsIntervalMs;
+  const reconTickMs = deps.reconTickMs ?? DEFAULTS.reconTickMs;
+  const reconSlotMs = (deps.reconSlotMinutes ?? DEFAULTS.reconSlotMinutes) * 60_000;
   const health = createHealthTracker(deps.clock, {
     // One slow handler (or RPC scan, bounded by the handler timeout) must not flip /healthz to 503.
     outbox: 3 * outboxMs + handlerMs,
@@ -84,6 +90,9 @@ export function createWorker(deps: WorkerDeps): Worker {
     kyc: 3 * kycMs + handlerMs,
     // About 3 h: red long before the stored list's 48 h limit makes withdrawals fail closed.
     sanctions: 3 * sanctionsMs + SANCTIONS_PASS_TIMEOUT_MS,
+    monitors: 3 * monitorsMs + handlerMs,
+    // It beats on every tick, idle or not; a run holds the loop for up to its 10-minute deadline.
+    recon: 3 * reconSlotMs + RECON_PASS_TIMEOUT_MS,
   });
   const writeHeartbeat = createHeartbeat(deps, deps.heartbeatWriteMs ?? DEFAULTS.heartbeatWriteMs);
   /** The in-memory tracker ticks on every call; the heartbeat row is written at most every 15 s. */
@@ -125,7 +134,7 @@ export function createWorker(deps: WorkerDeps): Worker {
    * pass that finished cleanly, in time, beats.
    */
   const pollEvery = (
-    name: "payouts" | "transfers" | "kyc" | "sanctions",
+    name: "payouts" | "transfers" | "kyc" | "sanctions" | "monitors",
     event: string,
     poll: () => Promise<boolean>,
     everyMs: number = payoutMs,
@@ -158,6 +167,26 @@ export function createWorker(deps: WorkerDeps): Worker {
   const kycLoop = pollEvery("kyc", "kyc.poll", createKycPoll(deps), kycMs);
   // The sanctions list: at start-up, then hourly. A pass that is cut short by stop() or fails withholds the beat.
   const sanctionsLoop = pollEvery("sanctions", "sanctions.refresh", createSanctionsRefresh(deps, stopper.signal), sanctionsMs, SANCTIONS_PASS_TIMEOUT_MS);
+  // Ops monitors: at start-up, then every 15 minutes.
+  const monitorsLoop = pollEvery("monitors", "monitors.run", createMonitors(deps), monitorsMs);
+
+  /**
+   * Reconciliation (D5): every `reconTickMs` (30 s), a requested run or a due quarter-hour one. The first tick waits one
+   * interval, so a worker that starts and stops at once never begins a 10-minute run. stop() cuts a run short (it ends
+   * `failed`); a tick that throws withholds the beat.
+   */
+  const reconTick = createReconTick(deps, stopper.signal);
+  const reconLoop = async (): Promise<void> => {
+    while (!stopping) {
+      await sleep(reconTickMs);
+      if (stopping) break;
+      try {
+        if (await reconTick()) await beat("recon");
+      } catch (e) {
+        deps.log.error("recon.tick", { outcome: "error", errorName: errorName(e) }, e);
+      }
+    }
+  };
 
   const retentionLoop = async (): Promise<void> => {
     while (!stopping) {
@@ -167,7 +196,7 @@ export function createWorker(deps: WorkerDeps): Worker {
     }
   };
 
-  const running = Promise.all([outboxLoop(), pollLoop(), payoutLoop(), transferLoop(), kycLoop(), sanctionsLoop(), retentionLoop()]);
+  const running = Promise.all([outboxLoop(), pollLoop(), payoutLoop(), transferLoop(), kycLoop(), sanctionsLoop(), monitorsLoop(), reconLoop(), retentionLoop()]);
   return {
     health,
     async stop() {

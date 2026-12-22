@@ -1,6 +1,6 @@
 import { newId, ok, type Outcome } from "@settle/contracts";
 import { missingTier2Ids, namesMatch, tierFor } from "@settle/domain";
-import type { CaseKind, CheckKind, Clock, DocumentCursor, IdentityCheck, KycProvider, Logger, PendingDocument, RecoveryAttempt, Repos, ScreeningProvider, UnitOfWork } from "@settle/ports";
+import type { AuditRow, CaseKind, CheckKind, Clock, DocumentCursor, IdentityCheck, KycProvider, Logger, PendingDocument, RecoveryAttempt, Repos, ScreeningProvider, UnitOfWork } from "@settle/ports";
 import { isId } from "../links/links.js";
 import { refuse } from "../payouts/refusal.js";
 import { NOTIFY_COMPLIANCE, type CompliancePayload } from "./notices.js";
@@ -26,8 +26,10 @@ type Check = Pick<IdentityCheck, "id" | "userId" | "purpose">;
 type RefusedKind = NonNullable<Extract<CompliancePayload, { template: "verification_review" }>["refusedKind"]>;
 /** A pending document as the poll reads it: always a document. */
 const asDocument = (d: PendingDocument): Check & { kind: CheckKind } => ({ ...d, kind: "document" });
-/** Who decided, for the case and the audit: a person (`audit`) or the poll. */
-type By = { actor: string; note: string | null; audit: string | null };
+/** What a console decision adds to its audit row (D17): the admin, the request, how they signed in, the category. */
+export type DecisionAudit = Pick<AuditRow, "adminId" | "requestId" | "auth" | "category">;
+/** Who decided, for the case and the audit: a person (`audit`, with `extra` from the console) or the poll. */
+type By = { actor: string; note: string | null; audit: string | null; extra?: DecisionAudit };
 const byPoll: By = { actor: POLL_ACTOR, note: null, audit: null };
 
 /** What a recovery document may be matched and completed against (D11, pre-flight C7), or null: reject it. */
@@ -41,7 +43,7 @@ async function recoveryTarget(r: Repos, c: Check): Promise<{ attempt: RecoveryAt
 }
 
 /** The case kinds about one check (for a Tier 2 try, its anchor): one decision closes them all. */
-const REVIEW_KINDS: ReadonlySet<CaseKind> = new Set(["document_review", "person_screen", "id_review"]);
+export const REVIEW_KINDS: ReadonlySet<CaseKind> = new Set(["document_review", "person_screen", "id_review"]);
 
 /** Closes the user's open review cases about this check and, for a person's decision, writes its audit row. */
 async function closeCasesOf(r: Repos, c: Check, by: By, at: Date): Promise<void> {
@@ -50,7 +52,7 @@ async function closeCasesOf(r: Repos, c: Check, by: By, at: Date): Promise<void>
       if (k.subjectId === c.id && REVIEW_KINDS.has(k.kind)) await r.compliance.closeCase(k.id, by.actor, by.note, at);
     }
   }
-  if (by.audit) await r.compliance.audit({ at, actor: by.actor, action: by.audit, subjectId: c.id, note: by.note });
+  if (by.audit) await r.compliance.audit({ ...by.extra, at, actor: by.actor, action: by.audit, subjectId: c.id, note: by.note });
 }
 
 async function enqueueNotice(r: Repos, key: string, payload: CompliancePayload, at: Date): Promise<void> {
@@ -297,13 +299,13 @@ export async function settleCheck(
   deps: SettleCheckDeps,
   checkId: string,
   decision: "approve" | "reject",
-  by: { actor: string; note: string | null },
+  by: { actor: string; note: string | null; audit?: DecisionAudit },
 ): Promise<Outcome<{ status: "approved" | "matched" | "rejected" }>> {
   if (!isId(checkId)) return notFound();
   const given = await deps.uow.run((r) => r.compliance.checkById(checkId));
   if (!given) return notFound();
   const action = `kyc:decide:${decision}`;
-  const who: By = { actor: by.actor, note: by.note, audit: action };
+  const who: By = { actor: by.actor, note: by.note, audit: action, ...(by.audit ? { extra: by.audit } : {}) };
   const idCheck = given.kind === "bvn" || given.kind === "nin";
   // A Tier 2 try is decided once, on its anchor, whichever of its rows was named.
   const found = idCheck ? await deps.uow.run((r) => tier2TryOf(r, given.id)) : null;

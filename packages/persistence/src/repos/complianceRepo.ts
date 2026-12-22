@@ -167,6 +167,17 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
         .limit(limit);
     },
 
+    async bvnOutcomesSince(since) {
+      const [row] = await tx
+        .select({
+          answered: sql<number>`count(*)::int`,
+          notFound: sql<number>`(count(*) filter (where ${identityChecks.status} = 'not_found'))::int`,
+        })
+        .from(identityChecks)
+        .where(and(eq(identityChecks.kind, "bvn"), gte(identityChecks.createdAt, since), sql`${identityChecks.status} <> 'pending'`));
+      return { answered: row?.answered ?? 0, notFound: row?.notFound ?? 0 };
+    },
+
     async checkById(id) {
       if (!UUID.test(id)) return null;
       const [row] = await tx.select().from(identityChecks).where(eq(identityChecks.id, id));
@@ -262,7 +273,22 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
     },
 
     async audit(row) {
-      await tx.insert(opsAudit).values({ id: newId(), ...row });
+      // Column by column: a caller's wider actor (an AdminActor's role, name or session) never reaches the row.
+      await tx.insert(opsAudit).values({
+        id: newId(),
+        at: row.at,
+        actor: row.actor,
+        action: row.action,
+        subjectId: row.subjectId,
+        note: row.note,
+        adminId: row.adminId ?? null,
+        category: row.category ?? null,
+        target: row.target ?? null,
+        before: row.before ?? null,
+        after: row.after ?? null,
+        requestId: row.requestId ?? null,
+        auth: row.auth ?? null,
+      });
     },
 
     async audited(action, subjectId) {
@@ -273,6 +299,14 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
         .where(and(or(eq(opsAudit.action, action), sql`starts_with(${opsAudit.action}, ${`${action}:`})`), eq(opsAudit.subjectId, subjectId)))
         .limit(1);
       return rows.length === 1;
+    },
+
+    async lastAuditAt(action, subjectId) {
+      const [row] = await tx
+        .select({ at: sql<Date | string | null>`max(${opsAudit.at})` })
+        .from(opsAudit)
+        .where(and(eq(opsAudit.action, action), eq(opsAudit.subjectId, subjectId)));
+      return row?.at ? new Date(row.at) : null;
     },
 
     async markLimitNotice(userId, day, kind) {

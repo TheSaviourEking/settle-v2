@@ -239,6 +239,16 @@ export interface ChainObserver {
     addresses: string[],
     fromBlock: bigint,
   ): Promise<Outcome<{ transfers: ObservedTransfer[]; scannedTo: bigint }>>;
+  /**
+   * The on-chain balance of every enabled token for `chain`, for each of `addresses`, read at `atBlock`.
+   * One entry per address and token that was read. An address that could not be read is MISSING from
+   * `ok`, never reported as 0. At most 50 addresses per call (more is `rejected`).
+   */
+  tokenBalances(
+    chain: Chain,
+    addresses: string[],
+    atBlock: bigint,
+  ): Promise<Outcome<Array<{ address: string; asset: Asset; amount: Usd }>>>;
 }
 
 export interface BankDirectory {
@@ -272,6 +282,45 @@ export interface EmailSender {
 
 export interface SmsSender {
   send(m: { to: string; text: string }): Promise<Outcome<void>>;
+}
+
+/**
+ * WebAuthn ceremonies for the admin console (D14: passkeys only). `userVerification` is always `"required"`,
+ * credentials are discoverable and attestation is `"none"`. A response without the UV flag is
+ * `rejected("UV_REQUIRED")`; any other bad response is `rejected` with a short code. The application reads the
+ * credential id from a response's standard `id` field. Nothing here logs: a public key,
+ * challenge or response never leaves the call.
+ *
+ * The one exception to "every port call returns `Outcome`": the two `*Options` calls are local crypto and cannot be
+ * `unknown`, so they return plain promises. The verify calls are local too and never answer `unknown`. This is not a
+ * provider, so the real adapter (`@settle/adapter-webauthn`) is used in every mode; the fake is for unit tests only.
+ */
+export interface PasskeyVerifier {
+  /** `user.id` is the admin's id; it comes back as the assertion's `userHandle`. `exclude` lists credential ids (base64url). */
+  registrationOptions(i: {
+    rpId: string;
+    rpName: "Settle Admin";
+    user: { id: string; name: string; displayName: string };
+    exclude: string[];
+  }): Promise<{ options: unknown; challenge: string }>;
+  verifyRegistration(i: { response: unknown; challenge: string; origin: string; rpId: string }): Promise<
+    Outcome<{ credentialId: string; publicKey: Uint8Array; signCount: number; transports: string[]; attachment: "platform" | "cross-platform" | null }>
+  >;
+  /** With no `allow`, any discoverable credential of the RP may answer (sign-in). */
+  authenticationOptions(i: { rpId: string; allow?: string[] }): Promise<{ options: unknown; challenge: string }>;
+  /**
+   * Checks the assertion against the stored credential (`credential.signCount` is the stored counter). Only once the
+   * signature verifies, a counter that does not increase while either counter is non-zero (a cloned key, D14) is
+   * `rejected("COUNTER_REGRESSED")`; the caller alerts on it. `signCount` is the authenticator's new counter and
+   * `userHandle` the `user.id` given at registration (null when the authenticator sent none).
+   */
+  verifyAuthentication(i: {
+    response: unknown;
+    challenge: string;
+    origin: string;
+    rpId: string;
+    credential: { id: string; publicKey: Uint8Array; signCount: number };
+  }): Promise<Outcome<{ signCount: number; userHandle: string | null }>>;
 }
 
 /** A hint from a provider webhook: it says where to look, never what to credit. */

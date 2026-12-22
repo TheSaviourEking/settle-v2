@@ -89,11 +89,14 @@ What each result means:
 | The transaction lacks the principal (`principal_missing`) | The wallet reported a hash for something else. | `needs_review`. |
 | Evidence after `failed` | Money left after the reserve was released. | `needs_review`: check the user's balance for a double credit. |
 
-`needs_review` is absorbing. **Until Phase 6 adds adjustments, do not post ledger entries by hand and do not edit
-`transfers`: escalate to the founder** with: the three comparisons (chain, ledger entries from section 3, the user's
-balance), what each said, and your conclusion. A transfer that is `send_unseen` for more than 7 days with nothing on
-chain is also escalated, to inform the founder and hand over the evidence package. It stays held (reserve in place)
-until Phase 6's two-approver adjustments exist; nobody releases it by hand before then.
+`needs_review` is absorbing. **Never post ledger entries by hand and never edit `transfers`.** Make the three
+comparisons (chain, ledger entries from section 3, the user's balance) and write down what each said and your
+conclusion. When money is in the wrong place, the only correction is an adjustment in the admin console
+([reconciliation.md](reconciliation.md) section 4): one admin proposes it from a template (**Credit user** or
+**Debit user**, naming the transfer serial in the reason) and a **different** admin approves it (an Owner from
+$100.00). Templates never touch `user:reserved`, so a held reserve (a `needs_review` transfer, or one `send_unseen`
+for more than 7 days with nothing on chain) cannot be released by an adjustment: escalate it to the founder with the
+evidence package. It stays held; nobody releases it by hand.
 
 ## 5. Raise `sendFeeBufferBps`
 

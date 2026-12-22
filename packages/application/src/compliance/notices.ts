@@ -165,3 +165,38 @@ export async function contactChangeNotice(
     },
   };
 }
+
+const UUID_TOKEN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+/** 10 or more digits, single spaces, dashes or dots between them allowed: an ID, account or phone number. */
+const NUMBER_RUN = /\d(?:[\s\-.]?\d){9,}/;
+/** An international phone number: `+` then digits. */
+const PHONE = /\+\s*\d/;
+const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?";
+/** A date: `1990-03-12`, `12/03/1990`, `12.03.90`, `12 March 1990`, `March 12, 1990`. A date of birth is personal data. */
+const DATES = [
+  /\b\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}\b/,
+  new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}\\s*,?\\s*\\d{2,4}\\b`, "i"),
+  new RegExp(`\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\s*,?\\s*\\d{2,4}\\b`, "i"),
+];
+
+/** Why a note was refused. Each caller words it: the ops CLI as its `--note` errors, the console as its own copy. */
+export type NoteRefusal = { error: "required" | "too_long" } | { error: "pii"; kind: "number" | "date" | "email" };
+
+/**
+ * The reason for an ops or admin action, as written to `ops_audit`: trimmed, required, at most 500 characters, and
+ * it must not carry personal data. Ids (UUIDs) are allowed and set aside first; then it refuses a run of 10 or more
+ * digits even with spaces, dashes or dots between them (an ID, account or phone number), `+` and digits (a phone
+ * number), a date (a date of birth) and an email address. Say what was checked, by ids.
+ */
+export function checkNote(raw: string | undefined): { note: string } | NoteRefusal {
+  const note = raw?.trim();
+  if (!note) return { error: "required" };
+  if (note.length > 500) return { error: "too_long" };
+  const rest = note.replace(UUID_TOKEN, " ");
+  // For the digit runs, every run of separators counts as one, so "222 - 333 - 444 - 55" is still a run.
+  const collapsed = rest.replace(/[\s\-._/]+/g, " ");
+  if (NUMBER_RUN.test(collapsed) || PHONE.test(rest)) return { error: "pii", kind: "number" };
+  if (DATES.some((d) => d.test(rest))) return { error: "pii", kind: "date" };
+  if (/\S+@\S+\.\S+/.test(rest)) return { error: "pii", kind: "email" };
+  return { note };
+}

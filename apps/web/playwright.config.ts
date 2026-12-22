@@ -1,11 +1,15 @@
 import { defineConfig, devices } from "@playwright/test";
+import { ADMIN_INVITES_FILE } from "./e2e/admin/invites";
 import { localTlsOnly } from "./e2e/smokeGuard";
 
 const E2E_DB = "settle_e2e";
 const BASE = "postgres://settle:settle@localhost:54329";
 const WEB = "http://localhost:3000";
-/** The specs that flip a feature flag every test shares (the `_test/config/flags` overlay): the "flags" project. */
-const FLAG_SPECS = /(withdraw|flags)\.spec\.ts/;
+/**
+ * The specs that flip a feature flag every test shares (the `_test/config/flags` overlay), or change fees, limits and
+ * kill switches from the console (admin/settings): the "flags" project.
+ */
+const FLAG_SPECS = /(withdraw|flags|admin\/settings)\.spec\.ts/;
 /** Against a stack that is already running (Caddy, the images): no servers are started. */
 const EXTERNAL = process.env["E2E_BASE_URL"];
 
@@ -28,6 +32,17 @@ const serverEnv: Record<string, string> = {
   WEB_ORIGIN: WEB,
   API_PORT: "4000",
   API_ORIGIN: "http://localhost:4000",
+  // The web's /api/admin/v1 rewrite (fixed at build time) and the console's origin and passkey relying party.
+  ADMIN_API_ORIGIN: "http://localhost:4001",
+  ADMIN_ORIGIN: WEB,
+  ADMIN_RP_ID: "localhost",
+};
+
+/** admin-api: the admin login only. It refuses to start with DATABASE_APP_URL set, so it gets its own environment. */
+const adminEnv: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(serverEnv).filter(([k]) => k !== "DATABASE_APP_URL")),
+  DATABASE_ADMIN_URL: `postgres://settle_admin_login:settle_admin@localhost:54329/${E2E_DB}`,
+  ADMIN_API_PORT: "4001",
 };
 
 /** The setup step creates the database and runs the migrator (`--with-fakes`): it alone holds the owner URL. */
@@ -35,8 +50,11 @@ const setupEnv: Record<string, string> = {
   ...serverEnv,
   DATABASE_URL: `${BASE}/${E2E_DB}`,
   DATABASE_APP_PASSWORD: "settle_app",
+  DATABASE_ADMIN_PASSWORD: "settle_admin",
   E2E_ADMIN_URL: `${BASE}/postgres`,
   E2E_DB_NAME: E2E_DB,
+  // Where the setup writes the console invites the admin specs join with (e2e/admin/invites.ts).
+  E2E_ADMIN_INVITES: ADMIN_INVITES_FILE,
 };
 
 export default defineConfig({
@@ -64,7 +82,7 @@ export default defineConfig({
     // `pnpm e2e:smoke`: only against a running stack (E2E_BASE_URL), and the spec refuses any host but staging or localhost.
     ...(EXTERNAL ? [{ name: "staging-smoke", testMatch: /smoke\.staging\.spec\.ts/, use: { ...devices["Desktop Chrome"] } }] : []),
   ],
-  // Started in order: database, api, worker, web. Each waits for its own readiness signal.
+  // Started in order: database, api, admin-api, worker, web. Each waits for its own readiness signal.
   webServer: EXTERNAL ? [] : [
     {
       name: "setup",
@@ -79,6 +97,14 @@ export default defineConfig({
       command: "node ../api/dist/main.js",
       env: serverEnv,
       url: "http://localhost:4000/v1/banks",
+      timeout: 60_000,
+      reuseExistingServer: false,
+    },
+    {
+      name: "admin-api",
+      command: "node ../api/dist/admin/main.js",
+      env: adminEnv,
+      url: "http://localhost:4001/healthz",
       timeout: 60_000,
       reuseExistingServer: false,
     },

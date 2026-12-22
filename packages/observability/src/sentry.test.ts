@@ -174,4 +174,28 @@ describe("createSentryReporter", () => {
     expect(all).not.toContain("ada@okafor.studio");
     expect(all).toContain("a***@okafor.studio");
   });
+
+  it("sentry message uses the event as the fingerprint and scrubs extra", async () => {
+    const sent: string[] = [];
+    const reporter = createSentryReporter(FAKE_DSN, {
+      service: "admin",
+      env: "ci",
+      transport: () => ({
+        send: async (envelope) => {
+          sent.push(JSON.stringify(envelope));
+          return {};
+        },
+        flush: async () => true,
+      }),
+    });
+    reporter.message("recon.run_degraded", { token: "SUPERSECRET", who: "ada@okafor.studio", n: 3 });
+    await Sentry.flush(2000);
+    const all = sent.join("\n");
+    expect(all).toContain("recon.run_degraded");
+    expect(all).toContain('"fingerprint":["recon.run_degraded"]');
+    expect(all).toContain('"level":"error"');
+    expect(all).toContain('"alert":"true"');
+    expect(all).not.toContain("SUPERSECRET");
+    expect(all).not.toContain("ada@okafor.studio");
+  });
 });

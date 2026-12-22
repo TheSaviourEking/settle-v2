@@ -1,4 +1,4 @@
-import { normalizeAddress, ok, unknown, usd, type Asset, type Chain, type Usd } from "@settle/contracts";
+import { normalizeAddress, ok, rejected, unknown, usd, type Asset, type Chain, type Usd } from "@settle/contracts";
 import type { Db } from "@settle/persistence";
 import type { ChainObserver, ObservedTransfer, TxReceipt } from "@settle/ports";
 import { randomBytes } from "node:crypto";
@@ -28,7 +28,16 @@ export interface FakeChain extends ChainObserver {
   setHead(block: bigint, chain?: Chain): Promise<void>;
   /** Test hook: the next transfersInTx/transfersTo call returns `unknown`. */
   failNextLookup(): Promise<void>;
+  /**
+   * Test override: pins `address`'s balance (latest override wins) on top of the value derived from
+   * the transfers the fake recorded. `tokenBalances` reports it at every block.
+   */
+  setBalance(chain: Chain, address: string, asset: Asset, amount: Usd): Promise<void>;
+  /** Drops every `setBalance` override. */
+  clearBalances(): Promise<void>;
 }
+
+const MAX_BALANCE_ADDRESSES = 50;
 
 export function createFakeChain(opts: { db?: Db; store?: FakeStore } = {}): FakeChain {
   return new FakeChainImpl(opts.store ?? storeFor(opts.db));
@@ -152,6 +161,48 @@ class FakeChainImpl implements FakeChain {
     if (live.length === 0) return ok("not_found" as const);
     const head = await this.tip(chain);
     return ok(live.map((s) => this.view(s, head)));
+  }
+
+  async setBalance(chain: Chain, address: string, asset: Asset, amount: Usd): Promise<void> {
+    const seq = await this.store.incr("balseq", "n");
+    await this.store.put("balance", `${String(seq).padStart(12, "0")}:${chain}:${normalizeAddress(chain, address)}:${asset}`, {
+      seq,
+      chain,
+      address: normalizeAddress(chain, address),
+      asset,
+      amount: String(amount),
+    });
+  }
+
+  /** `FakeStore` never deletes, so a reset marker (its sequence number) hides every older override. */
+  async clearBalances(): Promise<void> {
+    await this.store.put("balreset", "latest", await this.store.incr("balseq", "n"));
+  }
+
+  async tokenBalances(chain: Chain, addresses: string[], atBlock: bigint) {
+    if (addresses.length > MAX_BALANCE_ADDRESSES) {
+      return rejected<Array<{ address: string; asset: Asset; amount: Usd }>>("TOO_MANY_ADDRESSES", `at most ${MAX_BALANCE_ADDRESSES} addresses per call`);
+    }
+    const wanted = [...new Set(addresses.map((a) => normalizeAddress(chain, a)))].filter((a) => !a.endsWith("dead"));
+    const transfers = (await this.store.list<Stored>("transfer")).filter(
+      (s) => s.chain === chain && !s.vanished && s.amount !== null && s.asset === "USDC" && BigInt(s.blockNumber) <= atBlock,
+    );
+    const reset = (await this.store.get<number>("balreset", "latest")) ?? 0;
+    const overrides = new Map<string, bigint>();
+    const stored = await this.store.list<{ seq: number; chain: Chain; address: string; asset: Asset; amount: string }>("balance");
+    for (const o of stored.sort((a, b) => a.seq - b.seq)) {
+      if (o.seq > reset && o.chain === chain) overrides.set(`${o.address}:${o.asset}`, BigInt(o.amount)); // latest wins
+    }
+    return ok(
+      wanted.map((address) => {
+        let sum = 0n;
+        for (const s of transfers) {
+          if (s.to === address) sum += BigInt(s.amount ?? "0");
+          if (s.from === address) sum -= BigInt(s.amount ?? "0");
+        }
+        return { address, asset: "USDC" as Asset, amount: usd(overrides.get(`${address}:USDC`) ?? sum) };
+      }),
+    );
   }
 
   async transfersTo(chain: Chain, addresses: string[], fromBlock: bigint) {

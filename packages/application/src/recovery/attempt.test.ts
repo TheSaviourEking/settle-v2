@@ -867,7 +867,7 @@ describe("recoveryContact and recoveryVerify", () => {
       notMeExpiresAt: new Date(NOW.getTime() + 2_592_000_000),
     });
     // recovery_complete tells the new contact when money can leave: the change's hold, nothing personal.
-    const complete = await contactChangeNotice({ uow: t.uow, notMeTokenSecret: SECRET, log: silent, reporter: { capture: () => {} } }, "recovery_complete", change.id);
+    const complete = await contactChangeNotice({ uow: t.uow, notMeTokenSecret: SECRET, log: silent, reporter: { capture: () => {}, message: () => {} } }, "recovery_complete", change.id);
     expect(complete).toEqual({ ok: true, recipients: [NEW_EMAIL], data: { until: new Date(NOW.getTime() + 86_400_000).toISOString() } });
   });
 
@@ -881,7 +881,7 @@ describe("recoveryContact and recoveryVerify", () => {
     const [change] = await t.owner<{ id: string }[]>`select id from contact_changes where user_id = ${ADA}`;
     if (!change) throw new Error("no change");
     const notice = (template: "contact_changed" | "recovery_complete") =>
-      contactChangeNotice({ uow: t.uow, notMeTokenSecret: SECRET, log: silent, reporter: { capture: () => {} } }, template, change.id);
+      contactChangeNotice({ uow: t.uow, notMeTokenSecret: SECRET, log: silent, reporter: { capture: () => {}, message: () => {} } }, template, change.id);
     for (const template of ["contact_changed", "recovery_complete"] as const) {
       const n = await notice(template);
       if (!n.ok) throw new Error(`no notice: ${n.reason}`);

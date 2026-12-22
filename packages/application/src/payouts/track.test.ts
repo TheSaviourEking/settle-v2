@@ -23,7 +23,7 @@ const log: Logger = {
   error: (event, f) => void logs.push({ event, ...f }),
   child: () => log,
 };
-const reporter: ErrorReporter = { capture: () => {} };
+const reporter: ErrorReporter = { capture: () => {}, message: () => {} };
 
 let clock: FixedClock;
 let chain: FakeChain;

@@ -40,7 +40,7 @@ beforeEach(async () => {
 });
 
 const quietLog: Logger = { info: () => {}, warn: () => {}, error: () => {}, child: () => quietLog };
-const deps = (): DepositDeps => ({ uow: t.uow, clock, observer: chain, random, payable: [{ chain: "base", asset: "USDC" }], log: quietLog, reporter: { capture: () => {} } });
+const deps = (): DepositDeps => ({ uow: t.uow, clock, observer: chain, random, payable: [{ chain: "base", asset: "USDC" }], log: quietLog, reporter: { capture: () => {}, message: () => {} } });
 
 /** Credits a confirmed transfer and returns its receipt serial. */
 async function credit(to: string, amount: Usd): Promise<string> {

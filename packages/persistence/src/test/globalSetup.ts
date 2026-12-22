@@ -1,6 +1,6 @@
 import postgres from "postgres";
 import { migrate } from "../migrate.js";
-import { ADMIN_URL, APP_PASSWORD, staleDatabases, startRun, TEMPLATE_LOCK_ID, testDbNames, urlFor } from "./config.js";
+import { ADMIN_LOGIN_PASSWORD, ADMIN_URL, APP_PASSWORD, staleDatabases, startRun, TEMPLATE_LOCK_ID, testDbNames, urlFor } from "./config.js";
 
 /**
  * A run's databases outlive it only when its process died before teardown; once the run has neither started nor
@@ -23,7 +23,7 @@ export async function setup(): Promise<void> {
     await admin`select pg_advisory_lock(${TEMPLATE_LOCK_ID})`;
     await admin.unsafe(`drop database if exists ${template} with (force)`);
     await admin.unsafe(`create database ${template}`);
-    await migrate(urlFor(template), { appPassword: APP_PASSWORD, rotatePassword: false });
+    await migrate(urlFor(template), { appPassword: APP_PASSWORD, adminPassword: ADMIN_LOGIN_PASSWORD, rotatePassword: false });
   } finally {
     await admin.end(); // releases the lock
   }

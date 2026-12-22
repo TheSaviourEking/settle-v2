@@ -16,11 +16,13 @@ const CASHOUT_PROFILE = { tier: users.tier, walletStatus: users.walletStatus, mo
 /** Bank account numbers are sealed on write and opened on read: callers never see sealed values. */
 export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
   /**
-   * The user's row lock (FOR UPDATE): serialises contact changes for one user, and makes them wait for (and be
-   * waited on by) a sign-in, which holds the same row FOR SHARE (IdentityRepo.findUserIdByContact).
+   * The user's row lock (FOR NO KEY UPDATE): serialises contact changes for one user, and makes them wait for (and be
+   * waited on by) a sign-in, which holds the same row FOR SHARE (IdentityRepo.findUserIdByContact). Not FOR UPDATE:
+   * that would also block the FOR KEY SHARE a foreign-key check on this row takes (a step-up code insert or update),
+   * which can deadlock against a transaction that holds this lock and waits on that code row.
    */
   const lockUser = async (userId: string) => {
-    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("no key update");
   };
 
   return {

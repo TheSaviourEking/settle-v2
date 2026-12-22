@@ -5,16 +5,22 @@ import postgres from "postgres";
 const MIGRATIONS_DIR = new URL("../migrations/", import.meta.url);
 const LOCK_ID = 7_401_031; // arbitrary, constant advisory lock key for migrations
 export const APP_LOGIN_ROLE = "settle_app_login";
+/** The admin service's login (D12): a member of settle_admin, used by admin-api alone. */
+export const ADMIN_LOGIN_ROLE = "settle_admin_login";
 
 /**
  * Applies pending migrations/*.sql in name order, each in its own transaction, then
- * (idempotently) hardens the database and ensures the app login role. Connects as the owner.
+ * (idempotently) hardens the database and ensures the app and admin login roles. Connects as the owner.
  */
 export async function migrate(
   url: string,
   opts: {
     appPassword: string;
+    /** The admin login role's password, under the same `rotatePassword` rule as the app's. */
+    adminPassword: string;
     loginRole?: string;
+    /** Tests only: another name for the admin login role. */
+    adminLoginRole?: string;
     /**
      * Default true: every run sets the login role's password. The role is cluster-wide, so test
      * databases that migrate in parallel pass false (concurrent ALTER ROLE can fail with
@@ -40,7 +46,10 @@ export async function migrate(
       });
       applied.push(name);
     }
-    await harden(sql, opts.appPassword, opts.loginRole ?? APP_LOGIN_ROLE, opts.rotatePassword ?? true);
+    const rotate = opts.rotatePassword ?? true;
+    await revokeTemporary(sql);
+    await ensureLogin(sql, { role: opts.loginRole ?? APP_LOGIN_ROLE, group: "settle_app", password: opts.appPassword, rotate });
+    await ensureLogin(sql, { role: opts.adminLoginRole ?? ADMIN_LOGIN_ROLE, group: "settle_admin", password: opts.adminPassword, rotate });
     await sql`select pg_advisory_unlock(${LOCK_ID})`;
   } finally {
     await sql.end();
@@ -85,28 +94,34 @@ export async function setLoginPassword(sql: { unsafe(query: string): PromiseLike
 
 /**
  * Database ACLs are not copied by CREATE DATABASE ... TEMPLATE, so this runs on every migrate.
- * No temp tables for the app: they could shadow ledger tables in unqualified lookups.
- * The login role is cluster-wide and created here. Its password is set on every run (unless
- * `rotatePassword` is false), so rotating DATABASE_APP_PASSWORD and redeploying rotates the
- * role. It holds nothing itself: everything comes from membership in settle_app.
+ * No temp tables for the app (nor the admin role, a member of settle_app): they could shadow ledger tables in
+ * unqualified lookups.
  */
-async function harden(sql: postgres.Sql, appPassword: string, loginRole: string, rotatePassword: boolean): Promise<void> {
+async function revokeTemporary(sql: postgres.Sql): Promise<void> {
   const [db] = await sql<{ stmt: string }[]>`
     select format('revoke temporary on database %I from public, settle_app', current_database()) as stmt`;
   if (db) await sql.unsafe(db.stmt);
-  const [exists] = await sql`select 1 from pg_roles where rolname = ${loginRole}`;
+}
+
+/**
+ * A login role is cluster-wide and created here, a member of `group`. Its password is set on every run (unless
+ * `rotate` is false), so rotating DATABASE_APP_PASSWORD (or DATABASE_ADMIN_PASSWORD) and redeploying rotates the
+ * role. It holds nothing itself: everything comes from membership in its group.
+ */
+async function ensureLogin(sql: postgres.Sql, l: { role: string; group: string; password: string; rotate: boolean }): Promise<void> {
+  const [exists] = await sql`select 1 from pg_roles where rolname = ${l.role}`;
   if (exists) {
-    if (rotatePassword) await setLoginPassword(sql, loginRole, appPassword);
+    if (l.rotate) await setLoginPassword(sql, l.role, l.password);
     return;
   }
   try {
-    await sql.unsafe(`create role ${ident(loginRole)} login inherit nosuperuser nocreatedb nocreaterole noreplication in role settle_app`);
+    await sql.unsafe(`create role ${ident(l.role)} login inherit nosuperuser nocreatedb nocreaterole noreplication in role ${ident(l.group)}`);
   } catch (e) {
     // Another database's migrator created it concurrently (roles are cluster-wide): it sets the password.
     if (!(e instanceof postgres.PostgresError && (e.code === "42710" || e.code === "23505"))) throw e;
-    if (rotatePassword) await setLoginPassword(sql, loginRole, appPassword);
+    if (l.rotate) await setLoginPassword(sql, l.role, l.password);
     return;
   }
   // Created without a password, then set through the scrubbed path.
-  await setLoginPassword(sql, loginRole, appPassword);
+  await setLoginPassword(sql, l.role, l.password);
 }

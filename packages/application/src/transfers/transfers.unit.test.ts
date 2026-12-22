@@ -153,6 +153,7 @@ function chainOf(transfers: ObservedTransfer[], head: bigint, over: Partial<Chai
     },
     txReceipt: async () => ({ kind: "ok", value: "not_found" }),
     transfersInTx: async () => ({ kind: "ok", value: "not_found" }),
+    tokenBalances: async () => ({ kind: "ok", value: [] }),
     ...over,
   };
 }
@@ -172,7 +173,7 @@ const deps = (observer: ChainObserver): TransferResolveDeps => ({
   uow: uowOf(world),
   clock: { now: () => NOW },
   log,
-  reporter: { capture: (e: unknown, ctx?: Record<string, unknown>) => void captured.push({ message: e instanceof Error ? e.message : String(e), ctx: ctx ?? {} }) },
+  reporter: { capture: (e: unknown, ctx?: Record<string, unknown>) => void captured.push({ message: e instanceof Error ? e.message : String(e), ctx: ctx ?? {} }), message: () => {} },
   random,
   observer,
 });

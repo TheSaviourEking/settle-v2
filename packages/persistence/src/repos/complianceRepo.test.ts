@@ -496,3 +496,21 @@ describe("sealed columns", () => {
     expect(cc?.new_contact_bidx).toBe(testCipher().index(email));
   });
 });
+
+describe("bvnOutcomesSince", () => {
+  it("bvnOutcomesSince counts only final BVN checks since the time", async () => {
+    const since = new Date("2026-12-08T09:00:00Z");
+    const at = (m: number) => new Date(since.getTime() + m * 60_000);
+    const add = (over: Parameters<typeof check>[0]) => t.uow.run((r) => r.compliance.insertCheck(check(over)));
+    await add({ number: "22233344401", status: "not_found", createdAt: at(1) });
+    await add({ number: "22233344402", status: "not_found", createdAt: at(2) });
+    await add({ number: "22233344403", status: "matched", createdAt: at(3) });
+    await add({ number: "22233344404", status: "mismatch", createdAt: at(4) });
+    await add({ number: "22233344405", status: "pending", decidedAt: null, createdAt: at(5) });
+    await add({ number: "22233344406", status: "not_found", createdAt: at(-1) });
+    await add({ kind: "nin", number: "11122233301", status: "not_found", createdAt: at(6) });
+    await add({ kind: "document", number: null, providerRef: "d1", status: "approved", createdAt: at(7) });
+    expect(await t.uow.run((r) => r.compliance.bvnOutcomesSince(since))).toEqual({ answered: 4, notFound: 2 });
+    expect(await t.uow.run((r) => r.compliance.bvnOutcomesSince(at(60)))).toEqual({ answered: 0, notFound: 0 });
+  });
+});

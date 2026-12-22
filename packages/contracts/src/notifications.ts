@@ -21,7 +21,9 @@ export type NotifyTemplate =
   /** Security: recovery finished. Email and SMS. */
   | "recovery_complete"
   /** Security: "It wasn't me" froze the account. Email and SMS. */
-  | "account_frozen";
+  | "account_frozen"
+  /** An admin was invited to Settle Admin. Email only. */
+  | "admin_invite";
 
 export interface RenderedNotification {
   subject: string;
@@ -219,6 +221,14 @@ function renderAccountFrozen(): RenderedNotification {
   );
 }
 
+/** Sent to a new admin: who invited them, the role, and the one-time link to create a passkey (48 hours). Email only. */
+function renderAdminInvite(data: Record<string, string>): RenderedNotification {
+  const d = (k: string): string => data[k] ?? "";
+  const subject = "You're invited to Settle Admin";
+  const text = `${d("inviter")} invited you to Settle Admin as ${d("role")}. Create your passkey within 48 hours: ${d("link")}. If you weren't expecting this, you can ignore this email.`;
+  return { subject, text, html: page(subject, text), sms: "" };
+}
+
 function renderCashout(template: "cashout_done" | "cashout_slow" | "cashout_returned", data: Record<string, string>): RenderedNotification {
   const d = (k: string): string => data[k] ?? "";
   const where = `${d("bank")} ···${d("last4")}`;
@@ -323,6 +333,7 @@ export function renderNotification(template: NotifyTemplate, data: Record<string
   if (template === "contact_changed") return renderContactChanged(data);
   if (template === "recovery_complete") return renderRecoveryComplete(data);
   if (template === "account_frozen") return renderAccountFrozen();
+  if (template === "admin_invite") return renderAdminInvite(data);
   const payer = data["payer"]?.trim() || "Someone";
   const amount = data["amount"] ?? "";
   const serial = data["serial"];

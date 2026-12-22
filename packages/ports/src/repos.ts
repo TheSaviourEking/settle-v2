@@ -1,4 +1,4 @@
-import type { AccountKind, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, RecoveryStep, TransferState, Usd, Versioned } from "@settle/contracts";
+import type { AccountKind, AdminRole, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, RecoveryStep, TransferState, Usd, Versioned } from "@settle/contracts";
 import type { SanctionsListVersion } from "./providers.js";
 
 export type LedgerEntryLine = {
@@ -15,8 +15,17 @@ export interface LedgerRepo {
   ensureAccount(key: string, kind: AccountKind): Promise<void>;
   /** Idempotent on `idempotencyKey`. Every posting's account must already exist. */
   post(d: JournalDraft): Promise<{ entryId: string; created: boolean }>;
+  /** Whether the account exists. */
+  exists(key: string): Promise<boolean>;
+  /** A stored entry as posted (kind, key, cause, postings in account-key order), or null. */
+  entry(entryId: string): Promise<JournalDraft | null>;
   /** Display balance (positive in the account's normal side). Throws for an unknown account. */
   balance(key: string): Promise<bigint>;
+  /**
+   * Holds the account's debit lock until the transaction ends: two transactions that check a balance before taking
+   * from it (an account with no user row to lock, such as `settle:suspense`) run one after the other.
+   */
+  lockForDebit(key: string): Promise<void>;
   /** Most recent first. */
   entriesFor(key: string, limit: number): Promise<LedgerEntryLine[]>;
 }
@@ -79,7 +88,7 @@ export interface IdentityRepo {
   consumeStepUpCode(codeId: string, now: Date): Promise<boolean>;
   /**
    * The contact's user, or null. When found, holds that user's row `FOR SHARE` until the transaction ends, so a
-   * concurrent contact change or "It wasn't me" (which take it `FOR UPDATE`) waits for this sign-in to commit
+   * concurrent contact change or "It wasn't me" (which take it `FOR NO KEY UPDATE`) waits for this sign-in to commit
    * and its `revokeAllSessions` sees the new session; a sign-in that waited on one sees the contact gone.
    * Sign-in must call `createSession` in the same transaction.
    */
@@ -125,7 +134,7 @@ export interface AccountRepo {
   /** The signed-in user's own profile. Null if the user does not exist. */
   getProfile(userId: string): Promise<{ username: string; displayName: string; tier: number; walletStatus: WalletStatus } | null>;
   /**
-   * The same as `getCashoutProfile`, but takes the user's row lock (`SELECT ... FOR UPDATE`) for the
+   * The same as `getCashoutProfile`, but takes the user's row lock (`SELECT ... FOR NO KEY UPDATE`) for the
    * rest of the transaction: the per-user mutex that serialises confirming cash-outs. Take it first.
    */
   lockCashoutProfile(userId: string): Promise<CashoutProfile | null>;
@@ -172,7 +181,7 @@ export interface AccountRepo {
   /**
    * Makes `value` the user's only contact of `kind`; the other kind is untouched. False, changing nothing,
    * if another user holds the contact. Idempotent when it is already the user's.
-   * Takes the user's row lock (`FOR UPDATE`) first. completeRecovery and "It wasn't me" must take that lock
+   * Takes the user's row lock (`FOR NO KEY UPDATE`) first. completeRecovery and "It wasn't me" must take that lock
    * (`lockCashoutProfile`, or this call) **before** reading the old-contacts snapshot (`contactsOf`), and must
    * call this (or `restoreContacts`) **before** `revokeAllSessions`, so a sign-in in flight is waited for.
    */
@@ -186,7 +195,7 @@ export interface AccountRepo {
    * Makes `contacts` the user's contacts: every other contact of the user is removed. A contact another user
    * holds by now is skipped. Answers the kinds of the contacts it skipped (empty: every one was restored), so a
    * caller never writes to a contact that is someone else's now.
-   * Takes the user's row lock (`FOR UPDATE`) first; call it before `revokeAllSessions` (see `replaceContact`).
+   * Takes the user's row lock (`FOR NO KEY UPDATE`) first; call it before `revokeAllSessions` (see `replaceContact`).
    */
   restoreContacts(userId: string, contacts: ContactRef[]): Promise<Array<ContactRef["kind"]>>;
   /** Revokes every session of the user that is not revoked yet, at `at`. Returns how many. Call it after the contact change, under the user's row lock. */
@@ -463,7 +472,7 @@ export interface DepositRepo {
 }
 
 /** Tables the retention loop may purge. */
-export type RetentionKind = "rate_events" | "sign_in_codes" | "step_up_codes" | "sessions" | "recovery_attempts";
+export type RetentionKind = "rate_events" | "sign_in_codes" | "step_up_codes" | "sessions" | "recovery_attempts" | "recon_observations";
 
 /** Operational state: liveness probes, worker heartbeats and data retention. */
 export interface OpsRepo {
@@ -478,7 +487,7 @@ export interface OpsRepo {
   /**
    * Deletes up to `limit` rows of `kind` older than `cutoff` (rate_events: `at`; sign_in_codes and step_up_codes: `expires_at`;
    * sessions: `revoked_at` or `expires_at`; recovery_attempts: `expires_at`, except an `awaiting_review` attempt whose
-   * document check is still undecided). Returns how many were deleted.
+   * document check is still undecided; recon_observations: `at`). Returns how many were deleted.
    */
   purgeBatch(kind: RetentionKind, cutoff: Date, limit: number): Promise<number>;
 }
@@ -492,14 +501,23 @@ export interface ConfigRepo {
    */
   atVersion<K extends ConfigKind>(kind: K, version: number): Promise<Versioned<ConfigValue<K>>>;
   /**
-   * Appends the next version of `kind` (validated against its shape). The app role cannot do this:
-   * only the owner CLI (`pnpm config:set`) holds the privilege.
+   * Appends the next version of `kind` (validated against its shape). The app role cannot do this: only the owner
+   * CLI (`pnpm config:set`) and the admin role (the console), both through `setConfig`.
    */
   insert<K extends ConfigKind>(
     kind: K,
     value: ConfigValue<K>,
     meta: { effectiveFrom: Date; actor: string; reason: string; now: Date },
   ): Promise<{ version: number }>;
+  /** The newest `limit` versions of `kind`, newest first, as stored (not re-parsed), with who set each, why and when. */
+  history(kind: ConfigKind, limit: number): Promise<Array<Versioned<unknown> & { effectiveFrom: Date; actor: string; reason: string; createdAt: Date }>>;
+  /**
+   * The version of `kind` scheduled for later: the highest version, when its `effectiveFrom` is after `now`. A version
+   * superseded by a higher one is never pending (`effective` picks the highest version). Null when nothing is scheduled.
+   */
+  pendingScheduled(kind: ConfigKind, now: Date): Promise<{ version: number; effectiveFrom: Date } | null>;
+  /** Serialises writers of `kind` until the transaction ends, so what was checked before `insert` still holds at it. */
+  lockKind(kind: ConfigKind): Promise<void>;
 }
 
 /** A cash-out quote as stored: the exact figures the person was shown, and the config versions they were decided under. */
@@ -944,6 +962,31 @@ export type PendingDocument = { id: string; userId: string | null; purpose: Chec
 /** Where the document poll left off: the last check it read. */
 export type DocumentCursor = { createdAt: Date; id: string };
 
+/** The audit log's categories (D17): users, reconciliation, fees, flags, the team, compliance cases, personal data. */
+export type AuditCategory = "USR" | "REC" | "FEE" | "FLG" | "TEAM" | "CASE" | "PII";
+
+/**
+ * One `ops_audit` row (D17). The ops CLI passes the first five fields only (its unfreeze, confirm-contacts and
+ * recovery-release rows, written through the application, also carry their action's `category`); an admin write adds
+ * who (`adminId`), the request (`requestId`), how they signed in (`auth`), its `category`, and what it changed
+ * (`target`, `before`, `after`). Never personal data: names things by id. The app role reads back only the CLI's
+ * columns (`audited`, `lastAuditAt`); the rest is the admin role's to read.
+ */
+export type AuditRow = {
+  at: Date;
+  actor: string;
+  action: string;
+  subjectId: string;
+  note: string | null;
+  adminId?: string;
+  category?: AuditCategory;
+  target?: string;
+  before?: string;
+  after?: string;
+  requestId?: string;
+  auth?: string;
+};
+
 /**
  * Identity checks, one ID per account, compliance cases, the ops audit and the once-a-day notices. Numbers,
  * addresses and contacts go in and come out in plaintext: persistence seals them (ADR 0009).
@@ -985,6 +1028,11 @@ export interface ComplianceRepo {
    * it, so a page of checks that never resolve cannot hide the ones behind it.
    */
   pendingDocuments(limit: number, after?: DocumentCursor): Promise<PendingDocument[]>;
+  /**
+   * BVN checks created at or after `since` that have a final status (any but `pending`): `answered` counts them all,
+   * `notFound` those with status `not_found`. Counts only; nothing is opened.
+   */
+  bvnOutcomesSince(since: Date): Promise<{ answered: number; notFound: number }>;
   /** The check with its number opened. Null if unknown. */
   checkById(id: string): Promise<IdentityCheck | null>;
   /** The paired BVN row whose `pairCheckId` is `checkId` (a NIN row of a Tier 2 try), its number opened; else null. */
@@ -1012,13 +1060,18 @@ export interface ComplianceRepo {
   caseExists(userId: string, kind: CaseKind, subjectId: string): Promise<boolean>;
   /** False if the case is unknown or already closed. */
   closeCase(id: string, by: string, note: string | null, at: Date): Promise<boolean>;
-  /** Appends one row to the append-only `ops_audit`. */
-  audit(row: { at: Date; actor: string; action: string; subjectId: string; note: string | null }): Promise<void>;
+  /** Appends one row to the append-only `ops_audit`. An `unfreeze` row needs the owner or the admin role (D12). */
+  audit(row: AuditRow): Promise<void>;
   /**
    * Whether `ops_audit` already holds `action`, or `action` with an outcome (`{action}:{outcome}`), on `subjectId`:
    * an ops command re-run after a crash audits once, whatever its outcome was.
    */
   audited(action: string, subjectId: string): Promise<boolean>;
+  /**
+   * When `ops_audit` last recorded exactly `action` on `subjectId` (`action = $1`, never `audited`'s prefix match, so
+   * an `unfreeze:read-contacts` row never counts as an `unfreeze`), or null if never.
+   */
+  lastAuditAt(action: string, subjectId: string): Promise<Date | null>;
   /** `day` is a Lagos day, `YYYY-MM-DD`. False if the notice was already marked for that user and day. */
   markLimitNotice(userId: string, day: string, kind: "reached"): Promise<boolean>;
   /** `day` is a Lagos day, `YYYY-MM-DD`. False if already marked. */
@@ -1165,7 +1218,607 @@ export interface RecoveryRepo {
   lastUndoneAt(userId: string): Promise<Date | null>;
 }
 
+// ---- reconciliation (Phase 6) -------------------------------------------------------------------------
+// The kinds mirror `ReconKind` and `ReconSeverity` in @settle/domain (ports may import only contracts).
+
+/** How long recon observations are kept (the retention loop purges older ones; `previousReading` reads no older run). */
+export const RECON_OBSERVATION_RETENTION_MS = 30 * 86_400_000;
+
+/** A run's writes after it stopped running (marked abandoned, or finished): refused, nothing written. */
+export class ReconRunNotRunningError extends Error {
+  constructor(readonly runId: string) {
+    super(`recon run ${runId} is not running`);
+    this.name = "ReconRunNotRunningError";
+  }
+}
+
+export type ReconCaseKind =
+  | "wallet_shortfall"
+  | "wallet_surplus"
+  | "fee_wallet"
+  | "negative_balance"
+  | "reserve_mismatch"
+  | "payout_mismatch"
+  | "stuck_payout"
+  | "stuck_transfer"
+  | "unsupported_asset";
+export type ReconCaseSeverity = "critical" | "warn" | "info";
+export type ReconRunStatus = "requested" | "running" | "completed" | "partial" | "failed";
+export type ReconRunTrigger = "scheduled" | "manual";
+/** `unchecked`: the run could not read the subject (D4). It is never compared as zero. */
+export type ReconDirection = "shortfall" | "surplus" | "none" | "unchecked";
+export type ReconCaseStatus = "open" | "escalated" | "resolved";
+export type ReconCaseEventKind =
+  | "opened"
+  | "seen"
+  | "cleared"
+  | "escalated"
+  | "resolved"
+  | "adjustment_proposed"
+  | "adjustment_posted"
+  | "adjustment_rejected"
+  | "adjustment_cancelled";
+
+export type ReconRun = {
+  id: string;
+  /** Set when the run starts (`REC-MMDD-HHmm`). */
+  label: string | null;
+  trigger: ReconRunTrigger;
+  requestedBy: string | null;
+  requestedAt: Date | null;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+  status: ReconRunStatus;
+  blockNumber: bigint | null;
+  walletsChecked: number;
+  walletsUnchecked: number;
+  found: number;
+  opened: number;
+  errorCode: string | null;
+  /** Sums of the holder balances and the on-chain balances of the wallets this run checked. */
+  ledgerTotal: Usd | null;
+  chainTotal: Usd | null;
+};
+
+export type ReconRunResult = {
+  status: "completed" | "partial" | "failed";
+  finishedAt: Date;
+  blockNumber: bigint | null;
+  walletsChecked: number;
+  walletsUnchecked: number;
+  found: number;
+  opened: number;
+  errorCode: string | null;
+  ledgerTotal: Usd | null;
+  chainTotal: Usd | null;
+};
+
+/**
+ * One subject's reading in one run. Amounts are micro-USD, except for `unsupported_asset` (raw token units).
+ * `amount` is the unexplained part (0 for `none` and `unchecked`).
+ */
+export type ReconObservation = {
+  runId: string;
+  kind: ReconCaseKind;
+  subjectKey: string;
+  direction: ReconDirection;
+  amount: bigint;
+  ledger: bigint | null;
+  chain: bigint | null;
+  inFlight: bigint | null;
+  at: Date;
+};
+
+export type ReconCase = {
+  id: string;
+  /** `D-1001` onwards. */
+  serial: string;
+  kind: ReconCaseKind;
+  subjectKey: string;
+  userId: string | null;
+  severity: ReconCaseSeverity;
+  status: ReconCaseStatus;
+  amount: bigint;
+  ledger: bigint | null;
+  chain: bigint | null;
+  openedRunId: string;
+  lastRunId: string;
+  openedAt: Date;
+  /** "Cleared on its own": a later run found the variance gone. The case stays open (D7). */
+  clearedAt: Date | null;
+  escalatedBy: string | null;
+  escalatedAt: Date | null;
+  resolvedBy: string | null;
+  resolvedAt: Date | null;
+  resolutionNote: string | null;
+  adjustmentId: string | null;
+};
+
+export type ReconCaseEvent = {
+  id: string;
+  caseId: string;
+  at: Date;
+  /** `recon` for the worker, else the admin's id. */
+  actor: string;
+  event: ReconCaseEventKind;
+  detail: Record<string, unknown>;
+};
+
+/** A finding to open a case for, or to update the subject's unresolved case with. */
+export type ReconCaseInput = {
+  kind: ReconCaseKind;
+  subjectKey: string;
+  userId: string | null;
+  severity: ReconCaseSeverity;
+  amount: bigint;
+  ledger: bigint | null;
+  chain: bigint | null;
+  runId: string;
+  at: Date;
+  /** Added to the `opened` or `seen` event's detail (evidence such as the provider's balance). */
+  detail?: Record<string, unknown>;
+};
+
+/**
+ * Reconciliation runs, observations and discrepancy cases (D3 to D7). The worker connects as `settle_app`, which may
+ * insert runs, observations, cases and events and update only a run's progress and a case's run fields:
+ * `escalate` and `resolve` need the admin role (Task 11) and throw for the app role.
+ */
+export interface ReconRepo {
+  /** Records a `requested` manual run. False (nothing written) when a run is already requested or the id exists. */
+  requestRun(r: { id: string; requestedBy: string; at: Date }): Promise<boolean>;
+  /**
+   * Holds the "Run now" lock (a transaction-scoped advisory lock) for the rest of the transaction: two requests
+   * check for a run, or one queued, one after the other.
+   */
+  lockRunRequests(): Promise<void>;
+  /** The payloads of the outbox's `topic` messages not yet handled (`pending`, due or not): queued "Run now" requests, oldest first. */
+  queuedRunRequests(topic: string): Promise<unknown[]>;
+  /** The running run, else the requested one, else null. */
+  activeRun(): Promise<{ id: string; status: "requested" | "running" } | null>;
+  nextRequested(): Promise<{ id: string; requestedBy: string } | null>;
+  /**
+   * One step, in the caller's transaction: every `running` run started before `staleBefore` is marked `failed`
+   * (`abandoned`, finished at `startedAt`); then the `requested` run with this id becomes `running`, or a `running`
+   * row is inserted. False (only the first step applied) when another run is still running or the id is taken.
+   */
+  startRun(r: { id: string; label: string; trigger: ReconRunTrigger; requestedBy: string | null; startedAt: Date; staleBefore: Date }): Promise<boolean>;
+  /** Only a `running` run finishes (false otherwise, e.g. once it was marked abandoned). A finished run is final. */
+  finishRun(id: string, r: ReconRunResult): Promise<boolean>;
+  /** Newest first (by start, or request for a run not started yet). */
+  recentRuns(limit: number): Promise<ReconRun[]>;
+  /** The last `n` finished runs (completed, partial or failed), newest first. */
+  lastFinished(n: number): Promise<Array<{ id: string; status: "completed" | "partial" | "failed"; finishedAt: Date; errorCode: string | null }>>;
+  /** The Overview's "Money held": from the latest `completed` or `partial` run. */
+  lastHeld(): Promise<{ ledgerTotal: Usd | null; chainTotal: Usd | null; walletsUnchecked: number; finishedAt: Date; label: string | null } | null>;
+  /**
+   * The subject's reading in the most recent `completed` or `partial` run started before `beforeStartedAt` that read
+   * it: a run with an `unchecked` observation of `subjectKey` (of any kind) is skipped. Its observation of `kind`
+   * gives the direction, or `none` when it stored none (read and explained). Null when no earlier run read it (D4).
+   * Runs started more than `RECON_OBSERVATION_RETENTION_MS` before `beforeStartedAt` are not read: their observations
+   * may have been purged, so their silence proves nothing.
+   */
+  previousReading(kind: ReconCaseKind, subjectKey: string, beforeStartedAt: Date): Promise<{ direction: "shortfall" | "surplus" | "none" } | null>;
+  /** Every wallet address on `chain` with the wallet account that owns it. */
+  reconWallets(chain: Chain): Promise<Array<{ userId: string; provider: string; providerAccountId: string; address: string }>>;
+  /** Every holder account's balance, by account key. */
+  holderBalances(): Promise<Map<string, Usd>>;
+  /** `settle:fee_wallet`'s balance: 0 while the account does not exist (no fee booked yet). */
+  feeWalletBalance(): Promise<Usd>;
+  /**
+   * D3, by holder key: what may have left each wallet with its holder not yet credited, each item counted once against
+   * the holder its money leaves from (the account of the user's Base address, as the payout and send entries post).
+   * Payouts with no complete, sent or late_sent entry, amount plus `feeAllowance`: in `funding`, `funding_unknown`,
+   * `funded`, `processing` or `returning`; in `needs_review` only when money may have left (funded at some point,
+   * funding started, a transfer recorded, or funded from the account, where the provider pulls the money itself).
+   * Transfers in `sending`, `send_unknown` or `send_unseen`: amount plus buffer. Transfers `sent` with no complete
+   * entry: the buffer.
+   */
+  inFlightByHolder(feeAllowance: Usd): Promise<Map<string, Usd>>;
+  /** User accounts (available or reserved) below zero; `amount` is how far below, as a positive number. */
+  negativeUserBalances(): Promise<Array<{ accountKey: string; userId: string; amount: Usd }>>;
+  /**
+   * Users whose reserved balance differs from what their open payouts and transfers (any state but completed, failed
+   * and returned) hold through their own reserve, release, sent and complete entries.
+   */
+  reserveMismatches(): Promise<Array<{ userId: string; reserved: Usd; open: Usd }>>;
+  /**
+   * Payouts that are `completed`, `failed` or `returned` (not `needs_review`), last changed at or before
+   * `terminalBefore`, not yet checked against the provider. Oldest first by their last try, else their last change,
+   * so a payout the provider could not answer for rotates behind fresh ones. The payout id is the offramp reference.
+   * Leaves out a `failed` payout refused at initiate (never initiated, failure reason `initiate_rejected:*`): the
+   * offramp answers rejected only after the provider says it holds no such payment. `initiated` is whether we
+   * recorded the provider accepting it.
+   */
+  payoutsToReconcile(terminalBefore: Date, limit: number): Promise<Array<{ id: string; state: PayoutState; initiated: boolean }>>;
+  markPayoutReconciled(id: string, at: Date): Promise<void>;
+  /** The provider gave no usable answer: the payout stays a candidate, ordered by this time instead of its last change. */
+  markPayoutTried(id: string, at: Date): Promise<void>;
+  /** Payouts and transfers in a non-terminal state last changed before `before`; `since` is that change. */
+  stuck(before: Date): Promise<Array<{ kind: "stuck_payout" | "stuck_transfer"; id: string; userId: string; amount: Usd; since: Date }>>;
+  unsupportedDeposits(): Promise<Array<{ id: string; userId: string; rawAmount: bigint; tokenContract: string }>>;
+  /**
+   * The run's writes (`observe`, `openOrUpdateCase`, `markCleared`, and `appendCaseEvent` given a `runId`) first take
+   * the run row `FOR SHARE` and throw `ReconRunNotRunningError` unless it is still `running`: a run marked abandoned
+   * writes nothing more.
+   */
+  /** Stores one observation; once per run, kind and subject. */
+  observe(o: ReconObservation): Promise<void>;
+  observation(runId: string, kind: ReconCaseKind, subjectKey: string): Promise<ReconObservation | null>;
+  /**
+   * Opens a case (event `opened`) or updates the subject's unresolved case: last run, amounts, severity (event `seen`).
+   * A case that had cleared is un-cleared, and its `seen` carries `recurred: true`. Updating spends no case serial.
+   */
+  openOrUpdateCase(c: ReconCaseInput): Promise<{ caseId: string; serial: string; opened: boolean }>;
+  /** Sets the unresolved case's `cleared_at` once and appends `cleared`. False when none, or already cleared. Never for `payout_mismatch` (D7). */
+  markCleared(kind: ReconCaseKind, subjectKey: string, runId: string, at: Date): Promise<boolean>;
+  unresolvedSubjects(kind: ReconCaseKind): Promise<string[]>;
+  /** Only an `open` case; appends `escalated`. False otherwise. */
+  escalate(serial: string, by: string, note: string, at: Date): Promise<boolean>;
+  /** Only an unresolved case; appends `resolved`. A resolved case is final (a trigger binds the owner too). */
+  resolve(serial: string, r: { by: string; note: string; at: Date; adjustmentId?: string }): Promise<boolean>;
+  caseBySerial(serial: string): Promise<ReconCase | null>;
+  /** Holds the case row (`FOR UPDATE`) for the rest of the transaction. Null for an unknown id. */
+  caseForUpdate(id: string): Promise<ReconCase | null>;
+  /** Newest first. */
+  listCases(f: { status?: ReconCaseStatus; severity?: ReconCaseSeverity }): Promise<ReconCase[]>;
+  /** Oldest first. */
+  caseEvents(caseId: string): Promise<ReconCaseEvent[]>;
+  /** With `runId`, fenced on that run like the run's other writes (and the run id is added to the detail). */
+  appendCaseEvent(caseId: string, e: { at: Date; actor: string; event: ReconCaseEventKind; detail?: Record<string, unknown>; runId?: string }): Promise<void>;
+}
+
+// ---- adjustments (Phase 6, D9: maker and checker) -------------------------------------------------------
+
+export type AdjustmentStatus = "proposed" | "approved" | "rejected" | "cancelled";
+/** Mirrors `AdjustmentSpec` in @settle/domain, plus `reverse`, which names the approved adjustment it negates. */
+export type StoredAdjustmentSpec =
+  | { template: "credit_user" | "debit_user"; userId: string; holderKey: string; amount: Usd }
+  | { template: "holder_loss" | "holder_surplus"; holderKey: string; amount: Usd }
+  | { template: "suspense_to_user"; userId: string; amount: Usd }
+  | { template: "fee_wallet_sweep"; amount: Usd }
+  | { template: "reverse"; of: string; amount: Usd };
+export type AdjustmentTemplate = StoredAdjustmentSpec["template"];
+
+export type Adjustment = {
+  id: string;
+  /** `ADJ-1001` onwards. */
+  serial: string;
+  template: AdjustmentTemplate;
+  spec: StoredAdjustmentSpec;
+  amount: Usd;
+  userId: string | null;
+  reconCaseId: string | null;
+  reversesId: string | null;
+  reason: string;
+  proposedBy: string;
+  proposedAt: Date;
+  status: AdjustmentStatus;
+  /** Null for an expiry. */
+  decidedBy: string | null;
+  decidedAt: Date | null;
+  decisionNote: string | null;
+  entryId: string | null;
+};
+
+/**
+ * Two-person adjustments. The database refuses an approval or rejection by the maker, any status change but from
+ * `proposed`, a change to the spec, amount or maker, and an `adjustment` journal entry with no approved row behind it
+ * (all of them binding the owner too). The app role may only read: the admin role writes (Task 11).
+ */
+export interface AdjustmentRepo {
+  /** Template and amount come from the spec; `reversesId` from a `reverse` spec's `of`; `userId` defaults to the spec's. */
+  propose(a: { id: string; spec: StoredAdjustmentSpec; userId?: string | null; reconCaseId?: string | null; reason: string; proposedBy: string; proposedAt: Date }): Promise<{ id: string; serial: string }>;
+  /** By id (a uuid) or serial. */
+  get(idOrSerial: string): Promise<Adjustment | null>;
+  /** Newest first. */
+  list(f: { status?: AdjustmentStatus }): Promise<Adjustment[]>;
+  /** Holds the row (`FOR UPDATE`) for the rest of the transaction. */
+  forUpdate(serial: string): Promise<Adjustment | null>;
+  /** The `proposed` or `approved` reversal of the adjustment `id`, if any (an index allows one at a time). */
+  liveReversalOf(id: string): Promise<Adjustment | null>;
+  /** The `proposed` adjustment linked to the case, if any. */
+  proposedForCase(caseId: string): Promise<Adjustment | null>;
+  /** The approved `holder_surplus` linked to the case with no approved reversal: the surplus it holds in suspense. */
+  heldSurplusForCase(caseId: string): Promise<Adjustment | null>;
+  /**
+   * What the case holds in `settle:suspense`: the sum of the suspense postings of the approved, posted adjustments
+   * linked to it (reversals included, as a reversal is linked to its original's case), as a balance (credits in).
+   */
+  suspenseHeldForCase(caseId: string): Promise<bigint>;
+  /** Only from `proposed` (false otherwise). `by` is null for an expiry. */
+  decide(id: string, d: { status: "approved" | "rejected" | "cancelled"; by: string | null; at: Date; note: string }): Promise<boolean>;
+  /** Records the posted entry, once, on an approved row (false otherwise). Called after `ledger.post`. */
+  setEntry(id: string, entryId: string): Promise<boolean>;
+}
+
+// ---- admins (Phase 6, D12: their own database role) -----------------------------------------------------
+
+export type AdminStatus = "invited" | "active" | "disabled";
+export type Admin = { id: string; email: string; name: string; role: AdminRole; status: AdminStatus; invitedBy: string | null; createdAt: Date };
+
+export type PasskeyAttachment = "platform" | "cross-platform";
+/** A stored passkey. Its public key is never logged. */
+export type AdminPasskey = {
+  id: string;
+  adminId: string;
+  /** base64url. */
+  credentialId: string;
+  publicKey: Uint8Array;
+  signCount: number;
+  transports: string[];
+  attachment: PasskeyAttachment | null;
+  name: string;
+  createdAt: Date;
+  lastUsedAt: Date | null;
+  revokedAt: Date | null;
+};
+
+/** A console session. Its token is held only by the browser: the database stores its sha256. */
+export type AdminSession = {
+  id: string;
+  adminId: string;
+  /** The passkey that signed it in. */
+  passkeyId: string;
+  createdAt: Date;
+  /** The absolute limit (12 h from sign-in). */
+  expiresAt: Date;
+  lastSeenAt: Date;
+  /** When the admin last confirmed with their passkey (sign-in counts). */
+  sudoAt: Date | null;
+  revokedAt: Date | null;
+  userAgent: string;
+};
+
+export type ChallengePurpose = "signin" | "join" | "sudo" | "add_passkey";
+/** An internal note on a user. Append-only: never edited or deleted. At most 500 characters. */
+export type AdminNote = { id: string; userId: string; adminId: string; text: string; createdAt: Date };
+
+/**
+ * Admins, passkeys, sessions, invites, WebAuthn challenges and notes. Only the admin role (`settle_admin_login`)
+ * reaches these tables: through the app role every call throws (permission denied). Tokens are stored as sha256
+ * only. Writes that can lose a uniqueness race report it as `false` instead of throwing.
+ */
+export interface AdminRepo {
+  adminById(id: string): Promise<Admin | null>;
+  /**
+   * The admin, its row held `FOR UPDATE` for the rest of the transaction: a per-admin rule (the last live passkey)
+   * checked after this cannot be raced by a second transaction on the same admin. Null when unknown.
+   */
+  lockAdmin(id: string): Promise<Admin | null>;
+  /** Case-insensitive: emails are stored lowercased. */
+  adminByEmail(email: string): Promise<Admin | null>;
+  /** The email is lowercased. False (nothing written) when an admin already has it. */
+  insertAdmin(a: { id: string; email: string; name: string; role: AdminRole; status: AdminStatus; invitedBy: string | null; createdAt: Date }): Promise<boolean>;
+  /** False for an unknown admin. */
+  setRole(id: string, role: AdminRole): Promise<boolean>;
+  /** False for an unknown admin. */
+  setStatus(id: string, status: AdminStatus): Promise<boolean>;
+  /**
+   * How many admins are active Owners. Holds every such row (`FOR UPDATE`) for the rest of the transaction, so two
+   * Owners demoting or disabling each other at once cannot both pass the "last Owner" check.
+   */
+  activeOwners(): Promise<number>;
+  /** Every admin, oldest first. */
+  listAdmins(): Promise<Admin[]>;
+  /** False (nothing written) when the credential is already stored. */
+  insertPasskey(p: {
+    id: string;
+    adminId: string;
+    credentialId: string;
+    publicKey: Uint8Array;
+    signCount: number;
+    transports: string[];
+    attachment: PasskeyAttachment | null;
+    name: string;
+    createdAt: Date;
+  }): Promise<boolean>;
+  /** Revoked or not (the caller refuses a revoked one); null when unknown. */
+  passkeyByCredential(credentialId: string): Promise<AdminPasskey | null>;
+  /** The admin's unrevoked passkeys, oldest first. */
+  passkeysOf(adminId: string): Promise<AdminPasskey[]>;
+  /**
+   * Records a use (the new signature counter and `last_used_at`) in one conditional write: only while the stored
+   * counter is below `signCount`, or both are zero (an authenticator without a counter). False when nothing was
+   * written: a concurrent use stored a counter at or above this one (a cloned key, D14), or the passkey is unknown.
+   */
+  touchPasskey(id: string, signCount: number, at: Date): Promise<boolean>;
+  /** False when unknown or already revoked. */
+  revokePasskey(id: string, at: Date): Promise<boolean>;
+  livePasskeyCount(adminId: string): Promise<number>;
+  /** `last_seen_at` starts at `createdAt`. */
+  insertSession(s: { id: string; adminId: string; tokenSha256: Uint8Array; passkeyId: string; createdAt: Date; expiresAt: Date; sudoAt: Date | null; userAgent: string }): Promise<void>;
+  /**
+   * The session, only while it is unrevoked, unexpired (`expiresAt > now`) and idle for less than `idleMs`
+   * (`lastSeenAt > now - idleMs`); it then moves `lastSeenAt` to `now`. Null otherwise. The caller passes
+   * `ADMIN_SESSION.idleMs`, so the idle rule lives in one place.
+   */
+  sessionByToken(tokenSha256: Uint8Array, now: Date, idleMs: number): Promise<AdminSession | null>;
+  /** Only an unrevoked session. False otherwise. */
+  setSudo(sessionId: string, at: Date): Promise<boolean>;
+  /** False when unknown or already revoked. */
+  revokeSession(id: string, at: Date): Promise<boolean>;
+  /** Revokes every live session of the admin; returns how many. */
+  revokeSessionsOf(adminId: string, at: Date): Promise<number>;
+  /** Revokes every live passkey of the admin; returns how many. */
+  revokePasskeysOf(adminId: string, at: Date): Promise<number>;
+  /** Marks every unused invite of the admin used at `at`, so a superseded link stops joining; returns how many. */
+  retireInvites(adminId: string, at: Date): Promise<number>;
+  insertInvite(i: { tokenSha256: Uint8Array; adminId: string; expiresAt: Date }): Promise<void>;
+  /** Only an unused invite unexpired at `now`; null otherwise. */
+  inviteByToken(tokenSha256: Uint8Array, now: Date): Promise<{ adminId: string; expiresAt: Date } | null>;
+  /** Marks the invite used, once, while it is unexpired at `at`. False otherwise. */
+  useInvite(tokenSha256: Uint8Array, at: Date): Promise<boolean>;
+  insertChallenge(c: { id: string; purpose: ChallengePurpose; challenge: string; adminId: string | null; expiresAt: Date }): Promise<void>;
+  /**
+   * Single-use: marks the challenge used and returns it, only if it has this purpose, is unused and is unexpired at
+   * `now`. Null otherwise (and for every later call).
+   */
+  takeChallenge(id: string, purpose: ChallengePurpose, now: Date): Promise<{ challenge: string; adminId: string | null } | null>;
+  /**
+   * Deletes up to `limit` rows each of what can never be used again: challenges used or expired at `now`, sessions
+   * revoked or past their absolute limit, and invites used or expired. Nothing else purges these tables (the worker
+   * has no admin-table access), so the application calls this when it creates a challenge or a session.
+   */
+  purgeExpired(now: Date, limit: number): Promise<{ challenges: number; sessions: number; invites: number }>;
+  /**
+   * Ends a user's code lockouts: deletes every `rate_events` row of their sign-in code buckets
+   * (`code:contact:{kind}:{value}`, one per contact they hold), their step-up bucket (`stepup:user:{id}`) and each of
+   * their recovery attempts' code buckets (`recovery:code:{attemptId}`). Returns how many events it deleted.
+   */
+  unlockCodes(userId: string): Promise<number>;
+  insertNote(n: { id: string; userId: string; adminId: string; text: string; createdAt: Date }): Promise<void>;
+  /** Newest first. */
+  notesOf(userId: string): Promise<AdminNote[]>;
+}
+
+// ---- the console's reads (Phase 6, admin-api only) ---------------------------------------------------------
+
+/** Where a newest-first page continues: strictly before this row. */
+export type ConsoleCursor = { at: Date; id: string };
+/** The journal's type tabs (D20 of the design): each maps to one or more journal kinds. */
+export const JOURNAL_TABS = ["deposit", "cashout", "transfer", "refund", "fee", "adjustment"] as const;
+export type JournalTab = (typeof JOURNAL_TABS)[number];
+
+/** One journal entry with every posting, and what it names: a serial, the person, a send's provider reference. */
+export type ConsoleJournalLine = {
+  entryId: string;
+  at: Date;
+  kind: JournalDraft["kind"];
+  cause: Record<string, string>;
+  /** Positive is a debit, negative a credit; in posting order. */
+  postings: Array<{ accountKey: string; amount: bigint }>;
+  serial: string | null;
+  userName: string | null;
+  providerRef: string | null;
+};
+
+export type ConsoleUserHit = { id: string; username: string; displayName: string; frozen: boolean };
+export type ConsoleUserRow = { id: string; username: string; displayName: string; tier: number; frozen: boolean; balance: Usd; createdAt: Date };
+export type ConsoleUser = {
+  id: string;
+  username: string;
+  displayName: string;
+  tier: number;
+  walletStatus: WalletStatus;
+  createdAt: Date;
+  frozenAt: Date | null;
+  moneyOutLockedUntil: Date | null;
+};
+/** Net effect on the person's balance (available plus reserved, credit positive), by kind of movement. */
+export type ConsoleUserBalance = {
+  available: Usd;
+  reserved: Usd;
+  received: Usd;
+  transfersIn: Usd;
+  transfersOut: Usd;
+  cashOuts: Usd;
+  fees: Usd;
+  refunds: Usd;
+  adjustments: Usd;
+};
+export type ConsoleAttention = {
+  kind: "stuck_payout" | "failed_refund_pending" | "dead_letter" | "adjustment_waiting";
+  ref: string;
+  userName: string | null;
+  amount: Usd | null;
+  since: Date;
+};
+export type ConsoleAuditRow = {
+  id: string;
+  at: Date;
+  actor: string;
+  action: string;
+  subjectId: string;
+  note: string | null;
+  admin: { id: string; name: string; role: AdminRole } | null;
+  category: AuditCategory | null;
+  target: string | null;
+  before: string | null;
+  after: string | null;
+  requestId: string | null;
+  auth: string | null;
+};
+
+/**
+ * What the console reads that no other repo serves: summaries, search, lists and pages. Read-only, and through the
+ * admin login only (`ops_audit`'s admin columns and the admin tables are the admin role's). Never a contact, an
+ * account number or an ID number: contacts are matched exactly, never returned; bank accounts come back by last four.
+ */
+export interface ConsoleRepo {
+  /** The Overview's counts: users (all, and created at or after `since`), and money since `since`. */
+  overview(since: Date): Promise<{ usersTotal: number; usersToday: number; moneyIn: Usd; cashedOut: Usd; fees: Usd; assetConversion: Usd }>;
+  /** Unresolved discrepancies (open or escalated) per severity, with the oldest's opening time. */
+  reconSummary(): Promise<Record<ReconCaseSeverity, { count: number; oldest: Date | null }>>;
+  /**
+   * What needs a person, oldest first, at most `limit` of each kind: payouts in flight last changed before
+   * `stuckBefore`, payouts `returning` (a refund on its way), dead outbox messages, and proposed adjustments.
+   */
+  attention(stuckBefore: Date, limit: number): Promise<ConsoleAttention[]>;
+  /** Users whose username or display name starts with `prefix` (case-insensitive), by username. */
+  usersByPrefix(prefix: string, limit: number): Promise<ConsoleUserHit[]>;
+  /** The user holding exactly this contact (already normalised), or null. The contact is never returned. */
+  userByContact(contact: ContactRef): Promise<ConsoleUserHit | null>;
+  /** Exact matches: receipts, payouts and transfers by serial; a payout by id; a transfer by `provider_ref`; deposits by tx hash. */
+  findBySerialOrRef(q: string, limit: number): Promise<{
+    receipts: Array<{ serial: string; userName: string; amount: Usd; at: Date }>;
+    payouts: Array<{ id: string; serial: string; userName: string; amount: Usd; state: PayoutState; at: Date }>;
+    transfers: Array<{ id: string; serial: string; userName: string; amount: Usd; state: TransferState; providerRef: string | null; at: Date }>;
+    deposits: Array<{ id: string; chain: Chain; txHash: string; userName: string; amount: Usd | null; status: DepositStatus; at: Date }>;
+  }>;
+  /** Newest first. `q` is a username or display-name prefix; `balance` is available plus reserved. */
+  listUsers(f: { q?: string; status?: "active" | "frozen"; before?: ConsoleCursor; limit: number }): Promise<ConsoleUserRow[]>;
+  userByUsername(username: string): Promise<ConsoleUser | null>;
+  userBalance(userId: string): Promise<ConsoleUserBalance>;
+  /** Newest first. `userId`: entries that post to that user's accounts. `from` inclusive, `to` exclusive. */
+  journal(f: { tab?: JournalTab; from?: Date; to?: Date; userId?: string; before?: ConsoleCursor; limit: number }): Promise<ConsoleJournalLine[]>;
+  journalEntry(entryId: string): Promise<ConsoleJournalLine | null>;
+  /** What happened to the thing an entry is for: its payout's or send's events, or its deposit and receipt. Oldest first. */
+  entryTimeline(entryId: string): Promise<Array<{ at: Date; label: string; detail: string }>>;
+  /** The user's bank accounts by last four only (the number is never opened). */
+  bankAccounts(userId: string): Promise<Array<{ id: string; bankCode: string; accountName: string; last4: string; verified: boolean }>>;
+  walletAddresses(userId: string): Promise<Array<{ chain: string; address: string }>>;
+  /** Newest first. */
+  userSessions(userId: string, limit: number): Promise<Array<{ userAgent: string; createdAt: Date; expiresAt: Date; revokedAt: Date | null }>>;
+  /** Unrefunded rate events per bucket since `since` (buckets with none are left out). */
+  rateCounts(buckets: string[], since: Date): Promise<Record<string, number>>;
+  /** Which IDs are verified for the user (`verified_ids`), without any number. */
+  verifiedIds(userId: string): Promise<{ nin: boolean; bvn: boolean }>;
+  /** The user's unresolved discrepancies, newest first. */
+  openReconCasesOf(userId: string): Promise<ReconCase[]>;
+  /** Discrepancies, newest first (`openedAt`), a page at a time. */
+  reconCases(f: { status?: ReconCaseStatus; severity?: ReconCaseSeverity; before?: ConsoleCursor; limit: number }): Promise<ReconCase[]>;
+  /** Adjustments, newest first (`proposedAt`), a page at a time. */
+  adjustments(f: { status?: AdjustmentStatus; before?: ConsoleCursor; limit: number }): Promise<Adjustment[]>;
+  /** Adjustments by id, in one query (unknown ids are left out). */
+  adjustmentsById(ids: string[]): Promise<Map<string, Adjustment>>;
+  /** Compliance cases, oldest first (`openedAt`), a page at a time: `after` is the last row of the page before. */
+  complianceCases(f: { status?: "open" | "closed"; userId?: string; after?: ConsoleCursor; limit: number }): Promise<ComplianceCase[]>;
+  /** The code bucket (`recovery:code:{attemptId}`) of each of the user's recovery attempts not yet expired at `at`. */
+  recoveryCodeBuckets(userId: string, at: Date): Promise<string[]>;
+  complianceCase(id: string): Promise<ComplianceCase | null>;
+  /** Usernames by user id (unknown ids are left out). */
+  userNames(ids: string[]): Promise<Map<string, string>>;
+  /** Adjustment serials by id. */
+  adjustmentSerials(ids: string[]): Promise<Map<string, string>>;
+  /** Recon case serials by id. */
+  reconCaseSerials(ids: string[]): Promise<Map<string, string>>;
+  /**
+   * Newest first. `q`: the action, subject or target starts with it (case-insensitive). `by`: an admin id, or `cli` for
+   * the rows the ops CLI wrote (no console admin, and not the system's: an expiry's actor is `system`).
+   */
+  audit(f: { q?: string; by?: string; category?: AuditCategory; before?: ConsoleCursor; limit: number }): Promise<ConsoleAuditRow[]>;
+  /** Every stored version of `kind`, oldest first, without its value (read it with `ConfigRepo.atVersion`). */
+  configVersions(kind: ConfigKind): Promise<Array<{ version: number; effectiveFrom: Date; actor: string; reason: string; createdAt: Date }>>;
+  /** When each admin last used any passkey, by admin id (never used: left out). */
+  adminLastSeen(): Promise<Map<string, Date>>;
+}
+
 export interface Repos {
+  console: ConsoleRepo;
+  admin: AdminRepo;
+  recon: ReconRepo;
+  adjustments: AdjustmentRepo;
   compliance: ComplianceRepo;
   sanctions: SanctionsRepo;
   recovery: RecoveryRepo;
