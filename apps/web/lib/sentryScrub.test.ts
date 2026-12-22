@@ -33,6 +33,23 @@ describe("scrubWebEvent", () => {
     expect(out.message).toContain("/not-me/device");
   });
 
+  it("never reports a not-me link's token in contexts, extra or breadcrumb data, however deep", () => {
+    const token = "NotMeTok3n_abcdefghijklmnopqrstuvwxyz01234";
+    for (const path of ["/not-me", "/not-me/device"]) {
+      const out = scrubWebEvent({
+        type: undefined,
+        extra: { href: `https://app.x.test${path}?t=${token}`, list: [{ at: `${path}?t=${token}` }] },
+        contexts: { nextjs: { request_path: `${path}?t=${token}`, router_path: path }, page: { seen: [`${path}#t=${token}`] } },
+        breadcrumbs: [{ category: "console", data: { arguments: [`${path}?t=${token}`] } }],
+      } as ErrorEvent);
+      expect(JSON.stringify(out), path).not.toContain(token);
+      expect(out.contexts?.["nextjs"]).toEqual({ request_path: path, router_path: path });
+    }
+    // The query goes from the request path whatever the page.
+    const pay = scrubWebEvent({ type: undefined, contexts: { nextjs: { request_path: "/ada?amount=5&note=rent" } } } as ErrorEvent);
+    expect(pay.contexts?.["nextjs"]).toEqual({ request_path: "/ada" });
+  });
+
   it("never reports an admin join link's token, wherever the URL appears", () => {
     const token = "JoinTok3n_abcdefghijklmnopqrstuvwxyz012345";
     const e = {

@@ -1,7 +1,15 @@
 import { redact } from "@settle/observability/redact";
 import type { ErrorEvent } from "@sentry/nextjs";
 
-const asRecord = <T>(v: T): T => redact(v) as T;
+/** A link's token cut from every string inside, however deep. For what `redact` has already made a plain tree. */
+function stripLinkTokens(v: unknown): unknown {
+  if (typeof v === "string") return stripLinkToken(v);
+  if (Array.isArray(v)) return v.map(stripLinkTokens);
+  if (v === null || typeof v !== "object") return v;
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, stripLinkTokens(x)]));
+}
+
+const asRecord = <T>(v: T): T => stripLinkTokens(redact(v)) as T;
 
 /** Pay and receipt URLs carry amounts and notes in the query string: keep the path, drop the rest. */
 export function stripQuery(url: string): string {
@@ -25,6 +33,8 @@ const scrubText = (v: string): string => stripLinkToken(redact(v) as string);
 export function scrubWebEvent<T extends ErrorEvent>(event: T): T {
   if (event.extra) event.extra = asRecord(event.extra);
   if (event.contexts) event.contexts = asRecord(event.contexts);
+  const nextjs = event.contexts?.["nextjs"];
+  if (typeof nextjs?.["request_path"] === "string") nextjs["request_path"] = stripQuery(nextjs["request_path"]);
   if (event.message) event.message = scrubText(event.message);
   for (const ex of event.exception?.values ?? []) if (ex.value) ex.value = scrubText(ex.value);
   if (event.tags) {
