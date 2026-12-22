@@ -31,7 +31,7 @@ The source of truth is the existing prototypes. **Copy their tokens, CSS and hel
 - **Layout:** 4px grid. Mobile first.
 - **Laptop (720px and up):** the phone layout is never just stretched or left in a narrow column at the top.
   - Signed in: a 208px menu on the left (Home, Cash out, Send, Links and requests, Settings). It is words only, no icons.
-  - Home, Welcome and the payment page use two columns. Settings is a list with the open page beside it.
+  - Home, Welcome and the payment page use two columns. Settings is a list with the open page beside it. Home and Settings need 1024px for this; from 720px to there they keep one column beside the menu.
   - Step screens (sign-in, sign-up, cash out, send) are centred in the window, with the button right after the content.
   - Amounts are typed: no keypad, a caret after the number, and Enter continues.
 

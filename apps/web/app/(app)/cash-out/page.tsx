@@ -1,11 +1,12 @@
 "use client";
 
-import { Button, Field, Screen } from "@settle/ui";
+import { Button, Screen } from "@settle/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { MoneyOutNotice } from "../../../components/MoneyOutNotice";
 import { TopBar } from "../../../components/TopBar";
+import { AmountField } from "../../../components/AmountField";
 import { StepUpCode } from "../../../components/StepUpCode";
 import { VerifyPrompt } from "../../../components/VerifyPrompt";
 import { api, ApiError, postJson, requestStepUpCode } from "../../../lib/api";
@@ -318,12 +319,7 @@ export default function CashOut() {
           You cash out {typed}
         </p>
         <p className="co-lbl">{bankLabel} gets the naira at a rate held for you on the next screen.</p>
-        <Field
-          label="Amount"
-          name="amount"
-          inputMode="decimal"
-          autoComplete="off"
-          placeholder="0.00"
+        <AmountField
           autoFocus
           value={amount}
           onChange={(e) => {

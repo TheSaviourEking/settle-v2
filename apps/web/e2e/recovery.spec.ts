@@ -55,7 +55,7 @@ async function member(page: Page, opts: { ids: "both" | "none"; funded?: boolean
   if (opts.funded) {
     await pay(page, m.username, "Hans Becker", HUNDRED);
     await page.goto("/home");
-    await expect(page.getByRole("link", { name: "Cash out" })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("main").getByRole("link", { name: "Cash out" })).toBeVisible({ timeout: 20_000 });
   }
   await page.context().clearCookies();
   return m;
@@ -103,8 +103,8 @@ async function expectNoCashOut(page: Page): Promise<void> {
   const banner = page.getByTestId("locked-banner");
   await expect(banner).toContainText("Your money is safe.");
   await expect(banner).toContainText(/Cash-outs and sends unlock at \d{2}:\d{2} tomorrow, a day after your sign-in details changed\./);
-  await expect(page.getByRole("button", { name: "Cash out" })).toBeDisabled();
-  await expect(page.getByRole("link", { name: "Cash out" })).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("button", { name: "Cash out" })).toBeDisabled();
+  await expect(page.getByRole("main").getByRole("link", { name: "Cash out" })).toHaveCount(0);
   await expect(page.getByTestId("balance").getByRole("img", { name: "$100.00" })).toBeVisible();
   await page.goto("/cash-out");
   await expect(page.getByTestId("locked-banner")).toBeVisible();

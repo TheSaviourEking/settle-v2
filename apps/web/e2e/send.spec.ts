@@ -37,7 +37,7 @@ test("Ada sends Tunde $50", async ({ page, browser }) => {
   const a = await ada(page);
 
   await page.goto("/home");
-  await page.getByRole("link", { name: "Send" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Send" }).click();
   await expect(page.getByRole("heading", { name: "Send" })).toBeVisible();
   await page.getByLabel("Username").fill(t.username);
   await expect(page.getByText("verified.")).toBeVisible();

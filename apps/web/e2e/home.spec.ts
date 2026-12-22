@@ -227,7 +227,7 @@ test("a brand-new user sees Cash out and Send disabled until the first payment",
   await signedIn(page);
   await page.goto("/home");
   await expect(page.getByRole("heading", { name: "Ada Okonkwo" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Cash out" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  await expect(page.getByRole("main").getByRole("button", { name: "Cash out" })).toBeDisabled();
+  await expect(page.getByRole("main").getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await expect(page.getByText("Cash out and Send open after your first payment.")).toBeVisible();
 });

@@ -64,15 +64,15 @@ test("a paused send shows the banner and disables Send", async ({ page }) => {
     await page.goto("/home");
     await expect(page.getByTestId("paused-banner")).toContainText("Sending is paused right now. Your dollars are safe.");
     await expect(page.getByTestId("paused-banner")).toContainText("Getting paid works as normal.");
-    await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+    await expect(page.getByRole("main").getByRole("button", { name: "Send" })).toBeDisabled();
     // Only sending is paused: Cash out still opens.
-    await expect(page.getByRole("link", { name: "Cash out" })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("link", { name: "Cash out" })).toBeVisible();
   } finally {
     await setFlags(page.request, { sendsPaused: false });
   }
   await page.goto("/home");
   await expect(page.getByTestId("paused-banner")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Send" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Send" })).toBeVisible();
 });
 
 test("with withdrawals off, a Tier 1 user sees no crypto wallet option", async ({ page }) => {

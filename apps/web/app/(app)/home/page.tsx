@@ -127,7 +127,7 @@ export default function Home() {
   }
 
   return (
-    <Screen className="app-col">
+    <Screen className="app-col is-list is-home">
       <TopBar />
       {error ? (
         <div className="home-err">
@@ -146,63 +146,64 @@ export default function Home() {
           Loading
         </p>
       ) : (
-        <div className="app-viewin">
-          <MoneyOutNotice banner={banner} />
-          <div className="home-greet">
-            <h1>{me.displayName}</h1>
-            <span>@{me.username}</span>
-          </div>
-          <div data-testid="balance" className="home-bal">
-            <Amount value={toUsd(me.balance)} size="hero" />
-          </div>
-          <p className="home-sub">Your dollars</p>
-          <div className="btns co-acts">
-            {opened && banner?.cashOut !== false ? (
-              <Link href="/cash-out" className="stl-btn stl-btn-line">
-                Cash out
-              </Link>
-            ) : (
-              <button type="button" className="stl-btn stl-btn-line" disabled>
-                Cash out
-              </button>
-            )}
-            {opened && banner?.send !== false ? (
-              <Link href="/send" className="stl-btn stl-btn-line">
-                Send
-              </Link>
-            ) : (
-              <button type="button" className="stl-btn stl-btn-line" disabled>
-                Send
-              </button>
-            )}
-          </div>
-          {!opened ? <p className="small">Cash out and Send open after your first payment.</p> : banner ? <p className="small">{banner.note}</p> : null}
-          {walletNotice(me.walletStatus) ? (
-            <p className="small" data-testid="wallet-notice" aria-live="polite">
-              {walletNotice(me.walletStatus)}
-            </p>
-          ) : null}
-
-          <section className="linkcard" aria-label="Share your link">
-            <h2 className="sect-h">Share your link</h2>
-            <p className="lk">
-              settleme.cash/<span>{me.username}</span>
-            </p>
-            <p className="small">Anyone can pay you with it.</p>
-            <div className="btns">
-              <CopyButton text={linkUrl(me.username)} />
-              {canShare ? (
-                <button type="button" className="stl-btn stl-btn-line" onClick={() => void share()}>
-                  Share
-                </button>
-              ) : null}
-              <Link href="/requests/new" className="stl-btn stl-btn-line">
-                Ask for an amount
-              </Link>
+        <div className="app-viewin homegrid">
+          <div className="home-l">
+            <MoneyOutNotice banner={banner} />
+            <div className="home-greet">
+              <h1>{me.displayName}</h1>
+              <span>@{me.username}</span>
             </div>
-          </section>
+            <div data-testid="balance" className="home-bal">
+              <Amount value={toUsd(me.balance)} size="hero" />
+            </div>
+            <p className="home-sub">Your dollars</p>
+            <div className="btns co-acts">
+              {opened && banner?.cashOut !== false ? (
+                <Link href="/cash-out" className="stl-btn stl-btn-line">
+                  Cash out
+                </Link>
+              ) : (
+                <button type="button" className="stl-btn stl-btn-line" disabled>
+                  Cash out
+                </button>
+              )}
+              {opened && banner?.send !== false ? (
+                <Link href="/send" className="stl-btn stl-btn-line">
+                  Send
+                </Link>
+              ) : (
+                <button type="button" className="stl-btn stl-btn-line" disabled>
+                  Send
+                </button>
+              )}
+            </div>
+            {!opened ? <p className="small">Cash out and Send open after your first payment.</p> : banner ? <p className="small">{banner.note}</p> : null}
+            {walletNotice(me.walletStatus) ? (
+              <p className="small" data-testid="wallet-notice" aria-live="polite">
+                {walletNotice(me.walletStatus)}
+              </p>
+            ) : null}
 
-          <section data-testid="activity" aria-label="Activity">
+            <section className="linkcard" aria-label="Share your link">
+              <h2 className="sect-h">Share your link</h2>
+              <p className="lk">
+                settleme.cash/<span>{me.username}</span>
+              </p>
+              <p className="small">Anyone can pay you with it.</p>
+              <div className="btns">
+                <CopyButton text={linkUrl(me.username)} />
+                {canShare ? (
+                  <button type="button" className="stl-btn stl-btn-line" onClick={() => void share()}>
+                    Share
+                  </button>
+                ) : null}
+                <Link href="/requests/new" className="stl-btn stl-btn-line">
+                  Ask for an amount
+                </Link>
+              </div>
+            </section>
+          </div>
+          <section className="home-r" data-testid="activity" aria-label="Activity">
             <div className="sect">
               <h2 className="sect-h">Activity</h2>
               <Link href="/requests" className="stl-btn stl-btn-quiet">

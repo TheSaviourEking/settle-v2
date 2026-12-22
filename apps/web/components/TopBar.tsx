@@ -11,18 +11,24 @@ export function Logo() {
   );
 }
 
-/** Top row of every screen: a way back (or the logo), and the theme switch. */
+/**
+ * Top row of every screen: a way back (or the logo), and the theme switch. On a laptop the logo always holds the
+ * corner and the way back moves above the content; signed in, the menu replaces the whole row (globals.css).
+ */
 export function TopBar({ back }: { back?: string }) {
+  const link = back ? (
+    <Link href={back} className="stl-btn stl-btn-quiet">
+      Back
+    </Link>
+  ) : null;
   return (
-    <div className="app-top">
-      {back ? (
-        <Link href={back} className="stl-btn stl-btn-quiet">
-          Back
-        </Link>
-      ) : (
+    <>
+      <div className={back ? "app-top has-back" : "app-top"}>
+        {link}
         <Logo />
-      )}
-      <ThemeSwitch />
-    </div>
+        <ThemeSwitch />
+      </div>
+      {link ? <div className="app-back">{link}</div> : null}
+    </>
   );
 }

@@ -30,8 +30,8 @@ test("limits page shows used and remaining", async ({ page }) => {
   expect((await page.request.post("/api/v1/cashouts", { data: { quoteId, code }, headers })).ok()).toBe(true);
 
   await page.goto("/settings");
-  await expect(page.getByRole("link", { name: /^Limits/ })).toContainText("Tier 1, $200 a day");
-  await page.getByRole("link", { name: /^Limits/ }).click();
+  await expect(page.locator(".set-list").getByRole("link", { name: /^Limits/ })).toContainText("Tier 1, $200 a day");
+  await page.locator(".set-list").getByRole("link", { name: /^Limits/ }).click();
   await expect(page).toHaveURL(/\/settings\/limits$/);
   await expect(page.getByTestId("limits-left")).toHaveText("$180.00");
   await expect(page.getByTestId("limits-used")).toHaveText("$20.00 used of $200.00");
@@ -45,16 +45,16 @@ test("limits page shows used and remaining", async ({ page }) => {
 test("a frozen user sees the banner and cannot open cash out", async ({ page }) => {
   // A fresh user, left frozen: there is no unfreeze route (only ops can clear a freeze).
   const a = await funded(page);
-  await expect(page.getByRole("link", { name: "Cash out" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Cash out" })).toBeVisible();
   expect((await page.request.post("/api/v1/_test/users/frozen", { data: { username: a.username } })).ok()).toBe(true);
 
   await page.goto("/home");
   const banner = page.getByTestId("frozen-banner");
   await expect(banner).toContainText("Money can't leave your account while we check something.");
   await expect(banner).toContainText("Your balance is safe. We'll email you. Getting paid works as normal.");
-  await expect(page.getByRole("button", { name: "Cash out" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
-  await expect(page.getByRole("link", { name: "Cash out" })).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("button", { name: "Cash out" })).toBeDisabled();
+  await expect(page.getByRole("main").getByRole("button", { name: "Send" })).toBeDisabled();
+  await expect(page.getByRole("main").getByRole("link", { name: "Cash out" })).toHaveCount(0);
   await expect(page.getByText("Cash out and Send are off while we check. Your link still works.")).toBeVisible();
   // The balance never changes.
   await expect(page.getByTestId("balance").getByRole("img", { name: "$100.00" })).toBeVisible();

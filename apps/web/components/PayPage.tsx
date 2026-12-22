@@ -27,31 +27,36 @@ export function PayPage({ profile, link, slug, now, prefill }: { profile: Public
   const closed = state === "open" ? undefined : unavailable(state, first);
 
   return (
-    <Screen className="app-col">
+    <Screen className="app-col is-list is-pay">
       <TopBar />
-      <header className="pay-id">
-        <span data-testid="owner-mark" role="img" aria-label={`${profile.displayName}'s mark`}>
-          <Mark seed={profile.username} size={72} framed />
-        </span>
-        <p className="small pay-lbl">You're paying</p>
-        <h1 className="pay-name">{profile.displayName}</h1>
-        <p className="pay-meta">@{profile.username}</p>
-        <p className="pay-url">
-          {PUBLIC_LINK_HOST}/{profile.username}
-        </p>
-      </header>
-      <TrustBlock profile={profile} />
+      <div className="paygrid">
+        <div>
+          <header className="pay-id">
+            <span data-testid="owner-mark" role="img" aria-label={`${profile.displayName}'s mark`}>
+              <Mark seed={profile.username} size={72} framed />
+            </span>
+            <p className="small pay-lbl">You're paying</p>
+            <h1 className="pay-name">{profile.displayName}</h1>
+            <p className="pay-meta">@{profile.username}</p>
+            <p className="pay-url">
+              {PUBLIC_LINK_HOST}/{profile.username}
+            </p>
+          </header>
+          <TrustBlock profile={profile} />
+        </div>
+        <div className="payright">
+          {link?.note && !closed ? <p className="pay-for">For {link.note}</p> : null}
 
-      {link?.note && !closed ? <p className="pay-for">For {link.note}</p> : null}
-
-      {closed ? (
-        <section className="pay-closed" aria-label="Link status">
-          <h2 className="empty-h">{closed.title}</h2>
-          <p className="lede">{closed.body}</p>
-        </section>
-      ) : (
-        <PayForm username={profile.username} {...(slug ? { slug } : {})} firstName={first} fixedAmount={link?.amount ?? null} {...(prefill ? { prefill } : {})} />
-      )}
+          {closed ? (
+            <section className="pay-closed" aria-label="Link status">
+              <h2 className="empty-h">{closed.title}</h2>
+              <p className="lede">{closed.body}</p>
+            </section>
+          ) : (
+            <PayForm username={profile.username} {...(slug ? { slug } : {})} firstName={first} fixedAmount={link?.amount ?? null} {...(prefill ? { prefill } : {})} />
+          )}
+        </div>
+      </div>
       <p className="pay-foot">Payments to {first} are checked before they are marked received. This page never shows bank or contact details.</p>
     </Screen>
   );

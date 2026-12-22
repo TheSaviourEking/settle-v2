@@ -131,7 +131,7 @@ export default function Requests() {
   }
 
   return (
-    <Screen className="app-col">
+    <Screen className="app-col is-list">
       <TopBar back="/home" />
       <div className="app-viewin">
         <div className="flowhead">
