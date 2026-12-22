@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { json, signUpUser, useApi, type User } from "../testing/harness.js";
 
 const api = useApi();
-const DEFAULTS = { requests: true, limits: true, statement: true, hideAmounts: false, hasEmail: true, pushKey: null, pushHere: [] };
+const DEFAULTS = { requests: true, limits: true, statement: true, hideAmounts: false, hasEmail: true, pushKey: null, pushHere: [], pushOwner: null };
 let ada: User;
 let bob: User;
 beforeEach(async () => {

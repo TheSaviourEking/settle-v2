@@ -45,6 +45,8 @@ export function authRoutes(deps: AppDeps): Hono<AppEnv> {
     if (!sessionId) throw new ApiError("UNAUTHENTICATED", "Sign in to continue");
     await revokeSession(deps, sessionId);
     clearSessionCookie(c);
+    // Signing out on purpose: the browser forgets what it kept, so push is not turned on again at the next sign-in.
+    c.header("clear-site-data", '"storage"');
     return c.json({ signedOut: true as const });
   });
 

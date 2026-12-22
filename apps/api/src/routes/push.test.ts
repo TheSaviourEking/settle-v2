@@ -49,6 +49,30 @@ describe("push subscriptions", () => {
     expect(JSON.stringify(body)).not.toContain(vapid.privateKey);
   });
 
+  it("names each person with a mark that is theirs alone, the same on every sign-in, and says nothing about them", async () => {
+    const mark = (await read(ada.token))["pushOwner"] as string;
+    expect(mark).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect((await read(await signInOver(ada, "")))["pushOwner"]).toBe(mark);
+    expect((await read(bob.token))["pushOwner"]).not.toBe(mark);
+    for (const known of [ada.userId, ada.username, ada.email]) expect(mark).not.toContain(known);
+  });
+
+  it("saves a device only for the person its mark names", async () => {
+    const adas = (await read(ada.token))["pushOwner"];
+    // The browser was about to restore Ada's choice when the person signed in there changed.
+    const res = await save(bob, { ...device(), owner: adas });
+    expect(res.status).toBe(400);
+    expect(await stored()).toEqual([]);
+    expect((await save(ada, { ...device(), owner: adas })).status).toBe(200);
+    expect(await stored()).toHaveLength(1);
+  });
+
+  it("tells the browser to forget what it kept when the person signs out", async () => {
+    const res = await api.call("POST", "/v1/auth/signout", { cookie: ada.token });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("clear-site-data")).toBe('"storage"');
+  });
+
   it("saves this session's device and names it only by hash", async () => {
     const d = device();
     const res = await save(ada, d);

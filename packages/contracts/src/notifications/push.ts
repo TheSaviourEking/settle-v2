@@ -200,6 +200,12 @@ const Endpoint = z.string().max(PUSH_ENDPOINT_MAX).refine(isPushEndpoint, "not a
 
 /** `PushSubscription.toJSON()`, flattened: an uncompressed P-256 point (65 bytes) and a 16-byte secret, base64url. */
 export const PushSubscriptionBody = z
-  .object({ endpoint: Endpoint, p256dh: z.string().regex(/^B[A-Za-z0-9_-]{86}$/), auth: z.string().regex(/^[A-Za-z0-9_-]{22}$/) })
+  .object({
+    endpoint: Endpoint,
+    p256dh: z.string().regex(/^B[A-Za-z0-9_-]{86}$/),
+    auth: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
+    /** The `pushOwner` the browser means to register for: refused when the session is someone else's by now. */
+    owner: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
+  })
   .strict();
 export const PushRemoveBody = z.object({ endpoint: z.string().min(1).max(PUSH_ENDPOINT_MAX) }).strict();

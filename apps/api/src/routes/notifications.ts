@@ -9,6 +9,7 @@ import {
 } from "@settle/application";
 import { NotificationPrefsBody, PushRemoveBody, PushSubscriptionBody } from "@settle/contracts";
 import { Hono, type Context } from "hono";
+import { createHmac } from "node:crypto";
 import { ApiError, parseJson } from "../middleware/errors.js";
 import { requireSession } from "../middleware/session.js";
 import type { AppDeps, AppEnv } from "../types.js";
@@ -18,8 +19,15 @@ export function notificationRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   /**
+   * What a browser keeps to know the same person again: tied to them by the server's secret, and telling nothing
+   * about them.
+   */
+  const ownerOf = (userId: string): string | null =>
+    deps.env.webPush ? createHmac("sha256", deps.pepper).update(`push-owner:${userId}`).digest("base64url") : null;
+
+  /**
    * The switches, whether there is an email for them to apply to, the key a browser subscribes with (null when push
-   * is not set up) and this session's devices, by the hash of their address.
+   * is not set up), this session's devices, by the hash of their address, and the person's mark.
    */
   const answer = async (c: Context<AppEnv>, prefs?: NotificationPrefs) => {
     const userId = c.get("userId");
@@ -28,6 +36,7 @@ export function notificationRoutes(deps: AppDeps): Hono<AppEnv> {
       hasEmail: await hasEmailContact(deps, userId),
       pushKey: deps.env.webPush?.publicKey ?? null,
       pushHere: await pushDevicesHere(deps, c.get("sessionId")),
+      pushOwner: ownerOf(userId),
     });
   };
 
@@ -42,8 +51,12 @@ export function notificationRoutes(deps: AppDeps): Hono<AppEnv> {
 
   // A browser's push subscription belongs to the session that registered it: no session, no push.
   app.post("/notifications/push", requireSession(deps), async (c) => {
-    const body = await parseJson(c, PushSubscriptionBody);
-    const saved = deps.env.webPush !== undefined && (await savePushSubscription(deps, c.get("userId"), c.get("sessionId"), body));
+    const { owner, ...body } = await parseJson(c, PushSubscriptionBody);
+    const userId = c.get("userId");
+    const saved =
+      deps.env.webPush !== undefined &&
+      (owner === undefined || owner === ownerOf(userId)) &&
+      (await savePushSubscription(deps, userId, c.get("sessionId"), body));
     if (!saved) throw new ApiError("VALIDATION", "Notifications could not be turned on for this device");
     return answer(c);
   });

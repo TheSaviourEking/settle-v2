@@ -133,7 +133,7 @@ export const NotificationPrefsBody = z
  * each push address registered to the session that is asking, so a browser can tell whether its own is one of them.
  */
 export const NotificationPrefsResponse = z
-  .object({ ...notificationFields, hasEmail: z.boolean(), pushKey: z.string().nullable(), pushHere: z.array(z.string()) })
+  .object({ ...notificationFields, hasEmail: z.boolean(), pushKey: z.string().nullable(), pushHere: z.array(z.string()), pushOwner: z.string().nullable() })
   .strict();
 export const CreateIntentBody = z.object({
   slug: z.string().regex(/^[a-z0-9]{1,32}$/).optional(),
