@@ -114,7 +114,7 @@ test("signed in: the menu, two-pane Settings, typed amounts and the payment page
   await page.keyboard.type("50");
   await check(page, "cash-out", { step: true, button: "Review" });
   await amount.fill("1234567.89"); // the longest amount anyone types still shows whole
-  expect(await amount.evaluate((e: HTMLInputElement) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+  await expect.poll(() => amount.evaluate((e: HTMLInputElement) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
   expect((await box(amount)).width).toBeLessThanOrEqual(460);
   await amount.fill("50");
   await page.keyboard.press("Enter");
