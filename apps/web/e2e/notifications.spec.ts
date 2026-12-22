@@ -284,6 +284,28 @@ test("an iPhone browser is told to add Settle to the home screen first", async (
   await context.close();
 });
 
+test("a browser without push still offers to hide amounts, which covers the statement email too", async ({ page }) => {
+  await page.addInitScript(() => void Reflect.deleteProperty(window, "PushManager"));
+  await signedIn(page);
+  await page.goto("/settings/notifications");
+  const hide = toggle(page, "Hide amounts on the lock screen");
+  await expect(hide).not.toBeChecked();
+  await expect(page.getByText("Notifications say you were paid, not who paid or how much. Your statement email leaves its amounts out too.")).toBeVisible();
+  await expect(page.getByText("Notifications on this device")).toHaveCount(0);
+  await hide.click();
+  await expect(hide).toBeChecked();
+  expect(await saved(page)).toMatchObject({ hideAmounts: true });
+  await deviceShots(page, "notify-no-browser-push");
+  // Already on, it can still be turned off once the server has no push.
+  await page.route(ROUTE, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...((await response.json()) as object), pushKey: null } });
+  });
+  await page.reload();
+  await expect(hide).toBeChecked();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 test("where push isn't set up, the page offers none", async ({ page }) => {
   await signedIn(page);
   await page.route(ROUTE, async (route) => {

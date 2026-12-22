@@ -45,7 +45,7 @@ const CHOICES: Choice[] = [
 /** The "close to your limit" notice is a push only, so the line promises it only to devices with notifications on. */
 const CLOSE_TOO = "Devices with notifications on also hear when you're close.";
 
-const HIDE: Choice = { key: "hideAmounts", id: "nt-hide", label: "Hide amounts on the lock screen", line: "Notifications say you were paid, not who paid or how much." };
+const HIDE: Choice = { key: "hideAmounts", id: "nt-hide", label: "Hide amounts on the lock screen", line: "Notifications say you were paid, not who paid or how much. Your statement email leaves its amounts out too." };
 
 /** A request that has had no answer by now is given up on, so the page never stays waiting. */
 const TIMEOUT_MS = 10_000;
@@ -296,6 +296,8 @@ export default function NotificationSettings() {
                 </div>
               ))}
               {CHOICES.map((r) => choice(r, settings))}
+              {/* It covers every device and the statement email, so a browser without push shows it too. */}
+              {device === "none" && (settings.pushKey !== null || settings.hideAmounts) ? choice(HIDE, settings) : null}
             </div>
             {device !== "none" ? (
               <>
