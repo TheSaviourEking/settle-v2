@@ -119,7 +119,7 @@ export function linkSupport(text: string): Array<string | { email: string }> {
 /** Why money can't leave, as Home, Cash out and Send say it. Frozen wins over held, held over paused. */
 export const MONEY_OUT = {
   frozenTitle: "Money can't leave your account while we check something.",
-  frozenBody: "Your balance is safe. We'll email you. Getting paid works as normal.",
+  frozenBody: "Your balance is safe. We'll message you. Getting paid works as normal.",
   frozenNote: "Cash out and Send are off while we check. Your link still works.",
   /** ACCOUNT_FROZEN, when a money flow is refused. */
   frozenRefusal: "Money can't leave your account while we check something. Your balance is safe, and getting paid still works.",
@@ -153,7 +153,7 @@ export const VERIFY = {
     `Your limits stay the same. ${COUNTRY_RULES} ask for ${bothAsked ? `both your ${ID_NAMES.nin} and your ${ID_NAMES.bvn}` : `your ${ID_NAMES.nin}`}.`,
   formLede: (kinds: readonly IdKind[]): string => `Add your ${joinIdNames(kinds)}. It takes about two minutes.`,
   reviewTitle: "We need a little longer to check.",
-  reviewLede: "We'll email you within a day. Your balance and limits are unchanged, and getting paid works as normal.",
+  reviewLede: "The result will show in Settle within a day. Your balance and limits are unchanged, and getting paid works as normal.",
   offTitle: "We can't check this right now.",
   offLede: "Your balance is safe. Your limits stay as they are, and getting paid works as normal.",
   whyTitle: "Why we ask",
@@ -165,5 +165,13 @@ export const VERIFY = {
   tier3AddressNote: "Tell us where you live now. We don't ask for a bill or a letter.",
   tier3PhotoLede: "Then a selfie. A person at Settle checks them against your bank name. Most are done within an hour, always within a day.",
   tier3SentTitle: "Sent for checking.",
-  tier3SentLede: `A person at Settle checks your ${DOCUMENT_NAME} against your bank name. Most are done within an hour, always within a day. We'll email you.`,
+  tier3SentLede: `A person at Settle checks your ${DOCUMENT_NAME} against your bank name. Most are done within an hour, always within a day. The result will show in Settle.`,
+} as const;
+
+/** The Share page. */
+export const SHARE = {
+  title: "Share your link",
+  sheetTitle: "Pay me on Settle",
+  sheetFailed: "Sharing didn't open. Copy the link instead.",
+  pictureFailed: "We couldn't get this picture just now.",
 } as const;

@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import postgres from "postgres";
-import { createUser, expect, ipHeaders, newContact, newUsername, pay, test, BASE_URL, E2E_DB_URL } from "./helpers";
+import { createUser, expect, ipHeaders, newContact, newUsername, pay, test, BASE_URL, E2E_DB_URL, SITE_URL } from "./helpers";
 
 const FOUR_HUNDRED = "400000000"; // $400.00 in micro-units
 
@@ -162,8 +162,81 @@ test("an invalid link says what is wrong", async ({ page }) => {
   await expect(page).toHaveURL(/\/requests\/new$/);
 });
 
+test("Share opens the page, Copy copies {site host}/{username}, and Save downloads a 1080×1080 PNG", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
+  const username = await signedIn(page);
+  await page.goto("/home");
+  const main = page.getByRole("main");
+  // One way to share from Home: the action, not a second Share button on the link card.
+  await expect(main.getByRole("button", { name: "Share" })).toHaveCount(0);
+  await main.getByRole("link", { name: "Share link" }).click();
+  await expect(page).toHaveURL(/\/share$/);
+  await expect(page.getByRole("heading", { name: "Share your link" })).toBeVisible();
+
+  const host = new URL(SITE_URL).host;
+  await expect(page.locator(".sharelk")).toHaveText(`${host}/${username}`);
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Link copied" })).toHaveCount(1);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${new URL(SITE_URL).origin}/${username}`);
+
+  await expect(page.locator(".shimgs img")).toHaveCount(2);
+  for (const [shape, height] of [["square", 1080], ["story", 1920]] as const) {
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: `Save ${shape} picture` }).click()]);
+    expect(download.suggestedFilename()).toBe(`settle-${username}-${shape}.png`);
+    const file = readFileSync(await download.path());
+    expect(file.toString("latin1", 1, 4)).toBe("PNG");
+    expect([file.readUInt32BE(16), file.readUInt32BE(20)]).toEqual([1080, height]);
+  }
+});
+
+test("Share gives the sheet the square picture and the link, and closing it is not an error", async ({ page }) => {
+  await page.addInitScript(() => {
+    const shared: unknown[] = [];
+    Object.assign(window, { shared });
+    Object.assign(navigator, {
+      canShare: () => true,
+      share: async (data: ShareData) => {
+        shared.push({ url: data.url, files: data.files?.map((f) => f.name) });
+        throw new DOMException("closed", "AbortError");
+      },
+    });
+  });
+  const username = await signedIn(page);
+  await page.goto("/share");
+  await expect(page.locator(".shimgs img")).toHaveCount(2);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  expect(await page.evaluate(() => (window as unknown as { shared: unknown[] }).shared)).toEqual([{ url: `${new URL(SITE_URL).origin}/${username}`, files: [`settle-${username}-square.png`] }]);
+  await expect(page.getByRole("alert").filter({ hasText: /./ })).toHaveCount(0);
+});
+
+test("without a share sheet Copy is the main button, and a picture that can't be fetched says so and can be tried again", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "share", { value: undefined }));
+  await signedIn(page);
+  let broken = true;
+  await page.route("**/og/share/*/story**", (route) => (broken ? route.fulfill({ status: 500 }) : route.continue()));
+  await page.goto("/share");
+  await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Copy link" })).toHaveClass(/stl-btn-primary/);
+  await expect(page.getByRole("alert").filter({ hasText: "We couldn't get this picture just now." })).toBeVisible();
+  broken = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("link", { name: "Save story picture" })).toBeVisible();
+});
+
+test("on a laptop the Share page is two columns, the pictures beside the link", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signedIn(page);
+  await page.goto("/share");
+  await expect(page.locator(".shimgs img")).toHaveCount(2);
+  const link = await page.locator(".sharelk").boundingBox();
+  const pictures = await page.locator(".shimgs").boundingBox();
+  expect(pictures?.x).toBeGreaterThan((link?.x ?? 0) + (link?.width ?? 0));
+  // Wide enough to see them: the drawn screen gives the pictures more than half of 960px.
+  expect(pictures?.width).toBeGreaterThan(400);
+});
+
 test("app pages send a visitor without a session to sign in", async ({ page }) => {
-  for (const path of ["/home", "/requests", "/requests/new", "/settings", "/settings/privacy", "/settings/crypto", "/links"]) {
+  for (const path of ["/share", "/home", "/requests", "/requests/new", "/settings", "/settings/privacy", "/settings/crypto", "/links"]) {
     await page.goto(path);
     await expect(page).toHaveURL(/\/signin$/);
   }

@@ -115,18 +115,6 @@ export default function Home() {
   // Only a loaded account with no payment yet is gated: nothing is claimed while it loads.
   const opened = !firstPaymentGate(me, items);
   const banner = moneyOutBanner(cashout ?? FREE, me?.paused);
-  const [canShare, setCanShare] = useState(false);
-  useEffect(() => setCanShare(typeof navigator.share === "function"), []);
-
-  async function share() {
-    if (!me) return;
-    try {
-      await navigator.share({ title: "Pay me on Settle", url: linkUrl(me.username) });
-    } catch {
-      /* dismissed */
-    }
-  }
-
   return (
     <Screen className="app-col is-list is-home">
       <TopBar />
@@ -159,6 +147,9 @@ export default function Home() {
             </div>
             <p className="home-sub">Your dollars</p>
             <div className="btns co-acts">
+              <Link href="/share" className="stl-btn stl-btn-primary">
+                Share link
+              </Link>
               {opened && banner?.cashOut !== false ? (
                 <Link href="/cash-out" className="stl-btn stl-btn-line">
                   Cash out
@@ -193,11 +184,6 @@ export default function Home() {
               <p className="small">Anyone can pay you with it.</p>
               <div className="btns">
                 <CopyButton text={linkUrl(me.username)} />
-                {canShare ? (
-                  <button type="button" className="stl-btn stl-btn-line" onClick={() => void share()}>
-                    Share
-                  </button>
-                ) : null}
                 <Link href="/requests/new" className="stl-btn stl-btn-line">
                   Ask for an amount
                 </Link>

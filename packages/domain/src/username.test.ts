@@ -22,3 +22,9 @@ describe("validateUsername", () => {
     for (const path of ["og", "m"]) expect(validateUsername(path).ok).toBe(false);
   });
 });
+
+describe("app pages added later", () => {
+  it("share and statements are reserved usernames", () => {
+    for (const name of ["share", "statements", "SHARE"]) expect(validateUsername(name)).toEqual({ ok: false, code: "USERNAME_INVALID" });
+  });
+});

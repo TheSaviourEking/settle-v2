@@ -46,7 +46,7 @@ const notOffered = (kind: IdKind) => refuse("VERIFICATION_UNAVAILABLE", "We can'
 /** A step that got no answer this time. `kind` names it; a person screen with no answer names none (R6). */
 const unavailable = (kind?: IdKind) =>
   refuse("VERIFICATION_UNAVAILABLE", `We couldn't check your number right now, and this try doesn't count. ${SAFE} Try again shortly.`, kind ? { kind } : undefined);
-const inReview = () => refuse("VERIFICATION_IN_REVIEW", `We're already checking your details and will email you when it's done. ${SAFE}`);
+const inReview = () => refuse("VERIFICATION_IN_REVIEW", `We're already checking your details, and the result will show in Settle. ${SAFE}`);
 /** The try cap, per Lagos day. */
 const rateLimited = () => refuse("RATE_LIMITED", `You've used today's tries. You can try again after midnight, Lagos time. ${TAIL}`);
 /** The call budget: a rolling 24 h, and no try may have been used, so it has its own words (D6). */

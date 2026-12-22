@@ -12,7 +12,8 @@ const under = (path: string, base: string): boolean => path === base || path.sta
 
 /** Which menu item the page belongs to. One payment's page belongs to Home, where its row is. */
 export function navFor(path: string): NavHref | undefined {
-  if (under(path, "/activity")) return "/home";
+  // Share is opened from Home, and leads back there.
+  if (under(path, "/activity") || under(path, "/share")) return "/home";
   if (under(path, "/links")) return "/requests";
   return NAV.find((n) => under(path, n.href))?.href;
 }

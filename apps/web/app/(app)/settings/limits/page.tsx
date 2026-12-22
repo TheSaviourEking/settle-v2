@@ -27,7 +27,7 @@ function TierAction({ row, ids }: { row: TierRow; ids: string }) {
     case "needs-ids":
       return <span className="small">Opens when your {ids} are both on file</span>;
     case "checking":
-      return <span className="chip pending">Checking. We&apos;ll email you.</span>;
+      return <span className="chip pending">Checking. The result will show here.</span>;
     case "not-open":
       return <span className="small">Not open yet</span>;
     case "add-document":

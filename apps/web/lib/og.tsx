@@ -6,12 +6,14 @@ import { join } from "node:path";
 import type { ReactElement } from "react";
 import { PUBLIC_LINK_HOST } from "./config";
 import { inDrawSlot } from "./drawQueue";
-import { firstWord, PLAIN, type Card } from "./meta";
+import { firstWord, PLAIN, siteOrigin, type Card } from "./meta";
 import { SERIAL } from "./pay";
+import { PICTURE_SIZES, type PictureFormat } from "./share";
 
 /**
- * The preview cards (1200×630, `ogCanvas` in docs/v2/design/settle-comms.html) and the Mark pictures the emails load.
- * Everything that matters sits inside the centre 630px, which is what a square crop keeps.
+ * The preview cards (1200×630, `ogCanvas` in docs/v2/design/settle-comms.html), the pictures a person saves and posts
+ * (`shareCanvas`, square and story) and the Mark pictures the emails load. On a preview card everything that matters
+ * sits inside the centre 630px, which is what a square crop keeps.
  */
 
 // Geist is vendored (SIL Open Font License, app/fonts/OFL.txt) so a picture never depends on a font host. The server
@@ -219,11 +221,73 @@ function canvas(card: Card): ReactElement {
   );
 }
 
-async function drawCard(card: Card): Promise<ArrayBuffer> {
+/** The pictures a person saves and posts. `person` null is the plain Settle one, in the same shape. */
+export interface SharePicture {
+  kind: "share";
+  format: PictureFormat;
+  person: { username: string; name: string; verified: boolean } | null;
+}
+/** The last line. The bank is named as verified only when the public profile says so. */
+export const shareFoot = (verified: boolean): string => (verified ? "Dollars from anywhere. Name and bank verified." : "Dollars from anywhere.");
+
+/** The size at which `host/username` fits `max` pixels: a link is shrunk, never cut, or it would be the wrong link. */
+export function shareLinkSize(host: string, username: string, size: number, max: number): number {
+  return Math.min(size, Math.floor(max / width(`${host}/${username}`, 1, -0.04)));
+}
+
+/** The host printed on a share picture: the site's, as this environment has it. */
+const shareHost = (): string => {
+  const site = siteOrigin(process.env);
+  return site ? new URL(site).host : PUBLIC_LINK_HOST;
+};
+
+/** `shareCanvas` in the design. A story keeps 250px at the top and 340px at the bottom for the app's own controls. */
+function shareCanvas({ format, person }: SharePicture): ReactElement {
+  const story = format === "story";
+  const host = shareHost();
+  const side = story ? 96 : 88;
+  const room = PICTURE_SIZES[format].width - side * 2;
+  const username = person?.username ?? "settle";
+  const title = person ? drawable(person.name) || `@${username}` : "Settle";
+  const nameSize = story ? 92 : 76;
+  const linkSize = person ? shareLinkSize(host, username, story ? 100 : 92, room) : story ? 100 : 92;
+  const lk = { fontSize: linkSize, letterSpacing: linkSize * -0.04, lineHeight: 1.1 };
+  return (
+    <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", alignItems: "center", padding: story ? "250px 96px 340px" : "88px", background: PAPER, color: INK, fontFamily: "Geist" }}>
+      <div style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: story ? 34 : 32, color: INK_3 }}>
+        <div style={{ display: "flex", alignItems: "center", color: INK, fontSize: 36, fontWeight: 500, letterSpacing: -0.36 }}>
+          {markSvg("settle", story ? 40 : 36, story ? 40 : 36, 0.9, INK)}
+          <div style={{ display: "flex", marginLeft: 14 }}>Settle</div>
+        </div>
+        <div style={{ display: "flex" }}>{host}</div>
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, alignItems: "center", justifyContent: "center" }}>
+        {ringMark(username, story ? 440 : 300)}
+        {line(fitText(title, nameSize, room, -0.03), { fontSize: nameSize, fontWeight: 500, letterSpacing: nameSize * -0.03, lineHeight: 1.1, marginTop: story ? 64 : 44 })}
+        {person ? line(`@${username}`, { fontSize: story ? 42 : 36, color: INK_2, marginTop: 10 }) : line("Get paid by anyone, anywhere.", { fontSize: story ? 42 : 36, color: INK_2, marginTop: 10 })}
+        <div style={{ width: 120, height: 2, background: LINE, margin: story ? "88px 0 64px" : "56px 0 44px" }} />
+        {person ? line("Pay me at", { fontSize: 34, color: INK_3 }) : null}
+        {person ? (
+          // One line, so the letters either side of the slash sit as in any word; the host's lighter ink is laid over its own letters.
+          <div style={{ display: "flex", position: "relative", marginTop: 10 }}>
+            {line(`${host}/${username}`, lk)}
+            {line(`${host}/`, { ...lk, color: INK_2, position: "absolute", top: 0, left: 0 })}
+          </div>
+        ) : (
+          line(host, { fontSize: 34, color: INK_3 })
+        )}
+      </div>
+      {person ? line(shareFoot(person.verified), { fontSize: story ? 34 : 30, color: INK_3, marginTop: story ? 40 : 0 }) : null}
+    </div>
+  );
+}
+
+type Drawing = Card | SharePicture;
+
+async function drawCard(card: Drawing): Promise<ArrayBuffer> {
   const { regular, medium } = geist();
-  return new ImageResponse(canvas(card), {
-    width: 1200,
-    height: 630,
+  return new ImageResponse(card.kind === "share" ? shareCanvas(card) : canvas(card), {
+    ...(card.kind === "share" ? PICTURE_SIZES[card.format] : { width: 1200, height: 630 }),
     fonts: [
       { name: "Geist", data: regular.data, weight: 400, style: "normal" },
       { name: "Geist", data: medium.data, weight: 500, style: "normal" },
@@ -238,26 +302,28 @@ const FOREVER = "public, max-age=31536000, immutable";
 /** How long a preview waits for the API before it draws the plain card. */
 const API_TIMEOUT_MS = 3000;
 
-const png = (data: ArrayBuffer, cache: string): Response => new Response(data, { headers: { "content-type": "image/png", "cache-control": cache } });
+const png = (data: ArrayBuffer, cache: string, extra: Record<string, string> = {}): Response =>
+  new Response(data, { headers: { "content-type": "image/png", "cache-control": cache, ...extra } });
 
 /**
- * A preview picture. `load` gives the card, or null when there is nothing to show; a failure or a slow API counts as
- * nothing. Drawn whole before answering, so a failure is never a broken picture or a stack trace.
+ * A preview or share picture. `load` gives the card, or null when there is nothing to show; a failure or a slow API
+ * counts as nothing, and `plain` is drawn instead, marked so the Share page doesn't save it as the person's. Drawn whole
+ * before answering, so a failure is never a broken picture or a stack trace.
  */
-export async function ogResponse(load: (signal: AbortSignal) => Promise<Card | null>): Promise<Response> {
+export async function ogResponse(load: (signal: AbortSignal) => Promise<Drawing | null>, plain: Drawing = PLAIN): Promise<Response> {
   const card = await load(AbortSignal.timeout(API_TIMEOUT_MS)).catch(() => null);
   // The lookup is done: only now is a drawing slot taken.
-  return inDrawSlot(() => drawAnswer(card));
+  return inDrawSlot(() => drawAnswer(card, plain));
 }
 
-async function drawAnswer(card: Card | null): Promise<Response> {
+async function drawAnswer(card: Drawing | null, plain: Drawing): Promise<Response> {
   try {
     if (card) return png(await drawCard(card), card.kind === "receipt" ? FOREVER : DAY);
   } catch {
     console.error("og.draw.failed", card?.kind);
   }
   try {
-    return png(await drawCard(PLAIN), SHORT);
+    return png(await drawCard(plain), SHORT, { "x-settle-picture": "plain" });
   } catch {
     console.error("og.draw.failed", "plain");
     return new Response(null, { status: 500 });

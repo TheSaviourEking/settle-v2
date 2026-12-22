@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PAYER_NOT_STATED, PAYER_SOMEONE, SEND, REQUESTS, WITHDRAW, CRYPTO, DOCUMENT_NAME, ID_NAMES, joinIdNames, linkSupport, payerField, payerInSentence, walletNotice } from "./copy";
+import { PAYER_NOT_STATED, PAYER_SOMEONE, SEND, REQUESTS, WITHDRAW, CRYPTO, DOCUMENT_NAME, ID_NAMES, MONEY_OUT, VERIFY, joinIdNames, linkSupport, payerField, payerInSentence, walletNotice } from "./copy";
 
 describe("a payer who gave no name", () => {
   it("is 'Someone' in a sentence and 'Not stated' in the receipt's From field", () => {
@@ -81,5 +81,13 @@ describe("the country config", () => {
   it("splits the support address out of a message so it can be a link", () => {
     expect(linkSupport("If it's yours, email support@settleme.cash.")).toEqual(["If it's yours, email ", { email: "support@settleme.cash" }, "."]);
     expect(linkSupport("No address here.")).toEqual(["No address here."]);
+  });
+});
+
+describe("promises a phone-only account can rely on", () => {
+  it("says message where a text or a person follows, and shows the result in Settle where only email goes out", () => {
+    expect(MONEY_OUT.frozenBody).toBe("Your balance is safe. We'll message you. Getting paid works as normal.");
+    expect(VERIFY.reviewLede).toBe("The result will show in Settle within a day. Your balance and limits are unchanged, and getting paid works as normal.");
+    expect(VERIFY.tier3SentLede).toMatch(/always within a day\. The result will show in Settle\.$/);
   });
 });

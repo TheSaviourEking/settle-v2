@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as markRoute } from "../app/m/[file]/route";
 import { GET as linkRoute } from "../app/og/l/[username]/[slug]/route";
 import { GET as receiptRoute } from "../app/og/r/[serial]/route";
+import { GET as shareRoute } from "../app/og/share/[username]/[format]/route";
 import { GET as personRoute } from "../app/og/u/[username]/route";
-import { drawable, fitText } from "./og";
+import { drawable, fitText, shareFoot, shareLinkSize } from "./og";
 import { ADA, fakeApi, LINK, RECEIPT, SERIAL_NO, SLUG } from "./og.fixtures";
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
@@ -225,5 +226,65 @@ describe("/m/", () => {
       expect(res.status, `${file}${query}`).toBe(404);
       expect(await res.text(), `${file}${query}`).toBe("Not found");
     }
+  });
+});
+
+describe("share pictures", () => {
+  const share = (username: string, format: string) => shareRoute(at(`/og/share/${username}/${format}`), { params: Promise.resolve({ username, format }) });
+  const SQUARE = [1080, 1080];
+  const STORY = [1080, 1920];
+
+  it("draws the square and the story on Paper, cached for a day", async () => {
+    for (const [format, size] of [["square", SQUARE], ["story", STORY]] as const) {
+      const res = await share("ada", format);
+      expect(res.headers.get("x-settle-picture")).toBeNull();
+      const image = decode(await png(res, DAY, size));
+      expect(image.pixel(4, 4)).toBe(LIGHT.bg);
+      expect(image.opaque).toBe(true);
+    }
+  });
+
+  it("keeps the story's top 250 and bottom 340 pixels clear", async () => {
+    const image = decode(await png(await share("ada", "story"), DAY, STORY));
+    for (const [from, to] of [[0, 250], [1580, 1920]] as const) {
+      for (let y = from; y < to; y += 2) for (let x = 0; x < 1080; x += 4) expect(image.pixel(x, y), `${x},${y}`).toBe(LIGHT.bg);
+    }
+  });
+
+  it("says the name and bank are verified only when they are", async () => {
+    expect(shareFoot(true)).toBe("Dollars from anywhere. Name and bank verified.");
+    expect(shareFoot(false)).toBe("Dollars from anywhere.");
+    const verified = await png(await share("ada", "square"), DAY, SQUARE);
+    fakeApi({ profile: { ...ADA, verifiedBank: false } });
+    expect(await png(await share("ada", "square"), DAY, SQUARE)).not.toEqual(verified);
+  });
+
+  it("shrinks the link to fit rather than cutting it", async () => {
+    expect(shareLinkSize("settleme.cash", "ada", 92, 888)).toBe(92);
+    const long = "w".repeat(20);
+    const size = shareLinkSize("v2-staging.settleme.cash", long, 92, 888);
+    expect(size).toBeLessThan(92);
+    expect(size).toBeGreaterThan(20);
+  });
+
+  it("an unknown username or an unreachable API gives the plain card in the same shape, marked and cached briefly", async () => {
+    for (const [format, size] of [["square", SQUARE], ["story", STORY]] as const) {
+      const unknown = await share("nobody_here", format);
+      expect(unknown.headers.get("x-settle-picture")).toBe("plain");
+      const plain = await png(unknown, SHORT, size);
+      fakeApi({ fail: true });
+      expect(await png(await share("ada", format), SHORT, size)).toEqual(plain);
+      fakeApi();
+    }
+  });
+
+  it("answers 404 for any other shape", async () => {
+    expect((await share("ada", "banner")).status).toBe(404);
+  });
+
+  it("asks no other host, whatever the name", async () => {
+    const calls = fakeApi({ profile: { ...ADA, displayName: `Ada 🎉 ${"Ọ̀ṣúnwùmí ".repeat(6)}` } });
+    await png(await share("ada", "square"), DAY, SQUARE);
+    expect(calls.map((c) => new URL(c).pathname)).toEqual(["/v1/public/ada"]);
   });
 });

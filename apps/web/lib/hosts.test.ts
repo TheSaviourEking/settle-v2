@@ -43,6 +43,20 @@ describe("origins", () => {
   });
 });
 
+describe("the Share page", () => {
+  it("share is an app path that needs a session", () => {
+    for (const p of ["/share", "/statements", "/statements/2026-10"]) {
+      expect(isAppPath(p), p).toBe(true);
+      expect(needsSession(p), p).toBe(true);
+      expect(otherOrigin(both, "settleme.cash", p), p).toBe(APP);
+      expect(validateUsername(p.split("/")[1] ?? "").ok, p).toBe(false);
+    }
+  });
+  it("its pictures answer on both addresses, so Save downloads from the app's own", () => {
+    for (const host of ["settleme.cash", "app.settleme.cash"]) expect(otherOrigin(both, host, "/og/share/ada/square"), host).toBeUndefined();
+  });
+});
+
 describe("middleware on two addresses", () => {
   beforeEach(() => {
     vi.stubEnv("WEB_ORIGIN", APP);

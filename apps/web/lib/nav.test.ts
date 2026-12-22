@@ -5,6 +5,7 @@ describe("navFor", () => {
   it.each([
     ["/home", "/home"],
     ["/activity/STL-4Q7K-2291", "/home"],
+    ["/share", "/home"],
     ["/cash-out", "/cash-out"],
     ["/requests/new", "/requests"],
     ["/links/new", "/requests"],

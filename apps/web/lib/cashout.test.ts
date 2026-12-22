@@ -70,7 +70,7 @@ describe("moneyOutBanner", () => {
     expect(moneyOutBanner({ ...free, frozen: true }, none, now)).toEqual({
       kind: "frozen",
       title: "Money can't leave your account while we check something.",
-      body: "Your balance is safe. We'll email you. Getting paid works as normal.",
+      body: "Your balance is safe. We'll message you. Getting paid works as normal.",
       note: "Cash out and Send are off while we check. Your link still works.",
       cashOut: false,
       send: false,

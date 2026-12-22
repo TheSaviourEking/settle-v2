@@ -10,7 +10,7 @@ export interface Origins {
 }
 
 /** The screens a signed-out visitor is sent to sign in from. Every name here is a reserved username (domain/username.ts). */
-const SIGNED_IN = ["home", "activity", "cash-out", "requests", "send", "settings", "links"];
+const SIGNED_IN = ["home", "activity", "cash-out", "requests", "send", "settings", "links", "share", "statements"];
 const APP = [...SIGNED_IN, "signin", "signup", "recover", "not-me"];
 
 const first = (path: string): string => path.split("/")[1] ?? "";
@@ -42,6 +42,7 @@ export function otherOrigin(o: Origins, host: string | null, path: string): stri
   if (!o.site || !host) return undefined;
   if (host === new URL(o.site).host) return isAppPath(path) ? o.app : undefined;
   // The app's own "/" is its front door; the console's pages are not the site's (Caddy keeps them off both addresses).
-  if (host === new URL(o.app).host) return path === "/" || first(path) === "admin" || isAppPath(path) ? undefined : o.site;
+  // Share pictures answer here too: a browser saves a file under a name only from the page's own address.
+  if (host === new URL(o.app).host) return path === "/" || first(path) === "admin" || path.startsWith("/og/share/") || isAppPath(path) ? undefined : o.site;
   return undefined;
 }
