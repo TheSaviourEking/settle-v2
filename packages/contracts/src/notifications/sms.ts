@@ -44,8 +44,6 @@ export function toGsm7(text: string): string {
 /** The places a GSM-7 text takes. */
 export const smsLength = (text: string): number => [...text].reduce((n, c) => n + (EXTENSION.has(c) ? 2 : 1), 0);
 
-const NOTICE_MAX = 306;
-
 /**
  * A sign-in or step-up code. The last line is what a phone reads to fill the code in: `@` and the host the code is
  * typed on (no scheme, no port), then `#` and the code with no space. Nothing may follow it.
@@ -54,15 +52,10 @@ export const codeSms = (spaced: string, code: string, appOrigin: string): string
   toGsm7(`Your Settle code is ${spaced}. It expires in 10 minutes. Don't share it with anyone.\n\n@${new URL(appOrigin).hostname} #${code}`);
 
 /**
- * Only the label is ever cut, so the address, the time and the safety line always arrive whole. A dot inside the
- * label is followed by a space, so that a phone does not make a link of an address someone wrote there.
+ * No user text: whoever saves an address writes its label, and this warns the owner that someone may have, so a label
+ * could put their own number or link inside a warning from Settle. The email names the label.
  */
-export function addressAddedSms(o: { subject: string; label: string; address: string; when: string; act: string }): string {
-  const label = [...toGsm7(o.label).replace(/\.(?=[^\s.])/g, ". ")];
-  const text = () => toGsm7(`${o.subject}: ${label.join("")} ${o.address}. ${o.when} ${o.act}`);
-  while (label.length > 0 && smsLength(text()) > NOTICE_MAX) label.pop();
-  return text();
-}
+export const addressAddedSms = (subject: string, address: string, when: string, act: string): string => toGsm7(`${subject}: ${address}. ${when} ${act}`);
 
 /** The not-me link is written without its scheme, to save room; phones still make it a link. */
 export const contactChangedSms = (when: string, until: string, notMeUrl: string): string =>

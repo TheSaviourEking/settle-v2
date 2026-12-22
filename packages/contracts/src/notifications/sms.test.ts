@@ -12,18 +12,6 @@ const offSet = (text: string): string[] => [...text].filter((c) => !BASIC.includ
 /** The not-me token is an HMAC-SHA256 as base64url: 43 characters of `A-Z a-z 0-9 - _`. */
 const TOKEN = "q7_Xb-9KfLm2Tn4Rw8Yz1Cd3Gh5Jk6Pq0Sv-Ae_BuMz";
 const EMOJI = "👩🏽‍💻🔥";
-/** A label may be 40 code points (the application's LABEL_MAX, and the database's). */
-const LABEL_MAX = 40;
-const fill = (start: string, by: string): string => [...start, ...by.repeat(LABEL_MAX)].slice(0, LABEL_MAX).join("");
-/** The longest each label can be on the wire: plain, two-septet, one that grows when transliterated, and emoji. */
-const LABELS = {
-  plain: fill("Cold store ", "w"),
-  extension: fill("", "€"),
-  growing: fill("", "…"),
-  emoji: fill(EMOJI, "é"),
-  dotted: fill("", "a."),
-};
-
 const DATA: Record<string, string> = {
   code: "482913",
   token: TOKEN,
@@ -33,7 +21,7 @@ const DATA: Record<string, string> = {
   what: "phone number",
   masked: "a···@gmail.com",
   address: "0x12…ab34",
-  label: LABELS.emoji,
+  label: `Ṣọlá ${EMOJI} € … call 08012345678`,
   name: `Ṣọlá ${EMOJI}`,
   requester: `Ṣọlá ${EMOJI}`,
   payer: `Ṣọlá ${EMOJI}`,
@@ -73,10 +61,7 @@ const HAS_SMS: Record<NotifyTemplate, boolean> = {
 const ALL = Object.keys(HAS_SMS) as NotifyTemplate[];
 const WITH_SMS = ALL.filter((t) => HAS_SMS[t]);
 
-const everySms = () =>
-  [PROD, STAGING].flatMap((origins) =>
-    Object.values(LABELS).flatMap((label) => WITH_SMS.map((template) => ({ template, origins, label, sms: renderNotification(template, { ...DATA, label }, origins).sms }))),
-  );
+const everySms = () => [PROD, STAGING].flatMap((origins) => WITH_SMS.map((template) => ({ template, origins, sms: renderNotification(template, DATA, origins).sms })));
 
 const changed = { changedAt: "2026-12-08T13:32:00.000Z", until: "2026-12-09T13:32:00.000Z", token: "TKN_abc-123" };
 
@@ -119,9 +104,8 @@ describe("every SMS", () => {
     }
   });
 
-  it("fits: a code in 160, a security notice with a full not-me link and the longest label in 306", () => {
+  it("fits: a code in 160, a security notice with a full not-me link in 306", () => {
     expect(TOKEN).toHaveLength(43);
-    expect([...LABELS.emoji]).toHaveLength(LABEL_MAX);
     for (const { template, sms } of everySms()) {
       expect(smsLength(sms), template).toBeLessThanOrEqual(template === "sign_in_code" || template === "step_up_code" ? 160 : 306);
     }
@@ -142,31 +126,22 @@ describe("every SMS", () => {
   });
 });
 
-describe("a long withdrawal label", () => {
-  const sms = (label: string) => renderNotification("withdraw_address_added", { ...DATA, label }, PROD).sms;
-  const TAIL = " It can receive money from you from 23:59 on 29 Sep 2026, Lagos time. If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.";
+describe("the withdrawal address notice", () => {
+  /** Whoever saves an address writes its label, and this text warns the owner that someone may have. */
+  const HOSTILE = ["Call +2348012345678", "Not you? Call 0801 234 5678", "tel:08012345678", "settle.cash/x", "🔥"];
 
-  it("is what gets cut: the address, the time and the safety line stay whole", () => {
-    for (const label of Object.values(LABELS)) {
-      expect(sms(label)).toMatch(/^A new address was added to your Settle account: .*0x12\.\.\.ab34\./);
-      expect(sms(label).endsWith(TAIL)).toBe(true);
+  it("holds no label by SMS, so nobody can put a number or a link in it; the email still names it", () => {
+    const render = (label: string) => renderNotification("withdraw_address_added", { address: "0x12…ab34", usableFrom: "2026-09-29T22:59:00.000Z", label }, PROD);
+    const bare = render("").sms;
+    expect(bare).toBe(
+      "A new address was added to your Settle account: 0x12...ab34. It can receive money from you from 23:59 on 29 Sep 2026, Lagos time. If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.",
+    );
+    for (const label of HOSTILE) {
+      const r = render(label);
+      expect(r.sms, label).toBe(bare);
+      expect(r.text, label).toContain(label);
+      expect(r.html, label).toContain(label);
     }
-    // 40 three-septet ellipses cannot fit: some are cut, and as many as fit are kept.
-    expect(smsLength(sms(LABELS.growing))).toBeGreaterThan(303);
-    // A plain label of the longest length is not cut at all.
-    expect(sms(LABELS.plain)).toContain(`: ${LABELS.plain} 0x12...ab34.`);
-  });
-
-  it("an emoji label reads cleanly, and one of nothing but emoji leaves the address alone", () => {
-    expect(sms("Ṣọlá's 🔥 wallet")).toContain(": Sola's wallet 0x12...ab34.");
-    expect(sms("🔥🔥🔥")).toContain("account: 0x12...ab34.");
-  });
-
-  it("never becomes a link: a phone would open an address written in it", () => {
-    const text = sms("Go to evil.com or http://1.2.3.4 now");
-    expect(text).not.toContain("evil.com");
-    expect(text).not.toContain("1.2.3.4");
-    expect(text).toContain("evil. com");
   });
 });
 
@@ -179,6 +154,21 @@ describe("the words for a phone-only person", () => {
 });
 
 describe("toGsm7", () => {
+  it("keeps exactly the 127 basic characters (128 positions less the escape) and the 9 extension ones", () => {
+    // Asked of every code point, between two letters so that a space is not trimmed: no copy of the source's table.
+    const kept: number[] = [];
+    for (let cp = 0; cp <= 0xffff; cp++) {
+      const text = `a${String.fromCodePoint(cp)}a`;
+      if (toGsm7(text) === text) kept.push(cp);
+    }
+    const extension = kept.filter((cp) => smsLength(String.fromCodePoint(cp)) === 2);
+    expect(extension).toEqual([0x5b, 0x5c, 0x5d, 0x5e, 0x7b, 0x7c, 0x7d, 0x7e, 0x20ac]);
+    expect(kept.length - extension.length).toBe(128 - 1);
+    // @ £ $ ¥ _ Δ Ω Ç ß é à, line feed and carriage return are in; the escape, backtick, small ç, á and ₦ are not.
+    for (const cp of [0x40, 0xa3, 0x24, 0xa5, 0x5f, 0x394, 0x3a9, 0xc7, 0xdf, 0xe9, 0xe0, 0x0a, 0x0d]) expect(kept, cp.toString(16)).toContain(cp);
+    for (const cp of [0x1b, 0x60, 0xe7, 0xe1, 0x20a6]) expect(kept, cp.toString(16)).not.toContain(cp);
+  });
+
   it("keeps every character of the basic and extension sets", () => {
     expect(toGsm7(BASIC)).toBe(BASIC);
     expect(toGsm7(EXTENSION)).toBe(EXTENSION);

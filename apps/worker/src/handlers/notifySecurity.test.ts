@@ -44,6 +44,8 @@ describe("notify.security", () => {
       expect(r.subject).toBe("A new address was added to your Settle account");
       expect(`${r.text} ${r.sms}`).toContain("10:00 on 21 Nov 2026, Lagos time");
       expect(`${r.text} ${r.html} ${r.sms}`).not.toContain(ADDRESS);
+      expect(r.text).toContain("Cold store");
+      expect(r.sms).not.toContain("Cold store");
     }
     expect(JSON.stringify(h.logs)).not.toContain(ADDRESS);
   });

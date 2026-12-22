@@ -308,8 +308,8 @@ export function lagosTime(iso: string): string {
 }
 
 /**
- * The security notice for a new withdrawal address. Names it by its label and a shortened address only
- * (`0x12…ab34`): the full address is never in a message. Sent by email and SMS.
+ * The security notice for a new withdrawal address, by email and SMS. It names a shortened address only
+ * (`0x12…ab34`): the full address is never in a message. The email adds the label; the SMS holds no user text.
  */
 function renderWithdrawAddressAdded(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
   const label = data["label"]?.trim() ?? "";
@@ -319,7 +319,7 @@ function renderWithdrawAddressAdded(data: Record<string, string>, origins: Messa
   const when = `It can receive money from you from ${lagosTime(data["usableFrom"] ?? "")}, Lagos time.`;
   const act = "If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.";
   const mail = email(origins, "security", { subject, pre: named, blocks: [heading(subject), lede(named), lede(when), lede(act), rows([["Name", label], ["Address", address, undefined, "whole"]])] });
-  return { ...mail, sms: addressAddedSms({ subject, label, address, when, act }) };
+  return { ...mail, sms: addressAddedSms(subject, address, when, act) };
 }
 
 /**

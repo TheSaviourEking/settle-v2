@@ -88,7 +88,8 @@ describe("renderNotification", () => {
     expect(r.html).toContain("If this wasn&#39;t you, remove it in Settings now.");
     // A security message goes by SMS too.
     expect(r.sms).toContain("A new address was added to your Settle account");
-    expect(r.sms).toContain("My Ledger 0x12...ab34");
+    expect(r.sms).toContain("account: 0x12...ab34.");
+    expect(r.sms).not.toContain("My Ledger");
     expect(r.sms).toContain("10:05 on 21 Nov 2026, Lagos time");
     expect(r.sms).toContain("It can receive money from you from 10:05 on 21 Nov 2026, Lagos time.");
     expect(r.sms).toContain("If this wasn't you, remove it in Settings now. Nothing can be sent to it before then.");
