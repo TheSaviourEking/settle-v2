@@ -171,11 +171,13 @@ async function register(key: string, owner: string, stillWanted: () => boolean):
 
 /**
  * Turns push on. Call it from the press itself: a browser asks for permission only then. A dismissed or refused
- * question changes nothing.
+ * question changes nothing. `stillWanted` says whether the person has since said no: then nothing is left on.
  */
-export async function turnOnPush(key: string, owner: string): Promise<void> {
-  if ((await Notification.requestPermission()) !== "granted") return;
-  await register(key, owner, () => true);
+export async function turnOnPush(key: string, owner: string, stillWanted: () => boolean = () => true): Promise<void> {
+  if ((await Notification.requestPermission()) !== "granted" || !stillWanted()) return;
+  await register(key, owner, stillWanted);
+  // Said no while it was being saved. Where it never was, this finds nothing to remove.
+  if (!stillWanted()) return turnOffPush();
   choice.keep(owner);
   changed();
 }

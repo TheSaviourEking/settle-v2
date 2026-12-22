@@ -82,8 +82,6 @@ h1,h2{margin:0}
 .nudge .btns .stl-btn{flex:none;min-width:0;height:44px;padding:0 20px;font-size:15px}
 .nudge .btns .stl-btn-quiet{padding:0 4px}
 .nudge [role="status"]:not(:empty){margin-top:10px}
-/* Its place is kept while it is not yet known whether to offer it, so that nothing below moves. */
-.nudge.is-held{visibility:hidden}
 .linkcard{margin-top:30px;border-top:1px solid var(--line);padding-top:20px}
 .linkcard .lk{font-size:26px;font-weight:300;letter-spacing:-.03em;margin:6px 0;overflow-wrap:anywhere}
 .linkcard .lk span{color:var(--ink-3)}

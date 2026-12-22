@@ -14,7 +14,7 @@ import { api } from "../../../lib/api";
 import { cashoutLine, moneyOutBanner, type CashoutOptions } from "../../../lib/cashout";
 import { sentLine } from "../../../lib/send";
 import { toUsd } from "../../../lib/money";
-import { firstPaymentGate, type ActivityItem } from "../../../lib/useActivity";
+import { firstPaymentGate, isMoneyOut, type ActivityItem } from "../../../lib/useActivity";
 import { SiteLink, useLinkOrigin } from "../../../components/Origins";
 
 function when(iso: string): string {
@@ -114,11 +114,12 @@ export default function Home() {
   const { me, items, error, retry } = useAppActivity();
   const cashout = useCashoutState();
   const site = useLinkOrigin();
-  // Asked about as Home opens, beside the account and its activity: nothing here waits for the answer.
-  const offer = usePushCard();
   const activityHeading = useRef<HTMLHeadingElement>(null);
   // Only a loaded account with no payment yet is gated: nothing is claimed while it loads.
   const opened = !firstPaymentGate(me, items);
+  // By the payment's own row, not the balance, which can be read a moment before it: the card then goes in with the
+  // row, under the arrive moment. Nothing here waits for the card.
+  const offer = usePushCard(me?.username, !error && me !== undefined && (items?.some((i) => !isMoneyOut(i)) ?? false));
   const banner = moneyOutBanner(cashout ?? FREE, me?.paused);
   return (
     <Screen className="app-col is-list is-home">
@@ -198,7 +199,7 @@ export default function Home() {
           </div>
           <section className="home-r" data-testid="activity" aria-label="Activity">
             {/* After the first payment. Focus goes to the heading below when it is put away. */}
-            {opened ? <PushCard card={offer} onGone={() => activityHeading.current?.focus()} /> : null}
+            <PushCard card={offer} onGone={() => activityHeading.current?.focus()} />
             <div className="sect">
               <h2 ref={activityHeading} tabIndex={-1} className="sect-h">
                 Activity

@@ -191,6 +191,21 @@ describe("the choice kept in the browser", () => {
     expect(b.mark()).toBe(ADA);
     expect(b.posts()[0]?.body).toMatchObject({ owner: ADA });
   });
+  it("turns nothing on when it is no longer wanted by the time permission is given", async () => {
+    const b = browser();
+    await turnOnPush(KEY, ADA, () => false);
+    expect(b.requestPermission).toHaveBeenCalled();
+    expect(b.subscribe).not.toHaveBeenCalled();
+    expect(b.posts()).toHaveLength(0);
+    expect(b.mark()).toBeUndefined();
+  });
+  it("is taken back when it stops being wanted while it is being saved", async () => {
+    const b = browser();
+    await turnOnPush(KEY, ADA, () => b.posts().length === 0);
+    expect(b.calls.map((c) => c.method)).toEqual(["POST", "DELETE"]);
+    expect(b.unsubscribe).toHaveBeenCalled();
+    expect(b.mark()).toBeUndefined();
+  });
   it("is not kept when turning on fails", async () => {
     const b = browser({ postStatus: 500 });
     await expect(turnOnPush(KEY, ADA)).rejects.toThrow();
