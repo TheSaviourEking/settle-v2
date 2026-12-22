@@ -58,7 +58,7 @@ describe("a sender that is unavailable", () => {
   it("an account notice alerts a person when it dies, after the long budget", async () => {
     const captured: unknown[] = [];
     const reporter = { capture: (e: unknown, c?: unknown) => void captured.push([String(e), c]), message: () => {} } as never;
-    await only("notify.security", (userId) => ({ template: "account_unfrozen", userId, channel: "email" }));
+    await only("notify.security", (userId) => ({ template: "account_unfrozen", userId, unfrozenAt: "2026-12-08T10:00:00.000Z" }));
     expect(await attempt(async () => DOWN, { reporter })).toMatchObject({ status: "pending", attempts: 1 });
     await h.t.owner`update outbox set attempts = ${SECURITY_RECOVERY_MAX_ATTEMPTS - 1}`;
     expect(await attempt(async () => DOWN, { reporter })).toMatchObject({ status: "dead" });

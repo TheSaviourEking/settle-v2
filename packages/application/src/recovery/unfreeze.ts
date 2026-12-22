@@ -1,11 +1,8 @@
-import { newId } from "@settle/contracts";
-import { moneyOutBlock } from "@settle/domain";
 import type { AuditCategory, AuditRow, Clock, ContactRef, RecoveryAttemptStep, RecoveryAttemptSummary, Repos, UnitOfWork } from "@settle/ports";
 import { maskContact } from "../compliance/notices.js";
-import { enqueuePush } from "../notify/pushQueue.js";
-import { NOTIFY_SECURITY, type SecurityPayload } from "../notify/securityQueue.js";
 import { notMeChain, type NotMeChain } from "./chain.js";
 import { RECOVERY_AWAITING_MAX_MS, recoveryHolds } from "./complete.js";
+import { tellUnfrozen } from "./unfrozen.js";
 
 /**
  * Who an ops or admin action is audited as. Spread into every audit row this module writes, so a wider actor (the
@@ -120,27 +117,9 @@ export type UnfreezeResult =
   | { kind: "not_frozen" };
 
 /**
- * The notice the frozen message promised: money can leave again. Queued in the unfreezing transaction, after the freeze
- * is cleared (and any contacts restored), by email, else SMS, and by push. Nothing while a lock still holds money:
- * the words would not be true. Ids only: no reason, case or staff name is in it.
- */
-async function tellUnfrozen(r: Repos, userId: string, now: Date): Promise<void> {
-  const profile = await r.accounts.getCashoutProfile(userId);
-  if (!profile || moneyOutBlock(profile, now) !== null) return;
-  const contacts = await r.accounts.contactsOf(userId);
-  const channel = contacts.some((c) => c.kind === "email") ? "email" : contacts.length > 0 ? "sms" : null;
-  const id = newId();
-  if (channel) {
-    const payload: SecurityPayload = { template: "account_unfrozen", userId, channel };
-    await r.outbox.enqueue({ topic: NOTIFY_SECURITY, key: `account_unfrozen:${userId}:${id}`, payload, availableAt: now });
-  }
-  await enqueuePush(r, { event: "unfrozen", userId, subjectId: `${userId}:${id}`, now });
-}
-
-/**
  * Clears `frozen_at`, closes the user's open `not_me` cases and ends (moves to `dead`) the user's recoveries held at
- * `awaiting_review`, except each named in `release`, with audit rows and the person's notice (`tellUnfrozen`), in one transaction under the user-row lock. A
- * released attempt is marked (`released_at`), which lifts the 30-day hold after "It wasn't me" for it only, and the
+ * `awaiting_review`, except each named in `release`, with audit rows and the person's notice (`tellUnfrozen`, which leaves it to a released attempt), in one
+ * transaction under the user-row lock. A released attempt is marked (`released_at`), which lifts the 30-day hold after "It wasn't me" for it only, and the
  * worker's sweep completes it; one already released is skipped. An id that is not a held attempt of this user is
  * refused.
  *
@@ -184,7 +163,7 @@ export async function unfreezeUser(deps: UnfreezeDeps, i: { userId: string; acto
         ended++;
       }
     }
-    await tellUnfrozen(r, userId, at);
+    await tellUnfrozen(r, userId, at, at);
     return { kind: "done", closed, released, skipped, ended, held };
   });
   // The refused check still opened sealed contacts: that read is audited, in its own transaction (m4).
@@ -308,7 +287,7 @@ export async function confirmContacts(
       const prefix = `kept ${kept}: `;
       await r.compliance.audit(auditRow(actor, { at, action: "contacts:confirm", subjectId: userId, note: `${prefix}${note.slice(0, NOTE_MAX - prefix.length)}` }));
       await r.compliance.audit(auditRow(actor, { at, action: "unfreeze", subjectId: userId, note }));
-      await tellUnfrozen(r, userId, at);
+      await tellUnfrozen(r, userId, at, at);
       return { kind: "done", revoked, undone, ended };
     });
   } catch (e) {

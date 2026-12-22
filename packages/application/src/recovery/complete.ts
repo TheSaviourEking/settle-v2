@@ -5,6 +5,9 @@ import { sha256Hex } from "../identity/crypto.js";
 import { issueSession } from "../identity/issue.js";
 import { refuse } from "../payouts/refusal.js";
 import { NOTIFY_SECURITY, type SecurityPayload } from "../transfers/withdrawAddresses.js";
+import { RECOVERY_AWAITING_MAX_MS, releasedAttemptOver } from "./unfrozen.js";
+
+export { RECOVERY_AWAITING_MAX_MS };
 
 /** What completing a recovery needs: no provider. The worker and the api run it (never ops: one secret, ATO-2). */
 export type CompleteRecoveryDeps = { uow: UnitOfWork; clock: Clock; log: Logger; notMeTokenSecret: string | undefined };
@@ -87,9 +90,6 @@ export async function recoveryHolds(
 
 const HELD_EVENT = { frozen: "recovery.held_frozen", recent_change: "recovery.held_recent_change", after_not_me: "recovery.held_after_not_me" } as const;
 
-/** An attempt waiting longer than this (from its start) is never completed: the sweep moves it to `dead`. */
-export const RECOVERY_AWAITING_MAX_MS = 7 * 86_400_000;
-
 /**
  * Completes an attempt (D12), with a fresh session for the person when `session` is given (the immediate route).
  * Only an attempt at one of `fromSteps` whose identity is proved, whose new contact was verified (its code
@@ -123,6 +123,7 @@ export const RECOVERY_AWAITING_MAX_MS = 7 * 86_400_000;
  *     `forgetDevices`, so the next sign-in from any other browser is announced (step 6 records this one again);
  *  5. `contact_changed` to each old contact's channel and `recovery_complete` to the new one (ids only);
  *  6. with `session`, a new session for the person.
+ * However its wait ends, a recovery released by an unfreeze queues that unfreeze's notice (`releasedAttemptOver`).
  * Idempotent per attempt; logs the attempt and change ids only.
  */
 export async function finishRecovery(
@@ -155,7 +156,10 @@ export async function finishRecovery(
       if (!fromSteps.includes(before.step)) return ok({ step: answerStep(before.step) });
       if (now.getTime() - before.createdAt.getTime() > RECOVERY_AWAITING_MAX_MS) {
         // Too old to trust: never completed (the person starts again).
-        if (await r.recovery.advanceAttempt(before.id, fromSteps, { step: "dead" })) return ok({ step: "dead" as const });
+        if (await r.recovery.advanceAttempt(before.id, fromSteps, { step: "dead" })) {
+          await releasedAttemptOver(r, before.id, now);
+          return ok({ step: "dead" as const });
+        }
         return ok({ step: answerStep((await r.recovery.attemptById(before.id))?.step ?? before.step) });
       }
       // Held, changing nothing: a frozen account (someone pressed "It wasn't me", or ops froze it), until ops
@@ -195,6 +199,7 @@ export async function finishRecovery(
       if (!inserted) {
         // The attempt already has its change: it is done, and nothing is changed or sent twice.
         deps.log.warn("recovery.complete", { attemptId: a.id, outcome: "already_changed" });
+        await releasedAttemptOver(r, a.id, now);
         return ok({ step: "done" as const });
       }
       if (!(await r.accounts.replaceContact(userId, newContact.kind, newContact.value))) throw new Stop(contactInUse(), true);
@@ -206,6 +211,8 @@ export async function finishRecovery(
       for (const channel of new Set(oldContacts.map(channelOf))) notices.push([{ template: "contact_changed", changeId, channel }, `contact_changed:${changeId}:${channel}`]);
       notices.push([{ template: "recovery_complete", changeId, channel: channelOf(newContact) }, `recovery_complete:${changeId}:${channelOf(newContact)}`]);
       for (const [payload, key] of notices) await r.outbox.enqueue({ topic: NOTIFY_SECURITY, key, payload, availableAt: now });
+      // After the lock: the "money can leave again" notice an unfreeze left to this recovery waits for its end.
+      await releasedAttemptOver(r, a.id, now);
       const token = session ? await issueSession(r, session.random, { userId, userAgent: session.userAgent, device: session.device, now }) : undefined;
       deps.log.info("recovery.complete", { attemptId: a.id, changeId, outcome: "done", revoked });
       return ok({ step: "done" as const, ...(token !== undefined ? { session: token } : {}) });
@@ -214,7 +221,11 @@ export async function finishRecovery(
     if (!(e instanceof Stop)) throw e;
     if (e.contactTaken) {
       // The verified contact is someone else's now: the person picks another (the identity pass is kept).
-      await deps.uow.run((r) => r.recovery.advanceAttempt(attemptId, fromSteps, { step: "contact", newContact: null, codeHmac: null, codeExpiresAt: null, codeAttempts: 0 }));
+      await deps.uow.run(async (r) => {
+        const back = await r.recovery.advanceAttempt(attemptId, fromSteps, { step: "contact", newContact: null, codeHmac: null, codeExpiresAt: null, codeAttempts: 0 });
+        // It may never be finished now, and it holds nothing until it is.
+        if (back) await releasedAttemptOver(r, attemptId, deps.clock.now());
+      });
       deps.log.info("recovery.complete", { attemptId, outcome: "contact_in_use" });
     }
     return e.outcome;

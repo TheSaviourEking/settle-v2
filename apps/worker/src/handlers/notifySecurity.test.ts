@@ -341,20 +341,18 @@ describe("notify.security for a new sign-in", () => {
 });
 
 describe("notify.security: account_unfrozen", () => {
-  const payload = (userId: string, channel: "email" | "sms" = "email") => ({ template: "account_unfrozen", userId, channel });
+  const AT = new Date("2026-12-08T10:00:00Z");
+  const payload = (userId: string, unfrozenAt = AT) => ({ template: "account_unfrozen", userId, unfrozenAt: unfrozenAt.toISOString() });
   const sentFor = async () => (await h.notifier.sent()).filter((m) => m.template === "account_unfrozen");
+  const at = (now: Date) => h.deps({ clock: { now: () => now } });
+  const later = (ms: number) => new Date(AT.getTime() + ms);
 
-  it("tells the person's current contacts that money can leave again, and nothing else", async () => {
+  it("tells the person, by email, that money can leave again, and nothing else", async () => {
     const userId = await seedUser(h);
     await h.deps().uow.run((r) => r.accounts.insertContact({ userId, contact: { kind: "phone", value: PHONE } }));
     const before = (await sentFor()).length;
-    expect(await notifySecurity(h.deps(), msg(payload(userId)))).toEqual({ do: "complete" });
-    expect(await notifySecurity(h.deps(), msg(payload(userId, "sms")))).toEqual({ do: "complete" });
-    const sent = (await sentFor()).slice(before);
-    expect(sent.map((m) => [m.channel, m.to, m.data])).toEqual([
-      ["email", EMAIL, {}],
-      ["sms", PHONE, {}],
-    ]);
+    expect(await notifySecurity(at(AT), msg(payload(userId)))).toEqual({ do: "complete" });
+    expect((await sentFor()).slice(before).map((m) => [m.channel, m.to, m.data])).toEqual([["email", EMAIL, {}]]);
     const r = renderNotification("account_unfrozen", {}, ORIGINS);
     expect(r.subject).toBe("Money can leave your account again");
     expect(r.text).toContain("We've finished checking your account. You can cash out, send and withdraw again.");
@@ -362,14 +360,41 @@ describe("notify.security: account_unfrozen", () => {
     expect(smsLength(r.sms)).toBeLessThanOrEqual(160);
   });
 
-  it("sends nothing if money is held again by the time it goes", async () => {
+  it("goes by SMS to someone whose account has only a phone by then", async () => {
+    const userId = await seedUser(h, { contact: { kind: "phone", value: PHONE } });
+    const before = (await sentFor()).length;
+    expect(await notifySecurity(at(AT), msg(payload(userId)))).toEqual({ do: "complete" });
+    expect((await sentFor()).slice(before).map((m) => [m.channel, m.to])).toEqual([["sms", PHONE]]);
+  });
+
+  it("waits for the end of a hold still running, however long, with no attempt counted", async () => {
     const userId = await seedUser(h);
-    await h.t.owner`update users set frozen_at = now() where id = ${userId}`;
+    await h.deps().uow.run((r) => r.accounts.extendMoneyOutLock(userId, later(3 * 86_400_000)));
+    const before = (await sentFor()).length;
+    // The outbox defers a day at most: it looks again and waits on.
+    expect(await notifySecurity(at(AT), msg(payload(userId)))).toEqual({ do: "defer", delayMs: 86_400_000 });
+    expect(await notifySecurity(at(later(3 * 86_400_000 - 5_000)), msg(payload(userId)))).toEqual({ do: "defer", delayMs: 5_000 });
+    expect((await sentFor()).length).toBe(before);
+    expect(await notifySecurity(at(later(3 * 86_400_000)), msg(payload(userId)))).toEqual({ do: "complete" });
+    expect((await sentFor()).length).toBe(before + 1);
+  });
+
+  it("sends nothing if the account is frozen again, or was unfrozen again since", async () => {
+    const userId = await seedUser(h);
     const before = (await sentFor()).length;
     h.logs.length = 0;
-    expect(await notifySecurity(h.deps(), msg(payload(userId)))).toEqual({ do: "complete" });
+    await h.t.owner`insert into ops_audit (id, at, actor, action, subject_id, note) values (${newId()}, ${later(1000).toISOString()}, 'ops-cli:x', 'unfreeze', ${userId}, 'n')`;
+    expect(await notifySecurity(at(later(2000)), msg(payload(userId)))).toEqual({ do: "complete" });
+    await h.t.owner`update users set frozen_at = now() where id = ${userId}`;
+    expect(await notifySecurity(at(later(2000)), msg(payload(userId, later(1000))))).toEqual({ do: "complete" });
     expect((await sentFor()).length).toBe(before);
-    expect(h.logs).toContainEqual({ event: "outbox.notify_skipped", topic: "notify.security", key: "k", reason: "held_again" });
+    expect(h.logs.filter((l) => l.event === "outbox.notify_skipped").map((l) => l["reason"])).toEqual(["superseded", "held_again"]);
+  });
+
+  it("a malformed payload or an unknown person is dead-lettered at once", async () => {
+    for (const bad of [{ ...payload("nope") }, { ...payload(newId()), unfrozenAt: "soon" }, payload(newId())]) {
+      expect(await notifySecurity(at(AT), msg(bad))).toMatchObject({ do: "fail", maxAttempts: 1 });
+    }
   });
 
   it("is retried like the other recovery notices", async () => {

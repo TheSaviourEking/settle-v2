@@ -13,7 +13,6 @@ export {
   complianceNotice,
   CONTACT_CHANGE_TEMPLATES,
   contactChangeNotice,
-  unfrozenNotice,
   lagosDay,
   maskContact,
   notMeToken,

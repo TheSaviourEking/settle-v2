@@ -1,6 +1,6 @@
 import { CONTACT_CHANGE_TEMPLATES, contactChangeNotice, signInNotice, unfrozenNotice, withdrawAddressNotice, type ContactChangeTemplate, type SecurityPayload } from "@settle/application";
 import type { OutboxMessage } from "@settle/persistence";
-import type { ContactRef } from "@settle/ports";
+import { OUTBOX_MAX_DEFER_MS, type ContactRef } from "@settle/ports";
 import { complete, failWith, type Action, type WorkerDeps } from "../types.js";
 import { afterSend } from "./afterSend.js";
 import { NOTIFY_MAX_ATTEMPTS } from "./notifyPaymentReceived.js";
@@ -20,18 +20,22 @@ const isChangeTemplate = (v: unknown): v is ContactChangeTemplate => CONTACT_CHA
 function parse(payload: unknown): SecurityPayload | null {
   if (typeof payload !== "object" || payload === null) return null;
   const p = payload as Record<string, unknown>;
+  if (p["template"] === "account_unfrozen") {
+    const unfrozenAt = p["unfrozenAt"];
+    return isUuid(p["userId"]) && typeof unfrozenAt === "string" && !Number.isNaN(Date.parse(unfrozenAt)) ? { template: "account_unfrozen", userId: p["userId"], unfrozenAt } : null;
+  }
   const channel = p["channel"];
   if (channel !== "email" && channel !== "sms") return null;
   const template = p["template"];
   if (template === "withdraw_address_added") {
     return isUuid(p["userId"]) && isUuid(p["addressId"]) ? { template, userId: p["userId"], addressId: p["addressId"], channel } : null;
   }
-  if (template === "account_unfrozen") return isUuid(p["userId"]) ? { template, userId: p["userId"], channel } : null;
   if (template === "new_sign_in") return channel === "email" && isUuid(p["sessionId"]) ? { template, sessionId: p["sessionId"], channel } : null;
   return isChangeTemplate(template) && isUuid(p["changeId"]) ? { template, changeId: p["changeId"], channel } : null;
 }
 
-type Notice = { to: ContactRef[]; data: Record<string, string> };
+/** `channel`: chosen now, for a notice whose message names none. */
+type Notice = { to: ContactRef[]; data: Record<string, string>; channel?: "email" | "sms" };
 
 /** Who the notice goes to and what it says, or the action that ends the message without sending. */
 async function noticeFor(deps: WorkerDeps, msg: OutboxMessage, n: SecurityPayload): Promise<Notice | Action> {
@@ -41,8 +45,13 @@ async function noticeFor(deps: WorkerDeps, msg: OutboxMessage, n: SecurityPayloa
     return { to: await deps.uow.run((r) => r.accounts.contactsOf(n.userId)), data };
   }
   if (n.template === "account_unfrozen") {
-    const notice = await unfrozenNotice(deps, n.userId);
-    if (notice.ok) return { to: notice.recipients, data: {} };
+    const notice = await unfrozenNotice(deps, n.userId, new Date(n.unfrozenAt));
+    if (notice.kind === "send") return { to: notice.recipients, data: {}, channel: notice.channel };
+    if (notice.kind === "wait") {
+      // A hold still running, or one added since: this same message waits for its end, with no attempt counted.
+      const ms = notice.until.getTime() - deps.clock.now().getTime();
+      return { do: "defer", delayMs: Math.min(Math.max(ms, 1_000), OUTBOX_MAX_DEFER_MS) };
+    }
     if (notice.reason === "no_user") return failWith("user not found", 1);
     deps.log.info("outbox.notify_skipped", { topic: msg.topic, key: msg.key, reason: notice.reason });
     return complete;
@@ -95,7 +104,8 @@ export async function notifySecurityDead(deps: WorkerDeps, msg: OutboxMessage): 
  *  - `contact_changed`, `account_frozen`: the contacts the recovery replaced, from the change's own snapshot.
  *    `contact_changed` carries the not-me link, its token derived here from the change id (D13).
  *  - `recovery_complete`: the change's new contact.
- *  - `account_unfrozen`: the account's current contacts; nothing if money is held again by now.
+ *  - `account_unfrozen`: the account's current contacts, by email, else SMS. It waits while a lock still holds money;
+ *    nothing if the account is frozen again, or was unfrozen again since (that has a notice of its own).
  *  - `new_sign_in` (email only): the account's current contacts, with the link that signs that device out.
  * Nothing about the person, the address, a contact or a token is logged. Notifier outcomes are handled like the
  * other notices.
@@ -105,17 +115,18 @@ export async function notifySecurity(deps: WorkerDeps, msg: OutboxMessage): Prom
   if (!n) return failWith("malformed notify.security payload", 1);
   const notice = await noticeFor(deps, msg, n);
   if ("do" in notice) return notice;
-  const kind = n.channel === "email" ? "email" : "phone";
+  const channel = "channel" in n ? n.channel : (notice.channel ?? "email");
+  const kind = channel === "email" ? "email" : "phone";
   const to = notice.to.filter((c) => c.kind === kind);
   if (to.length === 0) {
     deps.log.info("outbox.notify_skipped", { topic: msg.topic, key: msg.key, reason: `no_${kind}` });
     return complete;
   }
-  // Every contact of this kind: a snapshot may hold more than one. A retry after an unknown outcome or an unavailable sender may repeat
-  // one already sent; for a security notice that is better than one never sent.
+  // Every contact of this kind: a snapshot may hold more than one. A retry after an unknown outcome or an unavailable
+  // sender may repeat one already sent; for a security notice that is better than one never sent.
   let retry: Action | undefined;
   for (const contact of to) {
-    const sent = await deps.notifier.send({ channel: n.channel, to: contact.value, template: n.template, data: notice.data });
+    const sent = await deps.notifier.send({ channel, to: contact.value, template: n.template, data: notice.data });
     const next = afterSend(deps, msg, sent, securityMaxAttempts(msg));
     if (next.do === "fail") retry = next;
   }

@@ -1281,6 +1281,8 @@ export interface RecoveryRepo {
    * only (ops): the app role has no grant on the column, so it throws there.
    */
   releaseAttempt(id: string, at: Date): Promise<boolean>;
+  /** Whether the user has a released attempt still at `awaiting_review` that started at `startedAfter` or later. */
+  releasedWaiting(userId: string, startedAfter: Date): Promise<boolean>;
   /** Applies `patch` only if the attempt is at `fromStep` (or one of them). False otherwise: nothing changes. */
   advanceAttempt(id: string, fromStep: RecoveryAttemptStep | readonly RecoveryAttemptStep[], patch: RecoveryAttemptPatch): Promise<boolean>;
   /** Every user with an account of `bankCode` and `accountNumber` (looked up by blind index), verified or not. */

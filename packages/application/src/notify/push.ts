@@ -17,13 +17,14 @@ import {
   type PushData,
   type PushMessage,
 } from "@settle/contracts";
-import { describeDevice, lagosDayStart, moneyOutBlock } from "@settle/domain";
+import { describeDevice, lagosDayStart } from "@settle/domain";
 import type { Clock, PushKeys, PushSender, Repos, UnitOfWork } from "@settle/ports";
 import { lagosDay, limitText, raiseAsk } from "../compliance/notices.js";
 import { sha256Hex } from "../identity/crypto.js";
 import { deviceToken } from "../identity/devices.js";
 import { moneyOutToday } from "../payouts/options.js";
 import { dataFor, stillTrue, type CashoutKind } from "../payouts/notify.js";
+import { unfrozenAtOf, unfrozenState } from "../recovery/unfrozen.js";
 import { prefsOf } from "./prefs.js";
 import { isNear } from "./pushLimit.js";
 import { NOTIFY_PUSH, type PushPayload } from "./pushQueue.js";
@@ -51,10 +52,11 @@ export async function dropPushOfSession(deps: { uow: UnitOfWork }, sessionId: st
   await deps.uow.run((r) => r.push.removeOfSession(sessionId));
 }
 
-export type PushSkip = "not_configured" | "stale" | "moved_on" | "turned_off" | "not_found" | "no_device" | "bad_endpoint" | "gone" | "bad_credentials" | "rejected";
+export type PushSkip = "not_configured" | "stale" | "moved_on" | "waiting" | "turned_off" | "not_found" | "no_device" | "bad_endpoint" | "gone" | "bad_credentials" | "rejected";
 export type PushDelivery = { do: "done"; skipped?: PushSkip } | { do: "retry" };
 
-type Read = { data: PushData; maxAgeS?: number } | PushSkip;
+/** `until`: not true yet, look again then. */
+type Read = { data: PushData; maxAgeS?: number } | { until: Date } | PushSkip;
 
 const bare = (formatted: string): string => formatted.replace(/^[$₦]/, "");
 
@@ -142,10 +144,11 @@ async function read(r: Repos, p: PushPayload, now: Date, notMeTokenSecret: strin
       };
     }
     case "unfrozen": {
-      const profile = await r.accounts.getCashoutProfile(p.userId);
-      if (!profile) return "not_found";
-      // Held again since: untrue now.
-      if (moneyOutBlock(profile, now) !== null) return "moved_on";
+      const unfrozenAt = unfrozenAtOf(p.userId, p.subjectId);
+      if (!unfrozenAt) return "not_found";
+      const state = await unfrozenState(r, p.userId, unfrozenAt, now);
+      if (state.kind === "wait") return { until: state.until };
+      if (state.kind === "skip") return state.reason === "no_user" ? "not_found" : "moved_on";
       return { data: { id: p.subjectId } };
     }
     case "new_device": {
@@ -193,6 +196,13 @@ export async function deliverPush(deps: PushDeps, p: PushPayload): Promise<PushD
     }
     const facts = await read(r, p, now, deps.notMeTokenSecret);
     if (typeof facts === "string") return facts;
+    if ("until" in facts) {
+      // A new job, dated from then: this one would be stale by the time it is true.
+      const until = facts.until.toISOString();
+      const key = `${p.event}:${p.subjectId}:${p.deviceId === undefined ? "" : `${p.deviceId}:`}${until}`;
+      await r.outbox.enqueue({ topic: NOTIFY_PUSH, key, payload: { ...p, at: until }, availableAt: facts.until });
+      return "waiting";
+    }
     if (!device) {
       for (const d of await r.push.live(p.userId, now, except)) {
         await r.outbox.enqueue({ topic: NOTIFY_PUSH, key: `${p.event}:${p.subjectId}:${d.id}`, payload: { ...p, deviceId: d.id } });

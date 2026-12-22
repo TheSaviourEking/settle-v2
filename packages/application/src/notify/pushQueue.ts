@@ -21,10 +21,12 @@ export function parsePushPayload(payload: unknown): PushPayload | null {
 
 /**
  * Queues a push, in the caller's transaction, for someone who has a device with push on. Nobody can have one without
- * the push keys set, so with no keys nothing is queued.
+ * the push keys set, so with no keys nothing is queued. One for later (`availableAt`) is news from then on, and is queued
+ * whatever the devices are now: they are read when it is sent.
  */
-export async function enqueuePush(r: Repos, n: { event: PushEvent; userId: string; subjectId: string; now: Date }): Promise<void> {
-  if ((await r.push.live(n.userId, n.now)).length === 0) return;
-  const payload: PushPayload = { event: n.event, userId: n.userId, subjectId: n.subjectId, at: n.now.toISOString() };
-  await r.outbox.enqueue({ topic: NOTIFY_PUSH, key: `${n.event}:${n.subjectId}`, payload });
+export async function enqueuePush(r: Repos, n: { event: PushEvent; userId: string; subjectId: string; now: Date; availableAt?: Date }): Promise<void> {
+  const later = n.availableAt !== undefined && n.availableAt.getTime() > n.now.getTime() ? n.availableAt : undefined;
+  if (!later && (await r.push.live(n.userId, n.now)).length === 0) return;
+  const payload: PushPayload = { event: n.event, userId: n.userId, subjectId: n.subjectId, at: (later ?? n.now).toISOString() };
+  await r.outbox.enqueue({ topic: NOTIFY_PUSH, key: `${n.event}:${n.subjectId}`, payload, ...(later ? { availableAt: later } : {}) });
 }

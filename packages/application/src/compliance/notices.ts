@@ -127,23 +127,6 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
   });
 }
 
-/**
- * Who the "money can leave again" notice goes to: the account's contacts now. `held_again` when a freeze or a lock
- * stops money by the time it is sent, so it is never untrue.
- */
-export async function unfrozenNotice(
-  deps: { uow: UnitOfWork; clock: Clock },
-  userId: string,
-): Promise<{ ok: true; recipients: ContactRef[] } | { ok: false; reason: "no_user" | "held_again" }> {
-  const now = deps.clock.now();
-  return deps.uow.run(async (r) => {
-    const profile = await r.accounts.getCashoutProfile(userId);
-    if (!profile) return { ok: false, reason: "no_user" };
-    if (moneyOutBlock(profile, now) !== null) return { ok: false, reason: "held_again" };
-    return { ok: true, recipients: await r.accounts.contactsOf(userId) };
-  });
-}
-
 /** The Security notices about a recovery's contact change. Their payload is `{ template, changeId, channel }`: ids only. */
 export const CONTACT_CHANGE_TEMPLATES = ["contact_changed", "recovery_complete", "account_frozen"] as const satisfies readonly NotifyTemplate[];
 export type ContactChangeTemplate = (typeof CONTACT_CHANGE_TEMPLATES)[number];
