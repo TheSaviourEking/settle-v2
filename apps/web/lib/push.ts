@@ -69,6 +69,8 @@ async function registeredHere(sub: PushSubscription, s: PushSettings): Promise<b
  */
 // A sign-out button, when there is one, must remove this too (`turnOffPush`): sessions that only expire keep it.
 const MARK = "settle.push";
+/** Kept instead of the person while a switch-off is unfinished: the next sync finishes it. No owner is this short. */
+const OFF = "off";
 const choice = {
   read(): string | null {
     try {
@@ -84,6 +86,8 @@ const choice = {
       // Not kept: they turn it on again by hand.
     }
   },
+  /** Switched off here, and not yet done. */
+  isOff: (): boolean => choice.read() === OFF,
   forget(): void {
     try {
       localStorage.removeItem(MARK);
@@ -183,9 +187,12 @@ async function register(key: string, owner: string, stillWanted: () => boolean):
 export async function turnOnPush(key: string, owner: string, stillWanted: () => boolean = () => true): Promise<void> {
   // The question first, outside the lock: a browser asks only straight from the press.
   if ((await Notification.requestPermission()) !== "granted" || !stillWanted()) return;
+  // An unfinished switch-off is over: this press is the newer choice. One kept from here on is newer still.
+  if (choice.isOff()) choice.forget();
   await locked(async () => {
     await register(key, owner, stillWanted);
-    if (stillWanted()) {
+    // Another tab may have switched it off meanwhile, and been closed while it waited.
+    if (stillWanted() && !choice.isOff()) {
       choice.keep(owner);
       changed();
       return;
@@ -196,34 +203,40 @@ export async function turnOnPush(key: string, owner: string, stillWanted: () => 
     } catch {
       // The API was not told. Without the browser's half nothing can arrive, and a saved one is dropped as "gone".
       await (await subscription())?.unsubscribe();
+      choice.forget();
       changed();
     }
   });
 }
 
 /**
- * Turns push off. The choice is forgotten first, whatever follows. The API forgets the subscription before the
- * browser does, so "off" is never shown while it is still sent to.
+ * Turns push off. The choice is kept first, before any wait, so that a tab closed or a request lost half way leaves
+ * the rest to the next sync. The API forgets the subscription before the browser does, so "off" is never shown while
+ * it is still sent to.
  */
 export async function turnOffPush(): Promise<void> {
   // At once, so a sync already under way stops before it sends.
-  choice.forget();
+  choice.keep(OFF);
   await locked(remove);
 }
 
 async function remove(): Promise<void> {
-  // Again under the lock: a turning on that held it may have kept the choice since.
-  choice.forget();
+  // Again under the lock: a turning on that held it may have kept the person since.
+  choice.keep(OFF);
   const sub = await subscription();
-  if (!sub) return;
-  await api("/notifications/push", { method: "DELETE", body: JSON.stringify({ endpoint: sub.endpoint }), signal: AbortSignal.timeout(TIMEOUT_MS) });
-  await sub.unsubscribe();
-  changed();
+  if (sub) {
+    await api("/notifications/push", { method: "DELETE", body: JSON.stringify({ endpoint: sub.endpoint }), signal: AbortSignal.timeout(TIMEOUT_MS) });
+    await sub.unsubscribe();
+  }
+  choice.forget();
+  if (sub) changed();
 }
 
 async function sync(): Promise<void> {
   try {
     if (!supported()) return;
+    // Switched off here, and the tab closed or the request failed before it was done.
+    if (choice.isOff()) return await remove();
     const granted = Notification.permission === "granted";
     if (!granted) choice.forget();
     let sub = await subscription();

@@ -211,12 +211,51 @@ describe("the choice kept in the browser", () => {
     await expect(turnOnPush(KEY, ADA)).rejects.toThrow();
     expect(b.mark()).toBeUndefined();
   });
-  it("is forgotten on switching off, even when the API cannot be told", async () => {
-    for (const f of [{ subscribedWith: KEY }, { subscribedWith: KEY, deleteStatus: 500 }, {}]) {
+  it("is forgotten once switched off", async () => {
+    for (const f of [{ subscribedWith: KEY }, {}]) {
       const b = browser({ mark: ADA, ...f });
-      await turnOffPush().catch(() => {});
+      await turnOffPush();
       expect(b.mark()).toBeUndefined();
     }
+  });
+});
+
+describe("a switch-off that did not finish", () => {
+  const here = { pushHere: [sha(ENDPOINT)] };
+  it("is kept before the wait for the lock, and the next sync finishes it", async () => {
+    const b = browser({ mark: ADA, subscribedWith: KEY, settings: here });
+    withLocks().mockImplementation(() => new Promise(() => {})); // the tab is closed while it waits
+    void turnOffPush();
+    const kept = b.mark();
+    expect(kept).toBeDefined();
+    expect(kept).not.toBe(ADA);
+
+    const next = browser({ mark: kept!, subscribedWith: KEY, settings: here });
+    await syncPush();
+    expect(next.calls.map((c) => c.method)).toEqual(["DELETE"]);
+    expect(next.unsubscribe).toHaveBeenCalled();
+    expect(next.mark()).toBeUndefined();
+  });
+  it("is tried again by each sync until the API has been told", async () => {
+    const b = browser({ mark: ADA, subscribedWith: KEY, deleteStatus: 500, settings: here });
+    await expect(turnOffPush()).rejects.toThrow();
+    await syncPush();
+    expect(b.calls.map((c) => c.method)).toEqual(["DELETE", "DELETE"]);
+    expect(b.unsubscribe).not.toHaveBeenCalled();
+    expect(b.mark()).toBe("off");
+  });
+  it("is over once the person turns it on again", async () => {
+    const b = browser({ mark: "off", subscribedWith: KEY });
+    await turnOnPush(KEY, ADA);
+    expect(b.mark()).toBe(ADA);
+    expect(b.calls.map((c) => c.method)).toEqual(["POST"]);
+  });
+  it("wins over a turning on in another tab that was already under way", async () => {
+    const b = browser({ during: () => b.store.set(MARK, "off") });
+    await turnOnPush(KEY, ADA);
+    expect(b.calls.map((c) => c.method)).toEqual(["POST", "DELETE"]);
+    expect(b.unsubscribe).toHaveBeenCalled();
+    expect(b.mark()).toBeUndefined();
   });
 });
 
