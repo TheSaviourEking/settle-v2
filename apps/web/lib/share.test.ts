@@ -1,15 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadPicture, pictureFile, picturePath, pictureVersion, shareData, shareLink } from "./share";
+import { loadPicture, pictureFile, picturePath, pictureVersion, shareData } from "./share";
 
 const png = (status = 200, headers: Record<string, string> = {}) => new Response("png", { status, headers: { "content-type": "image/png", ...headers } });
 const answers = (...list: Response[]) => vi.fn(async () => list.shift() as Response);
-
-describe("the link", () => {
-  it("is on the site's host, as shown and as copied", () => {
-    expect(shareLink("https://v2-staging.settleme.cash", "ada")).toEqual({ host: "v2-staging.settleme.cash", url: "https://v2-staging.settleme.cash/ada" });
-    expect(shareLink("http://site.localhost:3000", "ada")).toEqual({ host: "site.localhost:3000", url: "http://site.localhost:3000/ada" });
-  });
-});
 
 describe("the picture's address and file name", () => {
   it("names the file after the person and the shape", () => {

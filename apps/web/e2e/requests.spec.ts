@@ -1,5 +1,5 @@
 import type { Browser, Page } from "@playwright/test";
-import { BASE_URL, createUser, expect, ipHeaders, lastCode, newContact, newUsername, pay, test } from "./helpers";
+import { BASE_URL, createUser, expect, ipHeaders, lastCode, newContact, newUsername, pay, test, SITE_URL } from "./helpers";
 
 const HUNDRED = "100000000";
 
@@ -115,8 +115,9 @@ test("a link request with 1 day expiry shows on the pay page with the amount loc
   await page.getByRole("button", { name: "Create link" }).click();
 
   const shown = page.getByTestId("created-link");
-  await expect(shown).toHaveText(new RegExp(`^settleme\\.cash/${ada.username}/[a-z0-9]+`));
-  const path = (await shown.innerText()).trim().replace(/^settleme\.cash/, "");
+  const host = new URL(SITE_URL).host;
+  await expect(shown).toHaveText(new RegExp(`^${host.replaceAll(".", "\\.")}/${ada.username}/[a-z0-9]+`));
+  const path = (await shown.innerText()).trim().slice(host.length);
   await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
   await page.getByRole("link", { name: "Done" }).click();
   await expect(page).toHaveURL(/\/requests$/);

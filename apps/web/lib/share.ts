@@ -1,13 +1,10 @@
 import { SHARE } from "./copy";
 
-/** The Share page's rules: the link, where its pictures are and what the share sheet is given. */
+/** The Share page's rules: where its pictures are and what the share sheet is given. */
 
 export type PictureFormat = "square" | "story";
 
 export const PICTURE_SIZES: Readonly<Record<PictureFormat, { width: number; height: number }>> = { square: { width: 1080, height: 1080 }, story: { width: 1080, height: 1920 } };
-
-/** The link as copied, and the host as shown. `site` is the public site's origin, as this environment has it. */
-export const shareLink = (site: string, username: string): { host: string; url: string } => ({ host: new URL(site).host, url: `${new URL(site).origin}/${username}` });
 
 export const pictureFile = (username: string, format: PictureFormat): string => `settle-${username}-${format}.png`;
 

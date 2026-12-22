@@ -5,16 +5,20 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useAppActivity } from "../../../components/ActivityProvider";
 import { CopyButton } from "../../../components/CopyButton";
-import { useOrigins } from "../../../components/Origins";
+import { useLinkOrigin } from "../../../components/Origins";
 import { TopBar } from "../../../components/TopBar";
 import { api } from "../../../lib/api";
+import { linkText, linkUrl } from "../../../lib/config";
 import { SHARE } from "../../../lib/copy";
-import { loadPicture, PICTURE_SIZES, pictureFile, picturePath, pictureVersion, shareData, shareLink, type PictureFormat } from "../../../lib/share";
+import { loadPicture, PICTURE_SIZES, pictureFile, picturePath, pictureVersion, shareData, type PictureFormat } from "../../../lib/share";
 
 const PICTURES = [
   { format: "square", name: "Square", use: "For chats and posts", ...PICTURE_SIZES.square },
   { format: "story", name: "Story", use: "For Instagram and WhatsApp", ...PICTURE_SIZES.story },
 ] as const;
+
+/** How long Share waits for the picture before it gives the link alone. */
+const SHARE_WAIT_MS = 5000;
 
 /** `file` and `src` are the same bytes: what is shown is what is saved and shared. */
 type Picture = { state: "loading" } | { state: "failed" } | { state: "ready"; src: string; file: File };
@@ -78,28 +82,47 @@ function Figure({ shape, picture, retry, alt }: { shape: (typeof PICTURES)[numbe
   );
 }
 
-function ShareYourLink({ username, displayName }: { username: string; displayName: string }) {
-  const site = useOrigins().site;
-  // Only ever rendered in the browser, once the account has loaded. With one address for both, it is this one.
-  const { host, url } = shareLink(site || window.location.origin, username);
-
-  // What the pictures show beyond the account: whether the bank is verified. A failed read only means an older `?v=`.
-  const [version, setVersion] = useState<string>();
+/**
+ * The `?v=` of the pictures. It takes what they show beyond the account (whether the bank is verified) from the public
+ * profile; after a failed read there is none, so nothing is fetched or cached under a guess.
+ */
+function useVersion(username: string): [{ version?: string; failed: boolean }, () => void] {
+  const [read, setRead] = useState<{ version?: string; failed: boolean }>({ failed: false });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let gone = false;
+    setRead({ failed: false });
     api<{ displayName: string; verifiedBank: boolean }>(`/public/${username}`)
-      .then((p) => pictureVersion(username, p.displayName, p.verifiedBank))
-      .catch(() => pictureVersion(username, displayName, false))
-      .then((v) => {
-        if (!gone) setVersion(v);
+      .then((p) => {
+        if (!gone) setRead({ version: pictureVersion(username, p.displayName, p.verifiedBank), failed: false });
+      })
+      .catch(() => {
+        if (!gone) setRead({ failed: true });
       });
     return () => {
       gone = true;
     };
-  }, [username, displayName]);
+  }, [username, attempt]);
+  return [read, useCallback(() => setAttempt((n) => n + 1), [])];
+}
 
-  const [square, retrySquare] = usePicture(username, "square", version);
-  const [story, retryStory] = usePicture(username, "story", version);
+function ShareYourLink({ username, displayName }: { username: string; displayName: string }) {
+  const site = useLinkOrigin();
+  const url = linkUrl(site, username);
+
+  const [{ version, failed }, readAgain] = useVersion(username);
+  const [squareFetch, retrySquare] = usePicture(username, "square", version);
+  const [storyFetch, retryStory] = usePicture(username, "story", version);
+  const square: Picture = failed ? { state: "failed" } : squareFetch;
+  const story: Picture = failed ? { state: "failed" } : storyFetch;
+
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), SHARE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  // A press while the picture is on its way would send the link alone.
+  const preparing = square.state === "loading" && !waited;
   const [sheet] = useState(() => typeof navigator.share === "function");
   const [sheetFailed, setSheetFailed] = useState(false);
 
@@ -110,12 +133,12 @@ function ShareYourLink({ username, displayName }: { username: string; displayNam
       // Nothing is awaited before this call: the press is what allows it.
       await navigator.share(shareData(file, url, navigator.canShare?.bind(navigator)));
     } catch (e) {
-      // Closing the sheet is a choice, not a failure.
-      if (!(e instanceof Error && e.name === "AbortError")) setSheetFailed(true);
+      // Closing the sheet is a choice, not a failure; so is a second press while it is open (InvalidStateError).
+      if (!(e instanceof Error && (e.name === "AbortError" || e.name === "InvalidStateError"))) setSheetFailed(true);
     }
   }
 
-  const alt = `${displayName}'s Mark, with ${host}/${username}`;
+  const alt = `${displayName}'s Mark, with ${linkText(site, username)}`;
   return (
     <div className="app-viewin sharegrid">
       <div className="flowhead">
@@ -126,14 +149,14 @@ function ShareYourLink({ username, displayName }: { username: string; displayNam
       </div>
       <div>
         <p className="sharelk">
-          <span>{host}/</span>
+          <span>{linkText(site, "")}</span>
           <wbr />
           {username}
         </p>
         <div className="btns sharebtns">
           <CopyButton text={url} className={sheet ? "stl-btn stl-btn-line" : "stl-btn stl-btn-primary"} />
           {sheet ? (
-            <button type="button" className="stl-btn stl-btn-primary" onClick={() => void share()}>
+            <button type="button" className="stl-btn stl-btn-primary" disabled={preparing} onClick={() => void share()}>
               Share
             </button>
           ) : null}
@@ -152,8 +175,8 @@ function ShareYourLink({ username, displayName }: { username: string; displayNam
         </p>
       </div>
       <div className="shimgs">
-        <Figure shape={PICTURES[0]} picture={square} retry={retrySquare} alt={alt} />
-        <Figure shape={PICTURES[1]} picture={story} retry={retryStory} alt={alt} />
+        <Figure shape={PICTURES[0]} picture={square} retry={failed ? readAgain : retrySquare} alt={alt} />
+        <Figure shape={PICTURES[1]} picture={story} retry={failed ? readAgain : retryStory} alt={alt} />
       </div>
     </div>
   );

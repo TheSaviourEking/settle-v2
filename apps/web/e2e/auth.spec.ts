@@ -23,7 +23,7 @@ test("new user signs up with bank and username and lands on home", async ({ page
   await expect(page).toHaveURL(/\/signup\/username$/);
   const before = await page.locator(".stl-coin path").first().getAttribute("d");
   await page.getByLabel("Username").fill(username);
-  await expect(page.getByText(`settleme.cash/${username} is free`)).toBeVisible();
+  await expect(page.getByText(`${new URL(SITE_URL).host}/${username} is free`)).toBeVisible();
   // The Mark is drawn from what is typed.
   await expect.poll(() => page.locator(".stl-coin path").first().getAttribute("d")).not.toBe(before);
   await page.getByRole("button", { name: "Continue" }).click();

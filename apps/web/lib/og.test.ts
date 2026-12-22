@@ -288,3 +288,16 @@ describe("share pictures", () => {
     expect(calls.map((c) => new URL(c).pathname)).toEqual(["/v1/public/ada"]);
   });
 });
+
+describe("the address printed on a picture", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("is this environment's site, on preview cards as on share pictures", async () => {
+    const draw = async (host: string) => {
+      vi.stubEnv("SITE_ORIGIN", `https://${host}`);
+      vi.stubEnv("WEB_ORIGIN", `https://app.${host}`);
+      return png(await person("ada"), DAY);
+    };
+    expect(await draw("v2-staging.settleme.cash")).not.toEqual(await draw("settleme.cash"));
+  });
+});

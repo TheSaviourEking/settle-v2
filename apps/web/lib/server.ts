@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import { cache } from "react";
+import { linkOrigin } from "./config";
 import type { Pricing } from "./site";
 
 /** Where the API lives, as the web server reaches it. Never sent to the browser. */
@@ -55,6 +56,9 @@ async function clientAddress(): Promise<Record<string, string>> {
   const forwarded = h.get("x-forwarded-for") ?? h.get("x-real-ip");
   return forwarded ? { "x-forwarded-for": forwarded } : {};
 }
+
+/** The origin payment links are written with, for this request (`linkOrigin`). */
+export const requestLinkOrigin = async (): Promise<string> => linkOrigin(process.env, await headers());
 
 /** GET from the API on behalf of the visitor. Returns null for 404; throws ServerFetchError for anything else that is not 2xx. */
 export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T | null> {

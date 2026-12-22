@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAdmin } from "../../../../../components/admin/AdminContext";
+import { useLinkOrigin } from "../../../../../components/Origins";
 import { BigAmt } from "../../../../../components/admin/BigAmt";
 import { Chip } from "../../../../../components/admin/Chip";
 import { ConfirmInPlace } from "../../../../../components/admin/ConfirmInPlace";
@@ -17,6 +18,7 @@ import { Table, Th } from "../../../../../components/admin/Table";
 import { UserActions, type UserAction } from "../../../../../components/admin/UserActions";
 import { ApiError } from "../../../../../lib/api";
 import { adminApi, adminPost } from "../../../../../lib/admin/api";
+import { linkText } from "../../../../../lib/config";
 import { USER } from "../../../../../lib/admin/copy";
 import { usd, watDate, watDateTime } from "../../../../../lib/admin/format";
 
@@ -67,6 +69,7 @@ function Activity({ rows }: { rows: JournalRow[] }) {
 /** One user (`vUser` in the drawing): who they are, what they hold and why, and what an admin may do about it. */
 export default function UserPage() {
   const { username } = useParams<{ username: string }>();
+  const site = useLinkOrigin();
   const { toast } = useAdmin();
   const [u, setU] = useState<AdminUserDetail | null>(null);
   const [missing, setMissing] = useState(false);
@@ -287,7 +290,7 @@ export default function UserPage() {
             <Kv k="Name">{p.name}</Kv>
             {maskedRow("email", "Email")}
             {maskedRow("phone", "Phone")}
-            <Kv k="Payment page">settleme.cash/{p.username}</Kv>
+            <Kv k="Payment page">{linkText(site, p.username)}</Kv>
             <Kv k="Identity">
               {[u.identity.ninVerified ? "NIN verified" : "No NIN", u.identity.bvnVerified ? "BVN verified" : "No BVN", u.identity.addressOnFile ? "address on file" : "no address"].join(", ")}
             </Kv>

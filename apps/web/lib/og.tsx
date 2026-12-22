@@ -4,10 +4,11 @@ import { ImageResponse } from "next/og";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ReactElement } from "react";
-import { PUBLIC_LINK_HOST } from "./config";
+import { hostOf, linkText } from "./config";
 import { inDrawSlot } from "./drawQueue";
-import { firstWord, PLAIN, siteOrigin, type Card } from "./meta";
+import { firstWord, PLAIN, type Card } from "./meta";
 import { SERIAL } from "./pay";
+import { requestLinkOrigin } from "./server";
 import { PICTURE_SIZES, type PictureFormat } from "./share";
 
 /**
@@ -162,7 +163,7 @@ const button = (text: string): ReactElement => (
 
 const payLabel = (name: string, username: string): string => fitText(`Pay ${drawable(firstWord(name)) || `@${username}`}`, 30, SAFE - 100);
 
-function body(card: Card): ReactElement[] {
+function body(card: Card, host: string): ReactElement[] {
   const name = (text: string, username: string): string => drawable(text) || `@${username}`;
   const person = (seed: string, title: string, under: string): ReactElement[] => [
     ringMark(seed, 196),
@@ -171,7 +172,7 @@ function body(card: Card): ReactElement[] {
   ];
   switch (card.kind) {
     case "plain":
-      return [...person("settle", "Settle", "Get paid by anyone, anywhere."), line(PUBLIC_LINK_HOST, { fontSize: 24, color: INK_3, marginTop: 30 })];
+      return [...person("settle", "Settle", "Get paid by anyone, anywhere."), line(host, { fontSize: 24, color: INK_3, marginTop: 30 })];
     case "person":
       return [...person(card.username, name(card.name, card.username), `@${card.username}`), button(payLabel(card.name, card.username))];
     case "link": {
@@ -205,8 +206,8 @@ function body(card: Card): ReactElement[] {
   }
 }
 
-function canvas(card: Card): ReactElement {
-  const right = card.kind === "receipt" ? "Receipt" : card.kind === "plain" ? "" : `${PUBLIC_LINK_HOST}/${card.username}`;
+function canvas(card: Card, origin: string): ReactElement {
+  const right = card.kind === "receipt" ? "Receipt" : card.kind === "plain" ? "" : linkText(origin, card.username);
   return (
     <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", alignItems: "center", position: "relative", padding: "52px 64px 56px", background: PAPER, color: INK, fontFamily: "Geist" }}>
       <div style={{ position: "absolute", top: 48, left: 64, right: 64, display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 26, color: INK_3 }}>
@@ -216,7 +217,7 @@ function canvas(card: Card): ReactElement {
         </div>
         <div style={{ display: "flex" }}>{right}</div>
       </div>
-      <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, alignItems: "center", justifyContent: "center", paddingTop: card.kind === "receipt" ? 36 : 44 }}>{body(card)}</div>
+      <div style={{ display: "flex", flexDirection: "column", flexGrow: 1, alignItems: "center", justifyContent: "center", paddingTop: card.kind === "receipt" ? 36 : 44 }}>{body(card, hostOf(origin))}</div>
     </div>
   );
 }
@@ -235,16 +236,9 @@ export function shareLinkSize(host: string, username: string, size: number, max:
   return Math.min(size, Math.floor(max / width(`${host}/${username}`, 1, -0.04)));
 }
 
-/** The host printed on a share picture: the site's, as this environment has it. */
-const shareHost = (): string => {
-  const site = siteOrigin(process.env);
-  return site ? new URL(site).host : PUBLIC_LINK_HOST;
-};
-
 /** `shareCanvas` in the design. A story keeps 250px at the top and 340px at the bottom for the app's own controls. */
-function shareCanvas({ format, person }: SharePicture): ReactElement {
+function shareCanvas({ format, person }: SharePicture, host: string): ReactElement {
   const story = format === "story";
-  const host = shareHost();
   const side = story ? 96 : 88;
   const room = PICTURE_SIZES[format].width - side * 2;
   const username = person?.username ?? "settle";
@@ -284,9 +278,9 @@ function shareCanvas({ format, person }: SharePicture): ReactElement {
 
 type Drawing = Card | SharePicture;
 
-async function drawCard(card: Drawing): Promise<ArrayBuffer> {
+async function drawCard(card: Drawing, origin: string): Promise<ArrayBuffer> {
   const { regular, medium } = geist();
-  return new ImageResponse(card.kind === "share" ? shareCanvas(card) : canvas(card), {
+  return new ImageResponse(card.kind === "share" ? shareCanvas(card, hostOf(origin)) : canvas(card, origin), {
     ...(card.kind === "share" ? PICTURE_SIZES[card.format] : { width: 1200, height: 630 }),
     fonts: [
       { name: "Geist", data: regular.data, weight: 400, style: "normal" },
@@ -313,17 +307,18 @@ const png = (data: ArrayBuffer, cache: string, extra: Record<string, string> = {
 export async function ogResponse(load: (signal: AbortSignal) => Promise<Drawing | null>, plain: Drawing = PLAIN): Promise<Response> {
   const card = await load(AbortSignal.timeout(API_TIMEOUT_MS)).catch(() => null);
   // The lookup is done: only now is a drawing slot taken.
-  return inDrawSlot(() => drawAnswer(card, plain));
+  const origin = await requestLinkOrigin();
+  return inDrawSlot(() => drawAnswer(card, plain, origin));
 }
 
-async function drawAnswer(card: Drawing | null, plain: Drawing): Promise<Response> {
+async function drawAnswer(card: Drawing | null, plain: Drawing, origin: string): Promise<Response> {
   try {
-    if (card) return png(await drawCard(card), card.kind === "receipt" ? FOREVER : DAY);
+    if (card) return png(await drawCard(card, origin), card.kind === "receipt" ? FOREVER : DAY);
   } catch {
     console.error("og.draw.failed", card?.kind);
   }
   try {
-    return png(await drawCard(plain), SHORT, { "x-settle-picture": "plain" });
+    return png(await drawCard(plain, origin), SHORT, { "x-settle-picture": "plain" });
   } catch {
     console.error("og.draw.failed", "plain");
     return new Response(null, { status: 500 });

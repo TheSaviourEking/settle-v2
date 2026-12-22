@@ -7,14 +7,14 @@ import { useAppActivity } from "../../../components/ActivityProvider";
 import { CopyButton } from "../../../components/CopyButton";
 import { MoneyOutNotice } from "../../../components/MoneyOutNotice";
 import { TopBar } from "../../../components/TopBar";
-import { linkUrl } from "../../../lib/config";
+import { linkText, linkUrl } from "../../../lib/config";
 import { payerInSentence, walletNotice } from "../../../lib/copy";
 import { api } from "../../../lib/api";
 import { cashoutLine, moneyOutBanner, type CashoutOptions } from "../../../lib/cashout";
 import { sentLine } from "../../../lib/send";
 import { toUsd } from "../../../lib/money";
 import { firstPaymentGate, type ActivityItem } from "../../../lib/useActivity";
-import { SiteLink } from "../../../components/Origins";
+import { SiteLink, useLinkOrigin } from "../../../components/Origins";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -112,6 +112,7 @@ const FREE: MoneyOutState = { frozen: false, locked: false, moneyOutLockedUntil:
 export default function Home() {
   const { me, items, error, retry } = useAppActivity();
   const cashout = useCashoutState();
+  const site = useLinkOrigin();
   // Only a loaded account with no payment yet is gated: nothing is claimed while it loads.
   const opened = !firstPaymentGate(me, items);
   const banner = moneyOutBanner(cashout ?? FREE, me?.paused);
@@ -179,11 +180,12 @@ export default function Home() {
             <section className="linkcard" aria-label="Share your link">
               <h2 className="sect-h">Share your link</h2>
               <p className="lk">
-                settleme.cash/<span>{me.username}</span>
+                {linkText(site, "")}
+                <span>{me.username}</span>
               </p>
               <p className="small">Anyone can pay you with it.</p>
               <div className="btns">
-                <CopyButton text={linkUrl(me.username)} />
+                <CopyButton text={linkUrl(site, me.username)} />
                 <Link href="/requests/new" className="stl-btn stl-btn-line">
                   Ask for an amount
                 </Link>

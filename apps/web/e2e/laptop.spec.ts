@@ -43,6 +43,22 @@ async function check(page: Page, name: string, o: { step?: boolean; button?: str
 
 test.use({ viewport: LAPTOP });
 
+// The shared stylesheets (tokens, components) must come first in the built CSS. When they come after the page's, their
+// one-class rules win: `.stl-screen` undoes `.app-col`'s column, width and padding on every screen.
+test("the shared styles load before the page's, signed out and signed in", async ({ page }) => {
+  const column = () => page.locator("main").evaluate((e) => {
+    const s = getComputedStyle(e);
+    return { display: s.display, maxWidth: s.maxWidth, paddingTop: s.paddingTop };
+  });
+  const why = "a shared rule is beating the page's: the built CSS has them in the wrong order";
+  await page.goto("/signin");
+  expect(await column(), why).toEqual({ display: "flex", maxWidth: "none", paddingTop: "96px" });
+  await createUser(page.request, newContact(), newUsername());
+  await page.goto("/home");
+  await expect(page.getByTestId("balance")).toBeVisible();
+  expect(await column(), why).toEqual({ display: "flex", maxWidth: "none", paddingTop: "64px" });
+});
+
 test("signed out: sign-in and sign-up on a laptop", async ({ page, request }) => {
   await page.goto("/signin");
   await expect(page.getByRole("link", { name: "Back" })).toHaveCount(1); // one way back, not one per layout

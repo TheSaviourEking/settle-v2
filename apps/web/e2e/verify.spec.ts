@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { BANK, BASE_URL, createUser, expect, ipHeaders, lastCode, newContact, newUsername, pay, test } from "./helpers";
+import { BANK, BASE_URL, createUser, expect, ipHeaders, lastCode, newContact, newUsername, pay, test, SITE_URL } from "./helpers";
 
 const HUNDRED = "100000000";
 const SAFE = "Your balance and limits are unchanged.";
@@ -91,7 +91,7 @@ test("a new user signs up, receives, cashes out and sends without ever being ask
   await expect(page).toHaveURL(/\/signup\/username$/);
   await noVerifyAsk(page);
   await page.getByLabel("Username").fill(username);
-  await expect(page.getByText(`settleme.cash/${username} is free`)).toBeVisible();
+  await expect(page.getByText(`${new URL(SITE_URL).host}/${username} is free`)).toBeVisible();
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page).toHaveURL(/\/home$/);
   await noVerifyAsk(page);

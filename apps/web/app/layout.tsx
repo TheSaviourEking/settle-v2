@@ -2,11 +2,10 @@ import type { Metadata, Viewport } from "next";
 import { Geist } from "next/font/google";
 import { cookies } from "next/headers";
 import type { ReactNode } from "react";
-import "@settle/ui/tokens.css";
-import "@settle/ui/components.css";
 import { OriginsProvider } from "../components/Origins";
 import { readOrigins } from "../lib/hosts";
 import { PLAIN_DESCRIPTION, siteOrigin } from "../lib/meta";
+import { requestLinkOrigin } from "../lib/server";
 import "./globals.css";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist", display: "swap" });
@@ -26,7 +25,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   return (
     <html lang="en" className={geist.variable} {...(theme ? { "data-theme": theme } : {})} suppressHydrationWarning>
       <body>
-        <OriginsProvider value={readOrigins(process.env)}>{children}</OriginsProvider>
+        <OriginsProvider value={readOrigins(process.env)} linkOrigin={await requestLinkOrigin()}>{children}</OriginsProvider>
       </body>
     </html>
   );
