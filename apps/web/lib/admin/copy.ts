@@ -109,6 +109,7 @@ const LOOPS: Record<string, string> = {
   recon: "Reconciliation",
   outbox: "Notifications",
   kyc: "Identity checks",
+  statements: "Monthly statements",
   monitors: "Money monitors",
   sanctions: "Screening lists",
   retention: "Data retention",
