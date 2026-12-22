@@ -9,9 +9,12 @@ they are never pasted into a chat, a ticket or this repository.
 - **Email**: codes, welcome, security notices, money in, money out, payment requests, cash-outs, limits, verification
   results, invites to the admin console, and the monthly statement (section 8).
 - **SMS**: codes and security notices only. An SMS never carries an amount, a name or any text a person typed.
+- **Browser push**: money, requests, new sign-ins, a limit coming close and an unfrozen account, on each device where the
+  person turned it on (section 9).
 - There is no marketing email, and nobody without an account is emailed about a request.
 
-A person who signed up by phone and has no email gets no message about a payment; they see it in the app.
+A person who signed up by phone and has no email is told about a payment only by push, on a device where they turned it
+on. Without that they see it in the app.
 
 The words live in `packages/contracts/src/notifications/templates.ts`. To look at every email without sending one:
 
@@ -141,15 +144,16 @@ docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -
 No rows is the expected answer. If there are some, nobody lost money: a notice was not sent. Tell the developer the topic
 and count before changing anything; sending again days late can confuse people more than the gap did.
 
-**The new sign-in email is the exception: send it again.** It is queued as `notify.security` with the template
-`new_sign_in`, an old worker does not know it, and it warns someone that another person may be in their account. Its link
-still works. Once the new worker is running, find the ones of the last day (older ones are not news any more):
+**Two security notices are the exception: send them again.** Both are queued as `notify.security`, with templates an old
+worker does not know. `new_sign_in` warns someone that another person may be in their account, and its link still works.
+`account_unfrozen` tells someone that money can leave their account again; the worker checks that it still can before
+sending. Once the new worker is running, find the ones that were due in the last day (older ones are not news any more):
 
 ```sh
 docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
-  select id, attempts, created_at, last_error from outbox
-  where status = '"'"'dead'"'"' and topic = '"'"'notify.security'"'"' and payload ->> '"'"'template'"'"' = '"'"'new_sign_in'"'"'
-    and created_at > now() - interval '"'"'1 day'"'"'
+  select id, payload ->> '"'"'template'"'"' as template, attempts, available_at, last_error from outbox
+  where status = '"'"'dead'"'"' and topic = '"'"'notify.security'"'"' and payload ->> '"'"'template'"'"' in ('"'"'new_sign_in'"'"', '"'"'account_unfrozen'"'"')
+    and available_at > now() - interval '"'"'1 day'"'"'
   order by created_at"'
 ```
 
@@ -158,8 +162,8 @@ and queue them again (nothing else is touched; there is no tool for this, so it 
 ```sh
 docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
   update outbox set status = '"'"'pending'"'"', attempts = 0, available_at = now(), last_error = null, leased_until = null, leased_by = null
-  where status = '"'"'dead'"'"' and topic = '"'"'notify.security'"'"' and payload ->> '"'"'template'"'"' = '"'"'new_sign_in'"'"'
-    and created_at > now() - interval '"'"'1 day'"'"'"'
+  where status = '"'"'dead'"'"' and topic = '"'"'notify.security'"'"' and payload ->> '"'"'template'"'"' in ('"'"'new_sign_in'"'"', '"'"'account_unfrozen'"'"')
+    and available_at > now() - interval '"'"'1 day'"'"'"'
 ```
 
 It answers `UPDATE` with the number of rows. Run the first statement again a few minutes later; it should list none.
@@ -220,6 +224,26 @@ docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -
   select payload ->> '"'"'month'"'"' as month, status, count(*) from outbox
   where topic = '"'"'notify.statement'"'"' group by 1, 2 order by 1, 2"'
 ```
+
+**Before each 1st, check both sending accounts' limits.** Statements go out from the same accounts as sign-in codes. In
+the main sender's dashboard and in the fallback's, compare what is left of the plan (per hour, per day and per month, and
+the paid balance) with the number of people the month will reach plus a normal day's codes and notices. If either account
+is short, raise its limit before the 1st: once it is reached, codes are refused too and people can't sign in.
+
+**After a rollback.** A worker from before statements doesn't know them, so any it picks up is dead at once
+(`unknown topic notify.statement`). Once the newer release is running again, and only from the 1st to the 7th, queue
+those again. Nothing was sent for them, so nobody gets two:
+
+```sh
+docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+  update outbox set status = '"'"'pending'"'"', attempts = 0, available_at = now(), last_error = null, leased_until = null, leased_by = null
+  where status = '"'"'dead'"'"' and topic = '"'"'notify.statement'"'"' and last_error like '"'"'unknown topic%'"'"'
+    and payload ->> '"'"'month'"'"' = to_char((now() at time zone '"'"'Africa/Lagos'"'"') - interval '"'"'1 month'"'"', '"'"'YYYY-MM'"'"')
+    and extract(day from now() at time zone '"'"'Africa/Lagos'"'"') <= 7"'
+```
+
+It answers `UPDATE` with the number of rows. From the 8th it changes nothing, and the page has the statement. Leave dead
+`notify.push` rows alone: a push that late is no longer news, and the app shows the same.
 
 ## 9. Push keys
 
