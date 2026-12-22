@@ -37,10 +37,12 @@ describe("notify.cashout", () => {
     expect(await sentTo("+2348030000000")).toEqual([]);
   });
 
-  it("a malformed payload is dead-lettered at once; an unknown notifier outcome is retried", async () => {
+  it("a malformed payload is dead-lettered at once; an unknown outcome or an unavailable sender is retried", async () => {
     expect(await notifyCashout(h.deps(), msg({ payoutId: "x", kind: "party" }))).toMatchObject({ do: "fail", maxAttempts: 1 });
     const p = await seedPayout(h, clock, { amount: "50.00" });
     const unsure = h.deps({ notifier: { send: async () => ({ kind: "unknown", evidence: "timeout" }) } });
     expect(await notifyCashout(unsure, msg({ payoutId: p.payoutId, kind: "slow" }))).toMatchObject({ do: "fail", maxAttempts: 5 });
+    const down = h.deps({ notifier: { send: async () => ({ kind: "rejected", code: "PROVIDER_UNAVAILABLE", message: "x" }) } });
+    expect(await notifyCashout(down, msg({ payoutId: p.payoutId, kind: "slow" }))).toMatchObject({ do: "fail", maxAttempts: 5 });
   });
 });

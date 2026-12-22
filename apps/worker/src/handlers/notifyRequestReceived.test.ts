@@ -87,6 +87,12 @@ describe("notify.request_received", () => {
     expect((await h.notifier.sent()).length).toBe(before);
   });
 
+  it("is kept and retried when the sender is unavailable", async () => {
+    const linkId = await request(await seedUser(h), await bob({ kind: "email", value: BOB_EMAIL }));
+    const down = h.deps({ notifier: { send: async () => ({ kind: "rejected", code: "PROVIDER_UNAVAILABLE", message: "x" }) } });
+    expect(await notifyRequestReceived(down, msg({ linkId }))).toMatchObject({ do: "fail", maxAttempts: 5 });
+  });
+
   it("a malformed payload or unknown link is dead-lettered at once", async () => {
     expect(await notifyRequestReceived(h.deps(), msg({ linkId: "nope" }))).toMatchObject({ do: "fail", maxAttempts: 1 });
     expect(await notifyRequestReceived(h.deps(), msg({ linkId: newId() }))).toMatchObject({ do: "fail", maxAttempts: 1 });

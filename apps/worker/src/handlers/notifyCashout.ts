@@ -1,6 +1,7 @@
 import { CASHOUT_KINDS, cashoutNotice, type CashoutKind, type ReturnedVia } from "@settle/application";
 import type { OutboxMessage } from "@settle/persistence";
 import { complete, failWith, type Action, type WorkerDeps } from "../types.js";
+import { afterSend } from "./afterSend.js";
 import { NOTIFY_MAX_ATTEMPTS } from "./notifyPaymentReceived.js";
 
 const VIAS: readonly ReturnedVia[] = ["release", "refund"];
@@ -17,9 +18,8 @@ function parse(payload: unknown): { payoutId: string; kind: CashoutKind; via?: R
 
 /**
  * Emails the person about their cash-out (email only: SMS is for codes and security). A notice that is
- * no longer true, or a person without an email, completes without sending. Like payment_received, a
- * notifier `rejected` is permanent and `unknown` is retried a bounded number of times. Nothing about
- * the person or the amounts is logged.
+ * no longer true, or a person without an email, completes without sending. Notifier
+ * outcomes are handled like the other notices (`afterSend`). Nothing about the person or the amounts is logged.
  */
 export async function notifyCashout(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
   const n = parse(msg.payload);
@@ -30,10 +30,5 @@ export async function notifyCashout(deps: WorkerDeps, msg: OutboxMessage): Promi
     return complete;
   }
   const sent = await deps.notifier.send({ channel: "email", to: notice.to, template: notice.template, data: notice.data });
-  if (sent.kind === "ok") return complete;
-  if (sent.kind === "rejected") {
-    deps.log.warn("outbox.notify_rejected", { topic: msg.topic, key: msg.key });
-    return complete;
-  }
-  return failWith("notifier outcome unknown", NOTIFY_MAX_ATTEMPTS);
+  return afterSend(deps, msg, sent, NOTIFY_MAX_ATTEMPTS);
 }

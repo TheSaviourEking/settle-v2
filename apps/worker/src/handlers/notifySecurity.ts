@@ -2,6 +2,7 @@ import { CONTACT_CHANGE_TEMPLATES, contactChangeNotice, signInNotice, unfrozenNo
 import type { OutboxMessage } from "@settle/persistence";
 import type { ContactRef } from "@settle/ports";
 import { complete, failWith, type Action, type WorkerDeps } from "../types.js";
+import { afterSend } from "./afterSend.js";
 import { NOTIFY_MAX_ATTEMPTS } from "./notifyPaymentReceived.js";
 
 /**
@@ -110,13 +111,13 @@ export async function notifySecurity(deps: WorkerDeps, msg: OutboxMessage): Prom
     deps.log.info("outbox.notify_skipped", { topic: msg.topic, key: msg.key, reason: `no_${kind}` });
     return complete;
   }
-  // Every contact of this kind: a snapshot may hold more than one. A retry after an unknown outcome may repeat
+  // Every contact of this kind: a snapshot may hold more than one. A retry after an unknown outcome or an unavailable sender may repeat
   // one already sent; for a security notice that is better than one never sent.
-  let unsure = false;
+  let retry: Action | undefined;
   for (const contact of to) {
     const sent = await deps.notifier.send({ channel: n.channel, to: contact.value, template: n.template, data: notice.data });
-    if (sent.kind === "rejected") deps.log.warn("outbox.notify_rejected", { topic: msg.topic, key: msg.key });
-    if (sent.kind === "unknown") unsure = true;
+    const next = afterSend(deps, msg, sent, securityMaxAttempts(msg));
+    if (next.do === "fail") retry = next;
   }
-  return unsure ? failWith("notifier outcome unknown", securityMaxAttempts(msg)) : complete;
+  return retry ?? complete;
 }

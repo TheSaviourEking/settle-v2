@@ -1,6 +1,7 @@
 import { complianceNotice, type CompliancePayload } from "@settle/application";
 import type { OutboxMessage } from "@settle/persistence";
 import { complete, failWith, type Action, type WorkerDeps } from "../types.js";
+import { afterSend } from "./afterSend.js";
 import { NOTIFY_MAX_ATTEMPTS } from "./notifyPaymentReceived.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,8 +41,8 @@ function parse(payload: unknown): CompliancePayload | null {
 /**
  * Limits and verification mail (`identity_verified`, `limit_reached`, `verification_review`): email only, to the
  * person's current email contact, with the figures read at send time. A person without an email, or a limit
- * notice whose Lagos day has ended, completes without sending. Like the other notices, a notifier `rejected` is
- * permanent and `unknown` is retried a bounded number of times. Nothing about the person is logged.
+ * notice whose Lagos day has ended, completes without sending. Notifier outcomes are handled like the
+ * other notices (`afterSend`). Nothing about the person is logged.
  */
 export async function notifyCompliance(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
   const n = parse(msg.payload);
@@ -52,10 +53,5 @@ export async function notifyCompliance(deps: WorkerDeps, msg: OutboxMessage): Pr
     return complete;
   }
   const sent = await deps.notifier.send({ channel: "email", to: notice.to, template: notice.template, data: notice.data });
-  if (sent.kind === "ok") return complete;
-  if (sent.kind === "rejected") {
-    deps.log.warn("outbox.notify_rejected", { topic: msg.topic, key: msg.key });
-    return complete;
-  }
-  return failWith("notifier outcome unknown", NOTIFY_MAX_ATTEMPTS);
+  return afterSend(deps, msg, sent, NOTIFY_MAX_ATTEMPTS);
 }

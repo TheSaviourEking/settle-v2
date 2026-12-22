@@ -2,6 +2,7 @@ import { formatUsd } from "@settle/contracts";
 import { prefsOf } from "@settle/application";
 import type { OutboxMessage } from "@settle/persistence";
 import { complete, failWith, type Action, type WorkerDeps } from "../types.js";
+import { afterSend } from "./afterSend.js";
 import { NOTIFY_MAX_ATTEMPTS } from "./notifyPaymentReceived.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -48,10 +49,5 @@ export async function notifyRequestReceived(deps: WorkerDeps, msg: OutboxMessage
       url: `${deps.webOrigin}/requests`,
     },
   });
-  if (sent.kind === "ok") return complete;
-  if (sent.kind === "rejected") {
-    deps.log.warn("outbox.notify_rejected", { topic: msg.topic, key: msg.key });
-    return complete;
-  }
-  return failWith("notifier outcome unknown", NOTIFY_MAX_ATTEMPTS);
+  return afterSend(deps, msg, sent, NOTIFY_MAX_ATTEMPTS);
 }

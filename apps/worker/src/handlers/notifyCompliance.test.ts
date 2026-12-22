@@ -257,7 +257,7 @@ describe("notify.compliance", () => {
     expect(await sentOf("verification_review")).toEqual([]);
   });
 
-  it("a malformed payload is dead-lettered at once; an unknown notifier outcome is retried", async () => {
+  it("a malformed payload is dead-lettered at once; an unknown outcome or an unavailable sender is retried", async () => {
     await seedConfig(h);
     for (const bad of [
       null,
@@ -276,6 +276,8 @@ describe("notify.compliance", () => {
     const userId = await seedUser(h);
     const unsure = h.deps({ notifier: { send: async () => ({ kind: "unknown", evidence: "timeout" }) } });
     expect(await notifyCompliance(unsure, msg({ template: "verification_review", userId, checkId: newId() }))).toMatchObject({ do: "fail", maxAttempts: 5 });
+    const down = h.deps({ notifier: { send: async () => ({ kind: "rejected", code: "PROVIDER_UNAVAILABLE", message: "x" }) } });
+    expect(await notifyCompliance(down, msg({ template: "verification_review", userId, checkId: newId() }))).toMatchObject({ do: "fail", maxAttempts: 5 });
   });
 
   it("the outbox loop routes notify.compliance to this handler", async () => {

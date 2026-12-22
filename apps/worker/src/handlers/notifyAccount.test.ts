@@ -44,13 +44,15 @@ describe("notify.account", () => {
     expect(h.logs.filter((l) => l.event === "outbox.notify_skipped").map((l) => l["reason"])).toEqual(["no_email"]);
   });
 
-  it("a malformed payload or unknown user is dead-lettered or skipped; an unknown notifier outcome is retried", async () => {
+  it("a malformed payload or unknown user is dead-lettered or skipped; an unknown outcome or an unavailable sender is retried", async () => {
     expect(await notifyAccount(h.deps(), msg({ template: "welcome", userId: "nope" }))).toMatchObject({ do: "fail", maxAttempts: 1 });
     expect(await notifyAccount(h.deps(), msg({ template: "other", userId: newId() }))).toMatchObject({ do: "fail", maxAttempts: 1 });
     expect(await notifyAccount(h.deps(), welcome(newId()))).toEqual({ do: "complete" });
     const userId = await readyUser();
     const unsure = h.deps({ notifier: { send: async () => ({ kind: "unknown", evidence: "timeout" }) } });
     expect(await notifyAccount(unsure, welcome(userId))).toMatchObject({ do: "fail", maxAttempts: 5 });
+    const down = h.deps({ notifier: { send: async () => ({ kind: "rejected", code: "PROVIDER_UNAVAILABLE", message: "x" }) } });
+    expect(await notifyAccount(down, welcome(userId))).toMatchObject({ do: "fail", maxAttempts: 5 });
   });
 
   it("waits for the wallet, looking again soon at first and less often later, then sends once", async () => {

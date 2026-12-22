@@ -189,9 +189,9 @@ describe("notify.payment_received outcomes", () => {
   };
   const via = (send: Notifier["send"]) => h.deps({ notifier: { send } });
 
-  it("rejected completes (a retry would spam) and is logged without the contact", async () => {
+  it("a refused message completes (a retry would spam) and is logged without the contact", async () => {
     await seedNotify();
-    await runOutboxOnce(via(async () => rejected("PROVIDER_UNAVAILABLE", "bounced")));
+    await runOutboxOnce(via(async () => rejected("NOTIFY_REJECTED", "bounced")));
     expect((await outboxRows(h))[0]).toMatchObject({ status: "done", attempts: 0 });
     expect(h.logs.some((l) => l.event === "outbox.notify_rejected")).toBe(true);
   });
