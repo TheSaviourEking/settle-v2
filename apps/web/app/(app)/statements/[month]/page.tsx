@@ -6,6 +6,7 @@ import { notFound, useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { TopBar } from "../../../../components/TopBar";
 import { api, ApiError } from "../../../../lib/api";
+import { signInPath } from "../../../../lib/returnTo";
 import { STATEMENT, statementPage, type StatementView } from "../../../../lib/statement";
 import { loadFailure } from "../../../../lib/verify";
 
@@ -31,7 +32,7 @@ export default function Statement() {
         setView(statement);
       })
       .catch((e: unknown) => {
-        if (e instanceof ApiError && e.code === "UNAUTHENTICATED") router.replace("/signin");
+        if (e instanceof ApiError && e.code === "UNAUTHENTICATED") router.replace(signInPath(`/statements/${month}`));
         else if (e instanceof ApiError && e.code === "NOT_FOUND") setMissing(true);
         else setError(loadFailure(e));
       });

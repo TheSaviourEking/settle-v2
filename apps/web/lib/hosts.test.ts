@@ -76,6 +76,15 @@ describe("middleware on two addresses", () => {
   it("can't be made to redirect anywhere else", () => {
     for (const p of ["//evil.example/x", "/\\evil.example", "/@evil.example"]) expect(new URL(go(`${APP}${p}`) ?? SITE).origin, p).toBe(SITE);
   });
+  it("remembers the statement a signed-out person asked for, and nothing else", () => {
+    expect(go(`${APP}/statements/2026-11`)).toBe(`${APP}/signin?next=/statements/2026-11`);
+    expect(go(`${SITE}/statements/2026-11`)).toBe(`${APP}/statements/2026-11`);
+    expect(go(`${APP}/statements/2026-11`, "settle_session=x")).toBeNull();
+    for (const p of ["/statements/2026-11?next=//evil.example", "/settings?next=/statements/2026-11", "/statements/2026-13", "/statements/%2e%2e/settings", "/statements/2026-11%2F..", "/statements//evil.example"]) {
+      expect([`${APP}/signin`, `${APP}/signin?next=/statements/2026-11`], p).toContain(go(`${APP}${p}`));
+    }
+    expect(go(`${APP}/settings?next=/statements/2026-11`)).toBe(`${APP}/signin`);
+  });
   it("opens the app on Home when signed in and on sign-in when not", () => {
     expect(go(`${APP}/`, "settle_session=x")).toBe(`${APP}/home`);
     expect(go(`${APP}/`)).toBe(`${APP}/signin`);

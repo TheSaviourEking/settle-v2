@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError, postJson } from "../lib/api";
 import { usernameRule, writeFlow } from "../lib/flow";
+import { NEXT, returnPath } from "../lib/returnTo";
 import { keepWanted } from "../lib/site";
 import { TopBar } from "./TopBar";
 
@@ -80,7 +81,8 @@ export function CodeFlow({ mode }: { mode: "signin" | "signup" }) {
     try {
       const r = await postJson<Verified>("/auth/verify", { contact, code });
       if (r.kind === "session") {
-        router.replace("/home");
+        // The address still holds it: the code step is on the same page.
+        router.replace(returnPath(new URLSearchParams(window.location.search).get(NEXT)));
       } else {
         // The ticket lives in this tab for this flow only.
         writeFlow({ contact, ticket: r.ticket });

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { needsSession, otherOrigin, readOrigins } from "./lib/hosts";
+import { signInPath } from "./lib/returnTo";
 
 /** The console's session cookie (admin-api sets it). Host-only, Secure, HttpOnly: the browser enforces the prefix. */
 const ADMIN_COOKIE = "__Host-settle_admin";
@@ -10,8 +11,9 @@ const isOpen = (path: string): boolean => ADMIN_OPEN.some((p) => path === p || p
 
 function redirect(req: NextRequest, pathname: string): NextResponse {
   const url = req.nextUrl.clone();
-  url.pathname = pathname;
-  url.search = "";
+  const [path = "/", search = ""] = pathname.split("?");
+  url.pathname = path;
+  url.search = search;
   return NextResponse.redirect(url);
 }
 
@@ -43,7 +45,7 @@ export function middleware(req: NextRequest): NextResponse {
   const signedIn = req.cookies.has("settle_session");
   // The app has no landing page of its own.
   if (path === "/" && origins.app && host === new URL(origins.app).host) return redirect(req, signedIn ? "/home" : "/signin");
-  return signedIn || !needsSession(path) ? NextResponse.next() : redirect(req, "/signin");
+  return signedIn || !needsSession(path) ? NextResponse.next() : redirect(req, signInPath(path));
 }
 
 // Paths with a dot are files and are skipped, except the Marks at /m/, which belong to the site like any page.

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import postgres from "postgres";
-import { createUser, E2E_DB_URL, expect, newContact, newUsername, test } from "./helpers";
+import { BASE_URL, createUser, E2E_DB_URL, expect, lastCode, newContact, newUsername, test } from "./helpers";
 
 /** Set SHOTS_DIR to save the page at phone and laptop widths, light and dark, and as printed. */
 const SHOTS = process.env["SHOTS_DIR"];
@@ -203,7 +203,46 @@ test("this month, a month before the account and a month that is not one are not
   }
 });
 
-test("signed out, the page asks for a sign-in", async ({ page }) => {
-  await page.goto(`/statements/${monthBack(1).month}`);
-  await expect(page).toHaveURL(/\/signin$/);
+test.describe("signed out", () => {
+  /** An account of some months' standing, with nobody signed in on `page`; `signIn` does both steps of the form. */
+  async function away(page: Page): Promise<() => Promise<void>> {
+    const contact = newContact();
+    const username = newUsername();
+    const used = await createUser(page.request, contact, username);
+    await sql`update users set created_at = ${`${monthBack(3).month}-02T10:00:00Z`} where username = ${username}`;
+    await page.context().clearCookies();
+    return async () => {
+      await page.getByLabel("Email").fill(contact);
+      await page.getByRole("button", { name: "Send me a code" }).click();
+      await page.getByLabel("6-digit code").fill(await lastCode(page.request, contact, used));
+      await page.getByRole("button", { name: "Continue" }).click();
+    };
+  }
+
+  test("the emailed link opens its statement once signed in", async ({ page }) => {
+    const signIn = await away(page);
+    const m = monthBack(2);
+    await page.goto(`/statements/${m.month}`);
+    await expect(page).toHaveURL(`${BASE_URL}/signin?next=/statements/${m.month}`);
+    await signIn();
+    await expect(page).toHaveURL(`${BASE_URL}/statements/${m.month}`);
+    await expect(page.getByTestId("statement-closing")).toHaveText("$0.00");
+  });
+
+  test("so does one opened with a session that has ended", async ({ page }) => {
+    const signIn = await away(page);
+    const m = monthBack(2);
+    await page.context().addCookies([{ name: "settle_session", value: "ended", url: BASE_URL }]);
+    await page.goto(`/statements/${m.month}`);
+    await expect(page).toHaveURL(`${BASE_URL}/signin?next=/statements/${m.month}`);
+    await signIn();
+    await expect(page).toHaveURL(`${BASE_URL}/statements/${m.month}`);
+  });
+
+  test("an address that asks for anywhere else leads to Home", async ({ page }) => {
+    const signIn = await away(page);
+    await page.goto(`/signin?next=${encodeURIComponent(`//evil.example/statements/${monthBack(2).month}`)}`);
+    await signIn();
+    await expect(page).toHaveURL(`${BASE_URL}/home`);
+  });
 });
