@@ -52,6 +52,8 @@ const samples = [
   ["recovery-complete", "recovery_complete", { until: "2026-11-17T20:14:00.000Z" }],
   ["account-frozen", "account_frozen", {}],
   ["address-added", "withdraw_address_added", { label: "Ledger", address: "0x12…ab34", usableFrom: "2026-11-21T09:05:00.000Z" }],
+  ["new-sign-in", "new_sign_in", { device: "Chrome on Android", at: "2026-12-22T20:40:00.000Z", token: "sample-token" }],
+  ["new-sign-in-unsure", "new_sign_in", { device: "a new device", at: "2026-12-22T20:40:00.000Z", token: "sample-token" }],
   ["request", "request_received", { requester: "Tunde", amount: "25.00", note: "Prints", url: `${origins.app}/requests` }],
   ["admin-invite", "admin_invite", { inviter: "Ada", role: "Operations", link: `${origins.app}/join#t=sample` }],
   // The worst a name or a note can be: long, unbroken, an emoji and markup.
