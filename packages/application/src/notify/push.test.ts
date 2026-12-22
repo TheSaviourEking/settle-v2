@@ -115,19 +115,23 @@ describe("subscriptions", () => {
     expect(await t.owner`select * from push_subscriptions`).toHaveLength(0);
   });
 
-  it("caps each person at ten and says which addresses this session holds, by hash", async () => {
+  it("caps each person at ten and says which address a session holds, by hash", async () => {
+    const sessions: string[] = [];
     for (let i = 0; i < 12; i++) {
       clock.advance(1000);
-      expect(await subscribe(ADA, adaSession, `d${i}`)).toBe(true);
+      sessions.push(await session(ADA));
+      expect(await subscribe(ADA, sessions[i] as string, `d${i}`)).toBe(true);
     }
-    const here = await pushDevicesHere({ uow: t.uow }, adaSession);
-    expect(here).toHaveLength(10);
-    expect(here.every((h) => /^[0-9a-f]{64}$/.test(h))).toBe(true);
+    expect(await t.owner`select 1 from push_subscriptions`).toHaveLength(10);
+    const here = (i: number) => pushDevicesHere({ uow: t.uow }, sessions[i] as string);
+    expect(await here(0)).toEqual([]);
+    const [last] = await here(11);
+    expect(last).toMatch(/^[0-9a-f]{64}$/);
     expect(await pushDevicesHere({ uow: t.uow }, bobSession)).toEqual([]);
     await removePushSubscription({ uow: t.uow }, BOB, endpoint("d11"));
-    expect(await pushDevicesHere({ uow: t.uow }, adaSession)).toHaveLength(10);
+    expect(await here(11)).toEqual([last]);
     await removePushSubscription({ uow: t.uow }, ADA, endpoint("d11"));
-    expect(await pushDevicesHere({ uow: t.uow }, adaSession)).toHaveLength(9);
+    expect(await here(11)).toEqual([]);
   });
 });
 
@@ -237,7 +241,7 @@ describe("deliverPush", () => {
   };
 
   it("PUSH_GONE deletes that subscription and the job completes", async () => {
-    await subscribe(ADA, adaSession, "two");
+    await subscribe(ADA, await session(ADA), "two");
     await enqueue("paid", await receipt());
     const { push } = answering((e) => (e === endpoint("one") ? rejected("PUSH_GONE", "gone") : ok(undefined)));
     expect((await run(push)).sort()).toEqual(["done", "done", "gone"]);
@@ -245,7 +249,7 @@ describe("deliverPush", () => {
   });
 
   it("an unknown outcome on one device retries only the devices not yet sent", async () => {
-    await subscribe(ADA, adaSession, "two");
+    await subscribe(ADA, await session(ADA), "two");
     await enqueue("paid", await receipt());
     const { calls, push } = answering((e) => (e === endpoint("two") ? unknownOutcome("timeout") : ok(undefined)));
     expect((await run(push)).sort()).toEqual(["done", "done", "retry"]);

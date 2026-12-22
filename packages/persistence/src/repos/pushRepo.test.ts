@@ -65,8 +65,24 @@ describe("push subscriptions", () => {
     expect(await t.uow.run((r) => r.push.liveOne(before?.id ?? "", ada, NOW))).toBeNull();
   });
 
+  it("keeps one address per sign-in, so one sign-in never pushes the person's other devices out", async () => {
+    await save(ada, await session(ada), "phone", NOW, 3);
+    for (let i = 0; i < 5; i++) await save(ada, adaSession, `again${i}`, later(i + 1), 3);
+    expect((await live(ada)).sort()).toEqual([endpoint("again4"), endpoint("phone")]);
+    // Another sign-in's row is left alone.
+    await save(bob, bobSession, "bobs");
+    expect(await live(bob)).toEqual([endpoint("bobs")]);
+  });
+
+  it("keeps one address when two saves of one sign-in arrive at once", async () => {
+    for (let round = 0; round < 5; round++) {
+      await Promise.all([save(ada, adaSession, `a${round}`), save(ada, adaSession, `b${round}`), save(ada, adaSession, `c${round}`)]);
+      expect(await live(ada), `round ${round}`).toHaveLength(1);
+    }
+  });
+
   it("keeps only the newest few per person", async () => {
-    for (let i = 0; i < 5; i++) await save(ada, adaSession, `d${i}`, later(i), 3);
+    for (let i = 0; i < 5; i++) await save(ada, await session(ada), `d${i}`, later(i), 3);
     await save(bob, bobSession, "other", NOW, 3);
     expect((await live(ada)).sort()).toEqual([endpoint("d2"), endpoint("d3"), endpoint("d4")]);
     expect(await live(bob)).toEqual([endpoint("other")]);
@@ -76,7 +92,7 @@ describe("push subscriptions", () => {
     await save(ada, adaSession, "phone", NOW, 3);
     for (let i = 0; i < 3; i++) await save(ada, await session(ada), `old${i}`, later(i + 1), 3 + i);
     await t.owner`update sessions set revoked_at = ${NOW} where user_id = ${ada} and id <> ${adaSession}`;
-    await save(ada, adaSession, "laptop", later(10), 3);
+    await save(ada, await session(ada), "laptop", later(10), 3);
     expect((await live(ada)).sort()).toEqual([endpoint("laptop"), endpoint("phone")]);
     expect(await t.owner`select 1 from push_subscriptions where user_id = ${ada}`).toHaveLength(2);
   });

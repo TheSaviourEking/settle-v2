@@ -28,7 +28,9 @@ const device = (name = "a") => ({
 });
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const read = async (cookie: string) => json(await api.call("GET", "/v1/notifications", { cookie }));
-const save = (who: User, body: unknown, o: { origin?: string | null } = {}) => api.call("POST", PATH, { cookie: who.token, json: body, ...o });
+/** As the browser sends it: with the mark of the person signed in, unless the body names one. */
+const save = async (who: User, body: object, o: { origin?: string | null } = {}) =>
+  api.call("POST", PATH, { cookie: who.token, json: { owner: (await read(who.token))["pushOwner"], ...body }, ...o });
 const stored = () => api.t.owner<{ user_id: string; endpoint: string }[]>`select user_id, endpoint from push_subscriptions order by endpoint`;
 
 /** Signs a person who already has an account in again, on a browser that holds `cookie`. */
@@ -138,9 +140,8 @@ describe("push subscriptions", () => {
 
   it("stops the earlier person's notifications when someone else signs in on the same browser", async () => {
     await save(ada, device("ada-browser"));
-    await save(ada, device("ada-other"));
     const elsewhere = await signInOver(ada, "");
-    await api.call("POST", PATH, { cookie: elsewhere, json: device("ada-phone") });
+    await save({ ...ada, token: elsewhere }, device("ada-phone"));
     await signInOver(bob, ada.token);
     expect((await stored()).map((r) => r.endpoint)).toEqual(["https://fcm.googleapis.com/fcm/send/ada-phone"]);
   });

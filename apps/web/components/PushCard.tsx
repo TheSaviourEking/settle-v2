@@ -15,12 +15,12 @@ const offerFrom = (settings: PushSettings | undefined): Offer | null =>
   settings?.pushKey && settings.pushOwner && pushOffer(thisDevice(false), cardDismissed(), settings) === "yes" ? { key: settings.pushKey, owner: settings.pushOwner } : null;
 
 /**
- * Whether there is a card to show. It is settled once, when Home first draws with a payment received: from the answer
+ * Whether there is a card to show. It is settled once, when Home first draws with any activity: from the answer
  * in hand then (this visit's, else the last one this person was given), or not at all. An answer that comes later is
  * kept for the next visit, so no card ever goes in or comes out under someone's finger, and no place is held for one.
  * The settings are read on every visit; a failed read changes nothing.
  */
-export function usePushCard(username: string | undefined, received: boolean): { offer: Offer | null; away: () => void } {
+export function usePushCard(username: string | undefined, active: boolean): { offer: Offer | null; away: () => void } {
   const [offer, setOffer] = useState<Offer | null>();
   const fresh = useRef<PushSettings>(undefined);
   const person = useRef(username);
@@ -41,8 +41,8 @@ export function usePushCard(username: string | undefined, received: boolean): { 
     if (username && fresh.current) rememberAnswer(username, fresh.current);
   }, [username]);
 
-  // Set while rendering, so that the card is in the same paint as the payment it follows.
-  if (received && offer === undefined) setOffer(offerFrom(fresh.current ?? answerFor(username)));
+  // Set while rendering, so that the card is in the same paint as the activity it follows.
+  if (active && offer === undefined) setOffer(offerFrom(fresh.current ?? answerFor(username)));
 
   return { offer: offer ?? null, away: () => setOffer(null) };
 }
@@ -60,8 +60,6 @@ export function PushCard({ card: { offer, away }, onGone }: { card: ReturnType<t
   const [blocked, setBlocked] = useState(false);
   const [said, setSaid] = useState("");
   const inFlight = useRef(false);
-  /** "Not now" was pressed: an answer to the browser's question that comes later turns nothing on. */
-  const declined = useRef(false);
   const box = useRef<HTMLElement>(null);
 
   // "Turn on" goes once it is on or blocked: the keyboard is left on the card, not on nothing.
@@ -78,7 +76,6 @@ export function PushCard({ card: { offer, away }, onGone }: { card: ReturnType<t
 
   // Also while the browser's question is unanswered, which can be for good.
   function notNow() {
-    declined.current = true;
     dismissCard();
     putAway();
   }
@@ -90,7 +87,8 @@ export function PushCard({ card: { offer, away }, onGone }: { card: ReturnType<t
     setSaid("");
     try {
       // Nothing is awaited before this: the browser asks for permission only on the press itself.
-      await turnOnPush(offer.key, offer.owner, () => !declined.current);
+      // "Not now", here or in another tab, means an answer that comes later turns nothing on.
+      await turnOnPush(offer.key, offer.owner, () => !cardDismissed());
       if (Notification.permission === "granted") {
         setOn(true);
         setSaid("Notifications are on for this device.");

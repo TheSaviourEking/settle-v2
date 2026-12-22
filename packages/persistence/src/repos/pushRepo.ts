@@ -28,6 +28,10 @@ export function createPushRepo(tx: Tx): PushRepo {
         .from(sessions)
         .where(and(eq(sessions.userId, userId), or(isNotNull(sessions.revokedAt), lte(sessions.expiresAt, now))));
       await tx.delete(subs).where(and(eq(subs.userId, userId), inArray(subs.sessionId, ended)));
+      // One per sign-in: a new address replaces the session's old one, so one sign-in cannot push the person's other
+      // devices past `max`. Saves of one session wait their turn, or two at once would each keep their own.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`push:${sessionId}`}, 0))`);
+      await tx.delete(subs).where(and(eq(subs.sessionId, sessionId), ne(subs.endpoint, endpoint)));
       await tx
         .insert(subs)
         .values({ id: newId(), userId, sessionId, endpoint, p256dh, auth, createdAt: now })

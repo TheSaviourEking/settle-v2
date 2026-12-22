@@ -55,7 +55,7 @@ export function notificationRoutes(deps: AppDeps): Hono<AppEnv> {
     const userId = c.get("userId");
     const saved =
       deps.env.webPush !== undefined &&
-      (owner === undefined || owner === ownerOf(userId)) &&
+      owner === ownerOf(userId) &&
       (await savePushSubscription(deps, userId, c.get("sessionId"), body));
     if (!saved) throw new ApiError("VALIDATION", "Notifications could not be turned on for this device");
     return answer(c);

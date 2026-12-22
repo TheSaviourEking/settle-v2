@@ -220,6 +220,58 @@ describe("the choice kept in the browser", () => {
   });
 });
 
+describe("said no while it was being saved, and the API cannot be told", () => {
+  it("still unsubscribes the browser and tells the page", async () => {
+    const b = browser({ deleteStatus: 500 });
+    const told = vi.fn(() => true);
+    (window as unknown as { dispatchEvent: () => boolean }).dispatchEvent = told;
+    await turnOnPush(KEY, ADA, () => b.posts().length === 0);
+    expect(b.calls.map((c) => c.method)).toEqual(["POST", "DELETE"]);
+    expect(b.unsubscribe).toHaveBeenCalled();
+    expect(told).toHaveBeenCalled();
+    expect(b.mark()).toBeUndefined();
+  });
+});
+
+/** `navigator.locks` for one name: one holder at a time, in the order asked. */
+function withLocks() {
+  let last: Promise<unknown> = Promise.resolve();
+  const request = vi.fn((_name: string, work: () => Promise<unknown>) => {
+    const run = last.then(work);
+    last = run.catch(() => {});
+    return run;
+  });
+  (navigator as unknown as { locks: unknown }).locks = { request };
+  return request;
+}
+
+describe("on, off and sync take one lock", () => {
+  it("a switch off pressed while the app is turning push back on waits, and ends off", async () => {
+    let off: Promise<void> | undefined;
+    const b = browser({ mark: ADA, during: () => void (off ??= turnOffPush()) });
+    const request = withLocks();
+    await syncPush();
+    await off;
+    expect(b.mark()).toBeUndefined();
+    expect(b.unsubscribe).toHaveBeenCalled();
+    expect(new Set(request.mock.calls.map((c) => c[0]))).toEqual(new Set(["settle.push"]));
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+  it("turning on asks the browser's question on the press, before any wait for the lock", async () => {
+    const b = browser();
+    const request = withLocks();
+    let free = () => {};
+    const held = request("settle.push", () => new Promise<void>((r) => (free = r)));
+    const on = turnOnPush(KEY, ADA);
+    expect(b.requestPermission).toHaveBeenCalled();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(b.subscribe).not.toHaveBeenCalled();
+    free();
+    await Promise.all([held, on]);
+    expect(b.mark()).toBe(ADA);
+  });
+});
+
 describe("what the pages say", () => {
   const BASE = "Your account doesn't have an email yet, so nothing is emailed to you. Some security notices still come by text message.";
   it("promises requests only when they are on", () => {

@@ -14,7 +14,7 @@ import { api } from "../../../lib/api";
 import { cashoutLine, moneyOutBanner, type CashoutOptions } from "../../../lib/cashout";
 import { sentLine } from "../../../lib/send";
 import { toUsd } from "../../../lib/money";
-import { firstPaymentGate, isMoneyOut, type ActivityItem } from "../../../lib/useActivity";
+import { firstPaymentGate, type ActivityItem } from "../../../lib/useActivity";
 import { SiteLink, useLinkOrigin } from "../../../components/Origins";
 
 function when(iso: string): string {
@@ -117,9 +117,9 @@ export default function Home() {
   const activityHeading = useRef<HTMLHeadingElement>(null);
   // Only a loaded account with no payment yet is gated: nothing is claimed while it loads.
   const opened = !firstPaymentGate(me, items);
-  // By the payment's own row, not the balance, which can be read a moment before it: the card then goes in with the
-  // row, under the arrive moment. Nothing here waits for the card.
-  const offer = usePushCard(me?.username, !error && me !== undefined && (items?.some((i) => !isMoneyOut(i)) ?? false));
+  // By the activity's own rows, not the balance, which can be read a moment before them: the card then goes in with
+  // the first row, under the arrive moment. Nothing here waits for the card.
+  const offer = usePushCard(me?.username, !error && me !== undefined && (items?.length ?? 0) > 0);
   const banner = moneyOutBanner(cashout ?? FREE, me?.paused);
   return (
     <Screen className="app-col is-list is-home">

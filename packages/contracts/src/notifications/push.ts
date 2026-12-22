@@ -212,7 +212,7 @@ export const PushSubscriptionBody = z
     p256dh: z.string().regex(/^B[A-Za-z0-9_-]{86}$/),
     auth: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
     /** The `pushOwner` the browser means to register for: refused when the session is someone else's by now. */
-    owner: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
+    owner: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   })
   .strict();
 export const PushRemoveBody = z.object({ endpoint: z.string().min(1).max(PUSH_ENDPOINT_MAX) }).strict();

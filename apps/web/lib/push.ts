@@ -67,6 +67,7 @@ async function registeredHere(sub: PushSubscription, s: PushSettings): Promise<b
  * The person who turned push on in this browser, so that it comes back when they sign in again (sessions end after
  * 30 days). Where the browser keeps nothing, nothing comes back.
  */
+// A sign-out button, when there is one, must remove this too (`turnOffPush`): sessions that only expire keep it.
 const MARK = "settle.push";
 const choice = {
   read(): string | null {
@@ -138,6 +139,12 @@ export const PUSH_CHANGED = "settle:push";
 const changed = () => void window.dispatchEvent(new Event(PUSH_CHANGED));
 
 /**
+ * One change at a time across this browser's tabs: on, off and the sync on opening each read the subscription and
+ * then act on it. A browser without `navigator.locks` runs them as they come.
+ */
+const locked = <T>(work: () => Promise<T>): Promise<T> => (navigator.locks?.request ? (navigator.locks.request("settle.push", work) as Promise<T>) : work());
+
+/**
  * Subscribes this browser afresh, so one an earlier person left behind is never reused, and registers it for the
  * session. `stillWanted` is asked just before it is sent.
  */
@@ -174,12 +181,24 @@ async function register(key: string, owner: string, stillWanted: () => boolean):
  * question changes nothing. `stillWanted` says whether the person has since said no: then nothing is left on.
  */
 export async function turnOnPush(key: string, owner: string, stillWanted: () => boolean = () => true): Promise<void> {
+  // The question first, outside the lock: a browser asks only straight from the press.
   if ((await Notification.requestPermission()) !== "granted" || !stillWanted()) return;
-  await register(key, owner, stillWanted);
-  // Said no while it was being saved. Where it never was, this finds nothing to remove.
-  if (!stillWanted()) return turnOffPush();
-  choice.keep(owner);
-  changed();
+  await locked(async () => {
+    await register(key, owner, stillWanted);
+    if (stillWanted()) {
+      choice.keep(owner);
+      changed();
+      return;
+    }
+    // Said no while it was being saved. Where it never was, this finds nothing to remove.
+    try {
+      await remove();
+    } catch {
+      // The API was not told. Without the browser's half nothing can arrive, and a saved one is dropped as "gone".
+      await (await subscription())?.unsubscribe();
+      changed();
+    }
+  });
 }
 
 /**
@@ -187,6 +206,13 @@ export async function turnOnPush(key: string, owner: string, stillWanted: () => 
  * browser does, so "off" is never shown while it is still sent to.
  */
 export async function turnOffPush(): Promise<void> {
+  // At once, so a sync already under way stops before it sends.
+  choice.forget();
+  await locked(remove);
+}
+
+async function remove(): Promise<void> {
+  // Again under the lock: a turning on that held it may have kept the choice since.
   choice.forget();
   const sub = await subscription();
   if (!sub) return;
@@ -226,7 +252,7 @@ let syncing: Promise<void> | undefined;
  * on here and permission still stands, it is registered again without asking. Anyone else gets nothing.
  */
 export function syncPush(): Promise<void> {
-  syncing ??= sync().finally(() => {
+  syncing ??= locked(sync).finally(() => {
     syncing = undefined;
   });
   return syncing;

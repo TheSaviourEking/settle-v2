@@ -212,7 +212,8 @@ export async function deliverPush(deps: PushDeps, p: PushPayload): Promise<PushD
   const sent = await sender.send({ endpoint, p256dh, auth }, step.message);
   if (sent.kind === "ok") return { do: "done" };
   if (sent.kind === "unknown") return { do: "retry" };
-  // Our keys, not their device: every push is failing the same way.
+  // Our keys, not their device, so the row is kept. Every push fails this way with wrong keys; after a change of keys,
+  // each one to a browser still subscribed with the old pair does, until it opens the app and subscribes again.
   if (sent.code === "PROVIDER_UNAVAILABLE") return skip("bad_credentials");
   if (sent.code !== "PUSH_GONE") return skip("rejected");
   await deps.uow.run((r) => r.push.removeById(id));

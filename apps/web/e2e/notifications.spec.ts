@@ -322,6 +322,19 @@ async function arriveAndPress(page: Page, endpoint: string | null): Promise<{ no
   const notice = sent as Sent;
   const { title, body, url, tag } = notice;
 
+  // The worker's showNotification, told apart once it has finished: a look made while the notification is still being
+  // stored can leave the list empty for good.
+  const serviceWorker = page.context().serviceWorkers()[0] ?? (await page.context().waitForEvent("serviceworker"));
+  await serviceWorker.evaluate(() => {
+    const scope = self as unknown as { registration: ServiceWorkerRegistration; shownOne?: boolean };
+    const show = scope.registration.showNotification.bind(scope.registration);
+    scope.shownOne = false;
+    scope.registration.showNotification = async (t, o) => {
+      await show(t, o);
+      scope.shownOne = true;
+    };
+  });
+
   const cdp = await page.context().newCDPSession(page);
   let registrationId: string | undefined;
   cdp.on("ServiceWorker.workerRegistrationUpdated", (e) => {
@@ -332,13 +345,11 @@ async function arriveAndPress(page: Page, endpoint: string | null): Promise<{ no
   await cdp.send("ServiceWorker.deliverPushMessage", { origin: BASE_URL, registrationId: registrationId as string, data: JSON.stringify({ title, body, url, tag }) });
   const shown = () =>
     page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => ({ title: n.title, body: n.body, url: (n.data as { url: string }).url })));
-  // Not at once: a look made while the notification is still being stored can leave the list empty for good.
-  await page.waitForTimeout(1000);
+  await expect.poll(() => serviceWorker.evaluate(() => (self as unknown as { shownOne?: boolean }).shownOne)).toBe(true);
   await expect.poll(shown).toEqual([{ title, body, url }]);
 
   // A press can't be made on the system's notification, and a made-up one may not open a window: the worker's
   // openWindow is replaced to record what it was asked for, and that address is then opened.
-  const serviceWorker = page.context().serviceWorkers()[0] ?? (await page.context().waitForEvent("serviceworker"));
   const opened = await serviceWorker.evaluate(async () => {
     const scope = self as unknown as {
       clients: { openWindow: (url: string) => Promise<null>; matchAll: () => Promise<unknown[]> };

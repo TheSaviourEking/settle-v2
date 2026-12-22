@@ -647,6 +647,45 @@ test("Not now works while the browser's question is unanswered, and a later yes 
   await expect(anyCard(page)).toHaveCount(0);
 });
 
+test("a Not now pressed in another tab also means a later yes turns nothing on", async ({ page }) => {
+  await fakePushService(page.context());
+  await page.addInitScript(() => {
+    let permission = "default";
+    Object.defineProperty(Notification, "permission", { configurable: true, get: () => permission });
+    Notification.requestPermission = () => new Promise((done) => Object.assign(window, { answer: (a: NotificationPermission) => done((permission = a) as NotificationPermission) }));
+  });
+  await paidHome(page);
+  await turnOn(page).click();
+  await expect(turnOn(page)).toHaveAttribute("aria-busy", "true");
+  // What the other tab's press leaves behind.
+  await page.context().addCookies([{ name: "settle_push_card", value: "no", url: BASE_URL }]);
+  await page.evaluate(() => (window as unknown as { answer: (a: string) => void }).answer("granted"));
+  await page.waitForTimeout(1_000);
+  expect(await endpointHere(page)).toBeNull();
+  expect(await registered(page)).toBe(0);
+});
+
+test("any activity row brings the card, money out as well", async ({ page }) => {
+  await fakePushService(page.context());
+  const username = await signedIn(page);
+  await paid(page, username);
+  // The one row, as if it had gone out.
+  await page.route(ACTIVITY, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { items: Record<string, unknown>[] };
+    await route.fulfill({ response, json: { ...body, items: body.items.map((i) => ({ ...i, kind: "sent", label: "Sent to @tunde", payerName: null, status: "done" })) } });
+  });
+  const answered = page.waitForEvent("requestfinished", (r) => r.url().endsWith("/api/v1/notifications"));
+  await page.goto("/home");
+  await answered;
+  // The answer may come after the first draw, when no card goes in: the next visit has it from the start.
+  await leave(page);
+  await page.locator(".rail nav").getByRole("link", { name: "Home" }).click();
+  await expect(page.getByTestId("activity").getByText("Sent to @tunde")).toBeVisible();
+  await expect(card(page)).toBeVisible();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 test("it never shows where push isn't set up, or when the settings can't be read", async ({ page }) => {
   await fakePushService(page.context());
   await page.route(SETTINGS, async (route) => {

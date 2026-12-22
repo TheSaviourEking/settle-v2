@@ -253,9 +253,13 @@ JS
 Then deploy again so the containers read them ([deploy.md](deploy.md)). Don't open the file on a shared screen, and don't
 copy the private key anywhere but the password manager.
 
-**Changing the keys turns push off on every device**, for everyone, until each person turns it on again in Settings. So
-keep the pair through deploys and server moves. To change it on purpose (the private key leaked), empty the two key
-lines and run the command again.
+**Changing the keys stops push on every device** until that browser next opens Settle, where it subscribes again by
+itself (for the person who turned it on there, while the browser still allows it). So keep the pair through deploys and
+server moves. To change it on purpose (the private key leaked), empty the two key lines and run the command again.
+
+Expect a burst of `push.credentials_refused` alerts after a change: a browser not opened since still has the old
+subscription, and each push to it is refused. They need no action. If devices that have opened the app since are still
+refused, the new pair or the subject is wrong.
 
 ## 10. What the mobile app will plug into
 

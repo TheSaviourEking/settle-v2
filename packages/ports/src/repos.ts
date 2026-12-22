@@ -1943,7 +1943,10 @@ export type PushExcept = { sessionId: string; deviceSha256: string | null };
  * (unrevoked, `expiresAt > now`, the same user's).
  */
 export interface PushRepo {
-  /** Saves the address for this user and session, moving it from whoever had it; keeps the person's newest `max`. */
+  /**
+   * Saves the address for this user and session, moving it from whoever had it, in place of any other the session had;
+   * keeps the person's newest `max`.
+   */
   save(s: PushKeys & { userId: string; sessionId: string; now: Date }, max: number): Promise<void>;
   /** Only the person's own. */
   remove(userId: string, endpoint: string): Promise<void>;

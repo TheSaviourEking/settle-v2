@@ -155,7 +155,8 @@ describe("push addresses", () => {
 
   it("a subscription's keys have the browser's exact shape", () => {
     const good = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", p256dh: `B${"a".repeat(86)}`, auth: "a".repeat(22) };
-    expect(PushSubscriptionBody.safeParse(good).success).toBe(true);
+    // Whose it is must be said.
+    expect(PushSubscriptionBody.safeParse(good).success).toBe(false);
     expect(PushSubscriptionBody.safeParse({ ...good, owner: "o".repeat(43) }).success).toBe(true);
     expect(PushSubscriptionBody.safeParse({ ...good, owner: "o".repeat(44) }).success).toBe(false);
     for (const bad of [

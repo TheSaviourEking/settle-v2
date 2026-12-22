@@ -44,7 +44,7 @@ describe("notification routes", () => {
   });
 
   it("with no push keys, offers none and saves none", async () => {
-    const device = { endpoint: "https://fcm.googleapis.com/fcm/send/x", p256dh: `B${"A".repeat(86)}`, auth: "A".repeat(22) };
+    const device = { endpoint: "https://fcm.googleapis.com/fcm/send/x", p256dh: `B${"A".repeat(86)}`, auth: "A".repeat(22), owner: "o".repeat(43) };
     expect((await api.call("POST", "/v1/notifications/push", { cookie: ada.token, json: device })).status).toBe(400);
     expect(await api.t.owner`select 1 from push_subscriptions`).toHaveLength(0);
   });
