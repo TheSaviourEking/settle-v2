@@ -1,4 +1,5 @@
-import { dropPushOfSession, resolveSession } from "@settle/application";
+import { dropPushOfSession, isDeviceToken, newDeviceToken, resolveSession } from "@settle/application";
+import type { RandomSource } from "@settle/ports";
 import { createHash } from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -14,6 +15,21 @@ const cookieOpts = { httpOnly: true, secure: true, sameSite: "Lax", path: "/" } 
 
 export function setSessionCookie(c: Context, token: string): void {
   setCookie(c, SESSION_COOKIE, token, { ...cookieOpts, maxAge: SESSION_MAX_AGE_S });
+}
+
+/** Names the browser, so a sign-in from one the account has not used is announced. It proves nothing and opens nothing. */
+export const DEVICE_COOKIE = "settle_device";
+export const DEVICE_MAX_AGE_S = 365 * 24 * 60 * 60;
+
+/** This browser's value, or a fresh one when it has none we made. Set it only once a sign-in has succeeded. */
+export function deviceOf(c: Context, random: RandomSource): string {
+  const held = getCookie(c, DEVICE_COOKIE);
+  return isDeviceToken(held) ? held : newDeviceToken(random);
+}
+
+/** Host-only on the app. Set again at each sign-in, so a browser in use keeps it. */
+export function setDeviceCookie(c: Context, device: string): void {
+  setCookie(c, DEVICE_COOKIE, device, { ...cookieOpts, maxAge: DEVICE_MAX_AGE_S });
 }
 
 /**

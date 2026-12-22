@@ -57,6 +57,18 @@ export type CodeAttempt =
 export type StepUpPurpose = "cash_out" | "send" | "withdraw" | "add_withdraw_address";
 export type StepUpKey = { userId: string; purpose: StepUpPurpose; subjectId: string };
 
+/** One session as stored, live or not. Never carries the session's own token or its hash. */
+export type SessionRecord = {
+  sessionId: string;
+  userId: string;
+  userAgent: string;
+  deviceSha256: string | null;
+  notMeSha256: string | null;
+  createdAt: Date;
+  expiresAt: Date;
+  revokedAt: Date | null;
+};
+
 export interface IdentityRepo {
   /**
    * All-or-nothing rate limit, in the caller's transaction: if every bucket has fewer than `limit`
@@ -93,10 +105,21 @@ export interface IdentityRepo {
    * Sign-in must call `createSession` in the same transaction.
    */
   findUserIdByContact(contact: ContactRef): Promise<string | null>;
-  createSession(s: { userId: string; tokenSha256: string; userAgent: string; now: Date; expiresAt: Date }): Promise<{ sessionId: string }>;
+  createSession(s: { userId: string; tokenSha256: string; userAgent: string; deviceSha256?: string | undefined; now: Date; expiresAt: Date }): Promise<{ sessionId: string }>;
   /** Null when unknown, revoked or expired at `now`. */
   findSession(tokenSha256: string, now: Date): Promise<{ userId: string; sessionId: string } | null>;
-  revokeSession(sessionId: string, now: Date): Promise<void>;
+  /** False if it was already revoked (a concurrent revoke is waited for) or is unknown. */
+  revokeSession(sessionId: string, now: Date): Promise<boolean>;
+  /**
+   * Remembers a browser for a user. `known`: it was there already (a concurrent insert of the same one is waited for,
+   * so only one caller is ever told otherwise). `first`: the user had none. `new`: the user had others.
+   */
+  recordDevice(userId: string, deviceSha256: string, now: Date): Promise<"known" | "first" | "new">;
+  forgetDevice(userId: string, deviceSha256: string): Promise<void>;
+  /** Stores the hash of the token that signs this one session out. */
+  setSessionNotMe(sessionId: string, notMeSha256: string): Promise<void>;
+  sessionById(sessionId: string): Promise<SessionRecord | null>;
+  sessionByNotMe(notMeSha256: string): Promise<SessionRecord | null>;
   createSignupTicket(t: { tokenSha256: string; contact: ContactRef; expiresAt: Date }): Promise<void>;
 }
 
@@ -1873,9 +1896,9 @@ export interface PushRepo {
   remove(userId: string, endpoint: string): Promise<void>;
   removeById(id: string): Promise<void>;
   removeOfSession(sessionId: string): Promise<void>;
-  /** The person's live subscriptions, oldest first. */
-  live(userId: string, now: Date): Promise<PushDevice[]>;
-  /** Subscription `id`, only if it is still this person's and live. */
-  liveOne(id: string, userId: string, now: Date): Promise<PushDevice | null>;
+  /** The person's live subscriptions, oldest first; with `exceptSessionId`, not that session's. */
+  live(userId: string, now: Date, exceptSessionId?: string): Promise<PushDevice[]>;
+  /** Subscription `id`, only if it is still this person's and live, and not `exceptSessionId`'s. */
+  liveOne(id: string, userId: string, now: Date, exceptSessionId?: string): Promise<PushDevice | null>;
   endpointsOfSession(sessionId: string): Promise<string[]>;
 }

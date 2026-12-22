@@ -1,4 +1,4 @@
-import { createECDH, randomBytes } from "node:crypto";
+import { createECDH, createHash, createHmac, randomBytes } from "node:crypto";
 import { newId, ok, rejected, unknown, type Outcome } from "@settle/contracts";
 import { createFakePush } from "@settle/fakes";
 import { pushOn } from "@settle/persistence/testing";
@@ -6,7 +6,7 @@ import type { PushSender } from "@settle/ports";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { composeWorker } from "../compose.js";
 import { runOutboxOnce } from "../loops/outbox.js";
-import { enqueue, EMAIL, outboxRows, seedUser, testEnv, useWorker, type Harness } from "../testing/harness.js";
+import { enqueue, EMAIL, NOT_ME_SECRET, outboxRows, seedUser, testEnv, useWorker, type Harness } from "../testing/harness.js";
 import { createWorker } from "../worker.js";
 
 const h: Harness = useWorker();
@@ -142,5 +142,23 @@ describe("composeWorker push wiring", () => {
     expect(fetch).toHaveBeenCalledWith(device.endpoint, expect.objectContaining({ redirect: "manual" }));
     expect(deps.siteOrigin).toBe("https://s.example.test");
     await close();
+  });
+});
+
+describe("notify.push for a new sign-in", () => {
+  it("links to the page that signs that device out, with the worker's own secret", async () => {
+    const ada = await seedUser(h);
+    await h.t.owner`delete from outbox`;
+    await pushOn(h.t, ada);
+    const sessionId = newId();
+    const token = createHmac("sha256", NOT_ME_SECRET).update(`device:${sessionId}`).digest("base64url");
+    await h.t.owner`insert into sessions (id, user_id, token_sha256, user_agent, expires_at, not_me_sha256)
+      values (${sessionId}, ${ada}, ${sessionId}, 'ua', '2100-01-01', ${createHash("sha256").update(token).digest("hex")})`;
+    await enqueue(h, "notify.push", `new_device:${sessionId}`, { event: "new_device", userId: ada, subjectId: sessionId, at: new Date().toISOString() });
+    const push = createFakePush({ db: h.t.db });
+    await runOutboxOnce(h.deps({ push }), undefined, PUSH_ONLY);
+    await runOutboxOnce(h.deps({ push }), undefined, PUSH_ONLY);
+    expect((await push.sent()).map((m) => m.url)).toEqual([`http://localhost:3000/not-me/device?t=${token}`]);
+    expect(JSON.stringify(await outboxRows(h))).not.toContain(token);
   });
 });

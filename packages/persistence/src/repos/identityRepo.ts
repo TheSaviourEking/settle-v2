@@ -1,8 +1,9 @@
 import { newId } from "@settle/contracts";
 import type { CodeAttempt, IdentityRepo } from "@settle/ports";
-import { and, desc, eq, gt, isNull, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, ne, sql, type SQL } from "drizzle-orm";
 import type { Tx } from "../db.js";
-import { contacts, rateEvents, sessions, signInCodes, signupTickets, stepUpCodes, users } from "../schema/index.js";
+import { contacts, rateEvents, sessions, signInCodes, signupTickets, stepUpCodes, userDevices, users } from "../schema/index.js";
+import { UUID } from "./uuid.js";
 
 /** A code stops accepting guesses after this many attempts. */
 const MAX_ATTEMPTS = 5;
@@ -29,6 +30,17 @@ async function spendAttempt(tx: Tx, table: CodeTable, unused: SQL | undefined, n
     .returning({ id: table.id, codeHmac: table.codeHmac });
   return row ? { status: "attempt", codeId: row.id, codeHmac: row.codeHmac } : { status: "dead" };
 }
+
+const session = {
+  sessionId: sessions.id,
+  userId: sessions.userId,
+  userAgent: sessions.userAgent,
+  deviceSha256: sessions.deviceSha256,
+  notMeSha256: sessions.notMeSha256,
+  createdAt: sessions.createdAt,
+  expiresAt: sessions.expiresAt,
+  revokedAt: sessions.revokedAt,
+};
 
 /** All times come from the caller (the application clock), never from database `now()`. */
 export function createIdentityRepo(tx: Tx): IdentityRepo {
@@ -160,9 +172,9 @@ export function createIdentityRepo(tx: Tx): IdentityRepo {
       return (await owner()) === userId ? userId : null;
     },
 
-    async createSession({ userId, tokenSha256, userAgent, now, expiresAt }) {
+    async createSession({ userId, tokenSha256, userAgent, deviceSha256, now, expiresAt }) {
       const sessionId = newId();
-      await tx.insert(sessions).values({ id: sessionId, userId, tokenSha256, userAgent, createdAt: now, expiresAt });
+      await tx.insert(sessions).values({ id: sessionId, userId, tokenSha256, userAgent, deviceSha256, createdAt: now, expiresAt });
       return { sessionId };
     },
 
@@ -175,10 +187,43 @@ export function createIdentityRepo(tx: Tx): IdentityRepo {
     },
 
     async revokeSession(sessionId, now) {
-      await tx
+      const rows = await tx
         .update(sessions)
         .set({ revokedAt: now })
-        .where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)));
+        .where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)))
+        .returning({ id: sessions.id });
+      return rows.length > 0;
+    },
+
+    async recordDevice(userId, deviceSha256, now) {
+      // The primary key makes a second insert of the same browser wait for the first and then do nothing.
+      const added = await tx.insert(userDevices).values({ userId, deviceSha256, firstSeenAt: now }).onConflictDoNothing().returning({ userId: userDevices.userId });
+      if (added.length === 0) return "known";
+      const [other] = await tx
+        .select({ userId: userDevices.userId })
+        .from(userDevices)
+        .where(and(eq(userDevices.userId, userId), ne(userDevices.deviceSha256, deviceSha256)))
+        .limit(1);
+      return other ? "new" : "first";
+    },
+
+    async forgetDevice(userId, deviceSha256) {
+      await tx.delete(userDevices).where(and(eq(userDevices.userId, userId), eq(userDevices.deviceSha256, deviceSha256)));
+    },
+
+    async setSessionNotMe(sessionId, notMeSha256) {
+      await tx.update(sessions).set({ notMeSha256 }).where(eq(sessions.id, sessionId));
+    },
+
+    async sessionById(sessionId) {
+      if (!UUID.test(sessionId)) return null;
+      const [row] = await tx.select(session).from(sessions).where(eq(sessions.id, sessionId));
+      return row ?? null;
+    },
+
+    async sessionByNotMe(notMeSha256) {
+      const [row] = await tx.select(session).from(sessions).where(eq(sessions.notMeSha256, notMeSha256));
+      return row ?? null;
     },
 
     async createSignupTicket({ tokenSha256, contact, expiresAt }) {

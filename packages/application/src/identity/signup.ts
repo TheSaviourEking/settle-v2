@@ -26,7 +26,7 @@ export function titleCase(name: string): string {
 
 export async function signUp(
   deps: SignUpDeps,
-  i: { ticket: string; username: string; bankCode: string; accountNumber: string; ip: string; userAgent: string },
+  i: { ticket: string; username: string; bankCode: string; accountNumber: string; ip: string; userAgent: string; device?: string | undefined },
 ): Promise<Outcome<{ token: string; userId: string }>> {
   const u = validateUsername(i.username);
   if (!u.ok) return rejected(u.code, "Username must be 3-20 letters, digits or underscores, starting with a letter");
@@ -72,7 +72,8 @@ export async function signUp(
       await r.outbox.enqueue({ topic: "wallet.provision", key: `user:${userId}`, payload: { userId } });
       const welcome: AccountPayload = { template: "welcome", userId };
       await r.outbox.enqueue({ topic: NOTIFY_ACCOUNT, key: `welcome:${userId}`, payload: welcome });
-      return issueSession(r, deps.random, { userId, userAgent: i.userAgent, now });
+      // A new account's first browser: remembered, and nothing is sent.
+      return issueSession(r, deps.random, { userId, userAgent: i.userAgent, device: i.device, now });
     });
     return ok({ token, userId });
   } catch (e) {

@@ -21,6 +21,18 @@ describe("scrubWebEvent", () => {
     expect(out.extra).toEqual({ token: "[redacted]" });
   });
 
+  it("never reports a not-me link's token, quoted anywhere", () => {
+    const token = "NotMeTok3n_abcdefghijklmnopqrstuvwxyz01234";
+    const out = scrubWebEvent({
+      type: undefined,
+      message: `open failed at https://app.x.test/not-me/device?t=${token}`,
+      exception: { values: [{ value: `TypeError at /not-me?t=${token}` }] },
+      tags: { url: `https://app.x.test/not-me/device?t=${token}` },
+    } as ErrorEvent);
+    expect(JSON.stringify(out)).not.toContain(token);
+    expect(out.message).toContain("/not-me/device");
+  });
+
   it("never reports an admin join link's token, wherever the URL appears", () => {
     const token = "JoinTok3n_abcdefghijklmnopqrstuvwxyz012345";
     const e = {

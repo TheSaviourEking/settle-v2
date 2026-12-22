@@ -72,7 +72,21 @@ export const sessions = pgTable("sessions", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  /** Migration 0040: the browser that made it, and the hash of the token in its sign-in notice (when one was sent). */
+  deviceSha256: text("device_sha256"),
+  notMeSha256: text("not_me_sha256").unique(),
 });
+
+/** Mirrors migrations/0040_devices.sql. */
+export const userDevices = pgTable(
+  "user_devices",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id),
+    deviceSha256: text("device_sha256").notNull(),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.deviceSha256] })],
+);
 
 export const signupTickets = pgTable("signup_tickets", {
   tokenSha256: text("token_sha256").primaryKey(),

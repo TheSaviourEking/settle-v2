@@ -105,6 +105,18 @@ async function recover(contact: ContactRef): Promise<{ changeId: string; token: 
 }
 const used = (o: Outcome<unknown>) => ({ code: o.kind === "rejected" ? o.code : o.kind, state: detailOf(o)?.["state"] });
 
+describe("recovery and sign-in notices", () => {
+  it("recovery sends no sign-in notice, and remembers the browser it was done on", async () => {
+    const device = "r".repeat(43);
+    await t.owner`insert into user_devices (user_id, device_sha256, first_seen_at) values (${ADA}, ${sha("old")}, ${NOW})`;
+    const { attempt, code } = await toVerify(NEW_EMAIL);
+    expect(await recoveryVerify(recoveryDeps(), attempt, { code, userAgent: "x", device })).toMatchObject(ok({ step: "done" }));
+    const queued = await t.owner<{ key: string }[]>`select key from outbox where key like 'new_sign_in:%' or key like 'new_device:%'`;
+    expect(queued).toEqual([]);
+    expect(await t.owner`select 1 from user_devices where user_id = ${ADA} and device_sha256 = ${sha(device)}`).toHaveLength(1);
+  });
+});
+
 describe("notMe", () => {
   it("not me restores the old contacts, signs out everywhere and freezes", async () => {
     const before = await oldSession();

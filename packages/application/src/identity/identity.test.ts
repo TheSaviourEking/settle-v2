@@ -40,7 +40,7 @@ function must<T>(v: T | undefined): T {
 }
 
 const wrongOf = (code: string) => (code === "000000" ? "000001" : "000000");
-const verifyIn = { ip: "1.1.1.1", userAgent: "vitest" };
+const verifyIn = { ip: "1.1.1.1", userAgent: "vitest", device: "d".repeat(43) };
 
 describe("identity", () => {
   it("known contact gets a session; unknown gets a signup ticket", async () => {

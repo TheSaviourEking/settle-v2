@@ -21,10 +21,18 @@ type Key = "requests" | "limits" | "statement" | "hideAmounts";
 type Switch = Key | "device";
 
 /** Money and security messages have no switch: they are shown on, and locked. */
-const ALWAYS_ON = [
-  { id: "nt-money", label: "Money", line: "Payments, cash-outs and money that comes back. Always on." },
-  { id: "nt-security", label: "Security", line: "New sign-ins and changes to your account. Always on." },
-];
+function alwaysOn(current: { hasEmail: boolean; pushKey?: unknown }) {
+  // A new sign-in is told by email and push only: without an email, only a device with notifications on hears.
+  const security = current.hasEmail
+    ? "New sign-ins and changes to your account."
+    : current.pushKey
+      ? "Changes to your account. New sign-ins show on devices with notifications on."
+      : "Changes to your account.";
+  return [
+    { id: "nt-money", label: "Money", line: "Payments, cash-outs and money that comes back. Always on." },
+    { id: "nt-security", label: "Security", line: `${security} Always on.` },
+  ];
+}
 
 type Choice = { key: Key; id: string; label: string; line: string };
 
@@ -278,7 +286,7 @@ export default function NotificationSettings() {
               </>
             ) : null}
             <div className="srows">
-              {ALWAYS_ON.map((r) => (
+              {alwaysOn(settings).map((r) => (
                 <div className="srow" key={r.id}>
                   <b id={r.id}>{r.label}</b>
                   <span className="s" id={`${r.id}-line`}>

@@ -11,15 +11,17 @@ import {
   isPushEndpoint,
   parseUsd,
   PUSH_MAX_AGE_S,
+  lagosTime,
   renderPush,
   usd,
   type PushData,
   type PushMessage,
 } from "@settle/contracts";
-import { lagosDayStart } from "@settle/domain";
+import { describeDevice, lagosDayStart } from "@settle/domain";
 import type { Clock, PushKeys, PushSender, Repos, UnitOfWork } from "@settle/ports";
 import { lagosDay, limitText, raiseAsk } from "../compliance/notices.js";
 import { sha256Hex } from "../identity/crypto.js";
+import { deviceToken } from "../identity/devices.js";
 import { moneyOutToday } from "../payouts/options.js";
 import { dataFor, stillTrue, type CashoutKind } from "../payouts/notify.js";
 import { prefsOf } from "./prefs.js";
@@ -57,7 +59,7 @@ type Read = { data: PushData; maxAgeS?: number } | PushSkip;
 const bare = (formatted: string): string => formatted.replace(/^[$₦]/, "");
 
 /** The facts of one notice as they are now, or why it is no longer worth sending. */
-async function read(r: Repos, p: PushPayload, now: Date): Promise<Read> {
+async function read(r: Repos, p: PushPayload, now: Date, notMeTokenSecret: string | undefined): Promise<Read> {
   switch (p.event) {
     case "paid":
     case "received": {
@@ -139,13 +141,25 @@ async function read(r: Repos, p: PushPayload, now: Date): Promise<Read> {
         maxAgeS: Math.floor((lagosDayStart(now).getTime() + 86_400_000 - now.getTime()) / 1000),
       };
     }
-    case "new_device":
-      // Defined, with its words, for the sign-in notice; nothing queues it yet.
-      return "not_found";
+    case "new_device": {
+      const s = await r.identity.sessionById(p.subjectId);
+      if (!s || s.userId !== p.userId) return "not_found";
+      if (s.revokedAt !== null || s.expiresAt.getTime() <= now.getTime()) return "moved_on";
+      // Only a token whose hash the sign-in stored is put in the link: any other would not work.
+      const token = notMeTokenSecret ? deviceToken(notMeTokenSecret, s.sessionId) : "";
+      return {
+        data: {
+          id: s.sessionId,
+          device: describeDevice(s.userAgent),
+          time: lagosTime(s.createdAt.toISOString()).slice(0, 5),
+          token: token && sha256Hex(token) === s.notMeSha256 ? token : "",
+        },
+      };
+    }
   }
 }
 
-export type PushDeps = { uow: UnitOfWork; clock: Clock; push: PushSender | undefined; webOrigin: string; siteOrigin: string };
+export type PushDeps = { uow: UnitOfWork; clock: Clock; push: PushSender | undefined; webOrigin: string; siteOrigin: string; notMeTokenSecret?: string | undefined };
 
 /**
  * One `notify.push` job. Without a `deviceId` it queues one job per live device; with one it sends to that device.
@@ -156,20 +170,22 @@ export async function deliverPush(deps: PushDeps, p: PushPayload): Promise<PushD
   const sender = deps.push;
   if (!sender) return skip("not_configured");
   const now = deps.clock.now();
+  // A sign-in notice is about that session: it never goes to the device that just signed in.
+  const except = p.event === "new_device" ? p.subjectId : undefined;
   const age = Math.max(0, Math.floor((now.getTime() - Date.parse(p.at)) / 1000));
   if (age >= PUSH_MAX_AGE_S[p.event]) return skip("stale");
 
   const step = await deps.uow.run(async (r): Promise<PushSkip | "fanned_out" | { device: PushKeys & { id: string }; message: PushMessage }> => {
-    const device = p.deviceId === undefined ? undefined : await r.push.liveOne(p.deviceId, p.userId, now);
+    const device = p.deviceId === undefined ? undefined : await r.push.liveOne(p.deviceId, p.userId, now, except);
     if (p.deviceId !== undefined && !device) return "no_device";
     if (device && !isPushEndpoint(device.endpoint)) {
       await r.push.removeById(device.id);
       return "bad_endpoint";
     }
-    const facts = await read(r, p, now);
+    const facts = await read(r, p, now, deps.notMeTokenSecret);
     if (typeof facts === "string") return facts;
     if (!device) {
-      for (const d of await r.push.live(p.userId, now)) {
+      for (const d of await r.push.live(p.userId, now, except)) {
         await r.outbox.enqueue({ topic: NOTIFY_PUSH, key: `${p.event}:${p.subjectId}:${d.id}`, payload: { ...p, deviceId: d.id } });
       }
       return "fanned_out";

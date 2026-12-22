@@ -10,15 +10,16 @@ export function stripQuery(url: string): string {
 }
 
 /**
- * The console's join link (`/admin/join#t=<invite token>`, or an older `?t=` one) wherever it appears in free text,
- * with its query and fragment cut off: an error message or a breadcrumb may quote the page's URL, and the token must
+ * Links that carry a token in their query or fragment, wherever they appear in free text, with both cut off: the
+ * console's join link (`/admin/join#t=<invite token>`, or an older `?t=` one) and the "It wasn't me" links
+ * (`/not-me?t=`, `/not-me/device?t=`). An error message or a breadcrumb may quote the page's URL, and the token must
  * never be reported.
  */
-export function stripJoinToken(text: string): string {
-  return text.replace(/\/admin\/join[?#][^\s"'<>]*/g, "/admin/join");
+export function stripLinkToken(text: string): string {
+  return text.replace(/(\/admin\/join|\/not-me(?:\/device)?)[?#][^\s"'<>]*/g, "$1");
 }
 
-const scrubText = (v: string): string => stripJoinToken(redact(v) as string);
+const scrubText = (v: string): string => stripLinkToken(redact(v) as string);
 
 /** Sentry's `beforeSend` for the web app: redacts what a report carries and drops URLs' query strings and credentials. */
 export function scrubWebEvent<T extends ErrorEvent>(event: T): T {
@@ -27,7 +28,7 @@ export function scrubWebEvent<T extends ErrorEvent>(event: T): T {
   if (event.message) event.message = scrubText(event.message);
   for (const ex of event.exception?.values ?? []) if (ex.value) ex.value = scrubText(ex.value);
   if (event.tags) {
-    for (const [k, v] of Object.entries(event.tags)) if (typeof v === "string") event.tags[k] = stripJoinToken(v);
+    for (const [k, v] of Object.entries(event.tags)) if (typeof v === "string") event.tags[k] = stripLinkToken(v);
   }
   if (event.transaction) event.transaction = stripQuery(event.transaction);
   for (const b of event.breadcrumbs ?? []) {

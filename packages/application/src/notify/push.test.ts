@@ -274,8 +274,20 @@ describe("deliverPush", () => {
     expect(await run(null)).toEqual(["not_configured"]);
   });
 
-  it("nothing queues a new sign-in yet, so there is nothing to read for one", async () => {
+  it("a new sign-in's push is never sent to the session it is about, and not at all once that session is over", async () => {
+    await subscribe(ADA, adaSession, "ada");
+    const other = await session(ADA);
+    await subscribe(ADA, other, "other");
     await enqueue("new_device", adaSession);
+    expect(await run()).toEqual(["done", "done"]);
+    expect(await only()).toMatchObject({ endpoint: endpoint("other"), title: "New sign-in on a new device", url: "https://app.settle.test/settings" });
+    await t.owner`delete from outbox`;
+    await t.owner`update sessions set revoked_at = ${NOW} where id = ${adaSession}`;
+    await enqueue("new_device", adaSession);
+    expect(await run()).toEqual(["moved_on"]);
+    // Someone else's session is nothing of Ada's.
+    await t.owner`delete from outbox`;
+    await enqueue("new_device", bobSession);
     expect(await run()).toEqual(["not_found"]);
   });
 });

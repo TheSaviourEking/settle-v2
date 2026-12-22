@@ -1,4 +1,4 @@
-import { notMe, notMeStatus } from "@settle/application";
+import { notMe, notMeDevice, notMeStatus } from "@settle/application";
 import { NotMeBody, NotMeStatusQuery } from "@settle/contracts";
 import { Hono } from "hono";
 import { logOf } from "../log.js";
@@ -26,6 +26,13 @@ export function notMeRoutes(deps: AppDeps): Hono<AppEnv> {
     const body = await parseJson(c, NotMeBody);
     const { restored } = unwrap(await notMe({ ...deps, log: logOf(deps) }, { token: body.token }));
     return c.json({ frozen: true as const, restored });
+  });
+
+  // "It wasn't me" for one sign-in: that session only, nothing frozen. Already out, or no link of ours, is NOT_ME_USED.
+  app.post("/not-me/device", originIfPresent(deps.env.webOrigin), limitByIp(deps, RATE.notMe), async (c) => {
+    const body = await parseJson(c, NotMeBody);
+    unwrap(await notMeDevice({ ...deps, log: logOf(deps) }, { token: body.token }));
+    return c.json({ signedOut: true as const });
   });
 
   return app;

@@ -131,7 +131,7 @@ export async function finishRecovery(
     fromSteps: readonly RecoveryAttemptStep[];
     /** The contact whose code was entered (verify): nothing else is ever installed. */
     expectContact?: ContactRef;
-    session?: { random: RandomSource; userAgent: string };
+    session?: { random: RandomSource; userAgent: string; device?: string | undefined };
   },
 ): Promise<Outcome<{ step: RecoveryStep; session?: string }>> {
   const secret = deps.notMeTokenSecret;
@@ -203,7 +203,7 @@ export async function finishRecovery(
       for (const channel of new Set(oldContacts.map(channelOf))) notices.push([{ template: "contact_changed", changeId, channel }, `contact_changed:${changeId}:${channel}`]);
       notices.push([{ template: "recovery_complete", changeId, channel: channelOf(newContact) }, `recovery_complete:${changeId}:${channelOf(newContact)}`]);
       for (const [payload, key] of notices) await r.outbox.enqueue({ topic: NOTIFY_SECURITY, key, payload, availableAt: now });
-      const token = session ? await issueSession(r, session.random, { userId, userAgent: session.userAgent, now }) : undefined;
+      const token = session ? await issueSession(r, session.random, { userId, userAgent: session.userAgent, device: session.device, now }) : undefined;
       deps.log.info("recovery.complete", { attemptId: a.id, changeId, outcome: "done", revoked });
       return ok({ step: "done" as const, ...(token !== undefined ? { session: token } : {}) });
     });
