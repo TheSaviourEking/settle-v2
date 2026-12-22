@@ -3,6 +3,7 @@
  * be. A push is extra: the same event's email is untouched. Values arrive formatted; names and notes are user text,
  * shown as one plain line.
  */
+import { arrivedIn } from "./duration.js";
 import { z } from "zod";
 import type { MessageOrigins } from "./email.js";
 
@@ -111,13 +112,15 @@ function words(event: PushEvent, data: PushData, hide: boolean): Words {
         tag: `paid-${d("id")}`,
       };
     }
-    case "cashout_done":
+    case "cashout_done": {
+      const took = arrivedIn(d("seconds"));
       return {
         title: hide ? "Your cash-out arrived" : bank((b) => `₦${d("ngn")} is in ${b} ···${d("last4")}`, TITLE_MAX),
-        body: hide ? "Open Settle for the details." : clip(`Arrived in ${d("seconds")} ${d("seconds") === "1" ? "second" : "seconds"}. You sent $${d("amount")}.`, BODY_MAX),
+        body: hide ? "Open Settle for the details." : clip(`${took ? `Arrived in ${took}` : "It arrived"}. You sent $${d("amount")}.`, BODY_MAX),
         path: page("/activity", d("serial")),
         tag: `cashout-${d("id")}`,
       };
+    }
     case "cashout_slow":
       return {
         title: "Your cash-out is taking longer",

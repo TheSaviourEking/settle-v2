@@ -303,11 +303,17 @@ describe("limit_near", () => {
     await near("179.99");
     expect(await queued()).toEqual([]);
     await near("180");
-    await near("200");
+    await near("190");
     expect((await queued()).map((m) => m.key)).toEqual([`limit_near:${ADA}:${day}`]);
     clock.advance(13 * 3_600_000);
     await near("180");
     expect((await queued()).map((m) => m.key)).toEqual([`limit_near:${ADA}:${day}`, `limit_near:${ADA}:2026-12-23`]);
+  });
+
+  it("not at or past the limit: that is the limit email's to say", async () => {
+    await near("200");
+    await near("240");
+    expect(await queued()).toEqual([]);
   });
 
   it("not with Limits off", async () => {
@@ -330,6 +336,13 @@ describe("limit_near", () => {
     expect(m).toMatchObject({ title: "$20 left of today's $200", body: "Verify your NIN and BVN to raise it to $2,000 a day.", url: "https://app.settle.test/settings/verify" });
     // Not held past Lagos midnight: 13 hours from 11:00.
     expect(m.ttlSeconds).toBe(13 * 3600);
+  });
+
+  it("skips it when the day has reached the limit by the time it is sent", async () => {
+    await near("180");
+    await movedOut("200");
+    expect(await run()).toEqual(["moved_on"]);
+    expect(await sender.sent()).toEqual([]);
   });
 
   it("skips it when the money came back, the day ended or Limits went off", async () => {

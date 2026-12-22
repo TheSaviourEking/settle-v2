@@ -2,6 +2,7 @@
  * The words and block order of every email, from the comms design. Each also says what, if anything, goes by SMS:
  * codes and security notices only. An empty `sms` means the template never goes by SMS.
  */
+import { arrivedIn } from "./duration.js";
 import { emailShell, type Block, type MessageOrigins, type Row } from "./email.js";
 import { accountFrozenSms, addressAddedSms, codeSms, contactChangedSms, recoveryCompleteSms } from "./sms.js";
 
@@ -247,14 +248,14 @@ function renderCashout(template: "cashout_done" | "cashout_slow" | "cashout_retu
   const activity = `${origins.app}/activity`;
   const started: Row[] = clock(d("startedAt")) ? [[clock(d("startedAt")), "Cash-out started"]] : [];
   if (template === "cashout_done") {
-    const seconds = `${d("seconds")} ${d("seconds") === "1" ? "second" : "seconds"}`;
+    const took = arrivedIn(d("seconds"));
     return email(origins, "money", {
       subject: `₦${d("ngnOut")} is in your ${d("bank")} account`,
-      pre: `Arrived in ${seconds} at ${where}. You sent $${d("amount")}.`,
+      pre: `${took ? `Arrived in ${took}` : "It arrived"} at ${where}. You sent $${d("amount")}.`,
       blocks: [
         eyebrow(`Cashed out to ${where}`),
         figure("₦", d("ngnOut"), 56),
-        lede(`It arrived in ${seconds}.`),
+        lede(took ? `It arrived in ${took}.` : "It arrived."),
         rows([
           ["You sent", `$${d("amount")}`, undefined, "whole"],
           ["Rate", `$1 = ₦${d("rate")}`, undefined, "whole"],

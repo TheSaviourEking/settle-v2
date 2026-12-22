@@ -49,7 +49,7 @@ export async function dropPushOfSession(deps: { uow: UnitOfWork }, sessionId: st
   await deps.uow.run((r) => r.push.removeOfSession(sessionId));
 }
 
-export type PushSkip = "not_configured" | "stale" | "moved_on" | "turned_off" | "not_found" | "no_device" | "bad_endpoint" | "gone" | "rejected";
+export type PushSkip = "not_configured" | "stale" | "moved_on" | "turned_off" | "not_found" | "no_device" | "bad_endpoint" | "gone" | "bad_credentials" | "rejected";
 export type PushDelivery = { do: "done"; skipped?: PushSkip } | { do: "retry" };
 
 type Read = { data: PushData; maxAgeS?: number } | PushSkip;
@@ -187,6 +187,8 @@ export async function deliverPush(deps: PushDeps, p: PushPayload): Promise<PushD
   const sent = await sender.send({ endpoint, p256dh, auth }, step.message);
   if (sent.kind === "ok") return { do: "done" };
   if (sent.kind === "unknown") return { do: "retry" };
+  // Our keys, not their device: every push is failing the same way.
+  if (sent.code === "PROVIDER_UNAVAILABLE") return skip("bad_credentials");
   if (sent.code !== "PUSH_GONE") return skip("rejected");
   await deps.uow.run((r) => r.push.removeById(id));
   return skip("gone");

@@ -12,6 +12,7 @@ export async function notifyPush(deps: WorkerDeps, msg: OutboxMessage): Promise<
   if (!payload) return failWith("malformed notify.push payload", 1);
   const result = await deliverPush(deps, payload);
   if (result.do === "retry") return failWith("push outcome unknown", NOTIFY_MAX_ATTEMPTS);
-  if (result.skipped) deps.log.info("outbox.push_skipped", { topic: msg.topic, key: msg.key, reason: result.skipped });
+  if (result.skipped === "bad_credentials") deps.log.error("push.credentials_refused", { topic: msg.topic, key: msg.key });
+  else if (result.skipped) deps.log.info("outbox.push_skipped", { topic: msg.topic, key: msg.key, reason: result.skipped });
   return complete;
 }

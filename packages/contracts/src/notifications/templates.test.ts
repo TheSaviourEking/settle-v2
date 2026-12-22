@@ -102,6 +102,16 @@ describe("the designed emails", () => {
     expect(buttonHref(r.html)).toBe(`${ORIGINS.app}/activity`);
   });
 
+  it("cashout_done: a long wait is told in minutes, and past an hour not at all", () => {
+    const slow = render("cashout_done", { ...CASHOUT, seconds: "1500" });
+    expect(preheader(slow.html)).toBe("Arrived in 25 minutes at Kuda ···4821. You sent $400.00.");
+    expect(body(slow.text)).toContain("It arrived in 25 minutes.");
+    const dayLate = render("cashout_done", { ...CASHOUT, seconds: "93784" });
+    expect(preheader(dayLate.html)).toBe("It arrived at Kuda ···4821. You sent $400.00.");
+    expect(body(dayLate.text)).toContain("It arrived.");
+    expect(dayLate.text).not.toContain("93784");
+  });
+
   it("cashout_done: the naira figure, the rows, the receipt number's Mark and Activity", () => {
     const r = render("cashout_done", CASHOUT);
     expect(r.subject).toBe("₦566,696.00 is in your Kuda account");

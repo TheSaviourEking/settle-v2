@@ -72,6 +72,15 @@ describe("push subscriptions", () => {
     expect(await live(bob)).toEqual([endpoint("other")]);
   });
 
+  it("never drops a live device to make room while dead sessions' rows are still there", async () => {
+    await save(ada, adaSession, "phone", NOW, 3);
+    for (let i = 0; i < 3; i++) await save(ada, await session(ada), `old${i}`, later(i + 1), 3 + i);
+    await t.owner`update sessions set revoked_at = ${NOW} where user_id = ${ada} and id <> ${adaSession}`;
+    await save(ada, adaSession, "laptop", later(10), 3);
+    expect((await live(ada)).sort()).toEqual([endpoint("laptop"), endpoint("phone")]);
+    expect(await t.owner`select 1 from push_subscriptions where user_id = ${ada}`).toHaveLength(2);
+  });
+
   it("removes only the person's own, one address or one session's", async () => {
     await save(ada, adaSession, "one");
     await save(bob, bobSession, "two");

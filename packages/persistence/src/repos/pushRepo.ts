@@ -1,6 +1,6 @@
 import { newId } from "@settle/contracts";
 import type { PushRepo } from "@settle/ports";
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { pushSubscriptions as subs, sessions } from "../schema/index.js";
 
@@ -17,6 +17,12 @@ export function createPushRepo(tx: Tx): PushRepo {
 
   return {
     async save({ userId, sessionId, endpoint, p256dh, auth, now }, max) {
+      // Rows of ended sessions go first, so they never crowd out a live device.
+      const ended = tx
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(and(eq(sessions.userId, userId), or(isNotNull(sessions.revokedAt), lte(sessions.expiresAt, now))));
+      await tx.delete(subs).where(and(eq(subs.userId, userId), inArray(subs.sessionId, ended)));
       await tx
         .insert(subs)
         .values({ id: newId(), userId, sessionId, endpoint, p256dh, auth, createdAt: now })

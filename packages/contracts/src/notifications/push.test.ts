@@ -163,3 +163,16 @@ describe("push addresses", () => {
     ]) expect(PushSubscriptionBody.safeParse(bad).success, JSON.stringify(bad).slice(0, 80)).toBe(false);
   });
 });
+
+describe("how long a cash-out took", () => {
+  const body = (seconds: string) => shown("cashout_done", { ...DONE, seconds }).body;
+  it.each([
+    ["59", "Arrived in 59 seconds. You sent $400.00."],
+    ["60", "Arrived in 1 minute. You sent $400.00."],
+    ["1500", "Arrived in 25 minutes. You sent $400.00."],
+    ["3600", "Arrived in 60 minutes. You sent $400.00."],
+    ["3601", "It arrived. You sent $400.00."],
+    ["93784", "It arrived. You sent $400.00."],
+    ["", "It arrived. You sent $400.00."],
+  ])("%s seconds", (seconds, said) => expect(body(seconds)).toBe(said));
+});

@@ -16,6 +16,7 @@ export const ALERT_EVENTS: ReadonlySet<string> = new Set([
   "recon.run_degraded",
   "kyc.bvn_not_found_spike",
   "admin.passkey_counter_regressed",
+  "push.credentials_refused",
 ]);
 
 /**

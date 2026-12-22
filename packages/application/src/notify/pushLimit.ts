@@ -4,8 +4,8 @@ import { lagosDay } from "../compliance/notices.js";
 import { prefsOf } from "./prefs.js";
 import { enqueuePush } from "./pushQueue.js";
 
-/** Whether a day's money out is close to the daily limit: 90% of it or more. */
-export const isNear = (used: Usd, daily: Usd): boolean => used * 10n >= daily * 9n;
+/** Whether a day's money out is close to the daily limit: 90% of it or more, short of all of it (the limit email's). */
+export const isNear = (used: Usd, daily: Usd): boolean => used * 10n >= daily * 9n && used < daily;
 
 /**
  * In a money-out's own transaction: once per Lagos day, when the day's total (this one included) is close to the

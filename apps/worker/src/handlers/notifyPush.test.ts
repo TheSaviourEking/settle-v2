@@ -1,5 +1,5 @@
 import { createECDH, randomBytes } from "node:crypto";
-import { newId, ok, unknown, type Outcome } from "@settle/contracts";
+import { newId, ok, rejected, unknown, type Outcome } from "@settle/contracts";
 import { createFakePush } from "@settle/fakes";
 import { pushOn } from "@settle/persistence/testing";
 import type { PushSender } from "@settle/ports";
@@ -61,6 +61,18 @@ describe("notify.push", () => {
     expect(await h.notifier.sent()).toHaveLength(1);
     expect(JSON.stringify(h.logs)).not.toContain("fcm.googleapis.com");
     expect(JSON.stringify(h.logs)).not.toContain("Bob");
+  });
+
+  it("says at error level that our credentials were refused, without the address, and drops nothing", async () => {
+    await asked();
+    const push = sender(async () => rejected("PROVIDER_UNAVAILABLE", "push service refused our credentials (403)"));
+    const errors: unknown[] = [];
+    const log = { info: () => {}, warn: () => {}, error: (...a: unknown[]) => void errors.push(a), child: () => log };
+    for (let i = 0; i < 2; i++) await runOutboxOnce(h.deps({ push, log }), undefined, PUSH_ONLY);
+    expect(errors).toEqual([["push.credentials_refused", { topic: "notify.push", key: expect.stringMatching(/^request:/) }]]);
+    expect(JSON.stringify(errors)).not.toContain("fcm.googleapis.com");
+    expect(await h.t.owner`select 1 from push_subscriptions`).toHaveLength(1);
+    expect((await outboxRows(h, "notify.push")).map((r) => r.status)).toEqual(["done", "done"]);
   });
 
   it("completes a job when push is not configured, and dead-letters a malformed one at once", async () => {
