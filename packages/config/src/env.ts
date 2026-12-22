@@ -403,7 +403,7 @@ const RP_ID = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z
 /**
  * The admin service's own schema: not an extension of the api's (which requires DATABASE_APP_URL). It shares the
  * api's settings for SETTLE_ENV, the PII keys, email routing, TRUST_PROXY and Sentry, and adds its own database login,
- * origin, WebAuthn RP id and port.
+ * origin, WebAuthn RP id and port, and optionally the app's and the site's addresses for its emails.
  */
 const adminBase = base
   .pick({
@@ -436,6 +436,9 @@ const adminBase = base
     ADMIN_ORIGIN: z.string().url(),
     /** The WebAuthn relying party id: the admin host itself (D28). */
     ADMIN_RP_ID: z.string().regex(RP_ID, "must be a host name (lowercase, no scheme, port or path)"),
+    /** Where the links and images in admin-api's emails point, as the api's. Unset: ADMIN_ORIGIN. */
+    WEB_ORIGIN: optUrl,
+    SITE_ORIGIN: optUrl,
     ADMIN_API_PORT: dflt(z.coerce.number().int().min(1).max(65535).default(4001)),
   });
 
@@ -469,6 +472,9 @@ export type AdminEnv = {
   /** Normalised to an origin (no path, no trailing slash). */
   adminOrigin: string;
   adminRpId: string;
+  /** For the emails admin-api sends: the app's and the site's origins, the console's own when unset. */
+  webOrigin: string;
+  siteOrigin: string;
   adminApiPort: number;
   trustProxy: boolean;
   piiKeys: Pii;
@@ -498,6 +504,8 @@ export function loadAdminEnv(source: Record<string, string | undefined> = proces
     email: { primary: e.EMAIL_PROVIDER, fallback: e.EMAIL_FALLBACK },
     databaseAdminUrl: e.DATABASE_ADMIN_URL,
     adminOrigin: new URL(e.ADMIN_ORIGIN).origin,
+    webOrigin: new URL(e.WEB_ORIGIN ?? e.ADMIN_ORIGIN).origin,
+    siteOrigin: new URL(e.SITE_ORIGIN ?? e.ADMIN_ORIGIN).origin,
     adminRpId: e.ADMIN_RP_ID,
     adminApiPort: e.ADMIN_API_PORT,
     trustProxy: e.TRUST_PROXY,

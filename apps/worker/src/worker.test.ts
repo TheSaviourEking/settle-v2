@@ -52,16 +52,19 @@ describe("outbox routing", () => {
     // The credit queued a notification; the next pass delivers it to the user's contact.
     expect(await runOutboxOnce(h.deps())).toBe(1);
     const sent = await h.notifier.sent();
-    expect(sent.at(-1)).toMatchObject({ channel: "email", to: EMAIL, template: "payment_received", data: { amount: "$10.00", payer: "Someone" } });
+    expect(sent.at(-1)).toMatchObject({ channel: "email", to: EMAIL, template: "payment_received", data: { amount: "$10.00" } });
+    // An anonymous payment leaves the payer out: the template says "Someone".
+    expect(sent.at(-1)?.data).not.toHaveProperty("payer");
     expect((await outboxRows(h)).map((r) => r.status)).toEqual(["done", "done", "done"]);
   });
 
-  it("a phone-only user is notified by sms", async () => {
+  it("a phone-only user is not texted about money received, and the message is not dead-lettered", async () => {
     const userId = await seedUser(h, { contact: { kind: "phone", value: "+2348012345678" } });
     await enqueue(h, "notify.payment_received", "deposit:x", { userId, depositId: "x", serial: "STL-0000-0000", amount: "5000000", payerName: "Chidi" });
     await runOutboxOnce(h.deps());
     await runOutboxOnce(h.deps());
-    expect((await h.notifier.sent()).at(-1)).toMatchObject({ channel: "sms", to: "+2348012345678", data: { amount: "$5.00", payer: "Chidi" } });
+    expect((await h.notifier.sent()).filter((m) => m.to === "+2348012345678")).toEqual([]);
+    expect((await outboxRows(h, "notify.payment_received")).map((r) => r.status)).toEqual(["done"]);
   });
 
   it("unknown topic is dead-lettered, not dropped", async () => {

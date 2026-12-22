@@ -125,7 +125,7 @@ function NotMe() {
           </li>
         </ol>
         <p className="small rc-after">
-          We&apos;ll email you when money can leave again. If you need us sooner, email <SupportLink />. You don&apos;t need to do anything now.
+          We&apos;ll message you when money can leave again. If you need us sooner, email <SupportLink />. You don&apos;t need to do anything now.
         </p>
         <div className="su-foot">
           <SiteLink href="/" className="stl-btn stl-btn-line stl-btn-block">

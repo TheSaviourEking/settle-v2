@@ -3,8 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, ApiError } from "../../lib/api";
+import { linkText } from "../../lib/config";
 import { usernameRule } from "../../lib/flow";
-import { useOrigins } from "../Origins";
+import { useLinkOrigin, useOrigins } from "../Origins";
 
 type Status = "idle" | "invalid" | "checking" | "free" | "taken" | "error";
 
@@ -12,6 +13,7 @@ type Status = "idle" | "invalid" | "checking" | "free" | "taken" | "error";
 export function Claim() {
   const router = useRouter();
   const { app } = useOrigins();
+  const site = useLinkOrigin();
   const id = useId();
   const [value, setValue] = useState("");
   const [status, setStatus] = useState<Status>("idle");
@@ -42,8 +44,8 @@ export function Claim() {
     idle: "3 to 20 letters, numbers or underscores.",
     invalid: usernameRule(value) ?? "",
     checking: "Checking",
-    free: `settleme.cash/${value} is free.`,
-    taken: `settleme.cash/${value} is taken. Try another name.`,
+    free: `${linkText(site, value)} is free.`,
+    taken: `${linkText(site, value)} is taken. Try another name.`,
     error,
   };
   const bad = status === "taken" || status === "error";
@@ -66,7 +68,7 @@ export function Claim() {
         </label>
         <div className="st-inp">
           <span className="st-pre" aria-hidden="true">
-            settleme.cash/
+            {linkText(site, "")}
           </span>
           <input
             id={id}

@@ -189,7 +189,7 @@ describe("the verify form", () => {
     });
     const off = `Verifying your NIN and BVN isn't available right now. ${SAFE}`;
     expect(verifyRefusal(refusal("TIER_OFF", off, undefined, 403))).toEqual({ field: null, text: off });
-    const inReview = `We're already checking your details and will email you when it's done. ${SAFE}`;
+    const inReview = `We're already checking your details, and the result will show in Settle. ${SAFE}`;
     expect(verifyRefusal(refusal("VERIFICATION_IN_REVIEW", inReview, undefined, 409))).toEqual({ field: null, text: inReview });
     // The three RATE_LIMITED copies: daily tries, the call budget, and one at a time; and the per-IP limit.
     for (const t of [

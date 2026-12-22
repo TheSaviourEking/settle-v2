@@ -1,7 +1,7 @@
 import { Mark, Screen } from "@settle/ui";
-import { PUBLIC_LINK_HOST } from "../lib/config";
+import { linkText } from "../lib/config";
 import { linkState, type LinkState } from "../lib/pay";
-import type { PublicLink, PublicProfile } from "../lib/server";
+import { requestLinkOrigin, type PublicLink, type PublicProfile } from "../lib/server";
 import { PayForm } from "./PayForm";
 import { TrustBlock } from "./TrustBlock";
 import { TopBar } from "./TopBar";
@@ -21,10 +21,11 @@ function unavailable(state: Exclude<LinkState, "open">, first: string): { title:
 }
 
 /** The public page for a payment page (/ada) or one of its links (/ada/<slug>). Rendered on the server. */
-export function PayPage({ profile, link, slug, now, prefill }: { profile: PublicProfile; link?: PublicLink; slug?: string; now: number; prefill?: { amount?: string; note?: string } }) {
+export async function PayPage({ profile, link, slug, now, prefill }: { profile: PublicProfile; link?: PublicLink; slug?: string; now: number; prefill?: { amount?: string; note?: string } }) {
   const first = firstWord(profile.displayName);
   const state = link ? linkState(link, now) : "open";
   const closed = state === "open" ? undefined : unavailable(state, first);
+  const site = await requestLinkOrigin();
 
   return (
     <Screen className="app-col is-list is-pay">
@@ -39,7 +40,7 @@ export function PayPage({ profile, link, slug, now, prefill }: { profile: Public
             <h1 className="pay-name">{profile.displayName}</h1>
             <p className="pay-meta">@{profile.username}</p>
             <p className="pay-url">
-              {PUBLIC_LINK_HOST}/{profile.username}
+              {linkText(site, profile.username)}
             </p>
           </header>
           <TrustBlock profile={profile} />

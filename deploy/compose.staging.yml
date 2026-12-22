@@ -60,6 +60,8 @@ services:
     environment:
       SETTLE_ENV: staging
       TRUST_PROXY: "true"
+      WEB_ORIGIN: https://${STAGING_APP_HOST:?set STAGING_APP_HOST in deploy/.env}
+      SITE_ORIGIN: https://${STAGING_HOST:?set STAGING_HOST in deploy/.env}
     networks:
       default:
         aliases: [admin-api-staging]

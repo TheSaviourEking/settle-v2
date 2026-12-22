@@ -46,4 +46,5 @@ export function middleware(req: NextRequest): NextResponse {
   return signedIn || !needsSession(path) ? NextResponse.next() : redirect(req, "/signin");
 }
 
-export const config = { matcher: ["/((?!_next/|api/|.*\\.).*)"] };
+// Paths with a dot are files and are skipped, except the Marks at /m/, which belong to the site like any page.
+export const config = { matcher: ["/((?!_next/|api/|.*\\.).*)", "/m/:path*"] };

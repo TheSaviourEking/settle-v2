@@ -53,7 +53,7 @@ test("a free name picked on the landing page is waiting at the username step", a
   const username = newUsername();
   await page.goto(SITE_URL);
   await page.getByLabel("Username").fill(username);
-  await expect(page.getByText(`settleme.cash/${username} is free.`)).toBeVisible();
+  await expect(page.getByText(`${new URL(SITE_URL).host}/${username} is free.`)).toBeVisible();
   await page.locator("#start").getByRole("button", { name: "Get your link" }).click();
   await expect(page).toHaveURL(`${BASE_URL}/signup`); // on the app, with the name taken off the address
 
@@ -78,12 +78,12 @@ test("a taken, reserved or too-short name can't be claimed", async ({ page, play
   await page.goto(SITE_URL);
   const claim = page.locator("#start").getByRole("button", { name: "Get your link" });
   await page.getByLabel("Username").fill(taken);
-  await expect(page.getByText(`settleme.cash/${taken} is taken. Try another name.`)).toBeVisible();
+  await expect(page.getByText(`${new URL(SITE_URL).host}/${taken} is taken. Try another name.`)).toBeVisible();
   await expect(claim).toBeDisabled();
   // The site's own addresses can never be someone's payment link.
   for (const own of ["pricing", "security", "check"]) {
     await page.getByLabel("Username").fill(own);
-    await expect(page.getByText(`settleme.cash/${own} is taken. Try another name.`)).toBeVisible();
+    await expect(page.getByText(`${new URL(SITE_URL).host}/${own} is taken. Try another name.`)).toBeVisible();
   }
   await page.getByLabel("Username").fill("ab");
   await expect(claim).toBeDisabled();

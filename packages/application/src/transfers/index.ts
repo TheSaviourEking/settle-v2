@@ -15,6 +15,7 @@ export {
   type TransferJobDeps,
   type TransferResolveDeps,
 } from "./applyTransition.js";
+export { PAYMENT_SENT_TOPIC, paymentSentNotice, SENT_RECEIPT_WAIT_MS, type PaymentSentNotice } from "./notify.js";
 export { sendTransfer, sendTransferDead, type SendTransferDeps } from "./send.js";
 export { completeTransfer, measure, type TransferResolution } from "./complete.js";
 export { resolveTransfers, resolveUnknownTransfer, SEND_UNSEEN_WATCH_MS, staleTransfer, type ResolveTransfersOptions } from "./resolve.js";

@@ -133,6 +133,8 @@ export interface AccountRepo {
   ticketIsLive(tokenSha256: string, now: Date): Promise<boolean>;
   /** The signed-in user's own profile. Null if the user does not exist. */
   getProfile(userId: string): Promise<{ username: string; displayName: string; tier: number; walletStatus: WalletStatus } | null>;
+  /** When the user signed up. Null if the user does not exist. */
+  signedUpAt(userId: string): Promise<Date | null>;
   /**
    * The same as `getCashoutProfile`, but takes the user's row lock (`SELECT ... FOR NO KEY UPDATE`) for the
    * rest of the transaction: the per-user mutex that serialises confirming cash-outs. Take it first.
@@ -447,6 +449,13 @@ export interface DepositRepo {
   lockTx(chain: Chain, txHash: string): Promise<void>;
   /** The receipt of a deposit (its serial and payer name), or null if it has none yet. */
   receiptOf(depositId: string): Promise<{ serial: string; payerName: string | null } | null>;
+  /**
+   * What the "you were paid" email adds to a deposit's receipt: its serial and time, the note of the payment link it
+   * paid, and the username of the Settle user who sent it. Null without a receipt.
+   */
+  receiptDetails(depositId: string): Promise<{ serial: string; note: string | null; senderUsername: string | null; createdAt: Date } | null>;
+  /** The serial of the recipient's receipt for a send, or null while there is none. */
+  receiptOfTransfer(transferId: string): Promise<string | null>;
   /**
    * Credited Settle-origin deposits with no linked send, no receipt and not yet raised to a person, oldest first.
    */

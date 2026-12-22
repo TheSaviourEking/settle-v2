@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { CopyButton } from "../../../../components/CopyButton";
+import { useLinkOrigin } from "../../../../components/Origins";
 import { TopBar } from "../../../../components/TopBar";
 import { AmountField } from "../../../../components/AmountField";
 import { api, ApiError, postJson } from "../../../../lib/api";
@@ -30,6 +31,7 @@ const NAME = /^[a-z][a-z0-9_]{2,19}$/;
  */
 export default function NewRequest() {
   const router = useRouter();
+  const site = useLinkOrigin();
   const [username, setUsername] = useState<string>();
   const [ask, setAsk] = useState(false);
   const [query, setQuery] = useState("");
@@ -116,10 +118,10 @@ export default function NewRequest() {
           </div>
           <p className="small">Send this link. It opens your page with the amount and note filled in.</p>
           <p className="req-lk" data-testid="created-link">
-            {linkText(username, made.slug)}
+            {linkText(site, username, made.slug)}
           </p>
           <div className="btns">
-            <CopyButton text={linkUrl(username, made.slug)} />
+            <CopyButton text={linkUrl(site, username, made.slug)} />
             <Link href="/requests" className="stl-btn stl-btn-line">
               Done
             </Link>

@@ -364,15 +364,18 @@ describe("Caddy: the admin console", () => {
     }
   });
 
-  it("api, worker and web agree on the app's and the site's address, and provider callbacks stay on the site", async () => {
+  it("api, worker, web and admin-api agree on the app's and the site's address, and provider callbacks stay on the site", async () => {
     for (const [env, v] of [["production", "PROD"], ["staging", "STAGING"]] as const) {
       const services = yaml(`deploy/compose.${env}.yml`).services;
-      for (const s of ["api", "worker", "web"]) {
+      for (const s of ["api", "worker", "web", "admin-api"]) {
         expect(services[s].environment.WEB_ORIGIN, `${env} ${s}`).toMatch(new RegExp(`^https://\\$\\{${v}_APP_HOST\\b`));
         expect(services[s].environment.SITE_ORIGIN, `${env} ${s}`).toMatch(new RegExp(`^https://\\$\\{${v}_HOST\\b`));
       }
       expect(services.api.environment.PUBLIC_API_URL, env).toBe(`https://\${${v}_HOST}/api`);
     }
+    // The local rehearsal too: admin-api's emails link to the same addresses as the api's.
+    const local = yaml("deploy/compose.local.yml").services;
+    for (const k of ["WEB_ORIGIN", "SITE_ORIGIN"]) expect(local["admin-api"].environment[k], k).toBe(local.api.environment[k]);
   });
 });
 

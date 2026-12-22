@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { PayPage } from "../../components/PayPage";
+import { cardMeta, personCard, PLAIN } from "../../lib/meta";
 import { centsToMicros } from "../../lib/money";
 import { prefillNote, USERNAME_PATH } from "../../lib/pay";
 import { getProfile } from "../../lib/server";
@@ -9,7 +10,8 @@ export const dynamic = "force-dynamic";
 export async function generateMetadata({ params }: { params: Promise<{ username: string }> }) {
   const { username } = await params;
   const p = USERNAME_PATH.test(username) ? await getProfile(username).catch(() => null) : null;
-  return p ? { title: `Pay ${p.displayName}`, description: `Pay ${p.displayName} on Settle.` } : { title: "Settle" };
+  // The query is not read here: a preview never takes anything from the address.
+  return p ? cardMeta(personCard(p), { verified: p.verifiedBank }) : cardMeta(PLAIN);
 }
 
 export default async function Page({

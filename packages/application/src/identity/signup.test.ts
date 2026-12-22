@@ -40,6 +40,9 @@ const count = async (table: string): Promise<number> => {
   return row?.n ?? -1;
 };
 
+/** One sign-up queues each of these exactly once. */
+const queuedTopics = async (): Promise<string[]> => (await t.owner<{ topic: string }[]>`select topic from outbox order by topic`).map((r) => r.topic);
+
 describe("signUp", () => {
   it("uses the bank's name, not the client's, and provisions everything in one go", async () => {
     const s = setup();
@@ -55,12 +58,25 @@ describe("signUp", () => {
     expect(c?.user_id).toBe(r.value.userId);
     const [a] = await t.owner<{ kind: string }[]>`select kind from ledger_accounts where key = ${`user:${r.value.userId}:available`}`;
     expect(a?.kind).toBe("user_available");
-    const [o] = await t.owner<{ topic: string; key: string }[]>`select topic, key from outbox`;
-    expect(o).toEqual({ topic: "wallet.provision", key: `user:${r.value.userId}` });
+    const queued = await t.owner<{ topic: string; key: string }[]>`select topic, key from outbox where topic = 'wallet.provision'`;
+    expect(queued).toEqual([{ topic: "wallet.provision", key: `user:${r.value.userId}` }]);
     expect(await resolveSession(s.deps, r.value.token)).toMatchObject({ userId: r.value.userId });
     const [pp] = await t.owner<Record<string, unknown>[]>`select * from public_profiles`;
     expect(pp).toMatchObject({ username: "ada_o", display_name: "Ada Okonkwo", verified_bank: true });
     expect(new Date(String(pp?.member_since)).toISOString()).toBe("2026-11-01T00:00:00.000Z");
+  });
+
+  it("sign-up queues one welcome, in the sign-up transaction, with ids only", async () => {
+    const s = setup();
+    const ticket = await ticketFor(s, { kind: "email", value: "ada@example.com" });
+    const welcomes = () => t.owner<{ key: string; payload: unknown }[]>`select key, payload from outbox where topic = 'notify.account'`;
+    // A sign-up that rolls back after the user row would leave no welcome behind.
+    await t.owner`insert into users (id, username, display_name) values ('0192f0a0-0000-7000-8000-000000000009', 'taken', 'T')`;
+    expect(await signUp(s.deps, { ticket, username: "taken", ...bank })).toMatchObject({ kind: "rejected", code: "USERNAME_TAKEN" });
+    expect(await welcomes()).toEqual([]);
+    const r = await signUp(s.deps, { ticket, username: "ada", ...bank });
+    if (r.kind !== "ok") throw new Error(JSON.stringify(r));
+    expect(await welcomes()).toEqual([{ key: `welcome:${r.value.userId}`, payload: { template: "welcome", userId: r.value.userId } }]);
   });
 
   it("unresolvable account is BANK_ACCOUNT_UNRESOLVED and creates nothing", async () => {
@@ -115,7 +131,8 @@ describe("signUp", () => {
     const rs = await Promise.all(tickets.map((ticket) => signUp(s.deps, { ticket, username: "ada", ...bank })));
     expect(rs.filter((r) => r.kind === "ok")).toHaveLength(1);
     expect(rs.filter((r) => r.kind === "rejected" && r.code === "USERNAME_TAKEN")).toHaveLength(9);
-    for (const tb of ["users", "contacts", "bank_accounts", "sessions", "outbox"]) expect(await count(tb)).toBe(1);
+    for (const tb of ["users", "contacts", "bank_accounts", "sessions"]) expect(await count(tb)).toBe(1);
+    expect(await queuedTopics()).toEqual(["notify.account", "wallet.provision"]);
     expect(await count("ledger_accounts")).toBe(1);
   });
 
@@ -130,7 +147,8 @@ describe("signUp", () => {
     ]);
     expect(rs.filter((r) => r.kind === "ok")).toHaveLength(1);
     expect(rs.filter((r) => r.kind === "rejected" && r.code === "CONFLICT")).toHaveLength(1);
-    for (const tb of ["users", "contacts", "bank_accounts", "sessions", "outbox"]) expect(await count(tb)).toBe(1);
+    for (const tb of ["users", "contacts", "bank_accounts", "sessions"]) expect(await count(tb)).toBe(1);
+    expect(await queuedTopics()).toEqual(["notify.account", "wallet.provision"]);
   });
 
   it("makes no bank call for a bogus ticket or a malformed bank account", async () => {

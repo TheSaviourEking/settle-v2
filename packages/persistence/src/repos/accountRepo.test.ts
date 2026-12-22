@@ -158,6 +158,14 @@ describe("cash-out profile", () => {
   });
 });
 
+describe("signedUpAt", () => {
+  it("reads when the user signed up; null for an unknown user", async () => {
+    const [u] = await t.owner<{ created_at: Date }[]>`select created_at from users where id = ${ADA}`;
+    expect(await t.uow.run((r) => r.accounts.signedUpAt(ADA))).toEqual(u?.created_at);
+    expect(await t.uow.run((r) => r.accounts.signedUpAt("0192f0a0-0000-7000-8000-0000000000ff"))).toBeNull();
+  });
+});
+
 describe("getPublicProfile", () => {
   it("returns only the public fields and never reads the bank name", async () => {
     await t.uow.run((r) => r.accounts.insertBankAccount(bank(ADA)));

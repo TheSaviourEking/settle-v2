@@ -99,7 +99,7 @@ describe("composeWorker with PROVIDERS=real", () => {
     const key = `0x${randomBytes(32).toString("hex")}`;
     const address = deriveEvmAddress(key);
     const p = providerFetch({ wallet: { id: `w${randomBytes(8).toString("hex")}`, key, address }, head: 1_000_000n });
-    const { deps, close } = await composeWorker(env(REAL), { db: t.db, log, fetch: p.fetch });
+    const { deps, close } = await composeWorker(env({ ...REAL, WEB_ORIGIN: "https://app.settle.test", SITE_ORIGIN: "https://settle.test" }), { db: t.db, log, fetch: p.fetch });
     try {
       expect(deps.wallet.manifest.provider).toBe("onswitch");
       expect(deps.payable).toEqual([{ chain: "base", asset: "USDC" }]);
@@ -139,11 +139,17 @@ describe("composeWorker with PROVIDERS=real", () => {
       // Notifier: email to the primary sender, sms to the sms sender.
       const msg = { template: "payment_received" as const, data: { payer: "Bola", amount: "$5.00" } };
       expect((await deps.notifier.send({ ...msg, channel: "email", to: "ada@example.com" })).kind).toBe("ok");
-      expect((await deps.notifier.send({ ...msg, channel: "sms", to: "+2348000000000" })).kind).toBe("ok");
+      expect((await deps.notifier.send({ template: "recovery_complete", data: {}, channel: "sms", to: "+2348000000000" })).kind).toBe("ok");
       expect(p.calls.filter((c) => c.host === HOSTS.zepto || c.host === HOSTS.brevo).map((c) => `${c.host} ${c.path}`)).toEqual([
         `${HOSTS.zepto} /v1.1/email`,
         `${HOSTS.brevo} /v3/transactionalSMS/sms`,
       ]);
+
+      // The message's links come from this deployment's addresses: WEB_ORIGIN the app, SITE_ORIGIN the site.
+      expect((await deps.notifier.send({ template: "contact_changed", data: { token: "TKN" }, channel: "email", to: "ada@example.com" })).kind).toBe("ok");
+      const mail = p.calls.filter((c) => c.host === HOSTS.zepto).at(-1)?.body ?? "";
+      expect(mail).toContain("https://app.settle.test/not-me?t=TKN");
+      expect(mail).toContain("https://settle.test/m/settle.png");
     } finally {
       await close();
     }

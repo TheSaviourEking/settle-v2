@@ -25,7 +25,7 @@ test("slice: Ada signs up, Hans pays her $400 link, both hold the same receipt, 
   await page.getByRole("button", { name: "Check account" }).click();
   await page.getByRole("button", { name: "Yes, that's me" }).click();
   await page.getByLabel("Username").fill(username);
-  await expect(page.getByText(`settleme.cash/${username} is free`)).toBeVisible();
+  await expect(page.getByText(`${new URL(SITE_URL).host}/${username} is free`)).toBeVisible();
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page).toHaveURL(/\/home$/);
   await expect(page.getByTestId("balance").getByRole("img", { name: "$0.00" })).toBeVisible();
@@ -39,7 +39,7 @@ test("slice: Ada signs up, Hans pays her $400 link, both hold the same receipt, 
   await page.getByLabel("What's it for?").fill("Logo");
   await page.getByRole("button", { name: "Create link" }).click();
   const shown = (await page.getByTestId("created-link").innerText()).trim();
-  const path = shown.replace(/^settleme\.cash/, "");
+  const path = shown.slice(new URL(SITE_URL).host.length);
   expect(path).toMatch(new RegExp(`^/${username}/[a-z0-9]+`));
   await page.goto("/home");
   await expect(page.getByTestId("balance").getByRole("img", { name: "$0.00" })).toBeVisible();

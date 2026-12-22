@@ -19,7 +19,8 @@ export function createRoutedNotifier(o: {
   return {
     async send(m) {
       const r = o.render(m.template, m.data);
-      if (m.channel === "sms") return o.sms.send({ to: m.to, text: r.sms });
+      // A template with no SMS (anything but a code or a security notice) is never sent as an empty text.
+      if (m.channel === "sms") return r.sms === "" ? rejected("NOTIFY_REJECTED", "This message does not go by SMS") : o.sms.send({ to: m.to, text: r.sms });
       const mail = { to: m.to, subject: r.subject, text: r.text, html: r.html };
       const first = await o.email.send(mail);
       if (!o.emailFallback || !shouldFallBack(first)) return first;

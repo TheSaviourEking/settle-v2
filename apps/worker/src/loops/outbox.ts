@@ -1,10 +1,12 @@
-import { RECON_RUN_TOPIC } from "@settle/application";
+import { NOTIFY_ACCOUNT, PAYMENT_SENT_TOPIC, RECON_RUN_TOPIC } from "@settle/application";
 import { claimBatch, complete, defer, fail, type OutboxMessage } from "@settle/persistence";
 import { addressWatch, ADDRESS_WATCH_MAX_ATTEMPTS } from "../handlers/addressWatch.js";
 import { depositHint, DEPOSIT_HINT_MAX_ATTEMPTS } from "../handlers/depositHint.js";
+import { notifyAccount } from "../handlers/notifyAccount.js";
 import { notifyCashout } from "../handlers/notifyCashout.js";
 import { notifyCompliance } from "../handlers/notifyCompliance.js";
 import { notifyPaymentReceived, NOTIFY_MAX_ATTEMPTS } from "../handlers/notifyPaymentReceived.js";
+import { notifyPaymentSent } from "../handlers/notifyPaymentSent.js";
 import { notifyRequestReceived } from "../handlers/notifyRequestReceived.js";
 import { notifySecurity, notifySecurityDead, securityMaxAttempts } from "../handlers/notifySecurity.js";
 import { payoutFund, payoutFundDead, PAYOUT_FUND_MAX_ATTEMPTS } from "../handlers/payoutFund.js";
@@ -31,6 +33,9 @@ const ROUTES: Record<string, Route> = {
   "wallet.provision": { handle: walletProvision, maxAttempts: WALLET_PROVISION_MAX_ATTEMPTS, onDead: walletProvisionDead },
   "address.watch": { handle: addressWatch, maxAttempts: ADDRESS_WATCH_MAX_ATTEMPTS },
   "notify.payment_received": { handle: notifyPaymentReceived, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+  // The sender's copy of a send that arrived, and mail about the account itself: email only.
+  [PAYMENT_SENT_TOPIC]: { handle: notifyPaymentSent, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+  [NOTIFY_ACCOUNT]: { handle: notifyAccount, maxAttempts: NOTIFY_MAX_ATTEMPTS },
   "payout.initiate": { handle: payoutInitiate, maxAttempts: PAYOUT_INITIATE_MAX_ATTEMPTS, onDead: payoutInitiateDead },
   // A dead fund job never touches money: `funding` is left to the stale sweep; a payout still
   // `initiated` (nothing was committed or sent) alerts a person once.

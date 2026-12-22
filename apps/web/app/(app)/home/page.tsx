@@ -7,14 +7,14 @@ import { useAppActivity } from "../../../components/ActivityProvider";
 import { CopyButton } from "../../../components/CopyButton";
 import { MoneyOutNotice } from "../../../components/MoneyOutNotice";
 import { TopBar } from "../../../components/TopBar";
-import { linkUrl } from "../../../lib/config";
+import { linkText, linkUrl } from "../../../lib/config";
 import { payerInSentence, walletNotice } from "../../../lib/copy";
 import { api } from "../../../lib/api";
 import { cashoutLine, moneyOutBanner, type CashoutOptions } from "../../../lib/cashout";
 import { sentLine } from "../../../lib/send";
 import { toUsd } from "../../../lib/money";
 import { firstPaymentGate, type ActivityItem } from "../../../lib/useActivity";
-import { SiteLink } from "../../../components/Origins";
+import { SiteLink, useLinkOrigin } from "../../../components/Origins";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -112,21 +112,10 @@ const FREE: MoneyOutState = { frozen: false, locked: false, moneyOutLockedUntil:
 export default function Home() {
   const { me, items, error, retry } = useAppActivity();
   const cashout = useCashoutState();
+  const site = useLinkOrigin();
   // Only a loaded account with no payment yet is gated: nothing is claimed while it loads.
   const opened = !firstPaymentGate(me, items);
   const banner = moneyOutBanner(cashout ?? FREE, me?.paused);
-  const [canShare, setCanShare] = useState(false);
-  useEffect(() => setCanShare(typeof navigator.share === "function"), []);
-
-  async function share() {
-    if (!me) return;
-    try {
-      await navigator.share({ title: "Pay me on Settle", url: linkUrl(me.username) });
-    } catch {
-      /* dismissed */
-    }
-  }
-
   return (
     <Screen className="app-col is-list is-home">
       <TopBar />
@@ -159,6 +148,9 @@ export default function Home() {
             </div>
             <p className="home-sub">Your dollars</p>
             <div className="btns co-acts">
+              <Link href="/share" className="stl-btn stl-btn-primary">
+                Share link
+              </Link>
               {opened && banner?.cashOut !== false ? (
                 <Link href="/cash-out" className="stl-btn stl-btn-line">
                   Cash out
@@ -188,16 +180,12 @@ export default function Home() {
             <section className="linkcard" aria-label="Share your link">
               <h2 className="sect-h">Share your link</h2>
               <p className="lk">
-                settleme.cash/<span>{me.username}</span>
+                {linkText(site, "")}
+                <span>{me.username}</span>
               </p>
               <p className="small">Anyone can pay you with it.</p>
               <div className="btns">
-                <CopyButton text={linkUrl(me.username)} />
-                {canShare ? (
-                  <button type="button" className="stl-btn stl-btn-line" onClick={() => void share()}>
-                    Share
-                  </button>
-                ) : null}
+                <CopyButton text={linkUrl(site, me.username)} />
                 <Link href="/requests/new" className="stl-btn stl-btn-line">
                   Ask for an amount
                 </Link>

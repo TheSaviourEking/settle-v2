@@ -70,8 +70,8 @@ export async function notifySecurityDead(deps: WorkerDeps, msg: OutboxMessage): 
  * A security notice, on one channel (the use case queues one message per channel, so a retry of one never
  * repeats the other). Security mail goes by email and SMS, to whichever the recipients have; a channel with no
  * contact completes without sending. Recipients:
- *  - `withdraw_address_added`: the account's current contacts. The address is named by its label and a
- *    shortened form only.
+ *  - `withdraw_address_added`: the account's current contacts. The address is named by a shortened form only,
+ *    and in the email by its label too.
  *  - `contact_changed`, `account_frozen`: the contacts the recovery replaced, from the change's own snapshot.
  *    `contact_changed` carries the not-me link, its token derived here from the change id (D13).
  *  - `recovery_complete`: the change's new contact.

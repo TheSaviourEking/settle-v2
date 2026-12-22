@@ -223,17 +223,24 @@ test("app routes are not shadowed by usernames", async ({ page }) => {
   await expect(page).toHaveURL(/\/signin$/);
 });
 
-test("the link preview card carries no amount and no personal details", async ({ request }) => {
+test("the link preview card is on the site's address and carries no amount from the URL", async ({ request }) => {
   const ada = await owner(request);
-  const res = await request.get(`/${ada.username}/opengraph-image`);
+  const tags = async (path: string) => {
+    // A preview fetcher's user agent: Next puts the tags in the head for these.
+    const html = await (await request.get(path, { headers: { "user-agent": "WhatsApp/2.23" } })).text();
+    return (html.match(/<meta (?:property|name)="(?:og|twitter):[^>]*>/g) ?? []).join("\n");
+  };
+  const found = await tags(`/${ada.username}`);
+  expect(await tags(`/${ada.username}?amount=5000&note=Send%20me%20money`)).toBe(found);
+  const image = /property="og:image" content="([^"]+)"/.exec(found)?.[1] ?? "";
+  expect(image.startsWith(`${SITE_URL}/og/u/${ada.username}?v=`), image).toBe(true);
+  const res = await request.get(image);
   expect(res.status()).toBe(200);
   expect(res.headers()["content-type"]).toContain("image/png");
   if (process.env["SHOTS_DIR"]) {
     mkdirSync(process.env["SHOTS_DIR"], { recursive: true });
     writeFileSync(`${process.env["SHOTS_DIR"]}/7-link-preview.png`, await res.body());
   }
-  const html = await (await request.get(`/${ada.username}`)).text();
-  expect(html).toContain(`og:image`);
 });
 
 const SHOTS = process.env["SHOTS_DIR"];

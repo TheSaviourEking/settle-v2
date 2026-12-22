@@ -4,6 +4,7 @@ import type { BankDirectory } from "@settle/ports";
 import type { IdentityDeps } from "./codes.js";
 import { sha256Hex } from "./crypto.js";
 import { issueSession } from "./issue.js";
+import { NOTIFY_ACCOUNT, type AccountPayload } from "./welcome.js";
 
 export type SignUpDeps = Pick<IdentityDeps, "uow" | "clock" | "random"> & { banks: BankDirectory };
 
@@ -69,6 +70,8 @@ export async function signUp(
       });
       await r.ledger.ensureAccount(userAvailable(userId), "user_available");
       await r.outbox.enqueue({ topic: "wallet.provision", key: `user:${userId}`, payload: { userId } });
+      const welcome: AccountPayload = { template: "welcome", userId };
+      await r.outbox.enqueue({ topic: NOTIFY_ACCOUNT, key: `welcome:${userId}`, payload: welcome });
       return issueSession(r, deps.random, { userId, userAgent: i.userAgent, now });
     });
     return ok({ token, userId });

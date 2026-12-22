@@ -52,7 +52,7 @@ const idsMissing = (missing: Array<"nin" | "bvn">) =>
 const uploadInvalid = () => refuse("UPLOAD_INVALID", `Each photo must be a JPEG or PNG of at most 5 MB. Take them again and try once more. ${SAFE}`);
 const unreadable = () => refuse("UPLOAD_INVALID", `We couldn't use those photos. Take them again in good light, with the whole ${DOCUMENT_NAME} in view. ${SAFE}`);
 const badAddress = () => refuse("VALIDATION", `Add your street address, city and state in Nigeria. ${SAFE}`);
-const inReview = () => refuse("VERIFICATION_IN_REVIEW", `We're already checking your details and will email you when it's done. ${SAFE}`);
+const inReview = () => refuse("VERIFICATION_IN_REVIEW", `We're already checking your details, and the result will show in Settle. ${SAFE}`);
 const busy = () => refuse("RATE_LIMITED", `Wait half a minute and try again. ${SAFE}`);
 const rateLimited = () =>
   refuse("RATE_LIMITED", `You've sent ${DOCUMENTS_PER_DAY} documents today. You can try again after midnight, Lagos time. ${SAFE} Getting paid is never paused by a limit.`);

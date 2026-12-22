@@ -13,8 +13,8 @@ RUN pnpm install --frozen-lockfile \
 
 FROM node:24-slim
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
-# Same path as the build stage: the link-preview route reads its vendored fonts through an
-# import.meta.url path that the bundler fixes at build time, and standalone tracing does not copy them.
+# The preview-picture routes read the vendored fonts from app/fonts under the server's directory (server.js moves to
+# apps/web itself), so they are copied there.
 WORKDIR /repo
 # Next's standalone output: a server.js and only the node_modules it traces.
 COPY --from=build --chown=node:node /repo/apps/web/.next/standalone ./

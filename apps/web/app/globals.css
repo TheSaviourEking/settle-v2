@@ -1,4 +1,9 @@
 /* App-level layout for the web screens. Colours, type and motion come from @settle/ui tokens. */
+/* The shared stylesheets are pulled in here, and nowhere else, so they always load before the rules below: imported from
+   a layout, the build can put them after, and their one-class rules then beat ours (`.stl-screen` over `.app-col`). */
+@import "@settle/ui/tokens.css";
+@import "@settle/ui/components.css";
+
 a{color:inherit;text-decoration:none}
 a.stl-btn{text-decoration:none}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -178,6 +183,8 @@ h1,h2{margin:0}
 .app-pmk{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line);color:var(--ink-2);font-size:15px;grid-row:span 2}
 .app-row.is-void .app-row-amt{color:var(--ink-3)}
 .co-acts{margin-top:18px}
+/* three on Home's row, down to the narrowest phone */
+.co-acts .stl-btn{min-width:0;padding:0 8px}
 .recip{font-size:15px;color:var(--ink-2);margin:0 0 20px}
 .recip b{font-weight:500;color:var(--ink)}
 .co-entry{font-size:44px;font-weight:200;letter-spacing:-.04em;line-height:1.1;margin:8px 0 6px;overflow-wrap:anywhere}
@@ -436,4 +443,27 @@ span.shot.on{background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,tran
 .set-list .nrow:focus-visible{outline-offset:-2px}
 .set-list .nrow[aria-current="page"]{background:var(--raised);box-shadow:0 0 0 1px var(--line-soft)}
 .set-list .nrow[aria-current="page"] b{color:var(--ink);font-weight:500}
+}
+
+/* the Share page (`share.share` in the design): the link, then the two pictures side by side */
+.sharegrid{display:grid;grid-template-columns:minmax(0,1fr);gap:32px}
+.sharegrid>*{min-width:0}
+.sharegrid .flowhead{margin-bottom:0}
+.sharelk{font-size:30px;font-weight:300;letter-spacing:-.03em;line-height:1.2;margin:0 0 20px;overflow-wrap:anywhere}
+.sharelk span{color:var(--ink-3)}
+.sharebtns{margin-top:0}
+.sharebtns .stl-btn{min-width:0}
+.share-note{margin-top:14px}
+.shimgs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.shimgs figure{margin:0;display:flex;flex-direction:column;gap:10px;min-width:0}
+.shimgs figcaption{font-size:13px;color:var(--ink-3);line-height:1.4}
+.shimgs figcaption b{display:block;color:var(--ink);font-weight:500;font-size:14px}
+.shimgs .stl-btn{height:44px;font-size:15px}
+/* the picture's own Paper, in either theme, so the box holds its place before the picture arrives */
+.shbox{border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px var(--line);background:#E3E1DC}
+.shbox img{display:block;width:100%;height:auto}
+@media (min-width:1024px){
+.app-col>.sharegrid{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:28px 64px;max-width:960px;align-items:start}
+.sharegrid .flowhead{grid-column:1/-1}
+.sharelk{font-size:36px}
 }

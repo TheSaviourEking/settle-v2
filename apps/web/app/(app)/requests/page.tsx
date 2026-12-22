@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { CopyButton } from "../../../components/CopyButton";
+import { useLinkOrigin } from "../../../components/Origins";
 import { TopBar } from "../../../components/TopBar";
 import { api, ApiError } from "../../../lib/api";
 import { linkUrl } from "../../../lib/config";
@@ -25,6 +26,7 @@ function sentSub(r: SentRequest): string {
 
 function SentRow({ r, username, onClose }: { r: SentRequest; username: string; onClose: (id: string) => void }) {
   const chip = requestChip(r.status);
+  const site = useLinkOrigin();
   return (
     <li className="app-row req-row" data-testid="sent-request">
       {r.requestedFrom ? (
@@ -43,7 +45,7 @@ function SentRow({ r, username, onClose }: { r: SentRequest; username: string; o
       {/* A link anyone can pay can be copied again or closed while it waits. */}
       {r.status === "waiting" && !r.requestedFrom && r.slug ? (
         <div className="req-acts">
-          <CopyButton text={linkUrl(username, r.slug)} className="stl-btn stl-btn-quiet" />
+          <CopyButton text={linkUrl(site, username, r.slug)} className="stl-btn stl-btn-quiet" />
           <button type="button" className="stl-btn stl-btn-quiet" onClick={() => onClose(r.id)}>
             Close
           </button>

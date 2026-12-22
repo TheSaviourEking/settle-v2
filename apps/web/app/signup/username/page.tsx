@@ -4,8 +4,10 @@ import { Button, Coin, Screen } from "@settle/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
+import { useLinkOrigin } from "../../../components/Origins";
 import { TopBar } from "../../../components/TopBar";
 import { api, ApiError, postJson } from "../../../lib/api";
+import { linkText } from "../../../lib/config";
 import { clearFlow, readFlow, usernameRule, type SignupFlow } from "../../../lib/flow";
 import { readWanted } from "../../../lib/site";
 
@@ -15,6 +17,7 @@ const TAKEN = "That username is taken";
 
 export default function UsernameStep() {
   const router = useRouter();
+  const site = useLinkOrigin();
   const inputId = useId();
   const noteId = useId();
   const [flow, setFlow] = useState<SignupFlow>();
@@ -89,7 +92,7 @@ export default function UsernameStep() {
         : status === "checking"
           ? "Checking"
           : status === "free"
-            ? `settleme.cash/${value} is free. It's yours if you want it.`
+            ? `${linkText(site, value)} is free. It's yours if you want it.`
             : "3 to 20 letters, numbers or underscores.");
 
   return (
@@ -119,7 +122,7 @@ export default function UsernameStep() {
             </label>
             <div className={bad ? "app-prefixed bad" : "app-prefixed"}>
               <span className="pre" aria-hidden="true">
-                settleme.cash/
+                {linkText(site, "")}
               </span>
               <input
                 id={inputId}

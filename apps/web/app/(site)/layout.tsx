@@ -5,10 +5,19 @@ import { AppLink } from "../../components/Origins";
 import { SupportLink } from "../../components/Support";
 import { MarkSvg } from "../../components/site/Marks";
 import { SiteHeader } from "../../components/site/SiteHeader";
+import { cardMeta, PLAIN } from "../../lib/meta";
 import "./site.css";
 
-// Only the real site is for search engines: a test copy must never be found instead of it.
-export const metadata: Metadata = process.env["NEXT_PUBLIC_SETTLE_ENV"] === "production" ? {} : { robots: { index: false, follow: false } };
+export async function generateMetadata(): Promise<Metadata> {
+  const { openGraph, twitter } = cardMeta(PLAIN);
+  // The picture is shared by every site page; the words are left out so each page's own title and description are used.
+  return {
+    openGraph: { type: "website", siteName: "Settle", images: openGraph?.images ?? [] },
+    twitter: { card: "summary_large_image", images: twitter?.images ?? [] },
+    // Only the real site is for search engines: a test copy must never be found instead of it.
+    ...(process.env["NEXT_PUBLIC_SETTLE_ENV"] === "production" ? {} : { robots: { index: false, follow: false } }),
+  };
+}
 
 /** The public site (`docs/v2/design/settle-site.html`): the landing page, pricing, security and the receipt check. */
 export default function SiteLayout({ children }: { children: ReactNode }) {

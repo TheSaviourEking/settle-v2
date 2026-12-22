@@ -51,7 +51,7 @@ test("a frozen user sees the banner and cannot open cash out", async ({ page }) 
   await page.goto("/home");
   const banner = page.getByTestId("frozen-banner");
   await expect(banner).toContainText("Money can't leave your account while we check something.");
-  await expect(banner).toContainText("Your balance is safe. We'll email you. Getting paid works as normal.");
+  await expect(banner).toContainText("Your balance is safe. We'll message you. Getting paid works as normal.");
   await expect(page.getByRole("main").getByRole("button", { name: "Cash out" })).toBeDisabled();
   await expect(page.getByRole("main").getByRole("button", { name: "Send" })).toBeDisabled();
   await expect(page.getByRole("main").getByRole("link", { name: "Cash out" })).toHaveCount(0);

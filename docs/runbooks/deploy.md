@@ -52,6 +52,24 @@ Once per environment, before the first deploy that includes the split (ADR 0015)
 Sessions are bound to the address they were made on, so everyone signs in once more, on the app's address. A rollback
 to a release from before the split needs no undoing here: that release serves everything on the site's address again.
 
+## Messages and link previews, before their first deploy
+
+Once per environment, before the first deploy that includes them (ADR 0016):
+
+1. No account may already hold a name that is now a page. On the box, in `deploy/`:
+
+   ```sh
+   env=staging
+   docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+     select username from users where username in ('"'"'share'"'"', '"'"'statements'"'"')"'
+   ```
+
+   It must list nothing. If it lists a name, stop: that person's payment link would open our page instead of theirs. Before
+   production takes over V1's accounts, check V1's usernames too.
+2. Email and SMS keys and DNS, if this environment sends real messages ([messages.md](messages.md), sections 2 and 3).
+3. Deploy, then look for notices that failed during the switch ([messages.md](messages.md), section 6), and check real
+   inboxes and link previews (sections 4 and 5).
+
 ## Escrow before the first production deploy
 
 Production refuses to start without `ESCROW_PUBLIC_KEY_PEM` and `ESCROW_KEY_ID`. Run the key ceremony in

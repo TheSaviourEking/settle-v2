@@ -58,6 +58,8 @@ services:
     environment:
       SETTLE_ENV: production
       TRUST_PROXY: "true"
+      WEB_ORIGIN: https://${PROD_APP_HOST:?set PROD_APP_HOST in deploy/.env}
+      SITE_ORIGIN: https://${PROD_HOST:?set PROD_HOST in deploy/.env}
     networks:
       default:
         aliases: [admin-api-production]

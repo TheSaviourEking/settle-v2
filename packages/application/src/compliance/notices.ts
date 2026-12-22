@@ -23,7 +23,10 @@ export type CompliancePayload =
    * held by the person screen, or an `id_pair` whose records did not agree. A refusal without it is a document's.
    */
   | { template: "verification_review"; userId: string; checkId: string; refused?: true; refusedKind?: "document" | "id" | "id_pair" }
-  /** The money-out limit of the Lagos day `day` (`YYYY-MM-DD`) was reached. Once per user and day (D17). */
+  /**
+   * The money-out limit of the Lagos day `day` (`YYYY-MM-DD`) was reached, or something was refused because it would
+   * go over it: which of the two is read at send time. Once per user and day (D17).
+   */
   | { template: "limit_reached"; userId: string; day: string };
 
 export type ComplianceNotice =
@@ -70,6 +73,8 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
     if (p.template === "identity_verified") {
       const next = nextTierOf(p.tier, flags);
       return send({
+        // The seed of the person's Mark.
+        username: (await r.accounts.getProfile(p.userId))?.username ?? "",
         tier: String(p.tier),
         dailyUsd: limitText(tiers[String(p.tier) as "2" | "3"].dailyUsd),
         nextDailyUsd: next ? limitText(tiers[next].dailyUsd) : "",
@@ -83,8 +88,12 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
     const missing = profile.tier >= 2 ? missingTier2Ids(await r.compliance.kycStatus(p.userId), flags.tier2RequiresBvn) : [];
     const nextTier = missing.length > 0 ? "" : nextTierOf(profile.tier, flags);
     const idNames = tier2IdsPhrase(flags.tier2RequiresBvn);
+    const moved = await moneyOutToday(r, p.userId, now);
+    // A refusal queues this notice too, and it can come with the day's limit not yet reached: the words then differ.
+    const under = moved < parseUsd(tiers[String(profile.tier) as "1" | "2" | "3"].dailyUsd);
     return send({
-      moved: bare(formatUsd(await moneyOutToday(r, p.userId, now))),
+      ...(under ? { under: "true" } : {}),
+      moved: bare(formatUsd(moved)),
       balance: bare(formatUsd(usd(await r.ledger.balance(userAvailable(p.userId))))),
       tier: String(profile.tier),
       t1: limitText(tiers["1"].dailyUsd),

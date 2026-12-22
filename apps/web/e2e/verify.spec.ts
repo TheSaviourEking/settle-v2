@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { BANK, BASE_URL, createUser, expect, ipHeaders, lastCode, newContact, newUsername, pay, test } from "./helpers";
+import { BANK, BASE_URL, createUser, expect, ipHeaders, lastCode, newContact, newUsername, pay, test, SITE_URL } from "./helpers";
 
 const HUNDRED = "100000000";
 const SAFE = "Your balance and limits are unchanged.";
@@ -91,7 +91,7 @@ test("a new user signs up, receives, cashes out and sends without ever being ask
   await expect(page).toHaveURL(/\/signup\/username$/);
   await noVerifyAsk(page);
   await page.getByLabel("Username").fill(username);
-  await expect(page.getByText(`settleme.cash/${username} is free`)).toBeVisible();
+  await expect(page.getByText(`${new URL(SITE_URL).host}/${username} is free`)).toBeVisible();
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page).toHaveURL(/\/home$/);
   await noVerifyAsk(page);
@@ -221,7 +221,7 @@ test("a BVN that only partly matches shows the review state", async ({ page }) =
   await page.goto("/settings/verify");
   await submitIds(page, n);
   await expect(page.getByTestId("verify-state")).toHaveText("We need a little longer to check.");
-  await expect(page.getByText("We'll email you within a day. Your balance and limits are unchanged, and getting paid works as normal.")).toBeVisible();
+  await expect(page.getByText("The result will show in Settle within a day. Your balance and limits are unchanged, and getting paid works as normal.")).toBeVisible();
 });
 
 test("a flagged surname shows the review state", async ({ page }) => {
@@ -251,15 +251,15 @@ test("a verify retry while in review shows the review state", async ({ page }) =
   // Coming back, still Tier 1: the open review comes first, never the empty form (I-1).
   await page.reload();
   await expect(page.getByTestId("verify-state")).toHaveText("We need a little longer to check.");
-  await expect(page.getByText("We'll email you within a day. Your balance and limits are unchanged, and getting paid works as normal.")).toBeVisible();
+  await expect(page.getByText("The result will show in Settle within a day. Your balance and limits are unchanged, and getting paid works as normal.")).toBeVisible();
   await expect(page.getByLabel("NIN")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Verify" })).toHaveCount(0);
   // A retry the API still gets (another tab, an old form) is refused in its words.
   const retry = await page.request.post("/api/v1/verify/id", { data: n, headers: { origin: BASE_URL } });
-  expect(((await retry.json()) as { error: { message: string } }).error.message).toBe(`We're already checking your details and will email you when it's done. ${SAFE}`);
+  expect(((await retry.json()) as { error: { message: string } }).error.message).toBe(`We're already checking your details, and the result will show in Settle. ${SAFE}`);
   // Limits says the same: Tier 2 is being checked, not offered.
   await page.goto("/settings/limits");
-  await expect(page.getByTestId("tier-2")).toContainText("Checking. We'll email you.");
+  await expect(page.getByTestId("tier-2")).toContainText("Checking. The result will show here.");
   await expect(page.getByTestId("tier-2").getByRole("link")).toHaveCount(0);
 });
 

@@ -1,7 +1,8 @@
 import { validateUsername } from "@settle/domain";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { middleware } from "../middleware";
+import { config, middleware } from "../middleware";
 import { isAppPath, needsSession, otherOrigin, readOrigins } from "./hosts";
 
 const SITE = "https://settleme.cash";
@@ -12,6 +13,13 @@ describe("origins", () => {
   it("splits only when both are set and differ", () => {
     expect(both).toEqual({ site: SITE, app: APP });
     for (const env of [{}, { WEB_ORIGIN: APP }, { SITE_ORIGIN: SITE }, { WEB_ORIGIN: SITE, SITE_ORIGIN: SITE }, { WEB_ORIGIN: "nonsense", SITE_ORIGIN: SITE }]) expect(readOrigins(env)).toEqual({ site: "", app: "" });
+  });
+  it("takes only http and https addresses", () => {
+    for (const bad of ["settleme.cash:443", "localhost:3000", "ftp://settleme.cash"]) {
+      expect(readOrigins({ WEB_ORIGIN: APP, SITE_ORIGIN: bad }), bad).toEqual({ site: "", app: "" });
+      expect(readOrigins({ WEB_ORIGIN: bad, SITE_ORIGIN: SITE }), bad).toEqual({ site: "", app: "" });
+    }
+    expect(readOrigins({ WEB_ORIGIN: "http://app.localhost:3000", SITE_ORIGIN: "http://site.localhost:3000" })).toEqual({ site: "http://site.localhost:3000", app: "http://app.localhost:3000" });
   });
   it("sends each page to its own address", () => {
     for (const p of ["/signin", "/signup/bank", "/home", "/settings/limits", "/cash-out", "/not-me", "/recover", "/requests/new"]) {
@@ -32,6 +40,20 @@ describe("origins", () => {
       expect(validateUsername(p).ok, p).toBe(false);
     }
     expect(needsSession("/signin")).toBe(false);
+  });
+});
+
+describe("the Share page", () => {
+  it("share is an app path that needs a session", () => {
+    for (const p of ["/share", "/statements", "/statements/2026-10"]) {
+      expect(isAppPath(p), p).toBe(true);
+      expect(needsSession(p), p).toBe(true);
+      expect(otherOrigin(both, "settleme.cash", p), p).toBe(APP);
+      expect(validateUsername(p.split("/")[1] ?? "").ok, p).toBe(false);
+    }
+  });
+  it("its pictures answer on both addresses, so Save downloads from the app's own", () => {
+    for (const host of ["settleme.cash", "app.settleme.cash"]) expect(otherOrigin(both, host, "/og/share/ada/square"), host).toBeUndefined();
   });
 });
 
@@ -60,5 +82,17 @@ describe("middleware on two addresses", () => {
     expect(go(`${APP}/cash-out`)).toBe(`${APP}/signin`);
     expect(go(`${APP}/home`, "settle_session=x")).toBeNull();
     expect(go(`${SITE}/`)).toBeNull();
+  });
+});
+
+describe("preview images and Marks", () => {
+  it("belong to the site, so the app's address sends them there", () => {
+    for (const p of ["/og/u/ada", "/og/r/STL-4Q7K-2291", "/m/ada.png"]) {
+      expect(otherOrigin(both, "app.settleme.cash", p), p).toBe(SITE);
+      expect(otherOrigin(both, "settleme.cash", p), p).toBeUndefined();
+      // The matcher skips paths with a dot, so /m/ is named on its own.
+      expect(unstable_doesMiddlewareMatch({ config, url: p }), p).toBe(true);
+    }
+    expect(unstable_doesMiddlewareMatch({ config, url: "/favicon.ico" })).toBe(false);
   });
 });

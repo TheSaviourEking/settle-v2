@@ -160,7 +160,7 @@ test("a Tier 2 user sends an address, an ID photo and a selfie, and sees it sent
     await page.reload();
     await expect(page.getByTestId("verify-state")).toHaveText("Sent for checking.");
     await page.goto("/settings/limits");
-    await expect(page.getByTestId("tier-3")).toContainText("Checking. We'll email you.");
+    await expect(page.getByTestId("tier-3")).toContainText("Checking. The result will show here.");
   } finally {
     await setFlags(page.request, { tier3Enabled: false });
   }

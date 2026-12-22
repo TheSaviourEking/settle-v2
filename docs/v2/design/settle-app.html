@@ -1008,6 +1008,57 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 .lap{display:none}
 .device.desktop.app .lap{display:inline-flex}
 .device.desktop.app .lap+.btn{display:none}
+/* Phase 9: share, statement, the Home card, notification states */
+.sharegrid{display:grid;grid-template-columns:minmax(0,1fr);gap:32px}
+.sharelk{font-size:30px;font-weight:300;letter-spacing:-.03em;line-height:1.2;margin:0 0 20px;overflow-wrap:anywhere}
+.sharelk span{color:var(--ink-3)}
+.sharebtns{display:flex;gap:10px}
+.sharebtns .btn{flex:1;min-width:0}
+.shimgs{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+.shimgs figure{margin:0;display:flex;flex-direction:column;gap:10px;min-width:0}
+.shimgs figcaption{font-size:13px;color:var(--ink-3);line-height:1.4}
+.shimgs figcaption b{display:block;color:var(--ink);font-weight:500;font-size:14px}
+.shimgs .btn{height:44px;font-size:15px}
+.shbox{container-type:inline-size;border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px var(--line)}
+/* the image itself: always Paper, drawn at 1080 wide and scaled, so 1cqi is 10.8 px */
+.shc{--ink:#1C1B18;--ink-2:#55524B;--ink-3:#66625A;--line:#C9C5BC;background:#F1EFEA;color:var(--ink);display:flex;flex-direction:column;align-items:center;text-align:center;line-height:1.1}
+.shc.sq{aspect-ratio:1;padding:8.1cqi}
+.shc.st{aspect-ratio:9/16;padding:23.1cqi 8.9cqi 31.5cqi}
+.shc .bar1{width:100%;display:flex;justify-content:space-between;align-items:center;font-size:3cqi;color:var(--ink-3)}
+.shc .bar1 b{display:inline-flex;align-items:center;gap:1.3cqi;color:var(--ink);font-weight:500;font-size:3.4cqi}
+.shc .bar1 svg{width:3.6cqi;height:3.6cqi}
+.shc .mid1{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.shc .rg{display:grid;place-items:center;border-radius:50%;width:27.8cqi;height:27.8cqi;box-shadow:inset 0 0 0 max(.19cqi,.75px) var(--line)}
+.shc .rg svg{width:100%;height:100%}
+.shc .n1{font-size:7cqi;font-weight:500;letter-spacing:-.03em;margin-top:4cqi}
+.shc .h1{font-size:3.4cqi;color:var(--ink-2);margin-top:1.4cqi}
+.shc .r1{width:11cqi;height:max(.19cqi,.75px);background:var(--line);margin:4.6cqi 0 3.6cqi}
+.shc .p1{font-size:3.2cqi;color:var(--ink-3)}
+.shc .l1{font-size:8.4cqi;font-weight:200;letter-spacing:-.04em;margin-top:1.2cqi;white-space:nowrap}
+.shc .l1 b{font-weight:200;color:var(--ink-2)}
+.shc .f1{font-size:2.8cqi;color:var(--ink-3)}
+.shc.st .rg{width:40.7cqi;height:40.7cqi}
+.shc.st .n1{font-size:8.5cqi;margin-top:6cqi}
+.shc.st .h1{font-size:3.9cqi}
+.shc.st .r1{margin:8cqi 0 6cqi}
+.shc.st .l1{font-size:9.2cqi}
+.shc.st .f1{font-size:3.1cqi}
+@container app (min-width:760px){
+.sharegrid{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:28px 64px;max-width:960px;width:100%;margin:0 auto;align-items:start}
+.sharegrid .flowhead{grid-column:1/-1}
+.sharelk{font-size:36px}
+}
+.nudge{border-radius:16px;box-shadow:inset 0 0 0 1px var(--line);padding:18px 18px 16px;margin:0 0 28px}
+.nudge b{display:block;font-weight:500;font-size:16px;letter-spacing:-.01em;margin-bottom:4px}
+.nudge .btns{display:flex;align-items:center;gap:20px;margin-top:14px}
+.nudge .btns .btn-primary{height:44px;padding:0 20px;font-size:15px}
+.nudge .btns .btn-quiet{font-size:15px}
+.ntsteps{margin:10px 0 0;padding:0 0 0 20px;font-size:14px;color:var(--ink-2);line-height:1.6}
+.ntsteps b{color:var(--ink);font-weight:500}
+.ntmsg{padding:16px 0;border-top:1px solid var(--line-soft)}
+.ntmsg>b{font-weight:450;font-size:16px;letter-spacing:-.01em}
+.ntmsg p{font-size:13px;color:var(--ink-3);line-height:1.45;margin-top:2px}
+.kv dt .s{display:block;font-size:13px;color:var(--ink-3)}
 </style>
 </head>
 <body>
@@ -1025,6 +1076,8 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <button role="tab" data-screen="pay">Payment link</button>
 <button role="tab" data-screen="arrive">Money arrives</button>
 <button role="tab" data-screen="home">Home</button>
+<button role="tab" data-screen="share">Share</button>
+<button role="tab" data-screen="statement">Statement</button>
 <button role="tab" data-screen="request">Request</button>
 <button role="tab" data-screen="receipt">Receipt</button>
 <button role="tab" data-screen="cashout">Cash out</button>
@@ -1324,12 +1377,17 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 </button>
 <div class="balance-sub"><span id="ngnEq">About ₦2,335,495.89</span><span id="maskHint">Tap the number to hide it</span></div>
 <div class="acts">
-<button class="pri" id="shareAct">Share link</button>
+<button class="pri" id="shareAct" data-go="share:share">Share link</button>
 <button data-go="cashout:amount">Cash out</button>
 <button data-go="send:pick">Send</button>
 </div>
 </div>
 <div class="home-right">
+<div class="nudge" id="ntCard" hidden>
+<b>Know the moment you're paid</b>
+<p class="small">Get a notification on this device when money arrives.</p>
+<div class="btns"><button class="btn btn-primary" id="ntCardOn">Turn on</button><button class="btn btn-quiet" id="ntCardNo">Not now</button></div>
+</div>
 <div class="sect"><h2>Activity</h2><span class="micro">Sample</span></div>
 <div class="list">
 <details class="rowd" open><summary class="row"><span class="pmk" data-mark="hans" data-size="34"></span><span class="who">Hans Becker</span><span class="val in">+400.00</span><span class="sub">Logo design, today 12:04</span><span class="st"><span class="chip received">Received</span></span></summary>
@@ -1357,6 +1415,56 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 </div>
 
 </div>
+</div>
+</section>
+
+<!-- SHARE -->
+<section class="view" data-view="share.share" aria-label="Share your link">
+<div class="sharegrid">
+<div class="flowhead" style="margin-bottom:0"><h1>Share your link</h1><button class="btn-quiet btn" data-go="home:home">Done</button></div>
+<div>
+<p class="sharelk"><span>settleme.cash/</span>ada</p>
+<div class="sharebtns"><button class="btn btn-line" data-copy="https://settleme.cash/ada">Copy link</button><button class="btn btn-primary" id="shGo">Share</button></div>
+<p class="small" style="margin-top:14px">Anyone can pay you with it, from anywhere. To ask for a set amount, <button class="linkish" data-go="request:amount">make a request</button>.</p>
+</div>
+<div class="shimgs">
+<figure>
+<div class="shbox"><div class="shc sq" role="img" aria-label="Ada Okafor's Mark, with settleme.cash/ada">
+<div class="bar1"><b><span data-mark="settle" data-size="34" style="display:contents"></span>Settle</b><span>settleme.cash</span></div>
+<div class="mid1"><span class="rg" data-mark="ada" data-size="300"></span><p class="n1">Ada Okafor</p><p class="h1">@ada</p><span class="r1"></span><p class="p1">Pay me at</p><p class="l1"><b>settleme.cash/</b>ada</p></div>
+<p class="f1">Dollars from anywhere. Name and bank verified.</p></div></div>
+<figcaption><b>Square</b>For chats and posts</figcaption>
+<button class="btn btn-line block" data-save="sq">Save</button>
+</figure>
+<figure>
+<div class="shbox"><div class="shc st" role="img" aria-label="Ada Okafor's Mark, with settleme.cash/ada">
+<div class="bar1"><b><span data-mark="settle" data-size="34" style="display:contents"></span>Settle</b><span>settleme.cash</span></div>
+<div class="mid1"><span class="rg" data-mark="ada" data-size="300"></span><p class="n1">Ada Okafor</p><p class="h1">@ada</p><span class="r1"></span><p class="p1">Pay me at</p><p class="l1"><b>settleme.cash/</b>ada</p></div>
+<p class="f1">Dollars from anywhere. Name and bank verified.</p></div></div>
+<figcaption><b>Story</b>For Instagram and WhatsApp</figcaption>
+<button class="btn btn-line block" data-save="st">Save</button>
+</figure>
+</div>
+</div>
+</section>
+
+<!-- STATEMENT: one month. The same rows print. -->
+<section class="view" data-view="statement.month" aria-label="October statement">
+<div class="flow wide">
+<div class="flowhead"><h1>October 2026</h1><button class="btn-quiet btn" data-go="home:home">Done</button></div>
+<div class="review-big"><p class="lbl">Closing balance, 31 October</p><div class="figure-m" id="stClose">$1,848.45</div></div>
+<dl class="kv">
+<div class="strong"><dt>Opening balance<span class="s">1 October</span></dt><dd>$1,423.50</dd></div>
+<div><dt>Paid to you<span class="s">9 payments</span></dt><dd>+2,940.00</dd></div>
+<div><dt>From people on Settle</dt><dd>+300.00</dd></div>
+<div><dt>Cashed out</dt><dd>−2,500.00</dd></div>
+<div><dt>Sent to people</dt><dd>−314.80</dd></div>
+<div><dt>Network fees</dt><dd>−0.25</dd></div>
+<div id="stAdj" hidden><dt>Adjustment<span class="s">Made by Settle</span></dt><dd>+10.00</dd></div>
+<div class="strong"><dt>Closing balance<span class="s">31 October</span></dt><dd id="stClose2">$1,848.45</dd></div>
+</dl>
+<p class="small" style="margin-top:16px">Cash-out fees come out of the naira you receive, so they aren't in this list. Months run on Lagos time.</p>
+<div class="flowfoot"><button class="btn btn-line block" id="stPrint">Print or save as PDF</button></div>
 </div>
 </section>
 
@@ -1957,6 +2065,29 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 </div>
 </section>
 
+<!-- NOT ME: a new sign-in. Nothing happens until the button is pressed -->
+<section class="view" data-view="recover.device" aria-label="New sign-in">
+<div class="flow" id="ndAsk">
+<div style="height:24px"></div>
+<h1 class="title">Wasn't you? Sign that device out.</h1>
+<p class="lede" style="margin-top:8px">This signs out the device in our email. Your other devices stay signed in.</p>
+<div class="flowfoot"><button class="btn btn-primary block" id="ndGo">Sign it out</button><button class="btn btn-line block" data-go="welcome:welcome">It was me</button></div>
+</div>
+<div class="flow" id="ndDone" hidden>
+<div style="height:24px"></div>
+<h1 class="title">That device is signed out.</h1>
+<p class="lede" style="margin-top:8px">To sign in, it had to have a code we sent you. Someone may be able to read your email or texts, so change your email password now.</p>
+<p class="small" style="margin-top:14px">Something missing or moved? Email <a class="linkish js-support"></a>.</p>
+<div class="flowfoot"><button class="btn btn-line block" data-go="welcome:welcome">Close</button></div>
+</div>
+<div class="flow" id="ndUsed" hidden>
+<div style="height:24px"></div>
+<h1 class="title">That device is already signed out.</h1>
+<p class="lede" style="margin-top:8px">There's nothing more to do here. If you need us, email <a class="linkish js-support"></a>.</p>
+<div class="flowfoot"><button class="btn btn-line block" data-go="welcome:welcome">Close</button></div>
+</div>
+</section>
+
 <!-- REQUEST 1: amount -->
 <section class="view" data-view="request.amount" aria-label="Request amount">
 <div class="flow">
@@ -2048,7 +2179,7 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <button class="nrow" data-go="settings:profile"><b>Profile</b><span class="m">Name, username, email</span><span class="cv" aria-hidden="true">›</span></button>
 <button class="nrow" data-go="settings:banks"><b>Bank accounts</b><span class="m" id="stBanks">Kuda ···4821</span><span class="cv" aria-hidden="true">›</span></button>
 <button class="nrow" data-go="settings:auto"><b>Cash out</b><span class="m" id="stAuto">Auto cash-out off</span><span class="cv" aria-hidden="true">›</span></button>
-<button class="nrow" data-go="settings:notify"><b>Notifications</b><span class="m">Phone and email</span><span class="cv" aria-hidden="true">›</span></button>
+<button class="nrow" data-go="settings:notify"><b>Notifications</b><span class="m">Email and this device</span><span class="cv" aria-hidden="true">›</span></button>
 <button class="nrow" data-go="settings:security"><b>Security</b><span class="m" id="stSess">2 devices</span><span class="cv" aria-hidden="true">›</span></button>
 <button class="nrow" data-go="settings:limits"><b>Limits</b><span class="m" id="stLim">$200 a day</span><span class="cv" aria-hidden="true">›</span></button>
 <button class="nrow" data-raise="settings" id="stVerRow"><b>Verify</b><span class="m" id="stVer">Raise your limit</span><span class="cv" aria-hidden="true">›</span></button>
@@ -2143,16 +2274,21 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <div class="flow wide">
 <div class="flowhead"><h1>Notifications</h1><button class="btn-quiet btn" data-go="settings:index">Back</button></div>
 <div class="srows">
-<div class="srow"><b id="nt1">Money in and out</b><span class="s">Payments, cash outs and refunds. Always on, so nothing moves without you knowing.</span><button class="tg ctl" role="switch" aria-checked="true" aria-labelledby="nt1" disabled></button></div>
-<div class="srow"><b id="nt2">New sign-ins</b><span class="s">When your account is opened on a new device. Always on.</span><button class="tg ctl" role="switch" aria-checked="true" aria-labelledby="nt2" disabled></button></div>
-<div class="srow"><b id="nt3">Requests</b><span class="s">When someone pays a request you sent.</span><button class="tg ctl" role="switch" aria-checked="true" aria-labelledby="nt3"></button></div>
-<div class="srow"><b id="nt4">Weekly summary</b><span class="s">What came in and went out, every Monday.</span><button class="tg ctl" role="switch" aria-checked="false" aria-labelledby="nt4"></button></div>
-<div class="srow"><b id="nt5">News from Settle</b><span class="s">New countries and features. A few times a year.</span><button class="tg ctl" role="switch" aria-checked="false" aria-labelledby="nt5"></button></div>
+<div class="srow"><b id="nt1">Money</b><span class="s">Payments, cash-outs and money that comes back. Always on.</span><button class="tg ctl" role="switch" aria-checked="true" aria-labelledby="nt1" disabled></button></div>
+<div class="srow"><b id="nt2">Security</b><span class="s">New sign-ins and changes to your account. Always on.</span><button class="tg ctl" role="switch" aria-checked="true" aria-labelledby="nt2" disabled></button></div>
+<div class="srow"><b id="nt3">Requests</b><span class="s">When someone on Settle asks you for money.</span><button class="tg ctl" role="switch" aria-checked="true" aria-labelledby="nt3"></button></div>
+<div class="srow"><b id="nt4">Limits</b><span class="s">When you're close to your daily limit, or reach it.</span><button class="tg ctl" role="switch" aria-checked="true" aria-labelledby="nt4"></button></div>
+<div class="srow"><b id="nt5">Monthly statement</b><span class="s">What came in and went out, on the 1st of each month.</span><button class="tg ctl" role="switch" aria-checked="true" aria-labelledby="nt5"></button></div>
 </div>
-<h2 class="st-h">Where</h2>
+<div id="ntDev">
+<h2 class="st-h">Notifications on this device</h2>
 <div class="srows">
-<div class="srow"><b id="nt6">On this phone</b><span class="s">Shows on your lock screen.</span><button class="tg ctl" role="switch" aria-checked="true" aria-labelledby="nt6"></button></div>
-<div class="srow"><b id="nt7">By email</b><span class="s">ada@okafor.studio</span><button class="tg ctl" role="switch" aria-checked="true" aria-labelledby="nt7"></button></div>
+<div class="srow" id="ntRow"><b id="nt6">On this device</b><span class="s" id="ntRowS"></span><button class="tg ctl" role="switch" aria-checked="false" aria-labelledby="nt6" id="ntTg"></button></div>
+<div class="ntmsg" id="ntBlocked" hidden><b>Blocked in this browser</b><p>Allow notifications for app.settleme.cash in your browser's settings, then come back here.</p></div>
+<div class="ntmsg" id="ntIphone" hidden><b>Add Settle to your home screen first</b><p>iPhone only shows notifications from apps on your home screen.</p>
+<ol class="ntsteps"><li>In Safari, press <b>Share</b>.</li><li>Choose <b>Add to Home Screen</b>.</li><li>Open Settle from your home screen and come back to this page.</li></ol></div>
+<div class="srow"><b id="nt7">Hide amounts on the lock screen</b><span class="s">Notifications say you were paid, not who paid or how much.</span><button class="tg ctl" role="switch" aria-checked="false" aria-labelledby="nt7"></button></div>
+</div>
 </div>
 </div>
 </section>
@@ -3115,13 +3251,15 @@ var SUBS={
 welcome:[["welcome","Welcome"],["link","Your link"],["anywhere","Paid from anywhere"],["cash","Cash out in seconds"]],
 pay:[["preview","Link preview"],["page","Payment page"],["page","Another coin","coin"],["page","Details hidden","hidden"],["page","Tier 1: no identity row","t1"],["bank","Bank transfer"],["waiting","Waiting"],["expired","Account closed"],["paid","Paid"]],
 arrive:[["lock","Notification"],["moment","In the app"]],
-home:[["home","Home"]],
+home:[["home","Home"],["home","After the first payment","card"]],
+share:[["share","Share"]],
+statement:[["month","A month"],["month","With an adjustment","adj"]],
 cashout:[["amount","Amount"],["amount","Over today's limit","limit"],["amount","Tier 2: add an ID document","limit3"],["amount","Tier 2, an ID missing","missing"],["review","Review"],["code","Code"],["done","Success"],["slow","Taking longer"],["slow","Then arrives","arrived"],["failed","Failure, or came back"]],
 send:[["pick","Who"],["pick","Unknown username","unknown"],["amount","Amount"],["amount","Over today's limit","limit"],["amount","Tier 2: add an ID document","limit3"],["amount","Tier 1, past Tier 2","skip"],["amount","Tier 2, an ID missing","missing"],["confirm","Confirm"],["confirm","Short of the cost","short"],["done","Sent"],["done","On its way","onway"],["checking","Checking"],["back","Back in balance"]],
 system:[]
 };
 var URLS={"welcome.welcome":"settleme.cash","welcome.link":"app.settleme.cash/start","welcome.anywhere":"app.settleme.cash/start","welcome.cash":"app.settleme.cash/start","pay.preview":"Messages","pay.page":"settleme.cash/ada?amount=400&note=Logo%20design","pay.paid":"settleme.cash/r/STL-4Q7K-2291",
-"arrive.lock":"app.settleme.cash","arrive.moment":"app.settleme.cash","home.home":"app.settleme.cash","cashout.amount":"app.settleme.cash/cash-out","cashout.review":"app.settleme.cash/cash-out",
+"arrive.lock":"app.settleme.cash","arrive.moment":"app.settleme.cash","home.home":"app.settleme.cash","share.share":"app.settleme.cash/share","statement.month":"app.settleme.cash/statements/2026-10","cashout.amount":"app.settleme.cash/cash-out","cashout.review":"app.settleme.cash/cash-out",
 "cashout.code":"app.settleme.cash/cash-out","cashout.done":"app.settleme.cash/cash-out","cashout.failed":"app.settleme.cash/cash-out",
 "send.pick":"app.settleme.cash/send","send.amount":"app.settleme.cash/send","send.confirm":"app.settleme.cash/send","send.done":"app.settleme.cash/send","send.checking":"app.settleme.cash/send","send.back":"app.settleme.cash/send"};
 var cur={screen:"welcome",sub:"welcome",st:""};
@@ -3148,17 +3286,17 @@ saveHash();
    on a laptop the list stays on beside the page, and Settings opens on Profile, so no pane is ever empty. */
 function layoutFrame(){var sc=cur.screen,sub=cur.sub,desk=device.classList.contains("desktop"),key=sc+"."+sub;
 var wallet=sc==="crypto"&&/^(list|add)$/.test(sub),split=sc==="settings"||wallet;
-device.classList.toggle("app",/^(home|request|cashout|send|settings|crypto|states)$/.test(sc)&&key!=="states.expired");
+device.classList.toggle("app",/^(home|share|statement|request|cashout|send|settings|crypto|states)$/.test(sc)&&key!=="states.expired");
 device.classList.toggle("signedout",/^(signup|signin|recover)$/.test(sc)||key==="states.expired");
 device.classList.toggle("split",split);
 var shown=desk&&key==="settings.index"?"settings.profile":key;
 $$(".view",screenEl).forEach(function(v){var ks=" "+v.dataset.view+" ",pane=ks===" settings.index "&&split&&desk;
 v.classList.toggle("on",pane||ks.indexOf(" "+shown+" ")>=0);v.classList.toggle("pane",pane);
-v.classList.toggle("mid",!split&&ks!==" request.status "&&ks!==" recover.notice ")});
+v.classList.toggle("mid",!split&&ks!==" request.status "&&ks!==" share.share "&&ks!==" recover.notice ")});
 var row=/^(verify|verified|tier3|tier3id|tier3sent)$/.test(sub)?"stVerRow":"";
 $$('[data-view="settings.index"] .nrow').forEach(function(r){var on=desk&&split&&(row?r.id===row:r.dataset.go===(wallet?"crypto:list":shown.replace(".",":")));
 if(on)r.setAttribute("aria-current","page");else r.removeAttribute("aria-current")});
-var at=sc==="states"?"home":sc==="crypto"?(wallet?"settings":"send"):sc;
+var at=/^(states|share|statement)$/.test(sc)?"home":sc==="crypto"?(wallet?"settings":"send"):sc;
 $$("[data-rail]").forEach(function(b){if(b.dataset.rail===at)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")})}
 /* the steps bar: subs are numbered; a state of a sub sits beside it, unnumbered */
 function paintSteps(){var screen=cur.screen,n=0,num=SUBS[screen].length>1&&!/^(settings|states)$/.test(screen);
@@ -3320,7 +3458,7 @@ balBtn.setAttribute("aria-label",m?"Balance hidden. Press to show.":"Your balanc
 $("#ngnEq").textContent=m?"Hidden":"About "+ngn(r2(BAL*RATE));
 $("#maskHint").textContent=m?"Tap to show":"Tap the number to hide it";
 });
-$("#shareAct").addEventListener("click",function(e){copy("https://settleme.cash/ada",e.currentTarget)});
+
 
 /* ---------- limits and the send cost (admin-set; sample values) ---------- */
 /* country config: ID names come from here, never from a component (Nigeria) */
@@ -3631,18 +3769,18 @@ APP SCREENS: sign up, sign in, request, receipt, settings, states
 Object.assign(SUBS,{
 signup:[["country","Country"],["bank","Bank account"],["email","Email"],["username","Username"],["code","Code"],["done","Done"]],
 signin:[["who","Account"],["code","Code"]],
-recover:[["start","Can't get your code?"],["start","Recovery off","off"],["start","Attempt timed out","expired"],["start","Too many requests","ip"],["bank","Bank account"],["bank","Bank doesn't know it","unresolved"],["bank","Couldn't check","unavailable"],["bank","Too many requests","ip"],["id","NIN or BVN"],["id","Doesn't match","nomatch"],["id","Last try","lasttry"],["id","Doesn't match, after a reload","reload"],["id","Attempt ended","dead"],["id","Couldn't check","unavailable"],["id","Can't check a NIN","off"],["id","Too many requests","ip"],["photo","Photo ID and selfie"],["photo","Photos taken","taken"],["photo","Sent for checking","sent"],["photo","Can't use them","unreadable"],["photo","Sent twice in a minute","wait"],["photo","Too many today","used"],["contact","New email or phone"],["contact","Back on this step (CONFLICT)","resumed"],["contact","Code","code"],["contact","Wrong code","wrong"],["contact","Code expired","expired"],["contact","Too many codes","codes"],["contact","Couldn't send","unsent"],["contact","Can't use that one","inuse"],["held","24-hour hold"],["held","Done, no session: sign in","signin"],["waiting","Checking your ID"],["waiting","Held for a person","person"],["waiting","After a reload","reload"],["notice","Notice to old contact"],["stop","Stop the change"],["notme","It wasn't me"],["notme","Already handled","used"],["notme","Link expired","expired"]],
+recover:[["start","Can't get your code?"],["start","Recovery off","off"],["start","Attempt timed out","expired"],["start","Too many requests","ip"],["bank","Bank account"],["bank","Bank doesn't know it","unresolved"],["bank","Couldn't check","unavailable"],["bank","Too many requests","ip"],["id","NIN or BVN"],["id","Doesn't match","nomatch"],["id","Last try","lasttry"],["id","Doesn't match, after a reload","reload"],["id","Attempt ended","dead"],["id","Couldn't check","unavailable"],["id","Can't check a NIN","off"],["id","Too many requests","ip"],["photo","Photo ID and selfie"],["photo","Photos taken","taken"],["photo","Sent for checking","sent"],["photo","Can't use them","unreadable"],["photo","Sent twice in a minute","wait"],["photo","Too many today","used"],["contact","New email or phone"],["contact","Back on this step (CONFLICT)","resumed"],["contact","Code","code"],["contact","Wrong code","wrong"],["contact","Code expired","expired"],["contact","Too many codes","codes"],["contact","Couldn't send","unsent"],["contact","Can't use that one","inuse"],["held","24-hour hold"],["held","Done, no session: sign in","signin"],["waiting","Checking your ID"],["waiting","Held for a person","person"],["waiting","After a reload","reload"],["notice","Notice to old contact"],["stop","Stop the change"],["notme","It wasn't me"],["notme","Already handled","used"],["notme","Link expired","expired"],["device","New sign-in: not me"],["device","Signed out","done"],["device","Already signed out","used"]],
 request:[["amount","Amount"],["amount","Ask someone on Settle","ask"],["amount","Unknown username","unknown"],["link","Link"],["status","Sent and for you"],["status","Paid","paid"],["status","Not now","notnow"]],
 receipt:[["receipt","Public receipt"]],
 crypto:[["list","Addresses"],["list","No addresses yet","empty"],["add","Add an address"],["add","Checking","check"],["add","Code","code"],["add","Added","added"],["add","We can't send to it","refused"],["add","Couldn't check","unchecked"],["add","Someone on Settle","onsettle"],["amount","Amount"],["amount","Over today's limit","limit"],["amount","An ID missing","missing"],["confirm","Confirm"],["confirm","Address blocked","blocked"],["confirm","Couldn't check","unchecked"],["code","Code"],["done","Sent"],["done","On its way","onway"],["checking","Checking"],["back","Back in balance"]],
-settings:[["index","Settings"],["index","At Tier 2","t2"],["index","Crypto at Tier 1","tier"],["index","Withdrawals off","wdoff"],["profile","Profile"],["banks","Bank accounts"],["auto","Cash out"],["notify","Notifications"],["security","Security"],["limits","Limits"],["limits","At Tier 2","t3"],["limits","Tier 3 being checked","t3sent"],["limits","Tier 3 off","t3off"],
+settings:[["index","Settings"],["index","At Tier 2","t2"],["index","Crypto at Tier 1","tier"],["index","Withdrawals off","wdoff"],["profile","Profile"],["banks","Bank accounts"],["auto","Cash out"],["notify","Notifications"],["notify","On","on"],["notify","Blocked","blocked"],["notify","iPhone, in Safari","iphone"],["notify","No device section","none"],["security","Security"],["limits","Limits"],["limits","At Tier 2","t3"],["limits","Tier 3 being checked","t3sent"],["limits","Tier 3 off","t3off"],
 ["verify","Tier 2: NIN and BVN"],["verify","NIN only (BVN step off)","ninonly"],["verify","Name doesn't match","nomatch"],["verify","Name doesn't match, Tier 3 on","nomatch3"],["verify","BVN is someone else's","other"],["verify","Not the one on file","held"],["verify","Number not found","notfound"],["verify","Already in use","inuse"],["verify","Couldn't check","unchecked"],["verify","Couldn't check, no field","screen"],["verify","A step switched off","offkind"],["verify","Can't check (no idKinds)","off"],["verify","Tier 2 off","tieroff"],["verify","Already checking","inreview"],["verify","Today's tries used","tries"],["verify","Checks used","budget"],["verify","Wait a minute","busy"],["verify","Too many requests","ip"],["verify","Numbers mistyped","invalid"],["verify","Checking","review"],["verify","Add your BVN","missing"],["verify","Add your NIN","missingnin"],["verify","Add your NIN and BVN","missingboth"],["verify","NIN saved, add BVN","more"],
 ["verified","Verified"],["verified","Back to the flow","back"],["verified","Tier 3","t3"],["tier3","Tier 3: address"],["tier3","Address missing","invalid"],["tier3id","Tier 3: ID and selfie"],["tier3id","Add your BVN first","required"],["tier3id","Photos too big","upload"],["tier3id","Can't use them","unreadable"],["tier3id","Three today","used"],["tier3id","Wait half a minute","busy"],["tier3id","Already checking","inreview"],["tier3id","Tier 3 off","tieroff"],["tier3id","Couldn't send","unavailable"],["tier3sent","Tier 3: checking"],["recovery","Recovery"],["recovery","An ID missing","missing"],["privacy","Privacy"],["delete","Delete account"]],
 states:[["empty","Empty home"],["loading","Loading"],["offline","Offline"],["delayed","Cash outs delayed"],["hold","Recovery hold"],["hold","Held, no end time","notime"],["frozen","Frozen"],["paused","Sending paused"],["paused","Cash-outs paused","payouts"],["paused","Both paused","both"],["field","Field error"],["confirm","Confirm"],["toast","Toast"],["expired","Signed out"]]
 });
 (function(){var k,s;for(k in SUBS)if(/^(signup|signin|request|receipt|settings|states|crypto)$/.test(k))SUBS[k].forEach(function(x){s=k+"."+x[0];
 URLS[s]=k==="crypto"?"app.settleme.cash/settings/wallets":k==="signup"?"app.settleme.cash/start":k==="signin"?"app.settleme.cash/sign-in":k==="request"?"app.settleme.cash/request":k==="receipt"?"settleme.cash/r/STL-4Q7K-2291":k==="settings"?"app.settleme.cash/settings"+(x[0]==="index"?"":"/"+x[0]):x[0]==="expired"?"app.settleme.cash/sign-in":"app.settleme.cash"})})();
-SUBS.recover.forEach(function(x){URLS["recover."+x[0]]=x[0]==="notice"?"Mail":/^(notme|stop)$/.test(x[0])?"settleme.cash/not-me?t=kX3v···WxEy":"app.settleme.cash/recover"});
+SUBS.recover.forEach(function(x){URLS["recover."+x[0]]=x[0]==="device"?"app.settleme.cash/not-me/device?t=kX3v···WxEy":x[0]==="notice"?"Mail":/^(notme|stop)$/.test(x[0])?"settleme.cash/not-me?t=kX3v···WxEy":"app.settleme.cash/recover"});
 ["tier3","tier3id","tier3sent"].forEach(function(k){URLS["settings."+k]="app.settleme.cash/settings/verify"});
 ["bank","waiting","expired"].forEach(function(k){URLS["pay."+k]=URLS["pay.page"]});URLS["cashout.slow"]=URLS["cashout.done"];
 
@@ -4392,7 +4530,24 @@ $("#idx").innerHTML=h}
 buildIndex();
 
 /* ---------- hooks ---------- */
+/* notifications: what this browser can do decides what the device row says */
+var NTS={off:"Get a notification when money arrives.",on:"You'll get a notification when money arrives."};
+function ntPaint(k){$("#ntDev").hidden=k==="none";$("#ntRow").hidden=k==="blocked"||k==="iphone";$("#ntBlocked").hidden=k!=="blocked";$("#ntIphone").hidden=k!=="iphone";
+$("#ntTg").setAttribute("aria-checked",k==="on"?"true":"false");$("#ntRowS").textContent=NTS[k==="on"?"on":"off"]}
+$("#ntTg").addEventListener("click",function(){later(function(){$("#ntRowS").textContent=NTS[$("#ntTg").getAttribute("aria-checked")==="true"?"on":"off"]},0)});
+$("#ntCardOn").addEventListener("click",function(){$("#ntCard").hidden=true;dtoast("Notifications are on for this device.")});
+$("#ntCardNo").addEventListener("click",function(){$("#ntCard").hidden=true});
+function ndPaint(k){$("#ndAsk").hidden=k!=="ask";$("#ndDone").hidden=k!=="done";$("#ndUsed").hidden=k!=="used"}
+$("#ndGo").addEventListener("click",function(){ndPaint("done")});
+function stPaint(adj){$("#stAdj").hidden=!adj;$("#stClose").textContent=$("#stClose2").textContent=adj?"$1,858.45":"$1,848.45"}
+$("#stPrint").addEventListener("click",function(){dtoast("Opens your browser's print window.")});
+$("#shGo").addEventListener("click",function(){dtoast("Opens your phone's share sheet.")});
+$$("[data-save]").forEach(function(b){b.addEventListener("click",function(){dtoast("Saved.")})});
 Object.assign(HOOKS,{
+"home.home":function(){$("#ntCard").hidden=true},
+"statement.month":function(){stPaint(false)},
+"settings.notify":function(){ntPaint("off")},
+"recover.device":function(){ndPaint("ask")},
 "signup.country":function(){renderCountries()},
 "signup.bank":function(){var add=bankMode==="add";bankMode="signup";suBankView.classList.toggle("add",add);
 if(add)suBank.set("", "");else suBank.set(SU.bank,SU.acct,true);
@@ -4445,6 +4600,14 @@ resendTimer($("#suResend"),function(){dtoast("Sent again. Check your email.")})}
 
 /* deep-linkable states: #screen.sub.frame.theme.state */
 var STATE={
+"home.home.card":function(){$("#ntCard").hidden=false},
+"statement.month.adj":function(){stPaint(true)},
+"settings.notify.on":function(){ntPaint("on")},
+"settings.notify.blocked":function(){ntPaint("blocked")},
+"settings.notify.iphone":function(){ntPaint("iphone")},
+"settings.notify.none":function(){ntPaint("none")},
+"recover.device.done":function(){ndPaint("done")},
+"recover.device.used":function(){ndPaint("used")},
 "signup.country.ghana":function(){SU.country="gh";renderCountries()},
 "signup.bank.resolved":function(){suBank.set("Kuda",ADA_AC,true)},
 "signup.bank.error":function(){suBank.set("Kuda",WRONG,true)},

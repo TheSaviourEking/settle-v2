@@ -176,3 +176,20 @@ export async function entryKinds(h: Harness, payoutId: string): Promise<string[]
   const rows = await h.t.owner<{ kind: string }[]>`select kind from journal_entries where idempotency_key like ${`payout:${payoutId}:%`} order by kind`;
   return rows.map((r) => r.kind);
 }
+
+/** A credited deposit as the observer records one: its journal entry and its row, together. Returns the row's id. */
+export async function seedCreditedDeposit(h: Harness, to: { userId: string; address: string; providerAccountId: string }, amount: Usd, now: Date): Promise<string> {
+  const id = newId();
+  const txHash = `0x${randomBytes(32).toString("hex")}`;
+  await h.deps().uow.run(async (r) => {
+    await r.ledger.ensureAccount(holder("fake", to.providerAccountId, "USDC"), "holder");
+    await r.ledger.ensureAccount(userAvailable(to.userId), "user_available");
+    const entry = depositEntry({ userId: to.userId, provider: "fake", providerAccountId: to.providerAccountId, asset: "USDC", chain: "base", txHash, logIndex: 0, amount });
+    await r.ledger.post(entry);
+    await r.deposits.insertDeposit({
+      id, chain: "base", txHash, logIndex: 0, userId: to.userId, toAddress: to.address, tokenContract: `0x${"c".repeat(40)}`,
+      asset: "USDC", rawAmount: amount, amount, status: "credited", entryKey: entry.idempotencyKey, createdAt: now,
+    });
+  });
+  return id;
+}

@@ -53,6 +53,8 @@ services:
     environment:
       SETTLE_ENV: local
       TRUST_PROXY: "true"
+      WEB_ORIGIN: https://app.localhost
+      SITE_ORIGIN: https://localhost
     networks:
       default:
         aliases: [admin-api-staging]

@@ -1,4 +1,5 @@
-import { newId, renderNotification } from "@settle/contracts";
+import { newId, parseUsd, renderNotification } from "@settle/contracts";
+import { userAvailable } from "@settle/domain";
 import { FixedClock } from "@settle/fakes";
 import type { OutboxMessage } from "@settle/persistence";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -6,6 +7,8 @@ import { runOutboxOnce } from "../loops/outbox.js";
 import { EMAIL, enqueue, outboxRows, seedUser, useWorker } from "../testing/harness.js";
 import { seedConfig, seedPayout, setFlags } from "../testing/payouts.js";
 import { notifyCompliance } from "./notifyCompliance.js";
+
+const ORIGINS = { app: "https://app.settle.test", site: "https://settle.test" };
 
 const h = useWorker();
 const NOW = new Date("2026-12-08T13:14:00Z");
@@ -28,8 +31,8 @@ describe("notify.compliance", () => {
     expect(await notifyCompliance(h.deps({ clock: new FixedClock(NOW) }), msg(payload))).toEqual({ do: "complete" });
     const sent = await sentOf("identity_verified");
     expect(sent.map((m) => [m.channel, m.to])).toEqual([["email", EMAIL]]);
-    expect(sent[0]?.data).toEqual({ tier: "2", dailyUsd: "2,000", nextDailyUsd: "", idName: "BVN", verifiedAt: NOW.toISOString(), url: "http://localhost:3000" });
-    const r = renderNotification("identity_verified", sent[0]?.data ?? {});
+    expect(sent[0]?.data).toEqual({ username: "ada", tier: "2", dailyUsd: "2,000", nextDailyUsd: "", idName: "BVN", verifiedAt: NOW.toISOString(), url: "http://localhost:3000" });
+    const r = renderNotification("identity_verified", sent[0]?.data ?? {}, ORIGINS);
     expect(r.subject).toBe("You're verified. Your limit is now $2,000 a day");
     expect(r.text).toContain("Your BVN matched");
     expect(r.text).toContain("14:14 on 8 Dec 2026, Lagos time");
@@ -57,7 +60,7 @@ describe("notify.compliance", () => {
     expect(await notifyCompliance(h.deps(), msg({ template: "verification_review", userId, checkId: newId(), refused: true }))).toEqual({ do: "complete" });
     const sent = await sentOf("verification_review");
     expect(sent.at(-1)?.data).toEqual({ refused: "true", refusedKind: "document" });
-    expect(renderNotification("verification_review", sent.at(-1)?.data ?? {}).subject).toMatch(/couldn't verify/i);
+    expect(renderNotification("verification_review", sent.at(-1)?.data ?? {}, ORIGINS).subject).toMatch(/couldn't verify/i);
   });
 
   it("a refused payload without refusedKind renders the document variant", async () => {
@@ -66,7 +69,7 @@ describe("notify.compliance", () => {
     await notifyCompliance(h.deps(), msg({ template: "verification_review", userId, checkId: newId(), refused: true }));
     const [m] = await sentOf("verification_review");
     expect(m?.data).toEqual({ refused: "true", refusedKind: "document" });
-    expect(renderNotification("verification_review", m?.data ?? {}).text).toMatch(/photo/i);
+    expect(renderNotification("verification_review", m?.data ?? {}, ORIGINS).text).toMatch(/photo/i);
   });
 
   it("a refused payload names its kind: an ID, or a NIN and BVN pair", async () => {
@@ -78,7 +81,7 @@ describe("notify.compliance", () => {
       const [m] = await sentOf("verification_review");
       // A pair's refusal names both IDs, from the country config.
       expect(m?.data).toEqual(refusedKind === "id_pair" ? { refused: "true", refusedKind, ninLabel: "NIN", bvnLabel: "BVN" } : { refused: "true", refusedKind });
-      const text = renderNotification("verification_review", m?.data ?? {}).text;
+      const text = renderNotification("verification_review", m?.data ?? {}, ORIGINS).text;
       expect(text).not.toMatch(/photo/i);
       if (refusedKind === "id_pair") expect(text).toContain("We couldn't confirm that your BVN belongs to the person on your NIN");
     }
@@ -90,7 +93,7 @@ describe("notify.compliance", () => {
     expect(await notifyCompliance(h.deps(), msg({ template: "identity_verified", userId, checkId: newId(), kind: "nin_bvn", tier: 2, verifiedAt: NOW.toISOString() }))).toEqual({ do: "complete" });
     const [m] = await sentOf("identity_verified");
     expect(m?.data).toMatchObject({ idName: "NIN and BVN" });
-    expect(renderNotification("identity_verified", m?.data ?? {}).text).toContain("NIN and BVN");
+    expect(renderNotification("identity_verified", m?.data ?? {}, ORIGINS).text).toContain("NIN and BVN");
   });
 
   it("limit_reached shows today's total, the balance and the tier to verify for, on the same Lagos day", async () => {
@@ -113,9 +116,37 @@ describe("notify.compliance", () => {
       nextAsk: "Verify your NIN and BVN",
       verifyUrl: "http://localhost:3000/settings/verify",
     });
-    const r = renderNotification("limit_reached", m?.data ?? {});
+    const r = renderNotification("limit_reached", m?.data ?? {}, ORIGINS);
     expect(r.html).toContain("<strong>$2,000 a day</strong>");
-    expect(r.text).toContain("Verify your NIN and BVN");
+    expect(r.html).toContain("Verify your NIN and BVN");
+  });
+
+  it("limit_reached queued by a refusal below the limit says so; at the limit it says the limit was reached", async () => {
+    await seedConfig(h);
+    const clock = new FixedClock(NOW);
+    const p = await seedPayout(h, clock, { amount: "199.99", credit: "300.00" });
+    await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }));
+    const [below] = await sentOf("limit_reached");
+    expect(below?.data).toMatchObject({ under: "true", moved: "199.99", tier: "1", t1: "200" });
+    expect(renderNotification("limit_reached", below?.data ?? {}, ORIGINS).subject).toBe("That would go over today's limit");
+    // The same day's money out, against a limit it equals exactly.
+    await h.t.owner`update payouts set amount_usd = ${parseUsd("200.00").toString()} where user_id = ${p.userId}`;
+    await mark();
+    await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }));
+    const [at] = await sentOf("limit_reached");
+    expect(at?.data).not.toHaveProperty("under");
+    expect(renderNotification("limit_reached", at?.data ?? {}, ORIGINS).subject).toBe("You've reached today's limit");
+  });
+
+  it("limit_reached with nothing moved today does not say the limit was reached", async () => {
+    await seedConfig(h);
+    const userId = await seedUser(h);
+    // Sign-up opens the balance account; `seedUser` does not.
+    await h.deps().uow.run((r) => r.ledger.ensureAccount(userAvailable(userId), "user_available"));
+    await notifyCompliance(h.deps({ clock: new FixedClock(NOW) }), msg({ template: "limit_reached", userId, day: "2026-12-08" }));
+    const [m] = await sentOf("limit_reached");
+    expect(m?.data).toMatchObject({ under: "true", moved: "0.00" });
+    expect(renderNotification("limit_reached", m?.data ?? {}, ORIGINS).text).toContain("You haven't moved any money today, and your limit is $200 a day.");
   });
 
   it("limit_reached names the IDs Tier 2 asks for", async () => {
@@ -132,7 +163,7 @@ describe("notify.compliance", () => {
       await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }));
       const [m] = await sentOf("limit_reached");
       expect(m?.data).toMatchObject({ idNames, nextAsk: `Verify your ${idNames}` });
-      expect(renderNotification("limit_reached", m?.data ?? {}).text).toContain(`Verify your ${idNames}`);
+      expect(renderNotification("limit_reached", m?.data ?? {}, ORIGINS).html).toContain(`Verify your ${idNames}`);
     }
   });
 
@@ -141,20 +172,22 @@ describe("notify.compliance", () => {
     const clock = new FixedClock(NOW);
     const p = await seedPayout(h, clock, { amount: "200.00", credit: "300.00" });
     await h.t.owner`update users set tier = 2 where id = ${p.userId}`;
+    // At Tier 2's daily limit.
+    await h.t.owner`update payouts set amount_usd = ${parseUsd("2000.00").toString()} where user_id = ${p.userId}`;
     const holds = (kind: "nin" | "bvn", number: string) => h.deps().uow.run((r) => r.compliance.setIdNumber(p.userId, kind, number, NOW));
     await holds("nin", "12345678902");
     // A NIN only, with the flag on: Tier 3 waits for the BVN, so nothing is asked.
     await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }));
     const [missing] = await sentOf("limit_reached");
     expect(missing?.data).toMatchObject({ tier: "2", nextTier: "", nextAsk: "" });
-    expect(renderNotification("limit_reached", missing?.data ?? {}).html).not.toContain("Raise my limit");
+    expect(renderNotification("limit_reached", missing?.data ?? {}, ORIGINS).html).not.toContain("Raise my limit");
     // Both IDs: the next ask is the document.
     await holds("bvn", "22345678901");
     await mark();
     await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }));
     const [both] = await sentOf("limit_reached");
     expect(both?.data).toMatchObject({ tier: "2", nextTier: "3", nextAsk: "Add an ID document" });
-    expect(renderNotification("limit_reached", both?.data ?? {}).text).toContain("Add an ID document");
+    expect(renderNotification("limit_reached", both?.data ?? {}, ORIGINS).html).toContain("Your money is safe. Add an ID document to raise it to");
   });
 
   it("limit_reached offers no next tier when the next tier is switched off", async () => {
@@ -164,7 +197,7 @@ describe("notify.compliance", () => {
     await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }));
     const [m] = await sentOf("limit_reached");
     expect(m?.data["nextTier"]).toBe("");
-    expect(renderNotification("limit_reached", m?.data ?? {}).html).not.toContain("Raise my limit");
+    expect(renderNotification("limit_reached", m?.data ?? {}, ORIGINS).html).not.toContain("Raise my limit");
   });
 
   it("a limit_reached for a Lagos day that has ended is not sent: the limit has reset", async () => {

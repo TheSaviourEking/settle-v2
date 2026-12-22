@@ -10,6 +10,8 @@ import { payoutDeps, payoutFakes, seedConfig, type PayoutFakes } from "../testin
 import { seedSend, transfer, transferMsg } from "../testing/transfers.js";
 import { transferSend } from "./transferSend.js";
 
+const ORIGINS = { app: "https://app.settle.test", site: "https://settle.test" };
+
 const h = useWorker();
 let clock: FixedClock;
 let fakes: PayoutFakes;
@@ -85,10 +87,10 @@ describe("transfer.send", () => {
     const [m] = mail;
     if (!m) throw new Error("no mail");
     expect(m.template).toBe("payment_received");
-    const rendered = renderNotification(m.template, m.data);
+    const rendered = renderNotification(m.template, m.data, ORIGINS);
     expect(rendered.subject).toBe("Ada Okafor sent you $50.00");
-    expect(rendered.text).toContain("For Second shooter, Saturday. It's in your balance now.");
-    expect(rendered.text).toContain(`Receipt ${s.serial}.`);
+    expect(rendered.html).toContain('<span style="display:none">For Second shooter, Saturday. It&#39;s in your balance now.</span>');
+    expect(rendered.text).toContain(`Receipt: ${s.serial}`);
 
     await createTransferPoll(deps)();
     expect((await transfer(h, s.transferId)).state).toBe("completed");

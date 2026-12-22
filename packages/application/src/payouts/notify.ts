@@ -48,8 +48,10 @@ function bankParts(label: string): { bank: string; last4: string } {
 
 function dataFor(kind: CashoutKind, p: PayoutRecord, webOrigin: string): Record<string, string> {
   const { bank, last4 } = bankParts(p.bankLabel);
-  if (kind === "slow") return { ngnNet: bare(formatNgn(p.ngnNetKobo)), bank, last4 };
-  if (kind === "returned") return { amount: bare(formatUsd(p.amountUsd)), bank, last4, retryUrl: `${webOrigin}/cash-out` };
+  const startedAt = p.createdAt.toISOString();
+  if (kind === "slow") return { ngnNet: bare(formatNgn(p.ngnNetKobo)), bank, last4, startedAt };
+  // A returned payout changes no more, so its last change is when the money came back.
+  if (kind === "returned") return { amount: bare(formatUsd(p.amountUsd)), bank, last4, startedAt, returnedAt: p.updatedAt.toISOString(), retryUrl: `${webOrigin}/cash-out` };
   const end = p.completedAt ?? p.updatedAt;
   const got = bare(formatNgn(p.ngnOutKobo ?? p.ngnNetKobo));
   return {
@@ -62,6 +64,8 @@ function dataFor(kind: CashoutKind, p: PayoutRecord, webOrigin: string): Record<
     feePercent: percentOfBps(p.feeBps),
     fee: bare(formatNgn(mulUsdRate(p.feeUsd, p.effectiveRate))),
     got,
+    serial: p.serial,
+    arrivedAt: end.toISOString(),
   };
 }
 

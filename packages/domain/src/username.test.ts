@@ -18,4 +18,13 @@ describe("validateUsername", () => {
       expect(validateUsername(r).ok).toBe(false);
     }
   });
+  it("keeps the image paths free: /og and /m can never be a person's page", () => {
+    for (const path of ["og", "m"]) expect(validateUsername(path).ok).toBe(false);
+  });
+});
+
+describe("app pages added later", () => {
+  it("share and statements are reserved usernames", () => {
+    for (const name of ["share", "statements", "SHARE"]) expect(validateUsername(name)).toEqual({ ok: false, code: "USERNAME_INVALID" });
+  });
 });

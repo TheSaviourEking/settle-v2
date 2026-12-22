@@ -6,6 +6,7 @@ import type { Notifier } from "@settle/ports";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { useApi } from "../testing/harness.js";
+import { HOSTS, providerFetch } from "../testing/providerFetch.js";
 import { composeAdmin, type ComposedAdmin } from "./compose.js";
 
 /**
@@ -86,6 +87,33 @@ describe("composeAdmin", () => {
       const res = await post(admin, origin, "/v1/join/verify", { token, challengeId: opened.challengeId, response: REG.response });
       expect(res.status).not.toBe(200);
       expect(await api.t.owner`select 1 from admins where email = 'owner2@settle.test' and status = 'active'`).toHaveLength(0);
+    } finally {
+      await admin.close();
+    }
+  });
+
+  it("emails through ZeptoMail with the site's and the app's addresses in the message", async () => {
+    const env = loadAdminEnv({
+      NODE_ENV: "test",
+      SETTLE_ENV: "ci",
+      EMAIL_PROVIDER: "zeptomail",
+      ZEPTOMAIL_TOKEN: "synthetic-zepto-token",
+      ZEPTOMAIL_HOST: HOSTS.zepto,
+      ZEPTOMAIL_FROM_EMAIL: "no-reply@settle.test",
+      DATABASE_ADMIN_URL: "postgres://unused:unused@localhost:1/unused",
+      ADMIN_ORIGIN: REG.origin,
+      ADMIN_RP_ID: REG.rpId,
+      SITE_ORIGIN: "https://public.settle.test",
+      TRUST_PROXY: "true",
+    });
+    const p = providerFetch();
+    const admin = await composeAdmin(env, { db: api.t.adminDb, logger: quiet, fetch: p.fetch });
+    try {
+      const data = { inviter: "Ada", role: "Support", link: `${env.adminOrigin}/join#t=abc` };
+      expect((await admin.services.notifier.send({ channel: "email", to: "new@settle.test", template: "admin_invite", data })).kind).toBe("ok");
+      const mail = p.calls.find((c) => c.host === HOSTS.zepto)?.body ?? "";
+      expect(mail).toContain("https://public.settle.test/m/settle.png");
+      expect(mail).toContain(`${env.adminOrigin}/join#t=abc`);
     } finally {
       await admin.close();
     }
