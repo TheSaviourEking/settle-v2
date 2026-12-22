@@ -30,8 +30,8 @@ export type Block =
 const REASONS = {
   money: "You get emails about money in and out so nothing moves without you knowing. They can't be turned off.",
   security: "Security emails can't be turned off.",
-  limits: "You get limit emails so a payment is never turned away without you knowing. Turn them off in Settings, Notifications.",
-  account: "You asked to sign in with this email address.",
+  limits: "You get limit emails so a payment is never turned away without you knowing.",
+  account: "Someone asked for a Settle code for this email address.",
   statement: "You get this on the 1st of each month.",
 } as const;
 
@@ -81,6 +81,18 @@ function mark(site: string, seed: string, size: number, alt: string, ring: boole
   return img("l") + img("d");
 }
 
+/** The width of a figure's line on a 320px screen, and how much of its size one full character takes, on the generous side. */
+const FIGURE_WIDTH = 198;
+const FIGURE_EM = 0.6;
+
+/**
+ * A figure cannot wrap, and there is no narrow-screen rule to shrink it: a long one is set smaller here, by its character
+ * count. The symbol and the cents count at their own .36em.
+ */
+function figureSize(size: number, whole: string, small: string): number {
+  return Math.min(size, Math.floor(FIGURE_WIDTH / ((whole.length + 0.36 * small.length) * FIGURE_EM)));
+}
+
 type Part = { html: string; text: string };
 
 const lines = (rows: Row[]): string => rows.map(([k, v]) => `${k}: ${v}`).join("\n");
@@ -105,11 +117,12 @@ function renderBlock(b: Block, site: string, first: boolean): Part {
     case "figure": {
       const dot = b.value.lastIndexOf(".");
       const [whole, cents] = dot < 0 ? [b.value, ""] : [b.value.slice(0, dot), b.value.slice(dot)];
+      const fitted = figureSize(b.size, whole, b.symbol + cents);
       const small = (s: string, margin: string): string =>
         `<span class="ink2" style="font-size:.36em;font-weight:300;color:${LIGHT.ink2};vertical-align:1.2em;letter-spacing:0;${margin}">${esc(s)}</span>`;
       return {
         text: `${b.symbol}${b.value}`,
-        html: `<div class="ink" style="${FONT};font-size:${b.size}px;font-weight:200;letter-spacing:-.04em;line-height:1.05;color:${LIGHT.ink};white-space:nowrap">${small(b.symbol, "margin-right:.06em")}${esc(whole)}${cents ? small(cents, "margin-left:.04em") : ""}</div>`,
+        html: `<div class="ink" style="${FONT};font-size:${fitted}px;font-weight:200;letter-spacing:-.04em;line-height:1.05;color:${LIGHT.ink};white-space:nowrap">${small(b.symbol, "margin-right:.06em")}${esc(whole)}${cents ? small(cents, "margin-left:.04em") : ""}</div>`,
       };
     }
     case "code":

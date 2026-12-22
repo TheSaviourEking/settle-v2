@@ -89,10 +89,32 @@ describe("every template on the shell", () => {
     for (const t of ["withdraw_address_added", "identity_verified", "verification_review", "contact_changed", "recovery_complete", "account_frozen"] as const) {
       expect(foot(t), t).toContain(security);
     }
-    expect(foot("limit_reached")).toContain("You get limit emails so a payment is never turned away without you knowing. Turn them off in Settings, Notifications.");
-    expect(foot("sign_in_code")).toContain("You asked to sign in with this email address.");
+    expect(foot("limit_reached")).toContain("You get limit emails so a payment is never turned away without you knowing.");
+    expect(foot("limit_reached")).not.toContain("Settings, Notifications");
+    expect(foot("sign_in_code")).toContain("Someone asked for a Settle code for this email address.");
+    expect(foot("step_up_code")).toContain("Someone asked for a Settle code for this email address.");
     // A request can be switched off and an invite is not about an account yet: neither claims a reason.
     for (const t of ["request_received", "admin_invite"] as const) expect(foot(t), t).not.toMatch(/turned off|You get|You asked/);
+  });
+
+  it("keeps one-time links out of the inbox preview", () => {
+    const preheader = (html: string) => /<span style="display:none">([^<]*)<\/span>/.exec(html)?.[1] ?? "";
+    /** What a client can quote from the message: the markup and its attributes gone. */
+    const words = (html: string) => html.replace(/<style>[\s\S]*?<\/style>/, "").replace(/<[^>]*>/g, " ");
+    for (const [template, data, url, token] of [
+      ["admin_invite", SAMPLES.admin_invite[0], "https://admin.example.test/join#t=abc", "t=abc"],
+      ["contact_changed", SAMPLES.contact_changed[0], `${STAGING.app}/not-me?t=TKN_abc-123`, "TKN_abc-123"],
+    ] as const) {
+      const r = renderNotification(template, data ?? {}, STAGING);
+      expect(preheader(r.html), template).not.toBe("");
+      for (const secret of [url, token]) {
+        expect(preheader(r.html), template).not.toContain(secret);
+        expect(words(r.html), template).not.toContain(secret);
+      }
+      expect(buttons(r.html), template).toBe(1);
+      expect(hrefs(r.html), template).toContain(url);
+      expect(r.text, template).toContain(url);
+    }
   });
 
   it("user text is escaped and never becomes a link", () => {
@@ -161,6 +183,19 @@ describe("emailShell blocks", () => {
     expect(out.html).toContain("<strong>$1,648.50</strong>");
     expect(out.html).not.toContain("<strong>Hans");
     expect(out.html).toMatch(/>₦<\/span>566,696<span[^>]*>\.00<\/span>/);
+  });
+
+  it("steps a long amount down to fit a 320px screen, at either size", () => {
+    const sizeOf = (symbol: string, value: string, size: 56 | 64) => {
+      const { html } = emailShell({ origins: STAGING, subject: "s", pre: "p", blocks: [{ kind: "figure", symbol, value, size }] });
+      return Number(/font-size:(\d+)px;font-weight:200;letter-spacing:-\.04em/.exec(html)?.[1]);
+    };
+    for (const size of [56, 64] as const) {
+      expect(sizeOf("$", "400.00", size)).toBe(size);
+      expect(sizeOf("₦", "566,696.00", size)).toBe(39);
+      expect(sizeOf("₦", "14,166,740.00", size)).toBe(28);
+      expect(sizeOf("$", "1,000,000.00", size)).toBe(31);
+    }
   });
 
   it("draws Marks from the site at twice their size, each with a hidden dark twin and alt text naming whose it is", () => {

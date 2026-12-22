@@ -201,8 +201,13 @@ function renderAccountFrozen(origins: MessageOrigins): RenderedNotification {
 function renderAdminInvite(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
   const d = (k: string): string => data[k] ?? "";
   const subject = "You're invited to Settle Admin";
-  const line = `${d("inviter")} invited you to Settle Admin as ${d("role")}. Create your passkey within 48 hours: ${d("link")}. If you weren't expecting this, you can ignore this email.`;
-  return email(origins, undefined, { subject, pre: line });
+  // The link signs someone in, so it is only behind the button: an inbox or lock screen previews the words.
+  return email(origins, undefined, {
+    subject,
+    pre: `${d("inviter")} invited you to Settle Admin as ${d("role")}.`,
+    lines: ["Create your passkey within 48 hours. If you weren't expecting this, you can ignore this email."],
+    button: { label: "Create your passkey", url: d("link") },
+  });
 }
 
 function renderCashout(template: "cashout_done" | "cashout_slow" | "cashout_returned", data: Record<string, string>, origins: MessageOrigins): RenderedNotification {

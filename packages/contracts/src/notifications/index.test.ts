@@ -306,7 +306,7 @@ describe("admin_invite", () => {
     const r = renderNotification("admin_invite", { inviter: "Ada", role: "Operations", link: "https://admin.settleme.cash/invite/abc" });
     expect(r.subject).toBe("You're invited to Settle Admin");
     expect(r.text).toBe(
-      "You're invited to Settle Admin\n\nAda invited you to Settle Admin as Operations. Create your passkey within 48 hours: https://admin.settleme.cash/invite/abc. If you weren't expecting this, you can ignore this email.\n\nSettle will never ask for your sign-in code. https://settle.test",
+      "You're invited to Settle Admin\n\nAda invited you to Settle Admin as Operations.\n\nCreate your passkey within 48 hours. If you weren't expecting this, you can ignore this email.\n\nCreate your passkey: https://admin.settleme.cash/invite/abc\n\nSettle will never ask for your sign-in code. https://settle.test",
     );
     expect(r.html).toContain("https://admin.settleme.cash/invite/abc");
     expect(r.sms).toBe("");
