@@ -346,6 +346,28 @@ describe("recovery routes", () => {
   });
 });
 
+describe("push on a browser that recovers an account", () => {
+  it("removes the devices of whoever was signed in there before", async () => {
+    await signUpUser(api, "ada");
+    // Bob needs a bank account of his own: two people on one account leave recovery unable to tell which is Ada.
+    const bob = await signUpUser(api, "bob", "bob@example.com", "0800000001");
+    await api.t.owner`insert into push_subscriptions (id, user_id, session_id, endpoint, p256dh, auth, created_at)
+      select gen_random_uuid(), user_id, id, 'https://fcm.googleapis.com/fcm/send/bobs-browser', 'k', 'a', now() from sessions where user_id = ${bob.userId}`;
+    expect(await api.t.owner`select 1 from push_subscriptions`).toHaveLength(1);
+
+    await knowAdaNin(api);
+    const { token } = await startRecovery(api);
+    await recoveryStep(api, token, "bank", { bankCode: "058", accountNumber: "0123456789" });
+    await recoveryStep(api, token, "identity", { kind: "nin", number: ADA_NIN });
+    await recoveryStep(api, token, "contact", { contact: NEW_EMAIL });
+    const code = await api.composed.services.fakes?.notifier.lastCode(NEW_EMAIL);
+    // Ada finishes on the browser Bob is still signed in to.
+    const res = await api.call("POST", "/v1/recovery/verify", { json: { code }, headers: { cookie: `settle_recovery=${token}; settle_session=${bob.token}` }, ip: freshIp() });
+    expect(cookieOf(res)).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(await api.t.owner`select 1 from push_subscriptions`).toHaveLength(0);
+  });
+});
+
 describe("logging", () => {
   it("verify, recovery and not-me bodies are never logged", async () => {
     const ada = await signUpUser(api, "ada");
