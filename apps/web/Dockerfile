@@ -20,5 +20,7 @@ WORKDIR /repo
 COPY --from=build --chown=node:node /repo/apps/web/.next/standalone ./
 COPY --from=build --chown=node:node /repo/apps/web/.next/static ./apps/web/.next/static
 COPY --from=build --chown=node:node /repo/apps/web/app/fonts ./apps/web/app/fonts
+# The service worker and the icons: standalone output leaves public/ out.
+COPY --from=build --chown=node:node /repo/apps/web/public ./apps/web/public
 USER node
 CMD ["node", "apps/web/server.js"]

@@ -88,7 +88,12 @@ What Phase 9 builds differs from settle-comms.html here. The plan's decisions D1
 - **Push** means browser push for now. On iPhone it needs Settle on the home screen, and the settings page says so. The mobile app's push comes later.
 - **Money and security messages always go, at once.** Push is extra. There is no "email if push isn't seen in 2 minutes", and no admin switch for which goes first.
 - **No news or marketing email,** so no switch for it.
-- **The Limits switch says "When you reach your daily limit, or something would go over it",** not the drawn "close to": nothing is sent before the limit yet, and the coming close-to notice is push only. Revisit with push.
+- **The Limits switch says "When you reach your daily limit, or something would go over it",** not the drawn "close to": the close-to notice is push only, and nothing is emailed before the limit. Where push is set up the line adds "Devices with notifications on also hear when you're close."
+- **With amounts hidden, a push names nobody.** The drawn hidden titles "Tunde sent you money" and "Tunde sent you a request" become "You got paid" and "You have a new request".
+- **A notification opens the thing it is about:** a payment its receipt, a cash-out its activity page, a request the Requests page, the limit notice Verify or Limits.
+- **Push wording settle-comms.html doesn't draw:** the slow cash-out reads "Your cash-out is taking longer", and a payment with no note leaves the note out.
+- **A device's notifications belong to the sign-in that turned them on.** They stop when that sign-in ends, and when someone else signs in on the same browser.
+- **With no email on the account, the settings page says nothing is emailed,** and points to notifications where this device can have them.
 - **No request emails to people who aren't on Settle.** Requests go to usernames; anyone else gets the link from the person who made it.
 - **Emails never show a balance or a payer's city.** The limit email keeps its balance line.
 - **Sign-in messages give the device and time,** never a place.

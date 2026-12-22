@@ -1,5 +1,10 @@
-import type { Page } from "@playwright/test";
-import { createUser, expect, newContact, newUsername, test } from "./helpers";
+import type { BrowserContext, Page } from "@playwright/test";
+import { createECDH, randomBytes } from "node:crypto";
+import postgres from "postgres";
+import { BASE_URL, createUser, E2E_DB_URL, expect, ipHeaders, newContact, newUsername, pay, SITE_URL, test, unique } from "./helpers";
+
+// The full browser in its headless mode, not the headless shell: the shell refuses notifications whatever is granted.
+test.use({ channel: "chromium" });
 
 /** Set SHOTS_DIR to save the page and its failure states at phone and laptop width, light and dark. */
 const SHOTS = process.env["SHOTS_DIR"];
@@ -9,7 +14,7 @@ async function signedIn(page: Page, contact: string = newContact()): Promise<voi
   await createUser(page.request, contact, newUsername());
 }
 const newPhone = (): string => `+23480${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
-const NO_EMAIL = "These go to your email, and your account doesn't have one yet. Some security notices still come by text message.";
+const NO_EMAIL = "Your account doesn't have an email yet, so nothing is emailed to you. Some security notices still come by text message.";
 /** Every read and save fails; a save may or may not have reached the API first. */
 const ROUTE = "**/api/v1/notifications";
 
@@ -32,19 +37,20 @@ const sideways = (page: Page): Promise<number> => page.evaluate(() => document.d
 const saved = async (page: Page) => (await page.request.get("/api/v1/notifications")).json();
 
 test("opens from Settings; money and security are locked on; a switch is saved and stays", async ({ page }) => {
+  await fakePushService(page.context());
   await signedIn(page);
   await page.goto("/settings");
   await page.getByRole("link", { name: /Notifications/ }).click();
-  await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Notifications", exact: true })).toBeVisible();
 
   for (const name of ["Money", "Security"]) {
     await expect(toggle(page, name)).toBeChecked();
     await expect(toggle(page, name)).toBeDisabled();
   }
   for (const name of ["Requests", "Limits", "Monthly statement"]) await expect(toggle(page, name)).toBeChecked();
-  // Push is not built yet, so nothing on the page offers it.
-  await expect(page.getByRole("switch")).toHaveCount(5);
-  await expect(page.getByText("When you reach your daily limit, or something would go over it.")).toBeVisible();
+  // The five account switches, this device and the lock screen.
+  await expect(page.getByRole("switch")).toHaveCount(7);
+  await expect(page.getByText("When you reach your daily limit, or something would go over it. Devices with notifications on also hear when you're close.")).toBeVisible();
 
   // By keyboard: the switch keeps focus while it saves, so Space twice goes off and on again.
   await toggle(page, "Requests").focus();
@@ -57,7 +63,7 @@ test("opens from Settings; money and security are locked on; a switch is saved a
 
   await toggle(page, "Limits").click();
   await expect(toggle(page, "Limits")).not.toBeChecked();
-  await expect.poll(() => saved(page)).toEqual({ requests: true, limits: false, statement: true, hideAmounts: false, hasEmail: true });
+  await expect.poll(() => saved(page)).toMatchObject({ requests: true, limits: false, statement: true, hideAmounts: false, hasEmail: true });
   await page.reload();
   await expect(toggle(page, "Limits")).not.toBeChecked();
   await expect(toggle(page, "Requests")).toBeChecked();
@@ -177,7 +183,275 @@ test("fits 320 px, a phone and a laptop, light and dark", async ({ page }) => {
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       expect(await sideways(page), `${scheme} at ${width}`).toBeLessThanOrEqual(0);
       if (SHOTS && width !== 320) await page.screenshot({ path: `${SHOTS}/notify-${width}-${scheme}.png` });
-      await expect(page.getByText("your account doesn't have one yet")).toHaveCount(0);
+      await expect(page.getByText("doesn't have an email yet")).toHaveCount(0);
     }
   }
+});
+
+/**
+ * A headless browser has no push service to subscribe with, and the suite sends nothing to one. So the page's
+ * PushManager is replaced: a subscription is made up (a real push service's address shape), kept in localStorage.
+ * A headless browser also reports permission as refused, so the question is replaced too: unasked until the page
+ * asks, then allowed. The context is granted the permission for real, so the service worker can show notifications.
+ */
+async function fakePushService(context: BrowserContext): Promise<string> {
+  const ecdh = createECDH("prime256v1");
+  ecdh.generateKeys();
+  const base = `https://fcm.googleapis.com/fcm/send/e2e-${unique()}`;
+  await context.grantPermissions(["notifications"], { origin: BASE_URL });
+  await context.addInitScript(
+    ({ base, p256dh, auth }) => {
+      const KEY = "e2e-push-subscription";
+      const wrap = (raw: string | null) => {
+        if (!raw) return null;
+        const json = JSON.parse(raw) as { endpoint: string; keys: Record<string, string> };
+        return { endpoint: json.endpoint, toJSON: () => json, unsubscribe: async () => (localStorage.removeItem(KEY), true) };
+      };
+      if (!("PushManager" in window)) return;
+      const ASKED = "e2e-asked-to-notify";
+      Object.defineProperty(Notification, "permission", { get: () => (localStorage.getItem(ASKED) ? "granted" : "default") });
+      Notification.requestPermission = async () => (localStorage.setItem(ASKED, "yes"), "granted");
+      PushManager.prototype.getSubscription = async () => wrap(localStorage.getItem(KEY)) as PushSubscription | null;
+      PushManager.prototype.subscribe = async () => {
+        localStorage.setItem(KEY, JSON.stringify({ endpoint: `${base}-${Math.random().toString(36).slice(2)}`, keys: { p256dh, auth } }));
+        return wrap(localStorage.getItem(KEY)) as PushSubscription;
+      };
+    },
+    { base, p256dh: ecdh.getPublicKey("base64url"), auth: randomBytes(16).toString("base64url") },
+  );
+  return base;
+}
+
+const asked = (page: Page): Promise<boolean> => page.evaluate(() => localStorage.getItem("e2e-asked-to-notify") !== null);
+const endpointHere = (page: Page): Promise<string | null> =>
+  page.evaluate(() => (JSON.parse(localStorage.getItem("e2e-push-subscription") ?? "null") as { endpoint: string } | null)?.endpoint ?? null);
+const onThisDevice = (page: Page) => toggle(page, "On this device");
+
+/** Shows the device part of the page in the screenshots. */
+async function deviceShots(page: Page, name: string): Promise<void> {
+  if (!SHOTS) return;
+  const was = page.viewportSize();
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+    for (const width of [390, 1440]) {
+      // Tall enough on a phone for the whole page.
+      await page.setViewportSize({ width, height: width > 1000 ? 900 : 1100 });
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await page.screenshot({ path: `${SHOTS}/${name}-${width}-${scheme}.png` });
+    }
+  }
+  if (was) await page.setViewportSize(was);
+}
+
+async function turnedOn(page: Page): Promise<void> {
+  await page.goto("/settings/notifications");
+  await expect(onThisDevice(page)).not.toBeChecked();
+  await onThisDevice(page).click();
+  await expect(onThisDevice(page)).toBeChecked();
+}
+
+test("this device is turned on and off, and off removes the subscription", async ({ page }) => {
+  await fakePushService(page.context());
+  await signedIn(page);
+  await page.goto("/settings");
+  await expect(page.getByRole("link", { name: /Notifications/ })).toContainText("Email and this device");
+  await page.goto("/settings/notifications");
+  await expect(page.getByRole("main").getByText("Get a notification when money arrives.")).toBeVisible();
+  // Nothing is asked or subscribed until the press.
+  expect(await asked(page)).toBe(false);
+  expect(await endpointHere(page)).toBeNull();
+  await deviceShots(page, "notify-off");
+  await turnedOn(page);
+  await expect(page.getByRole("main").getByText("You'll get a notification when money arrives.")).toBeVisible();
+  expect(((await saved(page)) as { pushHere: string[] }).pushHere).toHaveLength(1);
+  await deviceShots(page, "notify-on");
+  await page.reload();
+  await expect(onThisDevice(page)).toBeChecked();
+
+  await onThisDevice(page).click();
+  await expect(onThisDevice(page)).not.toBeChecked();
+  await expect.poll(() => endpointHere(page)).toBeNull();
+  expect(((await saved(page)) as { pushHere: string[] }).pushHere).toEqual([]);
+});
+
+test("a save that fails leaves this device off, and says so", async ({ page }) => {
+  await fakePushService(page.context());
+  await signedIn(page);
+  await page.goto("/settings/notifications");
+  await page.route("**/api/v1/notifications/push", (route) => route.abort());
+  await onThisDevice(page).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Notifications weren't turned on.");
+  await expect(onThisDevice(page)).not.toBeChecked();
+  await expect.poll(() => endpointHere(page)).toBeNull();
+});
+
+test("a refused permission says it is blocked", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(Notification, "permission", { get: () => "denied" }));
+  await signedIn(page);
+  await page.goto("/settings/notifications");
+  await expect(page.getByRole("main").getByText("Blocked in this browser")).toBeVisible();
+  await expect(page.getByText(`Allow notifications for ${new URL(BASE_URL).host} in your browser's settings, then come back here.`)).toBeVisible();
+  await expect(onThisDevice(page)).toHaveCount(0);
+  await expect(toggle(page, "Hide amounts on the lock screen")).toBeVisible();
+  await deviceShots(page, "notify-blocked");
+});
+
+test("an iPhone browser is told to add Settle to the home screen first", async ({ browser }) => {
+  const context = await browser.newContext({
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+    extraHTTPHeaders: ipHeaders(),
+    baseURL: BASE_URL,
+    reducedMotion: "reduce",
+  });
+  const page = await context.newPage();
+  await signedIn(page);
+  await page.goto("/settings/notifications");
+  await expect(page.getByRole("main").getByText("Add Settle to your home screen first")).toBeVisible();
+  await expect(onThisDevice(page)).toHaveCount(0);
+  await deviceShots(page, "notify-iphone");
+  await context.close();
+});
+
+test("where push isn't set up, the page offers none", async ({ page }) => {
+  await signedIn(page);
+  await page.route(ROUTE, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...((await response.json()) as object), pushKey: null } });
+  });
+  await page.goto("/settings/notifications");
+  await expect(toggle(page, "Monthly statement")).toBeChecked();
+  await expect(page.getByRole("switch")).toHaveCount(5);
+  await expect(page.getByText("Notifications on this device")).toHaveCount(0);
+  await expect(page.getByText("When you reach your daily limit, or something would go over it.", { exact: true })).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/notify-none-1440-light.png` });
+  const answered = page.waitForResponse(ROUTE);
+  await page.goto("/settings");
+  await (await answered).finished();
+  await expect(page.getByRole("link", { name: /Notifications/ })).toContainText("Email");
+  await expect(page.getByRole("link", { name: /Notifications/ })).not.toContainText("this device");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+type Sent = { endpoint: string; title: string; body: string; url: string; tag: string };
+
+/**
+ * Takes what the worker handed its sender for this browser, gives it to the real service worker as a push event, as a
+ * push service would, and presses it. Answers the notice and the address the worker asked to open.
+ */
+async function arriveAndPress(page: Page, endpoint: string | null): Promise<{ notice: Sent; opened: string[] }> {
+  let sent: Sent | undefined;
+  await expect
+    .poll(async () => {
+      const { pushes } = (await (await page.request.get("/api/v1/_test/pushes")).json()) as { pushes: Sent[] };
+      sent = pushes.find((p) => p.endpoint === endpoint);
+      return sent !== undefined;
+    }, { timeout: 15_000 })
+    .toBe(true);
+  const notice = sent as Sent;
+  const { title, body, url, tag } = notice;
+
+  const cdp = await page.context().newCDPSession(page);
+  let registrationId: string | undefined;
+  cdp.on("ServiceWorker.workerRegistrationUpdated", (e) => {
+    registrationId = e.registrations.find((r) => r.scopeURL.startsWith(BASE_URL) && !r.isDeleted)?.registrationId ?? registrationId;
+  });
+  await cdp.send("ServiceWorker.enable");
+  await expect.poll(() => registrationId).toBeDefined();
+  await cdp.send("ServiceWorker.deliverPushMessage", { origin: BASE_URL, registrationId: registrationId as string, data: JSON.stringify({ title, body, url, tag }) });
+  const shown = () =>
+    page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => ({ title: n.title, body: n.body, url: (n.data as { url: string }).url })));
+  await expect.poll(shown).toEqual([{ title, body, url }]);
+
+  // A press can't be made on the system's notification, and a made-up one may not open a window: the worker's
+  // openWindow is replaced to record what it was asked for, and that address is then opened.
+  const serviceWorker = page.context().serviceWorkers()[0] ?? (await page.context().waitForEvent("serviceworker"));
+  const opened = await serviceWorker.evaluate(async () => {
+    const scope = self as unknown as {
+      clients: { openWindow: (url: string) => Promise<null>; matchAll: () => Promise<unknown[]> };
+      registration: ServiceWorkerRegistration;
+      dispatchEvent(e: Event): boolean;
+    };
+    const urls: string[] = [];
+    scope.clients.openWindow = async (url) => (urls.push(url), null);
+    scope.clients.matchAll = async () => [];
+    const [notification] = await scope.registration.getNotifications();
+    const Press = (self as unknown as { NotificationEvent: new (type: string, init: object) => Event }).NotificationEvent;
+    scope.dispatchEvent(new Press("notificationclick", { notification }));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return urls;
+  });
+  return { notice, opened };
+}
+
+test("a request reaches the browser as a notification, and pressing it opens Requests", async ({ page, playwright }) => {
+  await fakePushService(page.context());
+  const ada = newUsername();
+  await createUser(page.request, newContact(), ada);
+  await turnedOn(page);
+  const endpoint = await endpointHere(page);
+
+  const bob = await playwright.request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: ipHeaders() });
+  await createUser(bob, newContact(), newUsername());
+  const made = await bob.post("/api/v1/links", { data: { amount: "25000000", note: "Prints", requestFrom: ada }, headers: { origin: BASE_URL } });
+  expect(made.ok()).toBe(true);
+
+  await bob.dispose();
+  const { notice, opened } = await arriveAndPress(page, endpoint);
+  expect(notice.url).toBe(`${BASE_URL}/requests`);
+  expect(opened).toEqual([`${BASE_URL}/requests`]);
+  await page.goto(opened[0] as string);
+  await expect(page.getByRole("heading", { name: "Requests" })).toBeVisible();
+});
+
+test("a second person in the same browser never gets the first person's notifications", async ({ page }) => {
+  await fakePushService(page.context());
+  const ada = newUsername();
+  await createUser(page.request, newContact(), ada);
+  await turnedOn(page);
+
+  const sql = postgres(E2E_DB_URL);
+  const devicesOf = async (username: string) =>
+    (await sql`select 1 from push_subscriptions p join users u on u.id = p.user_id where u.username = ${username}`).length;
+  try {
+    expect(await devicesOf(ada)).toBe(1);
+    // Bob signs up in the same browser, with Ada never signed out.
+    const bob = newUsername();
+    await createUser(page.request, newContact(), bob);
+    expect(await devicesOf(ada)).toBe(0);
+    await page.goto("/settings/notifications");
+    await expect(onThisDevice(page)).not.toBeChecked();
+    // The browser drops the subscription Ada left.
+    await expect.poll(() => endpointHere(page)).toBeNull();
+    expect(await devicesOf(bob)).toBe(0);
+  } finally {
+    await sql.end();
+  }
+});
+
+test("the service worker and manifest are served as they are, on both addresses, and the worker is never cached", async ({ request }) => {
+  for (const origin of [BASE_URL, SITE_URL]) {
+    for (const path of ["/sw.js", "/manifest.webmanifest", "/icon-192.png", "/apple-touch-icon.png"]) {
+      const res = await request.get(`${origin}${path}`, { maxRedirects: 0 });
+      expect(res.status(), `${origin}${path}`).toBe(200);
+      if (path === "/sw.js") expect(res.headers()["cache-control"]).toContain("no-cache");
+    }
+  }
+});
+
+test("a payment to a link reaches the browser as a notification, and pressing it opens the receipt", async ({ page }) => {
+  await fakePushService(page.context());
+  const ada = newUsername();
+  await createUser(page.request, newContact(), ada);
+  await turnedOn(page);
+  const endpoint = await endpointHere(page);
+  await pay(page, ada, "Hans Becker", "40000000");
+
+  const { notice, opened } = await arriveAndPress(page, endpoint);
+  expect(notice.title).toBe("Hans Becker paid you $40.00");
+  expect(notice.url).toMatch(new RegExp(`^${BASE_URL}/r/`));
+  expect(opened).toEqual([notice.url]);
+  // Receipts live on the site: the app's address sends the press on.
+  await page.goto(opened[0] as string);
+  await expect(page).toHaveURL(`${SITE_URL}${new URL(notice.url).pathname}`);
+  await expect(page.getByRole("main")).toContainText("Hans Becker");
 });

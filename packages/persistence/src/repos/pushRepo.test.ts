@@ -50,9 +50,9 @@ describe("push subscriptions", () => {
     expect(await live(ada)).toEqual([endpoint("live")]);
     expect(await live(ada, later(31 * DAY))).toEqual([]);
     const [device] = await t.uow.run((r) => r.push.live(ada, NOW));
-    expect(await t.uow.run((r) => r.push.liveOne(device!.id, ada, NOW))).toMatchObject({ endpoint: endpoint("live") });
+    expect(await t.uow.run((r) => r.push.liveOne(device?.id ?? "", ada, NOW))).toMatchObject({ endpoint: endpoint("live") });
     await t.owner`update sessions set revoked_at = ${NOW} where id = ${adaSession}`;
-    expect(await t.uow.run((r) => r.push.liveOne(device!.id, ada, NOW))).toBeNull();
+    expect(await t.uow.run((r) => r.push.liveOne(device?.id ?? "", ada, NOW))).toBeNull();
   });
 
   it("registering an endpoint that belongs to someone else moves it to the new session", async () => {
@@ -62,7 +62,7 @@ describe("push subscriptions", () => {
     expect(await live(ada)).toEqual([]);
     expect(await live(bob)).toEqual([endpoint("shared")]);
     // A send already queued for the first person finds nothing.
-    expect(await t.uow.run((r) => r.push.liveOne(before!.id, ada, NOW))).toBeNull();
+    expect(await t.uow.run((r) => r.push.liveOne(before?.id ?? "", ada, NOW))).toBeNull();
   });
 
   it("keeps only the newest few per person", async () => {
@@ -84,7 +84,7 @@ describe("push subscriptions", () => {
     expect(await live(bob)).toEqual([]);
     await save(ada, adaSession, "three");
     const [device] = await t.uow.run((r) => r.push.live(ada, NOW));
-    await t.uow.run((r) => r.push.removeById(device!.id));
+    await t.uow.run((r) => r.push.removeById(device?.id ?? ""));
     expect(await live(ada)).toEqual([]);
   });
 

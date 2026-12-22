@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { TopBar } from "./TopBar";
 import { api, ApiError } from "../lib/api";
 import { CRYPTO } from "../lib/copy";
+import { readDevice, type PushSettings } from "../lib/push";
 import { dailyText, tierRequiredLine, verifyHref, type LimitsView } from "../lib/verify";
 import { useTwoPane } from "../lib/useLaptop";
 
@@ -54,6 +55,7 @@ export function SettingsList() {
   const [me, setMe] = useState<SettingsMe>();
   const [saved, setSaved] = useState<number>();
   const [daily, setDaily] = useState<string>();
+  const [push, setPush] = useState(false);
   const [open, setOpen] = useState(false);
   const [tierRequired, setTierRequired] = useState<TierRequired>();
   const [error, setError] = useState<string>();
@@ -67,6 +69,10 @@ export function SettingsList() {
         setMe(m);
         api<LimitsView>("/limits")
           .then((l) => setDaily(l.out.dailyUsd))
+          .catch(() => {});
+        api<PushSettings>("/notifications")
+          .then(readDevice)
+          .then((state) => setPush(state !== "none"))
           .catch(() => {});
         // Asked of everyone: the answer says whether the disclosure shows, and what it says.
         api<{ addresses: unknown[] }>("/withdraw-addresses")
@@ -111,7 +117,7 @@ export function SettingsList() {
               </div>
             </div>
             <div className="nrows">
-              <Row path={path} href="/settings/notifications" label="Notifications" meta="Email" />
+              <Row path={path} href="/settings/notifications" label="Notifications" meta={push ? "Email and this device" : "Email"} />
               <Row path={path} href="/settings/limits" label="Limits" meta={daily === undefined ? `Tier ${me.tier}` : `Tier ${me.tier}, ${dailyText(daily)} a day`} />
               <Row path={path} href="/settings/verify" label="Verify" meta={me.tier >= 2 ? `Verified, Tier ${me.tier}` : "Raise your limit"} />
               <Row path={path} href="/settings/recovery" label="Recovery" meta="Ways back in" />

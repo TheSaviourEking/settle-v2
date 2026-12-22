@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { createECDH } from "node:crypto";
 import { ADMIN_INVITES_FILE } from "./e2e/admin/invites";
 import { localTlsOnly } from "./e2e/smokeGuard";
 
@@ -21,6 +22,15 @@ const API = `http://localhost:${API_PORT}`;
 const FLAG_SPECS = /(withdraw|flags|admin\/settings)\.spec\.ts/;
 /** Against a stack that is already running (Caddy, the images): no servers are started. */
 const EXTERNAL = process.env["E2E_BASE_URL"];
+
+/** Browser push keys, made fresh for each run. The worker records pushes with its fake sender, so nothing is sent out. */
+function pushKeys(): Record<string, string> {
+  const ecdh = createECDH("prime256v1");
+  ecdh.generateKeys();
+  const privateKey = Buffer.alloc(32);
+  ecdh.getPrivateKey().copy(privateKey, 32 - ecdh.getPrivateKey().length);
+  return { WEB_PUSH_PUBLIC_KEY: ecdh.getPublicKey("base64url"), WEB_PUSH_PRIVATE_KEY: privateKey.toString("base64url"), WEB_PUSH_SUBJECT: "mailto:e2e@example.com" };
+}
 
 /** The environment of the api and the worker. Fakes only; test routes on. No owner connection. */
 const serverEnv: Record<string, string> = {
@@ -46,6 +56,7 @@ const serverEnv: Record<string, string> = {
   ADMIN_API_ORIGIN: "http://localhost:4001",
   ADMIN_ORIGIN: ADMIN,
   ADMIN_RP_ID: "localhost",
+  ...pushKeys(),
 };
 
 /** admin-api: the admin login only. It refuses to start with DATABASE_APP_URL set, so it gets its own environment. */
