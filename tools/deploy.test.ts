@@ -705,6 +705,8 @@ exit 0
     writeFileSync(join(bin, "docker"), `#!/usr/bin/env bash
 echo "SETTLE_TAG=\${SETTLE_TAG:-} SETTLE_APP_TAG=\${SETTLE_APP_TAG:-} MIGRATE_ARGS=\${MIGRATE_ARGS-unset} :: $*" >> "${log}"
 if [ -n "\${FAIL_ON:-}" ] && [[ "$*" =~ $FAIL_ON ]]; then exit 1; fi
+# Like the real one, \`run\` attaches stdin, which on the host is the rest of the piped deploy script.
+case "$*" in *" run --rm "*) cat >/dev/null ;; esac
 case "$*" in "network inspect"*) exit 1 ;; esac
 exit 0
 `);

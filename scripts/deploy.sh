@@ -140,7 +140,9 @@ cd deploy
 docker network inspect "settle-$ENVIRONMENT" >/dev/null 2>&1 || docker network create "settle-$ENVIRONMENT" >/dev/null
 docker compose -f compose.yml -f compose.$ENVIRONMENT.yml build postgres
 # Migrations first, with the owner connection and the new {env}-{sha} worker image. A failure stops here.
-docker compose -f compose.yml -f compose.$ENVIRONMENT.yml --profile tools run --rm migrate
+# `</dev/null`: `compose run` attaches stdin, and stdin here is the rest of this script (bash -s), so without it
+# the container swallows every line below and the deploy ends, exit 0, with nothing started.
+docker compose -f compose.yml -f compose.$ENVIRONMENT.yml --profile tools run --rm migrate </dev/null
 for app in api worker web; do docker tag "settle-$app:$SETTLE_APP_TAG" "settle-$app:$ENVIRONMENT"; done
 export SETTLE_APP_TAG="$ENVIRONMENT"
 UP=1
