@@ -1,5 +1,6 @@
 import type { Browser, Page } from "@playwright/test";
-import { BASE_URL, createUser, expect, ipHeaders, lastCode, newContact, newUsername, pay, test } from "./helpers";
+import postgres from "postgres";
+import { BASE_URL, createUser, E2E_DB_URL, expect, ipHeaders, lastCode, newContact, newUsername, pay, SITE_URL, test } from "./helpers";
 
 const HUNDRED = "100000000";
 
@@ -131,5 +132,33 @@ test("a request pre-fills the flow", async ({ page, browser }) => {
   await page.goto(`/send?to=${t.username}&amount=20&note=Lunch`);
   await expect(page.getByLabel("Amount")).toHaveValue("20");
   await expect(page.getByLabel("What's it for?")).toHaveValue("Lunch");
+  await t.close();
+});
+
+test("a long name is shown whole and fits a 320 px phone, on Send, a request and the pay page", async ({ page, browser }) => {
+  const long = "Oluwaseunchukwuemekaadebayoogunlesinwachukwuokonkwo";
+  const t = await tunde(browser);
+  const sql = postgres(E2E_DB_URL, { max: 1, onnotice: () => {} });
+  await sql`update users set display_name = ${long} where username = ${t.username}`;
+  await sql.end();
+  await ada(page);
+  await page.setViewportSize({ width: 320, height: 800 });
+  /** Nothing, however deep, reaches past the right edge. */
+  const past = () => page.evaluate(() => [...document.querySelectorAll("main *, footer *")].filter((e) => e.getBoundingClientRect().right > innerWidth + 1 || (e.matches("p, button") && e.scrollWidth > e.clientWidth + 1)).map((e) => e.className || e.tagName));
+
+  await page.goto("/send");
+  await page.getByLabel("Username").fill(t.username);
+  await expect(page.getByRole("button", { name: `Send to ${long}` })).toBeVisible();
+  expect(await past()).toEqual([]);
+
+  await page.goto("/requests/new");
+  await page.getByRole("radio", { name: "Ask someone on Settle" }).click();
+  await page.getByLabel("Username to ask").fill(t.username);
+  await expect(page.getByRole("button", { name: `Ask ${long}` })).toBeVisible();
+  expect(await past()).toEqual([]);
+
+  await page.goto(`${SITE_URL}/${t.username}`);
+  await expect(page.getByText(`Payments to ${long} are checked`)).toBeVisible();
+  expect(await past()).toEqual([]);
   await t.close();
 });

@@ -29,7 +29,7 @@ h1,h2{margin:0}
 .su-gap{height:36px}
 .title{font-size:22px;font-weight:500;letter-spacing:-.018em;line-height:1.2;margin-bottom:8px}
 .lede{font-size:16px;color:var(--ink-2);line-height:1.5;margin-bottom:32px;max-width:34ch}
-.lede,.small,.pay-foot,.pay-thanks,.arr-who,.arr-why,.req-aside{overflow-wrap:anywhere}
+.lede,.small,.help,.pay-sum,.co-status .l1,.seal .why,.app-note,.app-warn,.pay-foot,.pay-thanks,.arr-who,.arr-why,.req-aside{overflow-wrap:anywhere}
 /* a button that names a person: the whole name, on as many lines as it needs */
 .stl-btn.btn-name{height:auto;white-space:normal;overflow-wrap:anywhere;line-height:1.3;min-width:0}
 .stl-btn-primary.btn-name{min-height:56px;padding-block:12px}
@@ -221,7 +221,7 @@ h1,h2{margin:0}
 .person .who{display:grid;min-width:0}
 .person .who span,.person .micro{font-size:13px;color:var(--ink-3);overflow-wrap:anywhere}
 .sendto{display:flex;align-items:center;gap:14px}
-.seal{display:grid;grid-template-columns:auto 1fr;gap:0 18px;align-items:center}
+.seal{display:grid;grid-template-columns:auto 1fr;gap:0 18px;align-items:center;padding-bottom:12px}
 .seal .sn{font-size:15px;font-variant-numeric:tabular-nums}
 .seal .why{font-size:13px;color:var(--ink-2);margin:6px 0 0;max-width:32ch;line-height:1.45}
 .fail-big .figure-m{font-weight:200;font-size:34px;letter-spacing:-.03em}
