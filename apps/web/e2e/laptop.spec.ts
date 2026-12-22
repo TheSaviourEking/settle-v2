@@ -43,14 +43,7 @@ async function check(page: Page, name: string, o: { step?: boolean; button?: str
 
 test.use({ viewport: LAPTOP });
 
-test("signed out: welcome, sign-in and sign-up on a laptop", async ({ page, request }) => {
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Get paid by anyone, anywhere." })).toBeVisible();
-  const words = await box(page.locator(".wl-copy"));
-  const coin = await box(page.locator(".wl-stage"));
-  expect(coin.x).toBeGreaterThan(words.x + words.width);
-  await check(page, "welcome", { step: true });
-
+test("signed out: sign-in and sign-up on a laptop", async ({ page, request }) => {
   await page.goto("/signin");
   await expect(page.getByRole("link", { name: "Back" })).toHaveCount(1); // one way back, not one per layout
   await check(page, "signin", { step: true, button: "Send me a code" });

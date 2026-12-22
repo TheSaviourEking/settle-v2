@@ -5,7 +5,7 @@ test("new user signs up with bank and username and lands on home", async ({ page
   const username = newUsername();
 
   await page.goto("/");
-  await page.getByRole("link", { name: "Get started" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Get your link" }).first().click();
   await expect(page).toHaveURL(/\/signup$/);
 
   await page.getByLabel("Email").fill(contact);

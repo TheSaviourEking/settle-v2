@@ -1,9 +1,30 @@
-import { PublicProfileResponse } from "@settle/contracts";
+import { PublicPricingResponse, PublicProfileResponse } from "@settle/contracts";
 import { describe, expect, it } from "vitest";
+import { seedMoneyConfig } from "../testing/money.js";
 import { freshIp, giveWallet, json, signUpUser, signupTicket, useApi } from "../testing/harness.js";
 
 const api = useApi();
 const intent = (over: Record<string, unknown> = {}) => ({ payerName: "Chidi", amount: "10000000", ...over });
+
+describe("public pricing", () => {
+  it("is the config in effect, with no session, and exactly the allowed keys", async () => {
+    await seedMoneyConfig(api);
+    const res = await api.call("GET", "/v1/pricing", { ip: freshIp() });
+    expect(res.status).toBe(200);
+    const body: unknown = await res.json();
+    expect(PublicPricingResponse.parse(body)).toEqual({
+      feeBps: 80,
+      minUsd: "1000000",
+      quoteTtlSeconds: 60,
+      tiers: [
+        { tier: 1, dailyUsd: "200000000", open: true },
+        { tier: 2, dailyUsd: "2000000000", open: true },
+        { tier: 3, dailyUsd: "10000000000", open: false },
+      ],
+      tier2RequiresBvn: true,
+    });
+  });
+});
 
 describe("public profile", () => {
   it("has exactly the allowed keys and leaks nothing else", async () => {

@@ -1,4 +1,5 @@
 import { headers } from "next/headers";
+import type { Pricing } from "./site";
 
 /** Where the API lives, as the web server reaches it. Never sent to the browser. */
 export const API_ORIGIN = process.env["API_ORIGIN"] ?? "http://localhost:4000";
@@ -72,3 +73,6 @@ export const getLink = (username: string, slug: string): Promise<PublicLink | nu
   apiGet<PublicLink>(`/public/${encodeURIComponent(username)}/links/${encodeURIComponent(slug)}`);
 
 export const getReceipt = (serial: string): Promise<Receipt | null> => apiGet<Receipt>(`/receipts/${encodeURIComponent(serial)}`);
+
+/** Fees and limits for the public site; null when they can't be read, so a page says less instead of failing. */
+export const getPricing = (): Promise<Pricing | null> => apiGet<Pricing>("/pricing").catch(() => null);

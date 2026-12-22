@@ -12,9 +12,7 @@ h1,h2{margin:0}
 .app-viewin{animation:app-in .42s var(--ease-quiet) both}
 @keyframes app-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 
-/* welcome */
-.wl-stage{display:grid;place-items:center;flex:1 1 280px;min-height:280px;max-height:372px;margin-top:8px}
-.wl-h{font-size:40px;font-weight:500;letter-spacing:-.035em;line-height:44px;margin-top:24px;max-width:9.5ch}
+/* a result, centred over its actions (verify) */
 .wl-sub{font-size:16px;line-height:24px;color:var(--ink-2);margin-top:12px;max-width:30ch}
 .wl-actions{display:flex;flex-direction:column;align-items:stretch;gap:4px;padding-top:32px}
 .wl-actions .stl-btn-quiet{align-self:center;height:44px;padding:0 16px}
@@ -352,7 +350,6 @@ span.shot.on{background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,tran
 /* ---------- phone and laptop share one page: the parts only a laptop shows ---------- */
 .rail,.app-back{display:none}
 .app-top.has-back .app-logo{display:none}
-.wl{display:flex;flex-direction:column;flex:1;min-height:0}
 .set-list:not(.is-index){display:none}
 
 /* ---------- LAPTOP (720px and up), docs/v2/design/LOCKED.md "Laptop" ----------
@@ -390,14 +387,6 @@ span.shot.on{background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,tran
 .shell .app-top,.shell .app-back{display:none}
 .shell .app-col{padding:56px 48px}
 .home-foot{display:none}
-
-/* welcome: words on the left, the coin on the right */
-.app-col>.wl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 64px;max-width:980px;align-items:center;flex:0 0 auto}
-.wl-copy{order:-1}
-.wl-h{font-size:52px;line-height:56px;margin-top:0}
-.wl-stage{margin:0;min-height:0;max-height:none}
-.wl-stage .stl-coin{width:min(100%,360px)!important;height:auto!important;aspect-ratio:1}
-.wl-stage .stl-mark{width:84%;height:84%}
 .wl-actions{max-width:320px}
 
 /* payment page: who on the left, paying on the right */

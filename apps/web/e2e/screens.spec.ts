@@ -18,7 +18,7 @@ for (const theme of ["light", "dark"] as const) {
     };
 
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Get paid by anyone, anywhere." })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^Get paid by anyone, anywhere\./ })).toBeVisible();
     await check("1-welcome");
 
     await page.goto("/signin");
