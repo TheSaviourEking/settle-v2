@@ -226,11 +226,10 @@ describe("a switch-off that did not finish", () => {
     const b = browser({ mark: ADA, subscribedWith: KEY, settings: here });
     withLocks().mockImplementation(() => new Promise(() => {})); // the tab is closed while it waits
     void turnOffPush();
-    const kept = b.mark();
-    expect(kept).toBeDefined();
-    expect(kept).not.toBe(ADA);
+    const kept = b.mark() ?? "";
+    expect(["", ADA]).not.toContain(kept);
 
-    const next = browser({ mark: kept!, subscribedWith: KEY, settings: here });
+    const next = browser({ mark: kept, subscribedWith: KEY, settings: here });
     await syncPush();
     expect(next.calls.map((c) => c.method)).toEqual(["DELETE"]);
     expect(next.unsubscribe).toHaveBeenCalled();

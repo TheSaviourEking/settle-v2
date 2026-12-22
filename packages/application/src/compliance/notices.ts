@@ -1,5 +1,5 @@
 import { formatUsd, parseUsd, usd, type FeatureFlags, type NotifyTemplate } from "@settle/contracts";
-import { lagosDayStart, missingTier2Ids, moneyOutBlock, tiersOpenAbove, userAvailable } from "@settle/domain";
+import { lagosDayStart, missingTier2Ids, tiersOpenAbove, userAvailable } from "@settle/domain";
 import type { CheckKind, Clock, ContactRef, ErrorReporter, Logger, Repos, UnitOfWork } from "@settle/ports";
 import { createHmac } from "node:crypto";
 import { sha256Hex } from "../identity/crypto.js";
