@@ -86,7 +86,7 @@ export async function notifySecurityDead(deps: WorkerDeps, msg: OutboxMessage): 
  *  - `contact_changed`, `account_frozen`: the contacts the recovery replaced, from the change's own snapshot.
  *    `contact_changed` carries the not-me link, its token derived here from the change id (D13).
  *  - `recovery_complete`: the change's new contact.
- *  - `new_sign_in` (email only): the account's current contacts, with the link that signs that one session out.
+ *  - `new_sign_in` (email only): the account's current contacts, with the link that signs that device out.
  * Nothing about the person, the address, a contact or a token is logged. Notifier outcomes are handled like the
  * other notices.
  */

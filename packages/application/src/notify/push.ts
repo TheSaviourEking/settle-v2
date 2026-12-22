@@ -144,7 +144,8 @@ async function read(r: Repos, p: PushPayload, now: Date, notMeTokenSecret: strin
     case "new_device": {
       const s = await r.identity.sessionById(p.subjectId);
       if (!s || s.userId !== p.userId) return "not_found";
-      if (s.revokedAt !== null || s.expiresAt.getTime() <= now.getTime()) return "moved_on";
+      // Sent even if that session has ended: signing straight out must not hide it. Not once its owner has answered.
+      if (s.deviceSha256 !== null && (await r.identity.deviceForgotten(s.userId, s.deviceSha256))) return "moved_on";
       // Only a token whose hash the sign-in stored is put in the link: any other would not work.
       const token = notMeTokenSecret ? deviceToken(notMeTokenSecret, s.sessionId) : "";
       return {
@@ -170,12 +171,13 @@ export async function deliverPush(deps: PushDeps, p: PushPayload): Promise<PushD
   const sender = deps.push;
   if (!sender) return skip("not_configured");
   const now = deps.clock.now();
-  // A sign-in notice is about that session: it never goes to the device that just signed in.
-  const except = p.event === "new_device" ? p.subjectId : undefined;
   const age = Math.max(0, Math.floor((now.getTime() - Date.parse(p.at)) / 1000));
   if (age >= PUSH_MAX_AGE_S[p.event]) return skip("stale");
 
   const step = await deps.uow.run(async (r): Promise<PushSkip | "fanned_out" | { device: PushKeys & { id: string }; message: PushMessage }> => {
+    // A sign-in notice never goes to the browser that signed in, which holds the link to sign itself out.
+    const about = p.event === "new_device" ? await r.identity.sessionById(p.subjectId) : null;
+    const except = p.event === "new_device" ? { sessionId: p.subjectId, deviceSha256: about?.deviceSha256 ?? null } : undefined;
     const device = p.deviceId === undefined ? undefined : await r.push.liveOne(p.deviceId, p.userId, now, except);
     if (p.deviceId !== undefined && !device) return "no_device";
     if (device && !isPushEndpoint(device.endpoint)) {

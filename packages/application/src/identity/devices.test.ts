@@ -1,6 +1,6 @@
 import { createFakeBanks, createFakeNotifier, createFakePush, FixedClock, type FakeNotifier } from "@settle/fakes";
 import { useTestDb } from "@settle/persistence/testing";
-import type { Logger } from "@settle/ports";
+import type { Logger, UnitOfWork } from "@settle/ports";
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { notMeToken } from "../compliance/notices.js";
@@ -11,7 +11,7 @@ import { notMe } from "../recovery/notMe.js";
 import { NOTIFY_SECURITY } from "../transfers/withdrawAddresses.js";
 import { requestCode, verifyCode, type Contact, type IdentityDeps } from "./codes.js";
 import { deviceToken, isDeviceToken, newDeviceToken, notMeDevice, signInNotice } from "./devices.js";
-import { resolveSession } from "./sessions.js";
+import { resolveSession, revokeSession } from "./sessions.js";
 import { signUp } from "./signup.js";
 
 const t = useTestDb();
@@ -230,9 +230,67 @@ describe("sign-in notices", () => {
   });
 });
 
-describe("not-me for one device", () => {
-  const press = (token: string) => notMeDevice({ uow: t.uow, clock, log }, { token });
+describe("forgotten devices", () => {
+  const forget = async (device: string) => t.uow.run((r) => r.identity.forgetDevice(ADA, sha(device), clock.now()));
+  const announcements = async () => (await notices()).filter((m) => m.topic === NOTIFY_SECURITY).length;
+
+  it("a forgotten device is announced, even as the account's only one, and signing in clears the mark", async () => {
+    const device = browser();
+    await signIn(device);
+    await forget(device);
+    await signIn(device);
+    expect(await announcements()).toBe(1);
+    await t.owner`delete from outbox`;
+    await signIn(device);
+    expect(await announcements()).toBe(0);
+    expect(await t.owner`select 1 from user_devices where forgotten_at is not null`).toHaveLength(0);
+  });
+
+  it("another device is not the account's first while a forgotten one is on record", async () => {
+    const old = browser();
+    await signIn(old);
+    await forget(old);
+    await signIn(browser());
+    expect(await announcements()).toBe(1);
+  });
+
+  it("a sign-in that fails leaves no device row and no notice", async () => {
+    await signIn(browser());
+    const device = browser();
+    clock.advance(16 * 60_000);
+    const c = await code(EMAIL);
+    // The last thing the sign-in's transaction does: queueing the email.
+    const failing: IdentityDeps = {
+      ...deps,
+      uow: {
+        run: (fn) =>
+          t.uow.run((r) =>
+            fn({
+              ...r,
+              outbox: {
+                ...r.outbox,
+                enqueue: async (m) => {
+                  if (m.topic === NOTIFY_SECURITY) throw new Error("outbox down");
+                  return r.outbox.enqueue(m);
+                },
+              },
+            }),
+          ),
+      },
+    };
+    await expect(verifyCode(failing, { contact: EMAIL, code: c, ip: "1.1.1.1", userAgent: CHROME, device })).rejects.toThrow("outbox down");
+    expect(await devices()).toHaveLength(1);
+    expect(await notices()).toEqual([]);
+    expect(await t.owner`select 1 from sessions`).toHaveLength(1);
+  });
+});
+
+describe("not-me for a device", () => {
+  const press = (token: string, uow = t.uow) => notMeDevice({ uow, clock, log }, { token });
   const state = (o: Awaited<ReturnType<typeof press>>) => (o.kind === "rejected" ? o.message : o.kind);
+  const signedOut = { kind: "ok", value: { signedOut: true } };
+  const subscriptions = async () => (await t.owner<{ endpoint: string }[]>`select endpoint from push_subscriptions order by endpoint`).map((p) => p.endpoint.split("/").at(-1));
+  const announcedFor = async (sessionId: string) => (await notices()).some((m) => m.key === `new_sign_in:${sessionId}`);
 
   /** Ada on two devices, then a third, unknown one. All have push on. */
   async function intruder() {
@@ -246,14 +304,41 @@ describe("not-me for one device", () => {
     return { a, b, c, theirs, token: deviceToken(SECRET, c.sessionId) };
   }
 
-  it("the token signs out only that session, twice is fine, and its push stops", async () => {
-    const { a, b, c, token } = await intruder();
-    expect(await press(token)).toEqual({ kind: "ok", value: { signedOut: true } });
-    expect(await live(c.token)).toBeNull();
+  /** `t.uow`, held once inside a transaction right after `repo.method` answers, until released. */
+  function heldAfter(repo: "identity" | "accounts", method: string) {
+    let reached!: () => void;
+    let release!: () => void;
+    const at = new Promise<void>((r) => (reached = r));
+    const gate = new Promise<void>((r) => (release = r));
+    const uow: UnitOfWork = {
+      run: (fn) =>
+        t.uow.run((r) => {
+          const inner = r[repo] as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+          const held = async (...a: unknown[]) => {
+            const out = await inner[method]?.(...a);
+            reached();
+            await gate;
+            return out;
+          };
+          return fn({ ...r, [repo]: { ...inner, [method]: held } });
+        }),
+    };
+    return { uow, at, release };
+  }
+  const moment = () => new Promise((r) => setTimeout(r, 300));
+
+  it("the token signs out every sign-in from that device and no other, and their push stops", async () => {
+    const { a, b, c, theirs, token } = await intruder();
+    // Again from the same browser: known by now, so not announced, and it has no link of its own.
+    const d = await signIn(theirs);
+    await subscribe(d.sessionId, "d");
+    expect(await announcedFor(d.sessionId)).toBe(false);
+
+    expect(await press(token)).toEqual(signedOut);
+    expect([await live(c.token), await live(d.token)]).toEqual([null, null]);
     expect(await live(a.token)).not.toBeNull();
     expect(await live(b.token)).not.toBeNull();
-    const pushed = await t.owner<{ endpoint: string }[]>`select endpoint from push_subscriptions order by endpoint`;
-    expect(pushed.map((p) => p.endpoint.at(-1))).toEqual(["a", "b"]);
+    expect(await subscriptions()).toEqual(["a", "b"]);
     // Money is not frozen: this is one device, not the account.
     expect((await t.owner<{ frozen_at: Date | null }[]>`select frozen_at from users where id = ${ADA}`)[0]?.frozen_at).toBeNull();
 
@@ -261,6 +346,84 @@ describe("not-me for one device", () => {
     expect(again).toMatchObject({ kind: "rejected", code: "NOT_ME_USED" });
     expect(state(again)).toBe("That device is already signed out.");
     expect(await live(a.token)).not.toBeNull();
+  });
+
+  it("the named session being over does not decide: a later one from the device is still signed out", async () => {
+    for (const over of ["signed out", "expired"] as const) {
+      const { c, theirs, token } = await intruder();
+      const d = await signIn(theirs);
+      if (over === "signed out") await revokeSession(deps, c.sessionId);
+      else await t.owner`update sessions set expires_at = ${clock.now()} where id = ${c.sessionId}`;
+      expect(await press(token), over).toEqual(signedOut);
+      expect(await live(d.token), over).toBeNull();
+      await t.owner`delete from outbox`;
+    }
+  });
+
+  it("another person on the same browser is untouched", async () => {
+    const { theirs, token } = await intruder();
+    const bob: Contact = { kind: "email", value: "bob@example.com" };
+    const his = await signIn(theirs, bob);
+    await subscribe(his.sessionId, "bob", BOB);
+    expect(await press(token)).toEqual(signedOut);
+    expect(await live(his.token)).not.toBeNull();
+    expect(await subscriptions()).toContain("bob");
+    expect(await t.owner`select 1 from user_devices where user_id = ${BOB} and forgotten_at is null`).toHaveLength(1);
+  });
+
+  it("a sign-in that began before the press is signed out by it", async () => {
+    const { theirs, token } = await intruder();
+    clock.advance(16 * 60_000);
+    const c = await code(EMAIL);
+    const held = heldAfter("identity", "findUserIdByContact");
+    const signing = verifyCode({ ...deps, uow: held.uow }, { contact: EMAIL, code: c, ip: "1.1.1.1", userAgent: CHROME, device: theirs });
+    await held.at;
+    const pressing = press(token);
+    await moment();
+    held.release();
+    const [r, p] = await Promise.all([signing, pressing]);
+    expect(p).toEqual(signedOut);
+    if (r.kind !== "ok" || r.value.kind !== "session") throw new Error("expected a session");
+    expect(await live(r.value.token)).toBeNull();
+  });
+
+  it("a sign-in that began during the press waits for it and is announced", async () => {
+    const { theirs, token } = await intruder();
+    clock.advance(16 * 60_000);
+    const c = await code(EMAIL);
+    const held = heldAfter("accounts", "lockCashoutProfile");
+    const pressing = press(token, held.uow);
+    await held.at;
+    const signing = verifyCode(deps, { contact: EMAIL, code: c, ip: "1.1.1.1", userAgent: CHROME, device: theirs });
+    await moment();
+    held.release();
+    const [p, r] = await Promise.all([pressing, signing]);
+    expect(p).toEqual(signedOut);
+    if (r.kind !== "ok" || r.value.kind !== "session") throw new Error("expected a session");
+    expect(await live(r.value.token)).not.toBeNull();
+    const [row] = await t.owner<{ id: string }[]>`select id from sessions where token_sha256 = ${sha(r.value.token)}`;
+    expect(await announcedFor(row?.id ?? "")).toBe(true);
+  });
+
+  it("the push never reaches a second session on the reported device", async () => {
+    const first = await signIn(browser());
+    await subscribe(first.sessionId, "first");
+    const theirs = browser();
+    const a = await signIn(theirs);
+    const b = await signIn(theirs);
+    await subscribe(a.sessionId, "theirs-a");
+    await subscribe(b.sessionId, "theirs-b");
+    expect((await pushes()).map((m) => m.endpoint.split("/").at(-1))).toEqual(["first"]);
+  });
+
+  it("signing straight out does not silence the push; the owner's press does", async () => {
+    const first = await signIn(browser());
+    await subscribe(first.sessionId, "first");
+    const quick = await signIn(browser());
+    await revokeSession(deps, quick.sessionId);
+    expect((await pushes()).map((m) => m.url)).toEqual([`https://app.settle.test/not-me/device?t=${deviceToken(SECRET, quick.sessionId)}`]);
+    await press(deviceToken(SECRET, quick.sessionId));
+    expect(await pushes()).toEqual([]);
   });
 
   it("two presses at once: one signs out, the other says it already was", async () => {
@@ -283,6 +446,15 @@ describe("not-me for one device", () => {
     await t.owner`delete from outbox`;
     await signIn(theirs);
     expect((await notices()).filter((m) => m.topic === NOTIFY_SECURITY)).toHaveLength(1);
+  });
+
+  it("a press on a device already signed out still forgets it", async () => {
+    const { c, theirs, token } = await intruder();
+    await revokeSession(deps, c.sessionId);
+    expect(state(await press(token))).toBe("That device is already signed out.");
+    await t.owner`delete from outbox`;
+    const next = await signIn(theirs);
+    expect(await announcedFor(next.sessionId)).toBe(true);
   });
 
   it("a contact-change token is refused here and the reverse", async () => {

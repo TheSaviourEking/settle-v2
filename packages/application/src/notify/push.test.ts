@@ -274,15 +274,25 @@ describe("deliverPush", () => {
     expect(await run(null)).toEqual(["not_configured"]);
   });
 
-  it("a new sign-in's push is never sent to the session it is about, and not at all once that session is over", async () => {
+  it("a new sign-in's push is never sent to the device it is about, goes even if it signed out, and stops once that device is forgotten", async () => {
+    const theirs = "a".repeat(64);
+    await t.owner`insert into user_devices (user_id, device_sha256, first_seen_at) values (${ADA}, ${theirs}, ${NOW})`;
+    const second = await session(ADA);
+    await t.owner`update sessions set device_sha256 = ${theirs} where id in (${adaSession}, ${second})`;
     await subscribe(ADA, adaSession, "ada");
-    const other = await session(ADA);
-    await subscribe(ADA, other, "other");
+    await subscribe(ADA, second, "second");
+    await subscribe(ADA, await session(ADA), "other");
     await enqueue("new_device", adaSession);
     expect(await run()).toEqual(["done", "done"]);
     expect(await only()).toMatchObject({ endpoint: endpoint("other"), title: "New sign-in on a new device", url: "https://app.settle.test/settings" });
+    // Signed straight out again: the person still hears of it.
     await t.owner`delete from outbox`;
     await t.owner`update sessions set revoked_at = ${NOW} where id = ${adaSession}`;
+    await enqueue("new_device", adaSession);
+    expect(await run()).toEqual(["done", "done"]);
+    // Once its owner has pressed, there is nothing left to say.
+    await t.owner`delete from outbox`;
+    await t.owner`update user_devices set forgotten_at = ${NOW}`;
     await enqueue("new_device", adaSession);
     expect(await run()).toEqual(["moved_on"]);
     // Someone else's session is nothing of Ada's.

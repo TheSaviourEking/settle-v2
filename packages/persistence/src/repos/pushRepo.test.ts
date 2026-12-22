@@ -104,6 +104,25 @@ describe("push subscriptions", () => {
     expect(await t.owner`select * from push_subscriptions`).toHaveLength(0);
   });
 
+  it("a sign-in's push leaves out every session of the device it is about", async () => {
+    const [theirs, mine] = ["a".repeat(64), "b".repeat(64)];
+    const [announced, second, other] = [await session(ada), await session(ada), await session(ada)];
+    await t.owner`update sessions set device_sha256 = ${theirs} where id in (${announced}, ${second})`;
+    await t.owner`update sessions set device_sha256 = ${mine} where id = ${other}`;
+    await save(ada, announced, "announced");
+    await save(ada, second, "second");
+    await save(ada, other, "other", later(1));
+    // Signed in before devices were recorded: still told.
+    await save(ada, adaSession, "old", later(2));
+    const except = { sessionId: announced, deviceSha256: theirs };
+    const devices = await t.uow.run((r) => r.push.live(ada, NOW, except));
+    expect(devices.map((d) => d.endpoint)).toEqual([endpoint("other"), endpoint("old")]);
+    const all = await t.uow.run((r) => r.push.live(ada, NOW));
+    const idOf = (name: string) => all.find((d) => d.endpoint === endpoint(name))?.id ?? "";
+    expect(await t.uow.run((r) => r.push.liveOne(idOf("second"), ada, NOW, except))).toBeNull();
+    expect(await t.uow.run((r) => r.push.liveOne(idOf("old"), ada, NOW, except))).not.toBeNull();
+  });
+
   it("the app role may not rewrite whose address a row is, only move it whole", async () => {
     await save(ada, adaSession, "one");
     await expect(t.db.$client`update push_subscriptions set endpoint = 'x'`).rejects.toMatchObject({ code: "42501" });

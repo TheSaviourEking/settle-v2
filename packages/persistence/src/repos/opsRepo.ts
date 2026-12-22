@@ -32,7 +32,11 @@ export function createOpsRepo(tx: Tx): OpsRepo {
         rate_events: { table: sql`rate_events`, where: sql`rate_events where at < ${c}::timestamptz` },
         sign_in_codes: { table: sql`sign_in_codes`, where: sql`sign_in_codes where expires_at < ${c}::timestamptz` },
         step_up_codes: { table: sql`step_up_codes`, where: sql`step_up_codes where expires_at < ${c}::timestamptz` },
-        sessions: { table: sql`sessions`, where: sql`sessions where expires_at < ${c}::timestamptz or revoked_at < ${c}::timestamptz` },
+        sessions: { table: sql`sessions`, where: sql`sessions where (expires_at < ${c}::timestamptz or revoked_at < ${c}::timestamptz)
+          -- An announced session stays while its browser still has a live one: its "Sign it out" link ends that too.
+          and not (not_me_sha256 is not null and exists (
+            select 1 from sessions l where l.user_id = sessions.user_id and l.device_sha256 = sessions.device_sha256
+              and l.revoked_at is null and l.expires_at > ${c}::timestamptz))` },
         // An attempt waiting on a document a person has not decided yet is kept: its approval must still find it.
         recovery_attempts: {
           table: sql`recovery_attempts`,

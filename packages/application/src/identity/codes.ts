@@ -94,7 +94,7 @@ export async function verifyCode(
 
     const userId = await r.identity.findUserIdByContact(contact);
     if (userId) {
-      const session = await openSession(r, deps.random, { userId, userAgent: i.userAgent, device: i.device, now });
+      const session = await openSession(r, deps.random, { userId, userAgent: i.userAgent, device: i.device, notMeTokenSecret: deps.notMeTokenSecret, now });
       // In the same transaction as the session: a notice is queued for every new device, or there is no sign-in.
       if (session.seen === "new") await announceSignIn(r, deps, { userId, sessionId: session.sessionId, now });
       return ok({ kind: "session", token: session.token, userId });

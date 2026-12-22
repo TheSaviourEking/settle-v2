@@ -84,6 +84,7 @@ export const userDevices = pgTable(
     userId: uuid("user_id").notNull().references(() => users.id),
     deviceSha256: text("device_sha256").notNull(),
     firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull(),
+    forgottenAt: timestamp("forgotten_at", { withTimezone: true }),
   },
   (t) => [primaryKey({ columns: [t.userId, t.deviceSha256] })],
 );

@@ -14,7 +14,7 @@ export const PUSH_EVENTS: readonly PushEvent[] = ["paid", "received", "cashout_d
  * `id` names what the notice is about (the tag is built from it). The rest per event: `payer`/`sender`/`requester`
  * names, `username`, `note`, `amount`/`ngn`/`left`/`daily`/`nextDaily` (bare numbers), `serial`, `bank`, `last4`,
  * `seconds`, `ask` ("Verify your NIN and BVN"), and `device` as `describeDevice` names it ("Chrome on Android", "a new
- * device"), `time` ("21:40") and `token` (signs that one device out; only ever in the link, never in the words).
+ * device"), `time` ("21:40") and `token` (signs that device out; only ever in the link, never in the words).
  */
 export type PushData = Record<string, string>;
 

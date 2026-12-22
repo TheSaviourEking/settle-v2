@@ -233,7 +233,7 @@ function renderAccountFrozen(origins: MessageOrigins): RenderedNotification {
 /**
  * A sign-in on a device the account had not used before. Copy from the comms design's `device` email, with the device
  * and time only, never a place (D7). The device's name is from our own list (`describeDevice`), never what the browser
- * said. `token` is derived by the handler, base64url, and signs out that one session when its button's page is pressed.
+ * said. `token` is derived by the handler, base64url, and signs that device out when its button's page is pressed.
  */
 function renderNewSignIn(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
   const d = (k: string): string => data[k] ?? "";

@@ -100,7 +100,7 @@ describe("POST /v1/not-me/device", () => {
     return { ada, theirs, token: deviceToken(SECRET, row?.id ?? "") };
   }
 
-  it("needs no sign-in, signs out that session only, and says when it already was", async () => {
+  it("needs no sign-in, signs out that device only, and says when it already was", async () => {
     const { ada, theirs, token } = await intruder();
     expect([await me(ada.token), await me(theirs)]).toEqual([200, 200]);
     const res = await press(token);

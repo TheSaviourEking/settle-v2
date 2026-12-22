@@ -7,6 +7,7 @@ import { createHash, randomBytes, randomInt } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { contactChangeNotice, notMeToken } from "../compliance/notices.js";
 import { handleDepositHint } from "../deposits/recordDeposit.js";
+import { requestCode, verifyCode } from "../identity/codes.js";
 import { issueSession } from "../identity/issue.js";
 import { resolveSession } from "../identity/sessions.js";
 import { detailOf } from "../payouts/refusal.js";
@@ -114,6 +115,23 @@ describe("recovery and sign-in notices", () => {
     const queued = await t.owner<{ key: string }[]>`select key from outbox where key like 'new_sign_in:%' or key like 'new_device:%'`;
     expect(queued).toEqual([]);
     expect(await t.owner`select 1 from user_devices where user_id = ${ADA} and device_sha256 = ${sha(device)}`).toHaveLength(1);
+  });
+});
+
+describe("Stop it and sign-in notices", () => {
+  it("forgets the person's devices, so the next sign-in is announced", async () => {
+    const device = "o".repeat(43);
+    await t.uow.run((r) => r.identity.recordDevice(ADA, sha(device), NOW));
+    await t.uow.run((r) => r.identity.recordDevice(BOB, sha(device), NOW));
+    const { token } = await recover(NEW_EMAIL);
+    expect(await notMe(deps(), { token })).toMatchObject(ok({ frozen: true }));
+    expect(await t.owner`select 1 from user_devices where user_id = ${ADA} and forgotten_at is null`).toHaveLength(0);
+    expect(await t.owner`select 1 from user_devices where user_id = ${BOB} and forgotten_at is null`).toHaveLength(1);
+    const identity = recoveryDeps();
+    expect((await requestCode(identity, { contact: ADA_EMAIL, ip: "1.1.1.1" })).kind).toBe("ok");
+    const code = (await notifier.lastCode(ADA_EMAIL.value)) ?? "";
+    expect(await verifyCode(identity, { contact: ADA_EMAIL, code, ip: "1.1.1.1", userAgent: "x", device })).toMatchObject(ok({ kind: "session" }));
+    expect(await t.owner`select 1 from outbox where payload ->> 'template' = 'new_sign_in'`).toHaveLength(1);
   });
 });
 

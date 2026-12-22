@@ -1,5 +1,5 @@
 import { newId } from "@settle/contracts";
-import type { PushRepo } from "@settle/ports";
+import type { PushExcept, PushRepo } from "@settle/ports";
 import { and, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Tx } from "../db.js";
 import { pushSubscriptions as subs, sessions } from "../schema/index.js";
@@ -8,8 +8,12 @@ import { pushSubscriptions as subs, sessions } from "../schema/index.js";
 export function createPushRepo(tx: Tx): PushRepo {
   const device = { id: subs.id, endpoint: subs.endpoint, p256dh: subs.p256dh, auth: subs.auth };
   /** Only a subscription whose own session is live: a signed-out, revoked or expired one gets nothing. */
-  const notOf = (sessionId: string | undefined) => (sessionId === undefined ? undefined : ne(subs.sessionId, sessionId));
-  const liveOf = (userId: string, now: Date, except: string | undefined) =>
+  const notOf = (except: PushExcept | undefined) => {
+    if (except === undefined) return undefined;
+    const browser = except.deviceSha256;
+    return and(ne(subs.sessionId, except.sessionId), browser === null ? undefined : sql`${sessions.deviceSha256} is distinct from ${browser}`);
+  };
+  const liveOf = (userId: string, now: Date, except: PushExcept | undefined) =>
     tx
       .select(device)
       .from(subs)
@@ -41,15 +45,15 @@ export function createPushRepo(tx: Tx): PushRepo {
     async removeOfSession(sessionId) {
       await tx.delete(subs).where(eq(subs.sessionId, sessionId));
     },
-    async live(userId, now, exceptSessionId) {
-      return liveOf(userId, now, exceptSessionId).orderBy(subs.createdAt, subs.id);
+    async live(userId, now, except) {
+      return liveOf(userId, now, except).orderBy(subs.createdAt, subs.id);
     },
-    async liveOne(id, userId, now, exceptSessionId) {
+    async liveOne(id, userId, now, except) {
       const [row] = await tx
         .select(device)
         .from(subs)
         .innerJoin(sessions, and(eq(sessions.id, subs.sessionId), eq(sessions.userId, subs.userId)))
-        .where(and(eq(subs.id, id), eq(subs.userId, userId), notOf(exceptSessionId), isNull(sessions.revokedAt), gt(sessions.expiresAt, now)));
+        .where(and(eq(subs.id, id), eq(subs.userId, userId), notOf(except), isNull(sessions.revokedAt), gt(sessions.expiresAt, now)));
       return row ?? null;
     },
     async endpointsOfSession(sessionId) {

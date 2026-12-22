@@ -105,19 +105,35 @@ export interface IdentityRepo {
    * Sign-in must call `createSession` in the same transaction.
    */
   findUserIdByContact(contact: ContactRef): Promise<string | null>;
-  createSession(s: { userId: string; tokenSha256: string; userAgent: string; deviceSha256?: string | undefined; now: Date; expiresAt: Date }): Promise<{ sessionId: string }>;
+  createSession(s: {
+    /** Given when something derived from the id is stored with the row. */
+    sessionId?: string | undefined;
+    userId: string;
+    tokenSha256: string;
+    userAgent: string;
+    deviceSha256?: string | undefined;
+    /** The hash of the token in this sign-in's notice ("Sign it out"). */
+    notMeSha256?: string | undefined;
+    now: Date;
+    expiresAt: Date;
+  }): Promise<{ sessionId: string }>;
   /** Null when unknown, revoked or expired at `now`. */
   findSession(tokenSha256: string, now: Date): Promise<{ userId: string; sessionId: string } | null>;
   /** False if it was already revoked (a concurrent revoke is waited for) or is unknown. */
   revokeSession(sessionId: string, now: Date): Promise<boolean>;
   /**
    * Remembers a browser for a user. `known`: it was there already (a concurrent insert of the same one is waited for,
-   * so only one caller is ever told otherwise). `first`: the user had none. `new`: the user had others.
+   * so only one caller is ever told otherwise). `first`: the user had none at all. `new`: the user had others, or had
+   * forgotten this one (which it now remembers again).
    */
   recordDevice(userId: string, deviceSha256: string, now: Date): Promise<"known" | "first" | "new">;
-  forgetDevice(userId: string, deviceSha256: string): Promise<void>;
-  /** Stores the hash of the token that signs this one session out. */
-  setSessionNotMe(sessionId: string, notMeSha256: string): Promise<void>;
+  /** Marks one browser forgotten: its next sign-in is announced. The row stays. */
+  forgetDevice(userId: string, deviceSha256: string, now: Date): Promise<void>;
+  /** The same for every browser of the user. */
+  forgetDevices(userId: string, now: Date): Promise<void>;
+  deviceForgotten(userId: string, deviceSha256: string): Promise<boolean>;
+  /** Revokes every session of the user from that browser that is live at `now`; returns their ids. */
+  revokeDeviceSessions(userId: string, deviceSha256: string, now: Date): Promise<string[]>;
   sessionById(sessionId: string): Promise<SessionRecord | null>;
   sessionByNotMe(notMeSha256: string): Promise<SessionRecord | null>;
   createSignupTicket(t: { tokenSha256: string; contact: ContactRef; expiresAt: Date }): Promise<void>;
@@ -1885,6 +1901,9 @@ export interface UnitOfWork {
 export type PushKeys = { endpoint: string; p256dh: string; auth: string };
 export type PushDevice = PushKeys & { id: string };
 
+/** A sign-in a notice is about: neither that session nor any other from its browser (when known) is sent it. */
+export type PushExcept = { sessionId: string; deviceSha256: string | null };
+
 /**
  * Browser push subscriptions. Each belongs to the session that made it and is live only while that session is
  * (unrevoked, `expiresAt > now`, the same user's).
@@ -1896,9 +1915,9 @@ export interface PushRepo {
   remove(userId: string, endpoint: string): Promise<void>;
   removeById(id: string): Promise<void>;
   removeOfSession(sessionId: string): Promise<void>;
-  /** The person's live subscriptions, oldest first; with `exceptSessionId`, not that session's. */
-  live(userId: string, now: Date, exceptSessionId?: string): Promise<PushDevice[]>;
-  /** Subscription `id`, only if it is still this person's and live, and not `exceptSessionId`'s. */
-  liveOne(id: string, userId: string, now: Date, exceptSessionId?: string): Promise<PushDevice | null>;
+  /** The person's live subscriptions, oldest first; with `except`, not those of that session or its browser. */
+  live(userId: string, now: Date, except?: PushExcept): Promise<PushDevice[]>;
+  /** Subscription `id`, only if it is still this person's and live, and not one `except` leaves out. */
+  liveOne(id: string, userId: string, now: Date, except?: PushExcept): Promise<PushDevice | null>;
   endpointsOfSession(sessionId: string): Promise<string[]>;
 }

@@ -22,15 +22,15 @@ export const newDeviceToken = (random: RandomSource): string => Buffer.from(rand
 export const isDeviceToken = (value: string | undefined): value is string => value !== undefined && DEVICE_TOKEN.test(value);
 
 /**
- * Signs out one session: base64url(HMAC-SHA256(secret, "device:{sessionId}")). The prefix keeps it apart from a
- * contact change's token, which is the same HMAC over a change id.
+ * The token of one sign-in's notice: base64url(HMAC-SHA256(secret, "device:{sessionId}")). The prefix keeps it apart
+ * from a contact change's token, which is the same HMAC over a change id.
  */
 export const deviceToken = (secret: string, sessionId: string): string => createHmac("sha256", secret).update(`device:${sessionId}`).digest("base64url");
 
 /**
  * Queues the notice for a sign-in on a device new to the account, in the sign-in's own transaction: a push to the
  * person's other devices, and an email. Without the link secret (not allowed in production) no email is queued, as it
- * could not carry its link.
+ * could not carry its link. The link's hash is already on the session (`openSession`).
  */
 export async function announceSignIn(
   r: Repos,
@@ -42,7 +42,6 @@ export async function announceSignIn(
     deps.logger?.warn("signin.notice_no_secret", { sessionId: n.sessionId });
     return;
   }
-  await r.identity.setSessionNotMe(n.sessionId, sha256Hex(deviceToken(deps.notMeTokenSecret, n.sessionId)));
   const payload: SecurityPayload = { template: "new_sign_in", sessionId: n.sessionId, channel: "email" };
   await r.outbox.enqueue({ topic: NOTIFY_SECURITY, key: `new_sign_in:${n.sessionId}`, payload, availableAt: n.now });
 }
@@ -86,23 +85,29 @@ const alreadyOut = () => refuse("NOT_ME_USED", "That device is already signed ou
 const notALink = () => refuse("NOT_ME_USED", "This link has expired. If something looks wrong, email support@settleme.cash.", { state: "expired" });
 
 /**
- * "It wasn't me" for one sign-in (`POST /v1/not-me/device`). No session: the token is the authority. Signs out that one
- * session and no other, stops its notifications, and forgets its browser, so signing in from it again is announced
- * again. Money and the account are untouched. A session already over is NOT_ME_USED `used`; a token that names none is
- * `expired`. Logs ids only.
+ * "It wasn't me" for a new sign-in (`POST /v1/not-me/device`). No session: the token is the authority. It names one
+ * sign-in, and signs out every live one from that sign-in's browser (for this person only), stops their notifications,
+ * and forgets the browser, so signing in from it again is announced again. Other browsers, money and the account are
+ * untouched. Nothing left to sign out is NOT_ME_USED `used`; a token that names no sign-in is `expired`. Logs ids only.
  */
 export async function notMeDevice(deps: { uow: UnitOfWork; clock: Clock; log: Logger }, i: { token: string }): Promise<Outcome<{ signedOut: true }>> {
   if (i.token.length === 0 || i.token.length > TOKEN_MAX) return notALink();
   return deps.uow.run(async (r) => {
+    const named = await r.identity.sessionByNotMe(sha256Hex(i.token));
+    if (!named) return notALink();
+    // Sign-in holds this row FOR SHARE: one racing the press has either committed, and is signed out below, or waits
+    // and then finds the browser forgotten.
+    await r.accounts.lockCashoutProfile(named.userId);
     const now = deps.clock.now();
-    const session = await r.identity.sessionByNotMe(sha256Hex(i.token));
-    if (!session) return notALink();
-    if (session.expiresAt.getTime() <= now.getTime()) return alreadyOut();
-    // False: revoked already, or by a press that committed while this one waited.
-    if (!(await r.identity.revokeSession(session.sessionId, now))) return alreadyOut();
-    await r.push.removeOfSession(session.sessionId);
-    if (session.deviceSha256 !== null) await r.identity.forgetDevice(session.userId, session.deviceSha256);
-    deps.log.info("signin.not_me", { sessionId: session.sessionId, outcome: "signed_out" });
-    return ok({ signedOut: true as const });
+    let ended: string[];
+    if (named.deviceSha256 === null) {
+      ended = named.expiresAt.getTime() > now.getTime() && (await r.identity.revokeSession(named.sessionId, now)) ? [named.sessionId] : [];
+    } else {
+      ended = await r.identity.revokeDeviceSessions(named.userId, named.deviceSha256, now);
+      await r.identity.forgetDevice(named.userId, named.deviceSha256, now);
+    }
+    for (const sessionId of ended) await r.push.removeOfSession(sessionId);
+    deps.log.info("signin.not_me", { sessionId: named.sessionId, outcome: ended.length > 0 ? "signed_out" : "already_out" });
+    return ended.length > 0 ? ok({ signedOut: true as const }) : alreadyOut();
   });
 }
