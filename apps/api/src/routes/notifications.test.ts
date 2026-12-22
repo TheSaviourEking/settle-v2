@@ -43,6 +43,23 @@ describe("notification routes", () => {
     expect(await read(bob)).toEqual(DEFAULTS);
   });
 
+  it("limits how often one person changes them, whichever way they do", async () => {
+    const cookie = ada.token;
+    const endpoint = "https://fcm.googleapis.com/fcm/send/x";
+    const push = { endpoint, p256dh: `B${"A".repeat(86)}`, auth: "A".repeat(22), owner: "o".repeat(43) };
+    for (let i = 0; i < 20; i++) {
+      expect((await patch({ requests: i % 2 === 0 })).status).toBe(200);
+      expect((await api.call("POST", "/v1/notifications/push", { cookie, json: push })).status).toBe(400);
+      expect((await api.call("DELETE", "/v1/notifications/push", { cookie, json: { endpoint } })).status).toBe(200);
+    }
+    expect((await patch({ requests: true })).status).toBe(429);
+    expect((await api.call("POST", "/v1/notifications/push", { cookie, json: push })).status).toBe(429);
+    expect((await api.call("DELETE", "/v1/notifications/push", { cookie, json: { endpoint } })).status).toBe(429);
+    // Reading is not limited, nothing was changed, and nobody else is held back.
+    expect(await read(ada)).toEqual({ ...DEFAULTS, requests: false });
+    expect((await patch({ requests: false }, bob)).status).toBe(200);
+  });
+
   it("with no push keys, offers none and saves none", async () => {
     const device = { endpoint: "https://fcm.googleapis.com/fcm/send/x", p256dh: `B${"A".repeat(86)}`, auth: "A".repeat(22), owner: "o".repeat(43) };
     expect((await api.call("POST", "/v1/notifications/push", { cookie: ada.token, json: device })).status).toBe(400);

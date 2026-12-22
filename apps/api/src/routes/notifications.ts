@@ -11,6 +11,7 @@ import { NotificationPrefsBody, PushRemoveBody, PushSubscriptionBody } from "@se
 import { Hono, type Context } from "hono";
 import { createHmac } from "node:crypto";
 import { ApiError, parseJson } from "../middleware/errors.js";
+import { limitByUser, RATE } from "../middleware/rateLimit.js";
 import { requireSession } from "../middleware/session.js";
 import type { AppDeps, AppEnv } from "../types.js";
 
@@ -42,7 +43,7 @@ export function notificationRoutes(deps: AppDeps): Hono<AppEnv> {
 
   app.get("/notifications", requireSession(deps), (c) => answer(c));
 
-  app.patch("/notifications", requireSession(deps), async (c) => {
+  app.patch("/notifications", requireSession(deps), limitByUser(deps, RATE.notifications), async (c) => {
     const body = await parseJson(c, NotificationPrefsBody);
     // Only the switches that were sent: an absent one is left as it is.
     const change = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)) as Partial<NotificationPrefs>;
@@ -50,7 +51,7 @@ export function notificationRoutes(deps: AppDeps): Hono<AppEnv> {
   });
 
   // A browser's push subscription belongs to the session that registered it: no session, no push.
-  app.post("/notifications/push", requireSession(deps), async (c) => {
+  app.post("/notifications/push", requireSession(deps), limitByUser(deps, RATE.notifications), async (c) => {
     const { owner, ...body } = await parseJson(c, PushSubscriptionBody);
     const userId = c.get("userId");
     const saved =
@@ -61,7 +62,7 @@ export function notificationRoutes(deps: AppDeps): Hono<AppEnv> {
     return answer(c);
   });
 
-  app.delete("/notifications/push", requireSession(deps), async (c) => {
+  app.delete("/notifications/push", requireSession(deps), limitByUser(deps, RATE.notifications), async (c) => {
     const body = await parseJson(c, PushRemoveBody);
     await removePushSubscription(deps, c.get("userId"), body.endpoint);
     return answer(c);
