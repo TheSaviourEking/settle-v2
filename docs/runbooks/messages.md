@@ -141,6 +141,27 @@ docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -
 No rows is the expected answer. If there are some, nobody lost money: a notice was not sent. Tell the developer the topic
 and count before changing anything; sending again days late can confuse people more than the gap did.
 
+**The new sign-in email is the exception: send it again.** It is queued as `notify.security` with the template
+`new_sign_in`, an old worker does not know it, and it warns someone that another person may be in their account. Its link
+still works. Once the new worker is running, find them:
+
+```sh
+docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+  select id, attempts, created_at, last_error from outbox
+  where status = '"'"'dead'"'"' and topic = '"'"'notify.security'"'"' and payload ->> '"'"'template'"'"' = '"'"'new_sign_in'"'"'
+  order by created_at"'
+```
+
+and queue them again (nothing else is touched; there is no tool for this, so it is one statement):
+
+```sh
+docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+  update outbox set status = '"'"'pending'"'"', attempts = 0, available_at = now(), last_error = null, leased_until = null, leased_by = null
+  where status = '"'"'dead'"'"' and topic = '"'"'notify.security'"'"' and payload ->> '"'"'template'"'"' = '"'"'new_sign_in'"'"'"'
+```
+
+It answers `UPDATE` with the number of rows. Run the first statement again a few minutes later; it should list none.
+
 ## 7. When email stops arriving
 
 1. Look at the api's and worker's logs for the last failed send. An error about a key or a sender means a value in the
