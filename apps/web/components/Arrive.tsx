@@ -49,7 +49,6 @@ export function Arrive({ arrival, onDone }: { arrival: Arrival; onDone: () => vo
   const balance = arrival.balance === undefined ? undefined : toUsd(arrival.balance);
   const before = balance === undefined ? undefined : toUsd((balance - amount).toString());
   const who = arrival.payerName?.trim() || undefined;
-  const first = who?.split(/\s+/)[0];
 
   function onKeyDown(e: React.KeyboardEvent): void {
     if (e.key === "Escape") onDone();
@@ -86,7 +85,7 @@ export function Arrive({ arrival, onDone }: { arrival: Arrival; onDone: () => vo
           </span>
           <div className="arr-sn">
             <p className="arr-serial">{arrival.serial}</p>
-            <p className="arr-why">{first ? `${first}'s` : "The"} receipt carries the same mark.</p>
+            <p className="arr-why">{who ? `${who}'s` : "The"} receipt carries the same mark.</p>
           </div>
         </div>
         <div className="arr-rule" />

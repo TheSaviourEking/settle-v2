@@ -90,7 +90,7 @@ test("Not now sets a request aside, with nothing to undo", async ({ page, browse
   const row = t.page.getByTestId("for-you-request").filter({ hasText: "Prints" });
   await expect(row).toBeVisible();
   await row.getByRole("button", { name: "Not now" }).click();
-  await expect(t.page.getByRole("status").filter({ hasText: /^You said not now to \S+'s \$25\.00 request\. Nothing was paid\.$/ })).toBeVisible();
+  await expect(t.page.getByRole("status").filter({ hasText: /^You said not now to .+'s \$25\.00 request\. Nothing was paid\.$/ })).toBeVisible();
   await expect(t.page.getByRole("button", { name: "Undo" })).toHaveCount(0);
   await t.page.reload();
   await expect(t.page.getByTestId("for-you-request")).toHaveCount(0);

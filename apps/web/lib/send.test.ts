@@ -3,7 +3,7 @@ import { ApiError } from "./api";
 import { SEND } from "./copy";
 import { cryptoErrorMessage } from "./crypto";
 import {
-  firstName,
+  nameText,
   moneyOutFailure,
   normalizeUsername,
   NOTE_MAX,
@@ -30,9 +30,9 @@ describe("send amounts", () => {
 });
 
 describe("send words", () => {
-  it("first name and username input", () => {
-    expect(firstName("Tunde Bakare")).toBe("Tunde");
-    expect(firstName("  ")).toBe("them");
+  it("the whole display name, and username input", () => {
+    expect(nameText(" Tunde Bakare ")).toBe("Tunde Bakare");
+    expect(nameText("  ")).toBe("them");
     expect(normalizeUsername("  @Tunde ")).toBe("tunde");
   });
   it("activity rows: a failed send is not a deduction", () => {
@@ -59,12 +59,12 @@ describe("transferWords", () => {
   const out = { kind: "withdraw" as const, serial: "STL-AAAA-0002", recipient: { address: "0x12…ab34", label: "Savings" } };
   it("a send names the person", () => {
     const w = transferWords(send);
-    expect(w.onItsWay).toBe("On its way to Tunde.");
-    expect(w.arrived).toBe("Tunde has it now.");
+    expect(w.onItsWay).toBe("On its way to Tunde Bakare.");
+    expect(w.arrived).toBe("Tunde Bakare has it now.");
     expect(w.checking).toBe("Your send to Tunde Bakare is being checked.");
-    expect(w.back).toBe("Tunde wasn't sent anything, and the network cost came back too. Nothing is lost.");
+    expect(w.back).toBe("Tunde Bakare wasn't sent anything, and the network cost came back too. Nothing is lost.");
     expect(w.to).toBe("@tunde");
-    expect(w.sameMark).toBe("Tunde's receipt carries the same mark.");
+    expect(w.sameMark).toBe("Tunde Bakare's receipt carries the same mark.");
     expect(w.retry).toBe("/send?to=tunde");
   });
   it("a withdrawal names the saved address, never with crypto words or the 0x", () => {

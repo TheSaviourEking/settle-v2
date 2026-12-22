@@ -29,6 +29,10 @@ h1,h2{margin:0}
 .su-gap{height:36px}
 .title{font-size:22px;font-weight:500;letter-spacing:-.018em;line-height:1.2;margin-bottom:8px}
 .lede{font-size:16px;color:var(--ink-2);line-height:1.5;margin-bottom:32px;max-width:34ch}
+.lede,.small,.pay-foot,.pay-thanks,.arr-who,.arr-why,.req-aside{overflow-wrap:anywhere}
+/* a button that names a person: the whole name, on as many lines as it needs */
+.stl-btn.btn-name{height:auto;white-space:normal;overflow-wrap:anywhere;line-height:1.3;min-width:0}
+.stl-btn-primary.btn-name{min-height:56px;padding-block:12px}
 .lede b{font-weight:500;color:var(--ink);overflow-wrap:anywhere}
 .su .stl-field{margin-bottom:8px}
 .su form{display:flex;flex-direction:column;flex:1}

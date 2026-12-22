@@ -72,7 +72,8 @@ export function remainingMicros(daily: string, used: string): string {
   return (left < 0n ? 0n : left).toString();
 }
 
-export const firstName = (displayName: string): string => displayName.trim().split(/\s+/)[0] || "them";
+/** A person as they are named in a sentence: their whole display name, the same everywhere. */
+export const nameText = (displayName: string): string => displayName.trim() || "them";
 
 /** "  @Tunde " as "tunde". */
 export const normalizeUsername = (input: string): string => input.trim().replace(/^@+/, "").toLowerCase();
@@ -166,15 +167,15 @@ export interface TransferWords {
 export function transferWords(t: Pick<Transfer, "kind" | "recipient">): TransferWords {
   if ("username" in t.recipient) {
     const { username, displayName } = t.recipient;
-    const first = firstName(displayName);
+    const name = nameText(displayName);
     return {
-      onItsWay: SEND.onItsWay(first),
-      arrived: SEND.arrived(first),
-      checking: `Your send to ${displayName} is being checked.`,
+      onItsWay: SEND.onItsWay(name),
+      arrived: SEND.arrived(name),
+      checking: `Your send to ${name} is being checked.`,
       checkingSmall: SEND.checkingSmall,
-      back: SEND.backNothingLost(first),
+      back: SEND.backNothingLost(name),
       to: `@${username}`,
-      sameMark: SEND.sameMark(first),
+      sameMark: SEND.sameMark(name),
       retry: `/send?to=${encodeURIComponent(username)}`,
     };
   }

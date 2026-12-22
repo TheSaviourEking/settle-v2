@@ -32,13 +32,13 @@ const plain = sendPlain;
 export function PayForm({
   username,
   slug,
-  firstName,
+  payee,
   fixedAmount,
   prefill,
 }: {
   username: string;
   slug?: string;
-  firstName: string;
+  payee: string;
   fixedAmount: string | null;
   prefill?: { amount?: string; note?: string };
 }) {
@@ -56,7 +56,7 @@ export function PayForm({
   async function submit(e: FormEvent): Promise<void> {
     e.preventDefault();
     if (busy) return;
-    if (name.trim() === "") return setError("Enter your name, so " + firstName + " knows who paid.");
+    if (name.trim() === "") return setError("Enter your name, so " + payee + " knows who paid.");
     if (micros === undefined || BigInt(micros) < MIN_MICROS) return setError("Enter an amount of $1 or more, in dollars and cents.");
     setError(undefined);
     setBusy(true);
@@ -69,7 +69,7 @@ export function PayForm({
       });
       const address = intent.addresses.find((a) => a.chain === "base")?.address;
       if (!address) {
-        setError(`${firstName} can't take this kind of payment yet. Nothing has been sent.`);
+        setError(`${payee} can't take this kind of payment yet. Nothing has been sent.`);
         return;
       }
       setStage({ kind: "pay", intent, address, micros, payer: name.trim() });
@@ -80,7 +80,7 @@ export function PayForm({
     }
   }
 
-  if (stage.kind === "received") return <Received serial={stage.serial} micros={stage.micros} firstName={firstName} />;
+  if (stage.kind === "received") return <Received serial={stage.serial} micros={stage.micros} payee={payee} />;
 
   if (stage.kind === "pay") {
     return (
@@ -88,7 +88,7 @@ export function PayForm({
         intent={stage.intent}
         address={stage.address}
         micros={stage.micros}
-        firstName={firstName}
+        payee={payee}
         onReceived={(serial) => setStage({ kind: "received", serial, micros: stage.micros })}
         onRestart={() => setStage({ kind: "form" })}
       />
@@ -126,14 +126,14 @@ function HowToPay({
   intent,
   address,
   micros,
-  firstName,
+  payee,
   onReceived,
   onRestart,
 }: {
   intent: Intent;
   address: string;
   micros: string;
-  firstName: string;
+  payee: string;
   onReceived: (serial: string) => void;
   onRestart: () => void;
 }) {
@@ -178,7 +178,7 @@ function HowToPay({
   return (
     <section className="pay-how" aria-label="How to pay">
       <p className="pay-sum">
-        You're paying {firstName} <b>{amountText(toUsd(micros))}</b>
+        You're paying {payee} <b>{amountText(toUsd(micros))}</b>
       </p>
       <p className="small" role="status">
         Waiting for your payment. This page updates by itself when it arrives.
@@ -207,7 +207,7 @@ function HowToPay({
               </div>
             </dl>
             <div className="pay-qr" data-testid="pay-qr">
-              <QrCode text={address} label={`QR code for ${firstName}'s address`} />
+              <QrCode text={address} label={`QR code for ${payee}'s address`} />
             </div>
             <p className="small">To this address</p>
             <p className="pay-addr" data-testid="pay-address">
@@ -228,7 +228,7 @@ function HowToPay({
       {expired ? (
         <div className="pay-expired">
           <p role="status">This payment window has closed.</p>
-          <p className="small">If you've already sent it, nothing is lost: it can only arrive at {firstName}'s address. If you haven't, you can start again.</p>
+          <p className="small">If you've already sent it, nothing is lost: it can only arrive at {payee}'s address. If you haven't, you can start again.</p>
           <div className="btns">
             <button type="button" className="stl-btn stl-btn-line" onClick={onRestart}>
               Start again
@@ -240,14 +240,14 @@ function HowToPay({
   );
 }
 
-function Received({ serial, micros, firstName }: { serial: string; micros: string; firstName: string }) {
+function Received({ serial, micros, payee }: { serial: string; micros: string; payee: string }) {
   return (
     <section className="pay-received app-viewin" data-testid="received" aria-label="Payment received">
       <h2 className="pay-rh">Received</h2>
       <div className="pay-ramt" aria-live="polite">
         <Amount value={toUsd(micros)} size="hero" />
       </div>
-      <p className="pay-thanks">Thank you. {firstName} has your payment.</p>
+      <p className="pay-thanks">Thank you. {payee} has your payment.</p>
       <div className="pay-seal">
         <span role="img" aria-label={`Payment mark for ${serial}`}>
           <Mark seed={serial} size={96} />
