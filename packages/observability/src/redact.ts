@@ -10,6 +10,7 @@ const NATIONAL_ID_KEY = /^(bvn|nin|id_?number)$/i;
 /** A bare `number` key carries an ID beside its `kind`: masked only when it is 11 digits, so counts stay readable. */
 const NUMBER_KEY = /^number$/i;
 const TX_HASH_KEY = /^tx_?hash$/i;
+const QUERY_VALUES_KEY = /^(params|parameters|args)$/;
 const MAX_DEPTH = 12;
 
 const HEX_64 = /(?<![0-9a-fA-F])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])/g;
@@ -20,8 +21,28 @@ const NUBAN = /(?<![0-9A-Za-z])\d{6}(\d{4})(?![0-9A-Za-z])/g;
 /** A bare 11-digit run (a BVN or NIN). Nigerian phone numbers are masked first, by NG_PHONE. */
 const NATIONAL_ID = /(?<![0-9A-Za-z])\d{7}(\d{4})(?![0-9A-Za-z])/g;
 
-function redactString(s: string): string {
+/**
+ * A failed query's message ends with every value it was given (`params: …`), and the database's own words can quote
+ * them too. No pattern can tell a name or a key from other text, so everything from the values on is cut; the query
+ * itself and what went wrong are kept. The escaped form is the same text inside a JSON string.
+ */
+const QUERY_PARAMS = /(\r?\n|\\n)params:[\s\S]*$/;
+/** `Key (columns)=(values) already exists.`: the columns stay, the values go. A value may hold anything, ")" too. */
+const KEY_VALUES = /\b([Kk]ey \([^=\n]*?\))=\(([\s\S]*)/;
+const KEY_ENDING = /\) (already exists|is not present in table "[^"\n]*"|is still referenced from table "[^"\n]*")\.?$/;
+const FAILING_ROW = /(Failing row contains )\([\s\S]*/;
+const BAD_INPUT = /(invalid input (?:syntax|value) for [^:\n]*: )"[\s\S]*"/;
+
+function cutDatabaseValues(s: string): string {
   return s
+    .replace(QUERY_PARAMS, "$1params: [redacted]")
+    .replace(KEY_VALUES, (_all, key: string, rest: string) => `${key}=([redacted]${KEY_ENDING.exec(rest)?.[0] ?? ")"}`)
+    .replace(FAILING_ROW, "$1([redacted])")
+    .replace(BAD_INPUT, '$1"[redacted]"');
+}
+
+function redactString(s: string): string {
+  return cutDatabaseValues(s)
     .replace(HEX_64, "[redacted-hex]")
     .replace(EMAIL, "$1***@$2")
     .replace(NG_PHONE, "+234******$1")
@@ -59,6 +80,9 @@ function redactUnsafe(value: unknown, seen: Set<object>, depth: number): unknown
       return out;
     }
     const out: Record<string, unknown> = {};
+    // A query error turned into a plain object (Sentry does this to an error passed as context) carries its values
+    // as a list beside the query.
+    const isQuery = typeof (value as { query?: unknown }).query === "string";
     for (const k of Object.keys(value)) {
       let v: unknown;
       try {
@@ -67,7 +91,7 @@ function redactUnsafe(value: unknown, seen: Set<object>, depth: number): unknown
         out[k] = UNREDACTABLE;
         continue;
       }
-      out[k] = redactEntry(k, v, seen, depth + 1);
+      out[k] = isQuery && QUERY_VALUES_KEY.test(k) ? REDACTED : redactEntry(k, v, seen, depth + 1);
     }
     return out;
   } finally {

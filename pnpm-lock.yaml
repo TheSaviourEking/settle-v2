@@ -460,6 +460,10 @@ importers:
       '@settle/ports':
         specifier: workspace:*
         version: link:../ports
+    devDependencies:
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@opentelemetry/api@1.9.1)(postgres@3.4.7)
 
   packages/persistence:
     dependencies:
@@ -4912,6 +4916,11 @@ snapshots:
   drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(postgres@3.4.7):
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
+      postgres: 3.4.7
+
+  drizzle-orm@0.45.4(@opentelemetry/api@1.9.1)(postgres@3.4.7):
+    optionalDependencies:
+      '@opentelemetry/api': 1.9.1
       postgres: 3.4.7
 
   ecdsa-sig-formatter@1.0.11:
