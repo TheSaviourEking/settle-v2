@@ -12,7 +12,7 @@ const BACK = { amount: "400.00", bank: "Kuda", last4: "4821", serial: "STL-9M2C-
 const SLOW = { ngn: "566,696.00", bank: "Kuda", last4: "4821", serial: "STL-9M2C-0448", id: "p1" };
 const RECEIVED = { sender: "Tunde", username: "tunde", amount: "60.00", note: "Second shooter, Saturday", serial: "STL-2P8V-7731", id: "d2" };
 const REQUEST = { requester: "Tunde", amount: "25.00", note: "Prints", id: "l1" };
-const DEVICE = { device: "a Pixel 8", time: "21:40", id: "s1" };
+const DEVICE = { device: "a Pixel 8", time: "21:40", id: "s1", token: "TKN" };
 const LIMIT = { left: "20", daily: "200", ask: "Verify your NIN and BVN", nextDaily: "2,000", id: "u1:2026-12-22" };
 
 const ALL: Array<[PushEvent, PushData]> = [
@@ -186,11 +186,17 @@ describe("how long a cash-out took", () => {
 });
 
 describe("the new sign-in push", () => {
+  const NO_TOKEN = { ...DEVICE, token: "" };
   const render = (data: PushData) => renderPush("new_device", data, { hideAmounts: false, origins: { app: "https://app.example.test", site: "https://example.test" } });
 
   it("opens the page that signs that device out when it carries a token, else Settings", () => {
     expect(render({ ...DEVICE, token: "TKN_abc-123" }).url).toBe("https://app.example.test/not-me/device?t=TKN_abc-123");
-    expect(render(DEVICE).url).toBe("https://app.example.test/settings");
+    expect(render(NO_TOKEN).url).toBe("https://app.example.test/settings");
+  });
+
+  it("offers to sign the device out only when the tap can", () => {
+    expect(render({ ...DEVICE, token: "TKN_abc-123" }).body).toBe("At 21:40, Lagos time. If this wasn't you, tap to sign it out.");
+    expect(render(NO_TOKEN).body).toBe("At 21:40, Lagos time. If this wasn't you, email support@settleme.cash.");
   });
 
   it("never shows the token in its words", () => {

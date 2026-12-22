@@ -151,7 +151,7 @@ function words(event: PushEvent, data: PushData, hide: boolean): Words {
       // No amounts in it, so hiding them changes nothing. Device and time only, never a place (D7).
       return {
         title: fit((n) => `New sign-in on ${n}`, d("device") || "a new device", TITLE_MAX),
-        body: clip(`At ${d("time")}, Lagos time. If this wasn't you, tap to sign it out.`, BODY_MAX),
+        body: clip(`At ${d("time")}, Lagos time. If this wasn't you, ${d("token") ? "tap to sign it out" : "email support@settleme.cash"}.`, BODY_MAX),
         // Its own page when the notice carries the token that signs that device out, so the words are true.
         path: d("token") ? `/not-me/device?t=${encodeURIComponent(d("token"))}` : "/settings",
         tag: `signin-${d("id")}`,
