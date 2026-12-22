@@ -23,6 +23,7 @@ import { recoveryRoutes } from "./routes/recovery.js";
 import { requestRoutes } from "./routes/requests.js";
 import { sendRoutes } from "./routes/sends.js";
 import { signupRoutes } from "./routes/signup.js";
+import { statementRoutes } from "./routes/statements.js";
 import { stepUpRoutes } from "./routes/stepUp.js";
 import { testRoutes } from "./routes/testing.js";
 import { verifyRoutes } from "./routes/verify.js";
@@ -105,6 +106,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   v1.route("/", meRoutes(deps));
   v1.route("/", notificationRoutes(deps));
   v1.route("/", activityRoutes(deps));
+  v1.route("/", statementRoutes(deps));
   v1.route("/", linkRoutes(deps));
   v1.route("/", cashoutRoutes(deps));
   v1.route("/", peopleRoutes(deps));

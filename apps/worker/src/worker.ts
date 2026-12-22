@@ -1,4 +1,4 @@
-import { NOTIFY_PUSH, RECON_PASS_TIMEOUT_MS } from "@settle/application";
+import { NOTIFY_PUSH, NOTIFY_STATEMENT, RECON_PASS_TIMEOUT_MS } from "@settle/application";
 import { createHealthTracker, type HealthLoop, type HealthTracker } from "./health.js";
 import { runRetentionOnce } from "./loops/retention.js";
 import { runChainPollOnce } from "./loops/chainPoll.js";
@@ -6,6 +6,7 @@ import { runOutboxOnce } from "./loops/outbox.js";
 import { createKycPoll } from "./loops/kycPoll.js";
 import { createMonitors } from "./loops/monitors.js";
 import { createSanctionsRefresh, SANCTIONS_PASS_TIMEOUT_MS } from "./loops/sanctions.js";
+import { createStatements } from "./loops/statements.js";
 import { createPayoutPoll } from "./loops/payoutPoll.js";
 import { createReconTick } from "./loops/recon.js";
 import { createTransferPoll } from "./loops/transferPoll.js";
@@ -55,7 +56,7 @@ export type Worker = {
   stop(): Promise<void>;
 };
 
-/** Starts the outbox, push, chain poll, payout poll, transfer poll, document poll, sanctions, monitors, recon and retention loops (recon after one tick). Closing the database and exiting is the caller's job (main.ts). */
+/** Starts the outbox, push, statement mail, chain poll, payout poll, transfer poll, document poll, sanctions, monitors, statements, recon and retention loops (recon after one tick). Closing the database and exiting is the caller's job (main.ts). */
 export function createWorker(deps: WorkerDeps): Worker {
   let stopping = false;
   /** Aborted by stop(): work that can be cut short (the sanctions list download) ends at once. */
@@ -80,6 +81,7 @@ export function createWorker(deps: WorkerDeps): Worker {
   const sanctionsMs = deps.sanctionsIntervalMs ?? DEFAULTS.sanctionsIntervalMs;
   const monitorsMs = deps.monitorsIntervalMs ?? DEFAULTS.monitorsIntervalMs;
   const reconTickMs = deps.reconTickMs ?? DEFAULTS.reconTickMs;
+  const statementsMs = deps.statementsIntervalMs ?? DEFAULTS.statementsIntervalMs;
   const reconSlotMs = (deps.reconSlotMinutes ?? DEFAULTS.reconSlotMinutes) * 60_000;
   const health = createHealthTracker(deps.clock, {
     // One slow handler (or RPC scan, bounded by the handler timeout) must not flip /healthz to 503.
@@ -91,6 +93,7 @@ export function createWorker(deps: WorkerDeps): Worker {
     // About 3 h: red long before the stored list's 48 h limit makes withdrawals fail closed.
     sanctions: 3 * sanctionsMs + SANCTIONS_PASS_TIMEOUT_MS,
     monitors: 3 * monitorsMs + handlerMs,
+    statements: 3 * statementsMs + handlerMs,
     // It beats on every tick, idle or not; a run holds the loop for up to its 10-minute deadline.
     recon: 3 * reconSlotMs + RECON_PASS_TIMEOUT_MS,
   });
@@ -105,7 +108,7 @@ export function createWorker(deps: WorkerDeps): Worker {
     while (!stopping) {
       let handled = 0;
       try {
-        handled = await runOutboxOnce(deps, () => stopping, { except: [NOTIFY_PUSH] });
+        handled = await runOutboxOnce(deps, () => stopping, { except: [NOTIFY_PUSH, NOTIFY_STATEMENT] });
       } catch (e) {
         deps.log.error("outbox", { outcome: "error", errorName: errorName(e) }, e);
       }
@@ -131,6 +134,19 @@ export function createWorker(deps: WorkerDeps): Worker {
     }
   };
 
+  /** The statement emails have a lane of their own too: up to 200 a minute on the 1st, behind no one's money job. */
+  const statementMailLoop = async (): Promise<void> => {
+    while (!stopping) {
+      let handled = 0;
+      try {
+        handled = await runOutboxOnce(deps, () => stopping, { only: [NOTIFY_STATEMENT] });
+      } catch (e) {
+        deps.log.error("outbox.statements", { outcome: "error", errorName: errorName(e) }, e);
+      }
+      if (handled < (deps.batchLimit ?? DEFAULTS.batchLimit) && !stopping) await sleep(outboxMs);
+    }
+  };
+
   const pollLoop = async (): Promise<void> => {
     while (!stopping) {
       let scanned = true;
@@ -150,7 +166,7 @@ export function createWorker(deps: WorkerDeps): Worker {
    * pass that finished cleanly, in time, beats.
    */
   const pollEvery = (
-    name: "payouts" | "transfers" | "kyc" | "sanctions" | "monitors",
+    name: "payouts" | "transfers" | "kyc" | "sanctions" | "monitors" | "statements",
     event: string,
     poll: () => Promise<boolean>,
     everyMs: number = payoutMs,
@@ -185,6 +201,8 @@ export function createWorker(deps: WorkerDeps): Worker {
   const sanctionsLoop = pollEvery("sanctions", "sanctions.refresh", createSanctionsRefresh(deps, stopper.signal), sanctionsMs, SANCTIONS_PASS_TIMEOUT_MS);
   // Ops monitors: at start-up, then every 15 minutes.
   const monitorsLoop = pollEvery("monitors", "monitors.run", createMonitors(deps), monitorsMs);
+  // The monthly statement: queues the month just ended, from 08:00 Lagos on the 1st.
+  const statementsLoop = pollEvery("statements", "statements.queue", createStatements(deps), statementsMs);
 
   /**
    * Reconciliation (D5): every `reconTickMs` (30 s), a requested run or a due quarter-hour one. The first tick waits one
@@ -212,7 +230,7 @@ export function createWorker(deps: WorkerDeps): Worker {
     }
   };
 
-  const running = Promise.all([outboxLoop(), pushLoop(), pollLoop(), payoutLoop(), transferLoop(), kycLoop(), sanctionsLoop(), monitorsLoop(), reconLoop(), retentionLoop()]);
+  const running = Promise.all([outboxLoop(), pushLoop(), statementMailLoop(), pollLoop(), payoutLoop(), transferLoop(), kycLoop(), sanctionsLoop(), monitorsLoop(), statementsLoop(), reconLoop(), retentionLoop()]);
   return {
     health,
     async stop() {

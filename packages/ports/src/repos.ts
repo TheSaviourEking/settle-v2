@@ -1,4 +1,4 @@
-import type { AccountKind, AdminRole, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, RecoveryStep, TransferState, Usd, Versioned } from "@settle/contracts";
+import type { AccountKind, AdminRole, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, RecoveryStep, TransferState, Usd, Versioned, JournalKind } from "@settle/contracts";
 import type { SanctionsListVersion } from "./providers.js";
 
 export type LedgerEntryLine = {
@@ -540,11 +540,41 @@ export interface OpsRepo {
   /** Last tick of every loop that has ticked. */
   heartbeats(): Promise<Record<string, Date>>;
   /**
+   * Sets the named time to `at` only if it is `gapMs` or more before it (or was never set), and says whether it did:
+   * of callers at the same moment, one wins. For work that all workers together may do once per `gapMs`.
+   */
+  claimSlot(name: string, at: Date, gapMs: number): Promise<boolean>;
+  /**
    * Deletes up to `limit` rows of `kind` older than `cutoff` (rate_events: `at`; sign_in_codes and step_up_codes: `expires_at`;
    * sessions: `revoked_at` or `expires_at`; recovery_attempts: `expires_at`, except an `awaiting_review` attempt whose
    * document check is still undecided; recon_observations: `at`). Returns how many were deleted.
    */
   purgeBatch(kind: RetentionKind, cutoff: Date, limit: number): Promise<number>;
+}
+
+/** One journal entry as it touched one person, read for a monthly statement. */
+export type StatementEntry = {
+  kind: JournalKind;
+  /** What it did to the person's money, available plus reserved: positive in, negative out. */
+  net: bigint;
+  payoutId: string | null;
+  transferKind: "send" | "withdraw" | null;
+  deposit: { fromPerson: boolean; refundOf: { payoutId: string; amount: bigint } | null } | null;
+};
+
+/** Monthly statements, read from the ledger and never from the balance mirror. Times are the entries' ledger times. */
+export interface StatementRepo {
+  /** When the account was made, or null when there is none. */
+  accountCreatedAt(userId: string): Promise<Date | null>;
+  /** The person's money, available plus reserved, from every entry before `before`. */
+  balanceBefore(userId: string, before: Date): Promise<bigint>;
+  /** Every entry on the person's accounts in [`start`, `end`), oldest first. */
+  entries(userId: string, start: Date, end: Date): Promise<StatementEntry[]>;
+  /**
+   * Up to `limit` people to tell about `month`, whose range is [`start`, `end`): money came in or went out, they have
+   * an email, statements are on, and `topic` holds no message keyed `statement:{userId}:{month}`.
+   */
+  recipients(i: { topic: string; month: string; start: Date; end: Date; limit: number }): Promise<string[]>;
 }
 
 export interface ConfigRepo {
@@ -1870,6 +1900,7 @@ export interface ConsoleRepo {
 }
 
 export interface Repos {
+  statements: StatementRepo;
   console: ConsoleRepo;
   admin: AdminRepo;
   recon: ReconRepo;

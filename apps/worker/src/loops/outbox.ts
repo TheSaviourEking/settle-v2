@@ -1,4 +1,4 @@
-import { NOTIFY_ACCOUNT, NOTIFY_PUSH, PAYMENT_SENT_TOPIC, RECON_RUN_TOPIC } from "@settle/application";
+import { NOTIFY_ACCOUNT, NOTIFY_PUSH, NOTIFY_STATEMENT, PAYMENT_SENT_TOPIC, RECON_RUN_TOPIC } from "@settle/application";
 import { claimBatch, complete, defer, fail, type OutboxMessage } from "@settle/persistence";
 import { addressWatch, ADDRESS_WATCH_MAX_ATTEMPTS } from "../handlers/addressWatch.js";
 import { depositHint, DEPOSIT_HINT_MAX_ATTEMPTS } from "../handlers/depositHint.js";
@@ -9,6 +9,7 @@ import { notifyPaymentReceived, NOTIFY_MAX_ATTEMPTS } from "../handlers/notifyPa
 import { notifyPaymentSent } from "../handlers/notifyPaymentSent.js";
 import { notifyPush } from "../handlers/notifyPush.js";
 import { notifyRequestReceived } from "../handlers/notifyRequestReceived.js";
+import { notifyStatement } from "../handlers/notifyStatement.js";
 import { notifySecurity, notifySecurityDead, securityMaxAttempts } from "../handlers/notifySecurity.js";
 import { payoutFund, payoutFundDead, PAYOUT_FUND_MAX_ATTEMPTS } from "../handlers/payoutFund.js";
 import { payoutInitiate, payoutInitiateDead, PAYOUT_INITIATE_MAX_ATTEMPTS } from "../handlers/payoutInitiate.js";
@@ -52,6 +53,8 @@ const ROUTES: Record<string, Route> = {
   "notify.compliance": { handle: notifyCompliance, maxAttempts: NOTIFY_MAX_ATTEMPTS },
   // Browser push, extra to the emails: claimed by its own loop, and a dead one is only logged.
   [NOTIFY_PUSH]: { handle: notifyPush, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+  // The monthly statement's email, claimed by its own loop: a month's worth never delays a money job or a notice.
+  [NOTIFY_STATEMENT]: { handle: notifyStatement, maxAttempts: NOTIFY_MAX_ATTEMPTS },
   // Never retried (P4 D4): a dead send still `reserved` alerts a person once; `sending` is left to the stale sweep.
   "transfer.send": { handle: transferSend, maxAttempts: TRANSFER_SEND_MAX_ATTEMPTS, onDead: transferSendDead },
   // "Run now" (D5): only records a requested run; the recon loop starts it within one tick (30 s).

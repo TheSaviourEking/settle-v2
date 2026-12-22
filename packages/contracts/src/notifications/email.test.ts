@@ -29,6 +29,7 @@ const SAMPLES: Record<NotifyTemplate, Array<Record<string, string>>> = {
   admin_invite: [{ inviter: "Ada", role: "Operations", link: "https://admin.example.test/join#t=abc" }],
   welcome: [{ username: "ada", name: "Ada" }],
   payment_sent: [{ recipient: "Tunde Bakare", username: "tunde", amount: "50.00", fee: "0.05", total: "50.05", serial: "STL-7H3D-5120", receipt: "true", instant: "true" }],
+  monthly_statement: [{ month: "2026-10", opening: "1.00", paidIn: "2.00", paidCount: "1", in: "2.00", out: "0.00", closing: "3.00" }, { month: "2026-10", hideAmounts: "true" }],
 };
 const all = () =>
   (Object.entries(SAMPLES) as Array<[NotifyTemplate, Array<Record<string, string>>]>).flatMap(([template, list]) =>

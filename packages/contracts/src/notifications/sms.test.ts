@@ -58,6 +58,7 @@ const HAS_SMS: Record<NotifyTemplate, boolean> = {
   admin_invite: false,
   welcome: false,
   payment_sent: false,
+  monthly_statement: false,
 };
 const ALL = Object.keys(HAS_SMS) as NotifyTemplate[];
 const WITH_SMS = ALL.filter((t) => HAS_SMS[t]);

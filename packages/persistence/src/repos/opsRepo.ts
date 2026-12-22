@@ -25,6 +25,15 @@ export function createOpsRepo(tx: Tx): OpsRepo {
       return Object.fromEntries(rows.map((r) => [r.name, new Date(r.at)]));
     },
 
+    async claimSlot(name, at, gapMs) {
+      const rows = await tx.execute(sql`
+        insert into worker_heartbeats (name, at) values (${name}, ${at.toISOString()}::timestamptz)
+        on conflict (name) do update set at = excluded.at
+          where worker_heartbeats.at <= excluded.at - make_interval(secs => ${gapMs}::bigint / 1000.0)
+        returning 1`);
+      return rows.length > 0;
+    },
+
     async purgeBatch(kind, cutoff, limit) {
       const c = cutoff.toISOString();
       // Literal table and column names only: `kind` selects among fixed statements.

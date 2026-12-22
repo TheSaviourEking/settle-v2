@@ -369,6 +369,26 @@ span.shot.on{background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,tran
 @media (prefers-reduced-motion:reduce){.check path{animation:none;stroke-dashoffset:0}}
 .nm-top{margin-top:32px}
 
+/* ---------- monthly statement (design view statement.month) ---------- */
+.statement>.app-viewin{max-width:520px}
+.review-big{margin:6px 0 26px}
+.review-big .lbl{font-size:15px;color:var(--ink-2);margin-bottom:10px}
+.st-figure{font-weight:200;font-size:min(13vw,56px);letter-spacing:-.04em;line-height:1.05;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.kv dt .s{display:block;font-size:13px;color:var(--ink-3)}
+.st-about{margin-top:16px}
+.st-print{margin-top:32px}
+
+/* Printed: black on white, the rows and nothing to press. Said for the dark theme too, however it was chosen. */
+@media print{
+:root:root:has(.statement){color-scheme:light;--ground:#fff;--surface:#fff;--raised:#fff;--ink:#000;--ink-2:#000;--ink-3:#000;--line:#000;--line-soft:#bbb}
+:root:root:has(.statement) body{background:#fff;color:#000;transition:none}
+:root:has(.statement) :is(.rail,.app-top,.app-back,.flowhead .stl-btn,.st-print),.statement.stl-grain::after{display:none}
+:root:has(.statement) .shell{display:block;min-height:0}
+:root:has(.statement) .shell .statement,.statement{min-height:0;max-width:none;padding:0}
+.statement>.app-viewin{margin:0 auto;animation:none}
+.statement .kv>div>*{break-inside:avoid}
+}
+
 /* ---------- phone and laptop share one page: the parts only a laptop shows ---------- */
 .rail,.app-back{display:none}
 .app-top.has-back .app-logo{display:none}

@@ -38,7 +38,9 @@ export type NotifyTemplate =
   /** Sign-up finished. Email only. */
   | "welcome"
   /** A send to another Settle user arrived: the sender's copy. Email only. */
-  | "payment_sent";
+  | "payment_sent"
+  /** Last month's money in and out, on the 1st. Email only. */
+  | "monthly_statement";
 
 export interface RenderedNotification {
   subject: string;
@@ -62,7 +64,7 @@ const small = (text: string): Block => ({ kind: "small", text });
 const panel = (text: string): Block => ({ kind: "panel", text });
 const button = (label: string, url: string): Block => ({ kind: "button", label, url });
 /** `value` is bare ("400.00"). */
-const figure = (symbol: "$" | "₦", value: string, size: 56 | 64 = 64): Block => ({ kind: "figure", symbol, value, size });
+const figure = (symbol: "$" | "₦" | "−$", value: string, size: 56 | 64 = 64): Block => ({ kind: "figure", symbol, value, size });
 
 /** Rows whose value is missing are left out, never shown empty. */
 const rows = (list: Row[]): Block => ({ kind: "rows", rows: list.filter(([, value]) => value !== "") });
@@ -486,6 +488,62 @@ function renderPaymentSent(data: Record<string, string>, origins: MessageOrigins
   });
 }
 
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** A minus sign (U+2212), as the amounts of a statement carry it. */
+const MINUS = "−";
+
+/**
+ * The monthly statement. `month` is "2026-10"; the amounts are bare ("1,848.45", a minus sign before one below
+ * nothing), `adjustment` and `brought` carry their sign, and a row whose value is "" is left out. With `hideAmounts`
+ * the data holds no amounts and neither does the email: an inbox or a lock screen previews the words.
+ */
+function renderStatement(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
+  const d = (k: string): string => data[k] ?? "";
+  const n = Number(d("month").slice(5, 7));
+  const year = d("month").slice(0, 4);
+  const name = MONTH_NAMES[n - 1] ?? "";
+  const subject = `Your ${name} statement`;
+  const open = button("Open statement", `${origins.app}/statements/${d("month")}`);
+  if (d("hideAmounts") === "true") {
+    const see = `See what came in and went out in ${name}.`;
+    return email(origins, "statement", { subject, pre: see, blocks: [heading(`${subject} is ready.`), lede(see), open] });
+  }
+  const below = (v: string): boolean => v.startsWith(MINUS);
+  const balance = (v: string): string => (below(v) ? `${MINUS}$${v.slice(1)}` : `$${v}`);
+  const change = (v: string): string => (v === "" ? "" : `${v.slice(0, 1)}$${v.slice(1)}`);
+  const into = (v: string): string => (v === "" ? "" : `+$${v}`);
+  const out = (v: string): string => (v === "" ? "" : `${MINUS}$${v}`);
+  const short = MONTHS[n - 1] ?? "";
+  const last = new Date(Date.UTC(Number(year), n, 0)).getUTCDate();
+  const closing = d("closing");
+  const count = d("paidCount");
+  const row = (label: string, value: string, strong?: "strong"): Row => [label, value, strong, "whole"];
+  return email(origins, "statement", {
+    subject,
+    pre: `$${d("in")} in, $${d("out")} out. Closing balance ${balance(closing)}.`,
+    blocks: [
+      eyebrow(`${name} ${year}. Closing balance`),
+      below(closing) ? figure("−$", closing.slice(1)) : figure("$", closing),
+      rows([
+        row(`Opening balance, 1 ${short}`, balance(d("opening"))),
+        row(`Paid to you, ${count} ${count === "1" ? "payment" : "payments"}`, into(d("paidIn"))),
+        row("From people on Settle", into(d("people"))),
+        row("Cashed out", out(d("cashedOut"))),
+        row("Cash-out returned", into(d("returned"))),
+        row("Sent to people", out(d("sent"))),
+        row("Withdrawn to saved addresses", out(d("withdrawn"))),
+        row("Network fees", out(d("fees"))),
+        row("Balance brought over", change(d("brought"))),
+        row("Adjustment, made by Settle", change(d("adjustment"))),
+        row(`Closing balance, ${last} ${short}`, balance(closing), "strong"),
+      ]),
+      small("Cash-out fees come out of the naira you receive, so they aren't in this list."),
+      open,
+    ],
+  });
+}
+
 export function renderNotification(template: NotifyTemplate, data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
   // A step-up code is the same kind of message to the person as a sign-in code, but it does not sign them in.
   if (template === "sign_in_code" || template === "step_up_code") {
@@ -508,5 +566,6 @@ export function renderNotification(template: NotifyTemplate, data: Record<string
   if (template === "admin_invite") return renderAdminInvite(data, origins);
   if (template === "welcome") return renderWelcome(data, origins);
   if (template === "payment_sent") return renderPaymentSent(data, origins);
+  if (template === "monthly_statement") return renderStatement(data, origins);
   return renderPaymentReceived(data, origins);
 }

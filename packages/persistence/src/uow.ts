@@ -21,6 +21,7 @@ import { createAdjustmentRepo } from "./repos/adjustmentRepo.js";
 import { createAdminRepo } from "./repos/adminRepo.js";
 import { createConsoleRepo } from "./repos/consoleRepo.js";
 import { createPushRepo } from "./repos/pushRepo.js";
+import { createStatementRepo } from "./repos/statementRepo.js";
 
 /**
  * `cipher` seals PII columns (bank account numbers, ID numbers, addresses, recovery contacts) in the repos;
@@ -60,5 +61,6 @@ function reposFor(tx: Tx, cipher: FieldCipher, onCaseOpened: (c: CaseOpened) => 
     recon: createReconRepo(tx),
     adjustments: createAdjustmentRepo(tx),
     push: createPushRepo(tx),
+    statements: createStatementRepo(tx),
   };
 }
