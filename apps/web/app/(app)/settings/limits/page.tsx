@@ -5,6 +5,7 @@ import { Screen } from "@settle/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type CSSProperties } from "react";
+import { WithSupport } from "../../../../components/Support";
 import { TopBar } from "../../../../components/TopBar";
 import { api, ApiError } from "../../../../lib/api";
 import { DOCUMENT_NAME, ID_NAMES, joinIdNames } from "../../../../lib/copy";
@@ -108,13 +109,15 @@ export default function Limits() {
         <h2 className="st-h why-h">What each tier unlocks</h2>
         <p className="small">Cash-outs and sends count together. Getting paid is never paused by a limit.</p>
         {refused && (
-          <div className="panel" data-testid="limits-refused">
-            <p>
-              <b>{refused.title}.</b>
-            </p>
+          <section className="nudge" aria-labelledby="refused-h" data-testid="limits-refused" style={{ margin: "14px 0 20px" }}>
+            <h2 id="refused-h" className="nudge-h">
+              {refused.title}.
+            </h2>
             <p>{refused.first}</p>
-            <p className="small">{refused.then}</p>
-          </div>
+            <p className="small" style={{ marginTop: 10 }}>
+              <WithSupport text={refused.then} />
+            </p>
+          </section>
         )}
         <div className="tiers">
           {rows.map((r) => (

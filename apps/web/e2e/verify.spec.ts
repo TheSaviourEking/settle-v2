@@ -310,5 +310,6 @@ test("someone with only a phone number reads a refused check on the limits page"
   const refused = page.getByTestId("limits-refused");
   await expect(refused).toContainText("We couldn't verify your details.");
   await expect(refused).toContainText("We couldn't confirm that your BVN belongs to the person on your NIN, so your limits stay as they were.");
+  await expect(refused.getByRole("link", { name: "support@settleme.cash" })).toHaveAttribute("href", "mailto:support@settleme.cash");
   await expect(page.getByTestId("tier-2").getByRole("link", { name: "Verify your NIN and BVN" })).toBeVisible();
 });
