@@ -14,13 +14,18 @@ export default function Statement() {
   const router = useRouter();
   const { month } = useParams<{ month: string }>();
   const [view, setView] = useState<StatementView>();
-  const [me, setMe] = useState<{ displayName: string; username: string }>();
+  /** Null when it could not be read: only the printed name needs it. */
+  const [me, setMe] = useState<{ displayName: string; username: string } | null>(null);
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string>();
 
   const load = useCallback(() => {
     setError(undefined);
-    Promise.all([api<StatementView>(`/statements/${encodeURIComponent(month)}`), api<{ displayName: string; username: string }>("/me")])
+    const who = api<{ displayName: string; username: string }>("/me").catch((e: unknown) => {
+      if (e instanceof ApiError && e.code === "UNAUTHENTICATED") throw e;
+      return null;
+    });
+    Promise.all([api<StatementView>(`/statements/${encodeURIComponent(month)}`), who])
       .then(([statement, who]) => {
         setMe(who);
         setView(statement);
@@ -35,7 +40,7 @@ export default function Statement() {
   useEffect(load, [load]);
 
   if (missing) notFound();
-  if (!view || !me) {
+  if (!view) {
     return (
       <Screen className="app-col">
         <TopBar back="/home" />
@@ -65,9 +70,11 @@ export default function Statement() {
         {/* On paper only: whose statement this is. */}
         <div className="st-who">
           <p className="st-brand">Settle</p>
-          <p>
-            {me.displayName}, @{me.username}
-          </p>
+          {me && (
+            <p>
+              {me.displayName}, @{me.username}
+            </p>
+          )}
         </div>
         <div className="flowhead">
           <h1>{page.title}</h1>

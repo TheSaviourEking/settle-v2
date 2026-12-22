@@ -184,8 +184,9 @@ money move in the month just ended, has an email address and has the statement s
 id and the month, nothing else; the figures are read when it is sent. Someone who turns the switch off before then gets
 nothing. With "Hide amounts" on, the email says only that the statement is ready. There is no SMS.
 
-The email has the month's movements, never an opening or closing balance: the page has those. No email goes out for a
-month where every row would read nothing (dust only, or a cash-out sent and refunded inside it).
+The email has the month's movements, never an opening or closing balance, and no "Balance brought over" row: the page
+has those. No email goes out for a month with nothing to tell: dust only (even where rounding shows a cent), a cash-out
+sent and refunded inside it, or only a balance brought over.
 
 - At most 200 are queued a minute, across all workers, and they are sent on their own lane so sign-in codes and money
   notices don't wait behind them. 10,000 people take about 50 minutes to queue.
@@ -195,15 +196,18 @@ month where every row would read nothing (dust only, or a cash-out sent and refu
   that month is queued or sent, and a notice still waiting is completed unsent (`outbox.notify_skipped`, `too_late`).
 - When a month is finished the worker records `statements.done:{month}`. Someone who switches the email on, or adds an
   email address, after that gets it from the next month.
-- A send that fails is tried again after 5 minutes, 30 minutes, 2, 4 and 8 hours, never at a time past the window. A
-  send whose outcome is unknown is retried too, so a person can get it twice.
+- A send that definitely failed is tried again after 5 minutes, 30 minutes, 2, 4 and 8 hours, never at a time past the
+  window. One whose outcome is unknown (no answer, say) is not sent again, so a person may miss the email; it is logged
+  as `outbox.notify_unknown`, and their page has the statement.
 - A statement that can't be built (the rows don't reach the ledger) alerts as `statement.build_failed`, with the
   person's id, the month and the kind of fault, and is dead-lettered at once. Tell the developer; the page for that
-  month fails too until it is fixed.
+  month fails too until it is fixed. Any other error while building one (the database, say) is retried on the same
+  times first, and raises the same alert when the tries run out.
 
 **A label in a finished month can change.** Money back that reaches us before its cash-out is in the books as sent
-shows as "Cash-out returned", "From a later month"; a payment first taken as money paid to the person can later be
-matched to their cash-out. The balances never move, and a "From a later month" label changes no total. Matching a
+shows as "Cash-out returned"; "From a later month" is added when that cash-out was made before the month and is booked
+after it. A payment first taken as money paid to the person can later be matched to their cash-out. The balances never
+move, and the label changes no total. Matching a
 payment to a cash-out that left in the same month takes it out of both money in and money out.
 
 To see how far a month has got (`dead` means it was given up on):

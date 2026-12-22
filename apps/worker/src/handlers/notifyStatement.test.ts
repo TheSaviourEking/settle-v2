@@ -4,7 +4,8 @@ import type { OutboxMessage } from "@settle/persistence";
 import { depositAt, journalAt } from "@settle/persistence/testing";
 import type { Notifier } from "@settle/ports";
 import { describe, expect, it } from "vitest";
-import { useWorker } from "../testing/harness.js";
+import { runOutboxOnce } from "../loops/outbox.js";
+import { enqueue, outboxRows, useWorker } from "../testing/harness.js";
 import { notifyStatement } from "./notifyStatement.js";
 
 const ORIGINS = { app: "https://app.settle.test", site: "https://settle.test" };
@@ -120,6 +121,64 @@ describe("notify.statement", () => {
       expect(h.logs).toContainEqual({ event: "outbox.notify_unknown", topic: "notify.statement", key: "k" });
       expect(JSON.stringify(h.logs)).not.toContain(EMAIL);
     }
+  });
+
+  /** The books cannot be read: not a StatementError, the sort that passes. */
+  const down = (): Parameters<typeof h.deps>[0] => ({ uow: { run: async () => Promise.reject(Object.assign(new Error("connection to ada.private@example.com lost"), { name: "PostgresError" })) } });
+
+  it("retries an error while building, and alerts when the retries run out", async () => {
+    const userId = await ada();
+    h.logs.length = 0;
+    expect(await notifyStatement(deps(down()), msg({ userId, month: "2026-10" }))).toMatchObject({ do: "fail", retryInMs: 5 * 60_000 });
+    expect(h.logs).toEqual([]);
+    expect(await notifyStatement(deps(down()), { ...msg({ userId, month: "2026-10" }), attempts: 5 })).toMatchObject({ do: "fail", maxAttempts: 6 });
+    expect(h.logs).toEqual([{ event: "statement.build_failed", userId, month: "2026-10", kind: "PostgresError" }]);
+  });
+
+  describe("through the outbox", () => {
+    const hanging: Notifier = { send: () => new Promise(() => {}) };
+    /** One pass over a queued statement that has had `attempts` tries. */
+    async function pass(over: Parameters<typeof h.deps>[0], attempts = 0) {
+      const userId = await ada();
+      await enqueue(h, "notify.statement", `statement:${userId}:2026-10`, { userId, month: "2026-10" });
+      await h.t.owner`update outbox set attempts = ${attempts} where topic = 'notify.statement'`;
+      h.logs.length = 0;
+      expect(await runOutboxOnce(deps({ handlerTimeoutMs: 300, ...over }), () => false, { only: ["notify.statement"] })).toBe(1);
+      const [row] = await outboxRows(h, "notify.statement");
+      return { userId, row, alerts: h.logs.filter((l) => l.event === "statement.build_failed") };
+    }
+    const minutesAhead = (s: number | undefined) => Math.round((s ?? 0) / 60);
+
+    it("a send that definitely failed waits this topic's own time", async () => {
+      const { row } = await pass({ notifier: refusing });
+      expect(row).toMatchObject({ status: "pending", attempts: 1 });
+      expect(minutesAhead(row?.in_future_s)).toBe(5);
+    });
+
+    it("so does a handler that timed out", async () => {
+      const { row, alerts } = await pass({ notifier: hanging }, 1);
+      expect(row).toMatchObject({ status: "pending", attempts: 2 });
+      expect(minutesAhead(row?.in_future_s)).toBe(30);
+      expect(alerts).toEqual([]);
+    });
+
+    it("a timeout is never retried past the send window", async () => {
+      const { row } = await pass({ notifier: hanging, clock: { now: () => new Date("2026-11-07T22:30:00Z") } }, 1);
+      expect(row).toMatchObject({ status: "dead", attempts: 2 });
+    });
+
+    it("a statement that never finishes building alerts once it is dead", async () => {
+      const stuck = { uow: { run: () => new Promise<never>(() => {}) } };
+      const { userId, row, alerts } = await pass(stuck, 5);
+      expect(row?.status).toBe("dead");
+      expect(alerts).toEqual([{ event: "statement.build_failed", userId, month: "2026-10", kind: "timeout" }]);
+    });
+
+    it("a send that times out for the last time is not a statement that could not be built", async () => {
+      const { row, alerts } = await pass({ notifier: hanging }, 5);
+      expect(row?.status).toBe("dead");
+      expect(alerts).toEqual([]);
+    });
   });
 
   it("drops a refusal, and dead-letters what it cannot read", async () => {

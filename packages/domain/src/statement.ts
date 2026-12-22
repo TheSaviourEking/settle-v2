@@ -274,5 +274,13 @@ export function wholeCents(s: Statement): Statement {
   };
 }
 
-/** Whether any row, as shown in whole cents, is more than nothing. A month where none is gets no email. */
-export const hasMovement = (s: Statement): boolean => signedRows(wholeCents(s)).some((v) => v !== 0n);
+/**
+ * Whether the month gets an email. A row must show more than nothing in whole cents, and behind it there must be a
+ * counted payment or another row of at least a cent: rounding can show a cent for dust alone. A balance brought over
+ * is neither, since the email leaves it out.
+ */
+export function hasMovement(s: Statement): boolean {
+  if (signedRows({ ...wholeCents(s), broughtOver: 0n }).every((v) => v === 0n)) return false;
+  const beyondPayments = signedRows({ ...s, paidIn: { count: 0, total: 0n }, broughtOver: 0n });
+  return s.paidIn.count > 0 || beyondPayments.some((v) => v >= CENT || v <= -CENT);
+}

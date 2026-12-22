@@ -78,7 +78,8 @@ export async function statementNotice(deps: { uow: UnitOfWork; clock: Clock }, u
     if (!hasMovement(exact)) return { send: false, reason: "nothing_moved" };
     if (prefs.hideAmounts) return { send: true, to: email.value, data: { month, hideAmounts: "true" } };
     const s = wholeCents(exact);
-    const totals = statementTotals(s);
+    // A balance brought over is left out, totals included: an email never shows a balance. The page has the row.
+    const totals = statementTotals({ ...s, broughtOver: 0n });
     return {
       send: true,
       to: email.value,
@@ -92,7 +93,6 @@ export async function statementNotice(deps: { uow: UnitOfWork; clock: Clock }, u
         sent: moved(s.sent),
         withdrawn: moved(s.withdrawn),
         fees: moved(s.networkFees),
-        brought: s.broughtOver === 0n ? "" : signed(s.broughtOver),
         // Shown whenever Settle made one, even when they cancel out.
         adjustment: s.adjustments === null ? "" : signed(s.adjustments),
         in: bare(totals.in),

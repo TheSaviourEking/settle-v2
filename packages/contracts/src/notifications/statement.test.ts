@@ -13,7 +13,6 @@ const OCTOBER: Record<string, string> = {
   sent: "314.80",
   withdrawn: "",
   fees: "0.25",
-  brought: "",
   adjustment: "",
   in: "3,240.00",
   out: "2,815.05",
@@ -48,11 +47,15 @@ describe("monthly_statement", () => {
   });
 
   it("gives an adjustment, a withdrawal and money back their own rows", () => {
-    const r = render({ ...OCTOBER, adjustment: "+10.00", withdrawn: "8.00", returned: "40.00", brought: "+1.00", paidIn: "1.00", paidCount: "1" });
-    for (const row of ["Adjustment, made by Settle: +$10.00", "Withdrawn to saved addresses: −$8.00", "Cash-out returned: +$40.00", "Balance brought over: +$1.00", "Paid to you, 1 payment: +$1.00"]) {
+    const r = render({ ...OCTOBER, adjustment: "+10.00", withdrawn: "8.00", returned: "40.00", paidIn: "1.00", paidCount: "1" });
+    for (const row of ["Adjustment, made by Settle: +$10.00", "Withdrawn to saved addresses: −$8.00", "Cash-out returned: +$40.00", "Paid to you, 1 payment: +$1.00"]) {
       expect(r.text).toContain(row);
     }
     expect(render({ ...OCTOBER, adjustment: "−4.00" }).text).toContain("Adjustment, made by Settle: −$4.00");
+  });
+
+  it("has no row for a balance brought over, even if one is handed to it", () => {
+    expect(render({ ...OCTOBER, brought: "+1.00" }).text).not.toContain("brought over");
   });
 
   it("does not show a payment count of zero", () => {

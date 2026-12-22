@@ -9,7 +9,7 @@ import { notifyPaymentReceived, NOTIFY_MAX_ATTEMPTS } from "../handlers/notifyPa
 import { notifyPaymentSent } from "../handlers/notifyPaymentSent.js";
 import { notifyPush } from "../handlers/notifyPush.js";
 import { notifyRequestReceived } from "../handlers/notifyRequestReceived.js";
-import { notifyStatement, statementRetryInMs, STATEMENT_MAX_ATTEMPTS } from "../handlers/notifyStatement.js";
+import { notifyStatement, statementDead, statementMaxAttempts, statementRetryInMs, STATEMENT_MAX_ATTEMPTS } from "../handlers/notifyStatement.js";
 import { notifySecurity, notifySecurityDead, securityMaxAttempts } from "../handlers/notifySecurity.js";
 import { payoutFund, payoutFundDead, PAYOUT_FUND_MAX_ATTEMPTS } from "../handlers/payoutFund.js";
 import { payoutInitiate, payoutInitiateDead, PAYOUT_INITIATE_MAX_ATTEMPTS } from "../handlers/payoutInitiate.js";
@@ -25,9 +25,9 @@ type Route = {
   handle: (deps: WorkerDeps, msg: OutboxMessage) => Promise<Action>;
   maxAttempts: number;
   /** A per-message budget, where one topic carries messages of different urgency (used when the handler throws or times out). */
-  maxAttemptsOf?: (msg: OutboxMessage) => number;
+  maxAttemptsOf?: (msg: OutboxMessage, now: Date) => number;
   /** This topic's own pace after a handler threw or timed out; the outbox's backoff when unset. */
-  retryInMsOf?: (msg: OutboxMessage) => number | undefined;
+  retryInMsOf?: (msg: OutboxMessage, now: Date) => number | undefined;
   /** Runs once the message is dead-lettered (whether its handler failed, threw or timed out on the last attempt). */
   onDead?: (deps: WorkerDeps, msg: OutboxMessage) => Promise<void>;
 };
@@ -56,7 +56,7 @@ const ROUTES: Record<string, Route> = {
   // Browser push, extra to the emails: claimed by its own loop, and a dead one is only logged.
   [NOTIFY_PUSH]: { handle: notifyPush, maxAttempts: NOTIFY_MAX_ATTEMPTS },
   // The monthly statement's email, claimed by its own loop: a month's worth never delays a money job or a notice.
-  [NOTIFY_STATEMENT]: { handle: notifyStatement, maxAttempts: STATEMENT_MAX_ATTEMPTS, retryInMsOf: statementRetryInMs },
+  [NOTIFY_STATEMENT]: { handle: notifyStatement, maxAttempts: STATEMENT_MAX_ATTEMPTS, maxAttemptsOf: statementMaxAttempts, retryInMsOf: statementRetryInMs, onDead: statementDead },
   // Never retried (P4 D4): a dead send still `reserved` alerts a person once; `sending` is left to the stale sweep.
   "transfer.send": { handle: transferSend, maxAttempts: TRANSFER_SEND_MAX_ATTEMPTS, onDead: transferSendDead },
   // "Run now" (D5): only records a requested run; the recon loop starts it within one tick (30 s).
@@ -89,8 +89,9 @@ async function handle(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
     work.then(forget, forget);
     return await withTimeout(work, deps.handlerTimeoutMs ?? DEFAULTS.handlerTimeoutMs);
   } catch (e) {
-    const retryInMs = route.retryInMsOf?.(msg);
-    return { do: "fail", error: describe(e), maxAttempts: route.maxAttemptsOf?.(msg) ?? route.maxAttempts, ...(retryInMs === undefined ? {} : { retryInMs }) };
+    const now = deps.clock.now();
+    const retryInMs = route.retryInMsOf?.(msg, now);
+    return { do: "fail", error: describe(e), maxAttempts: route.maxAttemptsOf?.(msg, now) ?? route.maxAttempts, ...(retryInMs === undefined ? {} : { retryInMs }) };
   }
 }
 

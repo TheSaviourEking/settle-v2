@@ -150,6 +150,15 @@ test("money back before its cash-out is posted says a later month, and a rounded
   await l.depositAt(sql, m.day(6), { userId, amount: 5n * M, payoutId });
   await page.goto(`/statements/${m.month}`);
   await expect(page.getByTestId("statement-closing")).toHaveText("$35.01");
+  // Not posted yet: no month is named.
+  expect(await rows(page)).toContain("Cash-out returned | +5.00");
+  // Made before the month, and booked as sent after it.
+  await sql`update payouts set created_at = ${monthBack(2).day(28)} where id = ${payoutId}`;
+  const cash = { payoutId, userId, amount: (5n * M) as never };
+  await l.journalAt(sql, monthBack(0).day(1), l.payoutReserveEntry(cash));
+  await l.journalAt(sql, monthBack(0).day(1), l.payoutCompleteEntry({ ...cash, holderKey: HOLDER, feeUsd: 0n as never }));
+  await page.reload();
+  await expect(page.getByTestId("statement-closing")).toHaveText("$35.01");
   expect(await rows(page)).toContain("Cash-out returned From a later month | +5.00");
   await expect(page.getByText("Rows are rounded to the cent so they add up, so one can differ by a cent from Activity.")).toBeVisible();
   await shots(page, "statement-later");
@@ -162,7 +171,7 @@ test("an empty month shows its rows at nothing", async ({ page }) => {
   await expect(page.getByTestId("statement-closing")).toHaveText("$0.00");
   expect(await rows(page)).toEqual([
     `Opening balance 1 ${m.name} | $0.00`,
-    "Paid to you 0 payments | 0.00",
+    "Paid to you | 0.00",
     "From people on Settle | 0.00",
     "Cashed out | 0.00",
     "Sent to people | 0.00",
@@ -172,6 +181,16 @@ test("an empty month shows its rows at nothing", async ({ page }) => {
   await shots(page, "statement-empty");
   await page.getByRole("link", { name: "Done" }).click();
   await expect(page).toHaveURL(/\/home$/);
+});
+
+test("the statement still shows when the account can't be read: only the printed name is missing", async ({ page }) => {
+  await oldAccount(page, sql);
+  const m = monthBack(2);
+  await page.route("**/api/v1/me", (route) => route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "x" } } }));
+  await page.goto(`/statements/${m.month}`);
+  await expect(page.getByTestId("statement-closing")).toHaveText("$0.00");
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".st-who")).toHaveText("Settle", { useInnerText: false });
 });
 
 test("this month, a month before the account and a month that is not one are not there", async ({ page }) => {

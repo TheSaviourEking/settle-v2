@@ -555,7 +555,6 @@ function renderStatement(data: Record<string, string>, origins: MessageOrigins):
         row("Sent to people", out(d("sent"))),
         row("Withdrawn to saved addresses", out(d("withdrawn"))),
         row("Network fees", out(d("fees"))),
-        row("Balance brought over", change(d("brought"))),
         row("Adjustment, made by Settle", change(d("adjustment"))),
       ]),
       small("Cash-out fees come out of the naira you receive, so they aren't in this list."),

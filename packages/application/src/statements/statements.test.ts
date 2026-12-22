@@ -320,7 +320,6 @@ describe("statementNotice", () => {
         sent: "314.80",
         withdrawn: "",
         fees: "0.25",
-        brought: "",
         adjustment: "",
         in: "3,240.00",
         out: "2,815.05",
@@ -345,6 +344,19 @@ describe("statementNotice", () => {
     expect(await notice(bob)).toEqual({ send: false, reason: "nothing_moved" });
     // Both are still pages.
     expect(await read(bob, "2026-10")).toMatchObject({ closing: 500n * M });
+  });
+
+  it("leaves a balance brought over out of the email, its totals included, while the page keeps it", async () => {
+    const carried = (userId: string, amount: bigint) =>
+      post("2026-10-01T10:00:00Z", { ...adjustmentEntry({ template: "credit_user", userId, holderKey: HOLDER, amount: usd(amount) }, newId()), kind: "opening_balance", idempotencyKey: `opening:${userId}`, cause: { userId } });
+    await carried(ada, 40n * M);
+    expect(await notice(ada)).toEqual({ send: false, reason: "nothing_moved" });
+    await paid("2026-10-03T10:00:00Z", ada, 5n);
+    const sent = await notice(ada);
+    expect(sent).toMatchObject({ send: true, data: { paidIn: "5.00", in: "5.00", out: "0.00" } });
+    expect(sent.send && sent.data).not.toHaveProperty("brought");
+    expect(JSON.stringify(sent)).not.toContain("40.00");
+    expect(await read(ada, "2026-10")).toMatchObject({ broughtOver: 40n * M, closing: 45n * M });
   });
 
   it("reads the switch and the address when sending", async () => {

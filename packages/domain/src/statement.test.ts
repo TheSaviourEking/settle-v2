@@ -196,6 +196,25 @@ describe("statement rows", () => {
     expect(hasMovement(ZERO)).toBe(false);
   });
 
+  it("dust only sends nothing, though whole cents show one", () => {
+    // Two half cents make a cent, and a dust credit can tip an opening balance over one: neither is a payment.
+    const two = of(move(deposit(5_000n)), move(deposit(5_000n, 1)));
+    expect(wholeCents(two).paidIn).toEqual({ count: 0, total: 10_000n });
+    expect(hasMovement(two)).toBe(false);
+    const tipped = statementOf(9_999n, [move(deposit(1n))]);
+    expect(wholeCents(tipped).paidIn.total).toBe(10_000n);
+    expect(hasMovement(tipped)).toBe(false);
+    // A payment that counts, with dust beside it.
+    expect(hasMovement(of(move(deposit(9_999n)), move(deposit(10_000n, 1))))).toBe(true);
+  });
+
+  it("a balance brought over is not money moving: emails never show a balance", () => {
+    const brought: StatementMovement = { kind: "opening_balance", net: 40_000_000n, payoutId: null, transferKind: null, deposit: null };
+    expect(hasMovement(of(brought))).toBe(false);
+    expect(hasMovement(of(brought, move(deposit(5_000n))))).toBe(false);
+    expect(hasMovement(of(brought, move(deposit(10_000n))))).toBe(true);
+  });
+
   it("a refund larger than its cash-out: the rest is money paid in", () => {
     const s = of(
       move(payoutSentEntry({ ...payout, holderKey: HOLDER })),
