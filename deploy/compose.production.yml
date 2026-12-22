@@ -27,7 +27,8 @@ services:
     environment:
       SETTLE_ENV: production
       TRUST_PROXY: "true"
-      WEB_ORIGIN: https://${PROD_HOST:?set PROD_HOST in deploy/.env}
+      WEB_ORIGIN: https://${PROD_APP_HOST:?set PROD_APP_HOST in deploy/.env}
+      SITE_ORIGIN: https://${PROD_HOST:?set PROD_HOST in deploy/.env}
       PUBLIC_API_URL: https://${PROD_HOST}/api
     networks:
       default:
@@ -38,12 +39,15 @@ services:
     environment:
       SETTLE_ENV: production
       TRUST_PROXY: "true"
-      WEB_ORIGIN: https://${PROD_HOST:?set PROD_HOST in deploy/.env}
+      WEB_ORIGIN: https://${PROD_APP_HOST:?set PROD_APP_HOST in deploy/.env}
+      SITE_ORIGIN: https://${PROD_HOST:?set PROD_HOST in deploy/.env}
       PUBLIC_API_URL: https://${PROD_HOST}/api
   web:
     environment:
       SETTLE_ENV: production
       API_ORIGIN: http://api:4000
+      WEB_ORIGIN: https://${PROD_APP_HOST}
+      SITE_ORIGIN: https://${PROD_HOST}
       SENTRY_DSN: ${WEB_SENTRY_DSN:-}
     networks:
       default:

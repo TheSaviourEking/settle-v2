@@ -1,8 +1,10 @@
 import { createFakeNotifier } from "@settle/fakes";
 import { createDb } from "@settle/persistence";
 import type { AdminMe, AdminPage, PasskeyView } from "@settle/contracts";
-import { E2E_DB_URL, expect, test, unique } from "../helpers";
+import { ADMIN_URL, E2E_DB_URL, expect, test, unique } from "../helpers";
 import { adminWrite, authenticator, freshAdmin, joinWith } from "./fresh";
+
+test.use({ baseURL: ADMIN_URL });
 
 /** The join link the fake notifier "emailed" to `email` (admin-api runs with the fake email provider in e2e). */
 async function emailedLink(email: string): Promise<string> {

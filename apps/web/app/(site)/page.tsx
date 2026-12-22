@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { AppLink } from "../../components/Origins";
 import { Arrival, Person } from "../../components/site/Arrival";
 import { Claim } from "../../components/site/Claim";
 import { HeroCoin } from "../../components/site/HeroCoin";
@@ -57,9 +58,9 @@ export default async function Landing() {
             </h1>
             <p className="st-lead">One link for every client. They pay from wherever they are, and you see a name, an amount and a note.</p>
             <div className="st-ctas">
-              <Link className="st-btn st-btn-primary" href="/signup">
+              <AppLink className="st-btn st-btn-primary" href="/signup">
                 Get your link
-              </Link>
+              </AppLink>
               <Link className="st-btn-quiet" href="#how">
                 See how it works
               </Link>

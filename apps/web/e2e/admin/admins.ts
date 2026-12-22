@@ -1,7 +1,7 @@
 import type { Browser, Locator, Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { BASE_URL, E2E_DB_URL, expect, unique } from "../helpers";
+import { ADMIN_URL, E2E_DB_URL, expect, unique } from "../helpers";
 import { addAuthenticator } from "./console";
 
 /** The roles a fresh console admin can have, and the label the join page shows. */
@@ -17,13 +17,13 @@ const INVITE_CLI = fileURLToPath(new URL("../../../../tools/ops/dist/admin-invit
  */
 export async function freshAdmin(browser: Browser, role: FreshRole, name: string): Promise<Page> {
   const out = execFileSync(process.execPath, [INVITE_CLI, `e2e-${role}-${unique()}@example.com`, "--name", name, "--role", role, "--note", "e2e console money tests", "--yes"], {
-    env: { ...process.env, DATABASE_URL: E2E_DB_URL, ADMIN_ORIGIN: BASE_URL },
+    env: { ...process.env, DATABASE_URL: E2E_DB_URL, ADMIN_ORIGIN: ADMIN_URL },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
   });
   const link = /join link \(48 hours, once\): (\S+)/.exec(out)?.[1];
   if (!link) throw new Error(`no join link for the ${role} invite`);
-  const ctx = await browser.newContext({ baseURL: BASE_URL });
+  const ctx = await browser.newContext({ baseURL: ADMIN_URL });
   const page = await ctx.newPage();
   await addAuthenticator(page);
   await page.goto(link);

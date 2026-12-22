@@ -2,12 +2,14 @@ import { expect, test as base, type APIRequestContext } from "@playwright/test";
 import { assertSmokeHost, localTlsOnly } from "./smokeGuard";
 
 // `pnpm e2e:smoke` after every staging deploy (and against the local Caddy stack):
-//   E2E_BASE_URL=https://staging.example TEST_ROUTES_KEY=... pnpm e2e:smoke
+//   E2E_BASE_URL=https://app.staging.example E2E_SITE_URL=https://staging.example TEST_ROUTES_KEY=... pnpm e2e:smoke
+// E2E_BASE_URL is the customer app; E2E_SITE_URL the public site, where payment links and receipts are.
 // Staging runs on fakes, so the "deposit" is the fake chain's. The api's test routes answer only with
 // the x-settle-test-key header. Smoke accounts use the reserved recipient domain @smoke.settle.test: the api
 // delivers those to the fake notifier (readable through last-code) and never to a real provider, so staging
 // keeps its real email and SMS providers.
 const BASE = process.env["E2E_BASE_URL"];
+const SITE = process.env["E2E_SITE_URL"] ?? BASE;
 const TEST_KEY = process.env["TEST_ROUTES_KEY"] ?? "";
 const AMOUNT = "25000000"; // $25.00 in micro-units
 
@@ -24,6 +26,7 @@ const test = base.extend<{ request: APIRequestContext }>({
 test.skip(!BASE, "E2E_BASE_URL is not set");
 test.beforeAll(() => {
   assertSmokeHost(BASE);
+  assertSmokeHost(SITE);
   if (TEST_KEY.length < 32) throw new Error("smoke test: set TEST_ROUTES_KEY to the environment's test-routes key");
 });
 
@@ -78,7 +81,7 @@ test("sign up, create a link, pay it from the fake chain, see the receipt", asyn
   const link = (await created.json()) as { slug: string };
 
   // 3. Pay it: the payer's page shows an address, the fake chain sends to it, the indexer sees it.
-  await page.goto(`/${username}/${link.slug}`);
+  await page.goto(`${SITE}/${username}/${link.slug}`);
   await page.getByLabel("Your name").fill("Smoke Payer");
   await page.getByRole("button", { name: /^Pay / }).click();
   await page.getByRole("button", { name: "Paying from a crypto wallet?" }).click();

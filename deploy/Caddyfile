@@ -30,7 +30,10 @@
 	}
 }
 
-{$PROD_HOST} {
+# Each environment has two public addresses on the same api and web: the site (settleme.cash: landing page, payment
+# links, receipts) and the app (app.settleme.cash: sign-in and everything behind it). Which pages live where is the
+# web app's own rule (apps/web/lib/hosts.ts), so both blocks route alike.
+{$PROD_HOST}, {$PROD_APP_HOST} {
 	import site
 	# The console lives only on the admin hosts: here /admin and /api/admin are answered 404 before anything else.
 	handle /admin* {
@@ -47,7 +50,7 @@
 	}
 }
 
-{$STAGING_HOST} {
+{$STAGING_HOST}, {$STAGING_APP_HOST} {
 	import site
 	# The console lives only on the admin hosts: here /admin and /api/admin are answered 404 before anything else.
 	handle /admin* {

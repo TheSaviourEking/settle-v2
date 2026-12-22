@@ -59,11 +59,11 @@ ENVIRONMENT="$1"
 REF="$2"
 cd "/srv/settle/$ENVIRONMENT/repo"
 
-# Preflight, before anything is fetched or built: what the admin console (admin-api and Caddy's admin hosts)
-# needs on the host. Compose would otherwise fail late, at `run migrate`, on the missing env file.
+# Preflight, before anything is fetched or built: what the customer app's address and the admin console (admin-api
+# and Caddy's admin hosts) need on the host. Compose would otherwise fail late, at `run migrate`, on the missing env file.
 # A value as Compose reads it, for this check: CR dropped (a CRLF file), an inline comment and the surrounding blanks
 # cut, then one pair of matching quotes removed, so KEY="" and KEY='' count as empty.
-admin_host() {
+env_host() {
   local v
   v="$(sed -n "s/^$1=//p" deploy/.env 2>/dev/null | head -1 | tr -d '\r' | sed 's/[[:space:]]#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
   case "$v" in \"*\") v="${v#\"}"; v="${v%\"}" ;; \'*\') v="${v#\'}"; v="${v%\'}" ;; esac
@@ -71,11 +71,11 @@ admin_host() {
 }
 missing=()
 [ -f "deploy/env/$ENVIRONMENT.admin.env" ] || missing+=("deploy/env/$ENVIRONMENT.admin.env (copy deploy/env/$ENVIRONMENT.admin.env.example and fill it in)")
-for key in PROD_ADMIN_HOST STAGING_ADMIN_HOST; do
-  [ -n "$(admin_host "$key")" ] || missing+=("$key in deploy/.env")
+for key in PROD_APP_HOST STAGING_APP_HOST PROD_ADMIN_HOST STAGING_ADMIN_HOST; do
+  [ -n "$(env_host "$key")" ] || missing+=("$key in deploy/.env")
 done
 if [ "${#missing[@]}" -gt 0 ]; then
-  echo "deploy: refusing before anything was fetched or built; the admin console needs, on this host:" >&2
+  echo "deploy: refusing before anything was fetched or built; this host still needs:" >&2
   for m in "${missing[@]}"; do echo "deploy:   - $m" >&2; done
   echo "deploy: see docs/runbooks/admin.md and docs/runbooks/deploy.md. Nothing was changed." >&2
   exit 2

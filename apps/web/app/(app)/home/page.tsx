@@ -14,6 +14,7 @@ import { cashoutLine, moneyOutBanner, type CashoutOptions } from "../../../lib/c
 import { sentLine } from "../../../lib/send";
 import { toUsd } from "../../../lib/money";
 import { firstPaymentGate, type ActivityItem } from "../../../lib/useActivity";
+import { SiteLink } from "../../../components/Origins";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -74,7 +75,7 @@ function Row({ item }: { item: ActivityItem }) {
         <Amount value={toUsd(item.amount)} size="row" />
       </span>
       <span className="app-row-sub">
-        {when(item.createdAt)}, <Link href={`/r/${item.serial}`}>{item.serial}</Link>
+        {when(item.createdAt)}, <SiteLink href={`/r/${item.serial}`}>{item.serial}</SiteLink>
       </span>
       <span className="app-chip">Received</span>
     </li>

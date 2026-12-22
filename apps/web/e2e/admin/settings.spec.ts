@@ -1,7 +1,9 @@
 import type { AdminPage, AuditRowView, ConfigKind } from "@settle/contracts";
 import type { Page } from "@playwright/test";
-import { expect, test } from "../helpers";
+import { ADMIN_URL, expect, test } from "../helpers";
 import { adminWrite, freshAdmin, readConfig } from "./fresh";
+
+test.use({ baseURL: ADMIN_URL });
 
 // Fees, limits and flags are shared by every test and every run (the e2e database is never truncated). This file runs
 // in the "flags" project, after every other test and one at a time, and each test puts back what it changed.

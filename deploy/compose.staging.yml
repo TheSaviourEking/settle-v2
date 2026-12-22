@@ -29,7 +29,8 @@ services:
     environment:
       SETTLE_ENV: staging
       TRUST_PROXY: "true"
-      WEB_ORIGIN: https://${STAGING_HOST:?set STAGING_HOST in deploy/.env}
+      WEB_ORIGIN: https://${STAGING_APP_HOST:?set STAGING_APP_HOST in deploy/.env}
+      SITE_ORIGIN: https://${STAGING_HOST:?set STAGING_HOST in deploy/.env}
       PUBLIC_API_URL: https://${STAGING_HOST}/api
     networks:
       default:
@@ -40,12 +41,15 @@ services:
     environment:
       SETTLE_ENV: staging
       TRUST_PROXY: "true"
-      WEB_ORIGIN: https://${STAGING_HOST:?set STAGING_HOST in deploy/.env}
+      WEB_ORIGIN: https://${STAGING_APP_HOST:?set STAGING_APP_HOST in deploy/.env}
+      SITE_ORIGIN: https://${STAGING_HOST:?set STAGING_HOST in deploy/.env}
       PUBLIC_API_URL: https://${STAGING_HOST}/api
   web:
     environment:
       SETTLE_ENV: staging
       API_ORIGIN: http://api:4000
+      WEB_ORIGIN: https://${STAGING_APP_HOST}
+      SITE_ORIGIN: https://${STAGING_HOST}
       SENTRY_DSN: ${WEB_SENTRY_DSN:-}
     networks:
       default:

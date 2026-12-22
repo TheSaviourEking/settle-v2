@@ -3,9 +3,10 @@
 import { Button, Field, Screen } from "@settle/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ApiError, postJson } from "../lib/api";
-import { writeFlow } from "../lib/flow";
+import { usernameRule, writeFlow } from "../lib/flow";
+import { keepWanted } from "../lib/site";
 import { TopBar } from "./TopBar";
 
 type Verified = { kind: "session" } | { kind: "signup"; ticket: string };
@@ -36,6 +37,14 @@ export function CodeFlow({ mode }: { mode: "signin" | "signup" }) {
   const [error, setError] = useState<string>();
   const [info, setInfo] = useState<string>();
   const [busy, setBusy] = useState(false);
+
+  // The name picked on the public site arrives after the "#": it is kept for the username step and taken off the address.
+  useEffect(() => {
+    const name = /^#name=([a-z0-9_]+)$/.exec(window.location.hash)?.[1];
+    if (mode !== "signup" || !name || usernameRule(name)) return;
+    keepWanted(name);
+    window.history.replaceState(window.history.state, "", window.location.pathname);
+  }, [mode]);
 
   const fail = (e: unknown) => setError(e instanceof ApiError ? e.message : "Something went wrong. Try again.");
 

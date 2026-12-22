@@ -1,6 +1,6 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createUser, expect, ipHeaders, newContact, newUsername, test, BASE_URL } from "./helpers";
+import { createUser, expect, ipHeaders, newContact, newUsername, test, BASE_URL, SITE_URL } from "./helpers";
 
 const FOUR_HUNDRED = "400000000"; // $400.00 in micro-units
 const CRYPTO_WORDS = /USDC|chain|wallet|gas|hash|blockchain|token/i;
@@ -241,7 +241,7 @@ for (const theme of ["light", "dark"] as const) {
   test(`pay page and receipt fit 400px (${theme})`, async ({ browser, request }) => {
     const ada = await owner(request);
     const context = await browser.newContext({ viewport: { width: 400, height: 800 }, reducedMotion: "reduce", baseURL: BASE_URL, extraHTTPHeaders: ipHeaders() });
-    await context.addCookies([{ name: "settle_theme", value: theme, url: BASE_URL }]);
+    await context.addCookies([BASE_URL, SITE_URL].map((url) => ({ name: "settle_theme", value: theme, url })));
     const page = await context.newPage();
     if (SHOTS) mkdirSync(SHOTS, { recursive: true });
     const check = async (name: string) => {

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { createUser, expect, ipHeaders, lastCode, newContact, newUsername, pay, test, BANK, BASE_URL } from "./helpers";
+import { createUser, expect, ipHeaders, lastCode, newContact, newUsername, pay, test, BANK, BASE_URL, SITE_URL } from "./helpers";
 
 // The public site: the landing page, pricing, security and the receipt check. Set SHOTS_DIR to save each page at laptop
 // and phone size in both themes.
@@ -22,8 +22,8 @@ const shot = async (page: Page, name: string): Promise<void> => {
 
 for (const theme of ["light", "dark"] as const) {
   test(`every page fits a laptop, a tablet and a phone (${theme})`, async ({ browser }) => {
-    const context = await browser.newContext({ reducedMotion: "reduce", baseURL: BASE_URL, extraHTTPHeaders: ipHeaders() });
-    await context.addCookies([{ name: "settle_theme", value: theme, url: BASE_URL }]);
+    const context = await browser.newContext({ reducedMotion: "reduce", baseURL: SITE_URL, extraHTTPHeaders: ipHeaders() });
+    await context.addCookies([{ name: "settle_theme", value: theme, url: SITE_URL }]);
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -51,11 +51,11 @@ for (const theme of ["light", "dark"] as const) {
 test("a free name picked on the landing page is waiting at the username step", async ({ page, request }) => {
   const contact = newContact();
   const username = newUsername();
-  await page.goto("/");
+  await page.goto(SITE_URL);
   await page.getByLabel("Username").fill(username);
   await expect(page.getByText(`settleme.cash/${username} is free.`)).toBeVisible();
   await page.locator("#start").getByRole("button", { name: "Get your link" }).click();
-  await expect(page).toHaveURL(/\/signup$/);
+  await expect(page).toHaveURL(`${BASE_URL}/signup`); // on the app, with the name taken off the address
 
   await page.getByLabel("Email").fill(contact);
   await page.getByRole("button", { name: "Send me a code" }).click();
@@ -75,7 +75,7 @@ test("a taken, reserved or too-short name can't be claimed", async ({ page, play
   const other = await playwright.request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: ipHeaders() });
   await createUser(other, newContact(), taken);
   await other.dispose();
-  await page.goto("/");
+  await page.goto(SITE_URL);
   const claim = page.locator("#start").getByRole("button", { name: "Get your link" });
   await page.getByLabel("Username").fill(taken);
   await expect(page.getByText(`settleme.cash/${taken} is taken. Try another name.`)).toBeVisible();
@@ -90,7 +90,7 @@ test("a taken, reserved or too-short name can't be claimed", async ({ page, play
 });
 
 test("the calculator takes the fee off, and says when an amount is too small or too big", async ({ page }) => {
-  await page.goto("/pricing");
+  await page.goto(`${SITE_URL}/pricing`);
   const left = page.getByTestId("calc-left").getByRole("img");
   await expect(left).toHaveAccessibleName("$396.80"); // 0.8% of $400 is $3.20
   await expect(page.getByText("$3.20")).toBeVisible();
@@ -113,7 +113,7 @@ test("a receipt number is checked: real however it's typed, missing, and not a n
   }).toPass({ timeout: 20_000 });
 
   // Someone with no account checks it.
-  const context = await browser.newContext({ baseURL: BASE_URL, extraHTTPHeaders: ipHeaders() });
+  const context = await browser.newContext({ baseURL: SITE_URL, extraHTTPHeaders: ipHeaders() });
   const visitor = await context.newPage();
   const check = async (typed: string) => {
     await visitor.getByLabel("Receipt number").fill(typed);
@@ -145,7 +145,7 @@ test("a receipt number is checked: real however it's typed, missing, and not a n
 
 test("the phone menu opens, closes with Escape and leads to a page; questions open", async ({ page }) => {
   await page.setViewportSize(SIZES.phone);
-  await page.goto("/");
+  await page.goto(SITE_URL);
   const menu = page.getByRole("navigation", { name: "Menu" });
   await expect(menu).toBeHidden();
   await page.getByRole("button", { name: "Menu" }).click();
@@ -173,11 +173,36 @@ test("the phone menu opens, closes with Escape and leads to a page; questions op
   await expect(menu).toBeHidden();
 });
 
-test("someone signed in is offered their account instead of sign-up", async ({ page }) => {
+test("Sign in opens Home for someone signed in, and the sign-in page for anyone else", async ({ page, browser }) => {
   await createUser(page.request, newContact(), newUsername());
-  await page.goto("/");
-  const header = page.getByRole("banner");
-  await expect(header.getByRole("link", { name: "Sign in" })).toHaveCount(0);
-  await header.getByRole("link", { name: "Open Settle" }).click();
-  await expect(page).toHaveURL(/\/home$/);
+  await page.goto(SITE_URL);
+  await page.getByRole("banner").getByRole("link", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(`${BASE_URL}/home`);
+  // The site itself never gets the session.
+  expect((await page.context().cookies(SITE_URL)).map((c) => c.name)).not.toContain("settle_session");
+  expect((await page.context().cookies(BASE_URL)).map((c) => c.name)).toContain("settle_session");
+
+  const context = await browser.newContext({ extraHTTPHeaders: ipHeaders() });
+  const visitor = await context.newPage();
+  await visitor.goto(SITE_URL);
+  await visitor.getByRole("banner").getByRole("link", { name: "Sign in" }).click();
+  await expect(visitor).toHaveURL(`${BASE_URL}/signin`);
+  await visitor.getByRole("link", { name: "Back" }).click();
+  await expect(visitor.getByRole("heading", { level: 1 })).toHaveText(/^Get paid by anyone, anywhere\./);
+  expect(new URL(visitor.url()).origin).toBe(SITE_URL);
+  await context.close();
+});
+
+test("a page asked for on the wrong address opens on the right one", async ({ page }) => {
+  test.skip(SITE_URL === BASE_URL, "one address serves both here");
+  for (const [asked, lands] of [
+    [`${SITE_URL}/signin`, `${BASE_URL}/signin`],
+    [`${SITE_URL}/not-me?t=abc`, `${BASE_URL}/not-me`], // the page takes the token off the address itself
+    [`${BASE_URL}/pricing`, `${SITE_URL}/pricing`],
+    [`${BASE_URL}/nobody_here_xyz?amount=5`, `${SITE_URL}/nobody_here_xyz?amount=5`],
+    [`${BASE_URL}/`, `${BASE_URL}/signin`],
+  ] as const) {
+    await page.goto(asked);
+    await expect(page, asked).toHaveURL(lands);
+  }
 });

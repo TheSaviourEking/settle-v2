@@ -4,13 +4,14 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, ApiError } from "../../lib/api";
 import { usernameRule } from "../../lib/flow";
-import { keepWanted } from "../../lib/site";
+import { useOrigins } from "../Origins";
 
 type Status = "idle" | "invalid" | "checking" | "free" | "taken" | "error";
 
 /** Pick a name, see whether it is free, and carry it into sign-up. Nothing is reserved until sign-up ends. */
 export function Claim() {
   const router = useRouter();
+  const { app } = useOrigins();
   const id = useId();
   const [value, setValue] = useState("");
   const [status, setStatus] = useState<Status>("idle");
@@ -54,8 +55,9 @@ export function Claim() {
       onSubmit={(e) => {
         e.preventDefault();
         if (status !== "free") return;
-        keepWanted(value);
-        router.push("/signup");
+        const to = `/signup#name=${value}`;
+        if (app) window.location.assign(`${app}${to}`);
+        else router.push(to);
       }}
     >
       <div className={bad ? "st-fld err" : "st-fld"}>

@@ -1,7 +1,6 @@
 "use client";
 
 import { Button, Screen } from "@settle/ui";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { SupportLink } from "../../components/Support";
@@ -9,6 +8,7 @@ import { TopBar } from "../../components/TopBar";
 import { api, ApiError, postJson } from "../../lib/api";
 import { SUPPORT_EMAIL } from "../../lib/copy";
 import { NOT_ME_DONE, notMeViewOf, RECOVERY_COPY, restoredOf, type NotMeRestored, type NotMeView } from "../../lib/recovery";
+import { SiteLink } from "../../components/Origins";
 
 type View = NotMeView | "done";
 
@@ -128,9 +128,9 @@ function NotMe() {
           We&apos;ll email you when money can leave again. If you need us sooner, email <SupportLink />. You don&apos;t need to do anything now.
         </p>
         <div className="su-foot">
-          <Link href="/" className="stl-btn stl-btn-line stl-btn-block">
+          <SiteLink href="/" className="stl-btn stl-btn-line stl-btn-block">
             Close
-          </Link>
+          </SiteLink>
         </div>
       </div>
     );
@@ -145,9 +145,9 @@ function NotMe() {
           Someone already used this link to stop the change. If you need us, email <SupportLink />.
         </p>
         <div className="su-foot">
-          <Link href="/" className="stl-btn stl-btn-line stl-btn-block">
+          <SiteLink href="/" className="stl-btn stl-btn-line stl-btn-block">
             Close
-          </Link>
+          </SiteLink>
         </div>
       </div>
     );

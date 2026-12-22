@@ -11,12 +11,12 @@ already run the new release. `production` refuses any ref that is not on `origin
 Prerequisite: the box is set up ([server.md](server.md)), including **Start Caddy** (server.md, step 8): deploy.sh
 polls readyz through it.
 
-**Preflight.** Before it fetches or builds anything, the host side of deploy.sh checks what the admin console needs
+**Preflight.** Before it fetches or builds anything, the host side of deploy.sh checks what this host needs
 and refuses (exit 2, "Nothing was changed") naming each missing item:
 
 - `deploy/env/{env}.admin.env` (copy `deploy/env/{env}.admin.env.example` and fill it in, server.md step 6);
-- `PROD_ADMIN_HOST` and `STAGING_ADMIN_HOST` in `deploy/.env` (both, on every checkout, even where only one
-  environment runs; a value that is empty or only a comment counts as missing).
+- `PROD_APP_HOST`, `STAGING_APP_HOST`, `PROD_ADMIN_HOST` and `STAGING_ADMIN_HOST` in `deploy/.env` (all four, on
+  every checkout, even where only one environment runs; a value that is empty or only a comment counts as missing).
 
 Without the preflight, compose would fail late, at `run migrate`, on the missing env file. The migrator also needs
 `DATABASE_ADMIN_PASSWORD` in `env/{env}.owner.env`, different from the app password (server.md step 6).
@@ -35,6 +35,22 @@ Once per environment, before the first deploy that includes Phase 6:
 4. Deploy, then the first Owner, a second admin and the Sentry alert rule ([admin.md](admin.md), sections 1 and 3).
 5. On staging, run one reconciliation by hand and check the Overview's "Money held, ledger against chain"
    ([reconciliation.md](reconciliation.md), section 6).
+
+## The app's own address, before its first deploy
+
+Once per environment, before the first deploy that includes the split (ADR 0015):
+
+1. DNS for the app host (`app.settleme.cash`, `v2-staging-app.settleme.cash`), **before** the Caddy reload that adds it
+   (server.md step 2).
+2. `PROD_APP_HOST` and `STAGING_APP_HOST` in `deploy/.env` (server.md step 6).
+3. Caddy: on V2's own box, recreate Caddy (server.md step 8). **Until January, on the Dallas V1 box**, back up V1's
+   Caddyfile, then add the app host to the address line of the existing staging block, so both addresses share it:
+   `v2-staging.settleme.cash, v2-staging-app.settleme.cash {`. Validate, then reload, as in [admin.md](admin.md),
+   section 2.
+4. Deploy, then check both addresses (below, "Staging smoke test").
+
+Sessions are bound to the address they were made on, so everyone signs in once more, on the app's address. A rollback
+to a release from before the split needs no undoing here: that release serves everything on the site's address again.
 
 ## Escrow before the first production deploy
 
@@ -82,7 +98,8 @@ validates and passes through:
 After every staging deploy:
 
 ```sh
-E2E_BASE_URL=https://v2-staging.settleme.cash TEST_ROUTES_KEY=<the staging key> pnpm e2e:smoke
+E2E_BASE_URL=https://v2-staging-app.settleme.cash E2E_SITE_URL=https://v2-staging.settleme.cash \
+  TEST_ROUTES_KEY=<the staging key> pnpm e2e:smoke
 ```
 
 It signs up `smoke_{timestamp}`, creates a link, simulates a deposit on the fake chain, checks the receipt and
@@ -94,22 +111,27 @@ Then, by hand (the e2e suite skips this check locally, because only a real Caddy
 ```sh
 curl -s -o /dev/null -w '%{http_code}\n' https://v2-staging.settleme.cash/admin          # 404
 curl -s -o /dev/null -w '%{http_code}\n' https://v2-staging.settleme.cash/api/admin/v1/me # 404
+curl -s -o /dev/null -w '%{http_code}\n' https://v2-staging-app.settleme.cash/admin      # 404
+curl -s -o /dev/null -w '%{http_code}\n' https://v2-staging-app.settleme.cash/api/admin/v1/me # 404
 curl -s -o /dev/null -w '%{http_code}\n' https://v2-staging-admin.settleme.cash/admin/signin  # 200, the sign-in page
+curl -s -o /dev/null -w '%{redirect_url}\n' https://v2-staging.settleme.cash/signin      # the app's /signin
+curl -s -o /dev/null -w '%{redirect_url}\n' https://v2-staging-app.settleme.cash/pricing # the site's /pricing
 ```
 
-The main host must answer **404** for `/admin` and `/api/admin`: the console is served only on the admin host.
+The site and app hosts must answer **404** for `/admin` and `/api/admin`: the console is served only on the admin host.
 
 **After every Caddy change**, first check the Caddyfile loads and routes in the right order, from a checkout (needs
 Docker; it changes nothing anywhere):
 
 ```sh
 docker run --rm -e PROD_HOST=v2.settleme.cash -e STAGING_HOST=v2-staging.settleme.cash \
+  -e PROD_APP_HOST=app.settleme.cash -e STAGING_APP_HOST=v2-staging-app.settleme.cash \
   -e PROD_ADMIN_HOST=admin.settleme.cash -e STAGING_ADMIN_HOST=v2-staging-admin.settleme.cash \
   -v "$PWD/deploy:/etc/caddy:ro" caddy:2.10.2 caddy adapt --config /etc/caddy/Caddyfile > /tmp/caddy.json
 ```
 
 It must exit 0. In its routes, each admin host handles `/api/admin/*` (to `admin-api-{env}:4001`), then `/admin*`
-and `/_next/*` (to `web-{env}:3000`), then everything else (a 302 to `/admin`); each main host handles `/api/admin/*`
+and `/_next/*` (to `web-{env}:3000`), then everything else (a 302 to `/admin`); each site and app host handles `/api/admin/*`
 and `/admin*` (404), then `/api/*` (to `api-{env}:4000`), then everything else (to `web-{env}:3000`). With the
 `caddy:2.10.2` image present locally, `pnpm test:tools` runs the same check (`tools/deploy.test.ts`).
 
@@ -131,7 +153,7 @@ test; a push to `main` deploys production, behind the GitHub environment `produc
   fixed. The workflow is written and pinned but untested end to end.
 - Create environments `staging` and `production`. Secrets on each: `DEPLOY_SSH_KEY` (a key that only `deploy`
   accepts), `DEPLOY_KNOWN_HOSTS` (the box's host key line, verified against the provider console), and the host
-  (`STAGING_HOST` or `PROD_HOST`). On staging also `TEST_ROUTES_KEY`. On production turn on **Required reviewers**.
+  (`STAGING_HOST` or `PROD_HOST`). On staging also `STAGING_APP_HOST` and `TEST_ROUTES_KEY`. On production turn on **Required reviewers**.
 - Every action is pinned to a full commit SHA. Update them on purpose, and keep the comment with the version.
 
 ## Promotion

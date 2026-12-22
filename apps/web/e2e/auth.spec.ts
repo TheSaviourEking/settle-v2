@@ -1,10 +1,10 @@
-import { BANK, expect, ipHeaders, test, createUser, lastCode, newContact, newUsername, BASE_URL } from "./helpers";
+import { BANK, expect, ipHeaders, test, createUser, lastCode, newContact, newUsername, BASE_URL, SITE_URL } from "./helpers";
 
 test("new user signs up with bank and username and lands on home", async ({ page, request }) => {
   const contact = newContact();
   const username = newUsername();
 
-  await page.goto("/");
+  await page.goto(SITE_URL);
   await page.getByRole("main").getByRole("link", { name: "Get your link" }).first().click();
   await expect(page).toHaveURL(/\/signup$/);
 

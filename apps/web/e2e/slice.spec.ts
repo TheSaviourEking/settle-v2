@@ -1,6 +1,6 @@
 import type { Locator } from "@playwright/test";
 import postgres from "postgres";
-import { BANK, expect, ipHeaders, lastCode, newContact, newUsername, test, BASE_URL, E2E_DB_URL } from "./helpers";
+import { BANK, expect, ipHeaders, lastCode, newContact, newUsername, test, BASE_URL, E2E_DB_URL, SITE_URL } from "./helpers";
 
 const FOUR_HUNDRED = "400000000"; // $400.00 in micro-units
 const HOOK_SECRET = "e2e-chain-hook-secret-0123456789";
@@ -80,7 +80,7 @@ test("slice: Ada signs up, Hans pays her $400 link, both hold the same receipt, 
   const adaRow = page.getByTestId("activity").getByRole("listitem").filter({ hasText: "Hans Becker" });
   await expect(adaRow).toHaveCount(1);
   const adaHref = await adaRow.getByRole("link", { name: SERIAL }).getAttribute("href");
-  expect(adaHref).toBe(hansHref);
+  expect(adaHref).toBe(`${SITE_URL}${hansHref}`); // the receipt is a page of the public site
 
   // The Mark's detail follows its size, so the same payment is compared at the same size: on the receipt.
   await adaRow.getByRole("link", { name: SERIAL }).click();

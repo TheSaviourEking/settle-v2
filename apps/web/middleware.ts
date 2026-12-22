@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { needsSession, otherOrigin, readOrigins } from "./lib/hosts";
 
 /** The console's session cookie (admin-api sets it). Host-only, Secure, HttpOnly: the browser enforces the prefix. */
 const ADMIN_COOKIE = "__Host-settle_admin";
@@ -20,7 +21,8 @@ function redirect(req: NextRequest, pathname: string): NextResponse {
  * and a stale cookie is turned away there. The console works the same way with its own cookie and
  * admin-api's `/me`; its sign-in and join pages are open.
  *
- * The matcher must be a literal, so a new signed-in route is added here as well as under `app/(app)`.
+ * Before that, a page asked for on the wrong address (`lib/hosts.ts`) is sent to the right one, so old links and typed
+ * addresses keep working. A new signed-in or sign-up route is added to the lists there as well as under `app/`.
  */
 export function middleware(req: NextRequest): NextResponse {
   const path = req.nextUrl.pathname;
@@ -28,8 +30,20 @@ export function middleware(req: NextRequest): NextResponse {
     if (isOpen(path) || req.cookies.has(ADMIN_COOKIE)) return NextResponse.next();
     return redirect(req, "/admin/signin");
   }
-  if (req.cookies.has("settle_session")) return NextResponse.next();
-  return redirect(req, "/signin");
+  const origins = readOrigins(process.env);
+  const host = req.headers.get("host");
+  const other = otherOrigin(origins, host, path);
+  if (other) {
+    // Only the path and query are the visitor's; the address is ours. Set one by one, "//evil.example" stays a path.
+    const url = new URL(other);
+    url.pathname = path;
+    url.search = req.nextUrl.search;
+    return NextResponse.redirect(url);
+  }
+  const signedIn = req.cookies.has("settle_session");
+  // The app has no landing page of its own.
+  if (path === "/" && origins.app && host === new URL(origins.app).host) return redirect(req, signedIn ? "/home" : "/signin");
+  return signedIn || !needsSession(path) ? NextResponse.next() : redirect(req, "/signin");
 }
 
-export const config = { matcher: ["/home/:path*", "/links/:path*", "/requests/:path*", "/settings/:path*", "/admin/:path*"] };
+export const config = { matcher: ["/((?!_next/|api/|.*\\.).*)"] };

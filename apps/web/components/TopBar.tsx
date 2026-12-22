@@ -1,5 +1,6 @@
 import { MarkSvg } from "@settle/ui";
 import Link from "next/link";
+import { SiteLink } from "./Origins";
 import { ThemeSwitch } from "./ThemeSwitch";
 
 export function Logo() {
@@ -16,10 +17,12 @@ export function Logo() {
  * corner and the way back moves above the content; signed in, the menu replaces the whole row (globals.css).
  */
 export function TopBar({ back }: { back?: string }) {
+  // "/" is the public site's landing page, on its own address.
+  const To = back === "/" ? SiteLink : Link;
   const link = back ? (
-    <Link href={back} className="stl-btn stl-btn-quiet">
+    <To href={back} className="stl-btn stl-btn-quiet">
       Back
-    </Link>
+    </To>
   ) : null;
   return (
     <>

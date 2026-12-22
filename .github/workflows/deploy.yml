@@ -6,7 +6,7 @@ name: deploy
 # deploy by hand (docs/runbooks/deploy.md).
 #
 # Setup (outside the repo, in GitHub): two environments.
-#   staging     secrets DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS, STAGING_HOST, TEST_ROUTES_KEY
+#   staging     secrets DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS, STAGING_HOST, STAGING_APP_HOST, TEST_ROUTES_KEY
 #   production  secrets DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS, PROD_HOST; "Required reviewers" turned on
 # DEPLOY_KNOWN_HOSTS is the host's ssh-keyscan line, checked once against the provider console fingerprint.
 on:
@@ -53,7 +53,8 @@ jobs:
       - name: Smoke test staging
         run: pnpm e2e:smoke
         env:
-          E2E_BASE_URL: https://${{ secrets.STAGING_HOST }}
+          E2E_BASE_URL: https://${{ secrets.STAGING_APP_HOST }}
+          E2E_SITE_URL: https://${{ secrets.STAGING_HOST }}
           TEST_ROUTES_KEY: ${{ secrets.TEST_ROUTES_KEY }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()

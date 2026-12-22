@@ -4,7 +4,13 @@ import { localTlsOnly } from "./e2e/smokeGuard";
 
 const E2E_DB = "settle_e2e";
 const BASE = "postgres://settle:settle@localhost:54329";
-const WEB = "http://localhost:3000";
+/**
+ * One server, three addresses, as deployed: the app, the public site and the console. The first two must not be localhost
+ * or 127.0.0.1: Next takes both for its own address and turns a redirect to the other one into a loop.
+ */
+const WEB = "http://app.localhost:3000";
+const SITE = "http://site.localhost:3000";
+const ADMIN = "http://localhost:3000";
 /** The api's port. Set E2E_API_PORT when something else on this machine already has 4000. */
 const API_PORT = process.env["E2E_API_PORT"] ?? "4000";
 const API = `http://localhost:${API_PORT}`;
@@ -33,11 +39,12 @@ const serverEnv: Record<string, string> = {
   // The Next rewrite passes x-forwarded-for through as the browser sent it, so each test sets its own.
   TRUST_PROXY: "true",
   WEB_ORIGIN: WEB,
+  SITE_ORIGIN: SITE,
   API_PORT,
   API_ORIGIN: API,
   // The web's /api/admin/v1 rewrite (fixed at build time) and the console's origin and passkey relying party.
   ADMIN_API_ORIGIN: "http://localhost:4001",
-  ADMIN_ORIGIN: WEB,
+  ADMIN_ORIGIN: ADMIN,
   ADMIN_RP_ID: "localhost",
 };
 
@@ -126,7 +133,7 @@ export default defineConfig({
       name: "web",
       command: "pnpm exec next build && pnpm exec next start --port 3000",
       env: { ...serverEnv, NODE_ENV: "production", NEXT_DIST_DIR: ".next-e2e", NEXT_TELEMETRY_DISABLED: "1" },
-      url: WEB,
+      url: ADMIN,
       timeout: 300_000,
       reuseExistingServer: false,
     },
