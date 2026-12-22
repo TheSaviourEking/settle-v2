@@ -17,6 +17,11 @@ export async function getNotificationPrefs(deps: { uow: UnitOfWork }, userId: st
   return deps.uow.run((r) => prefsOf(r, userId));
 }
 
+/** Whether the account has an email contact: the messages behind the switches go nowhere else. */
+export async function hasEmailContact(deps: { uow: UnitOfWork }, userId: string): Promise<boolean> {
+  return deps.uow.run(async (r) => (await r.accounts.contactsOf(userId)).some((c) => c.kind === "email"));
+}
+
 /** Changes only the switches given; returns them all. */
 export async function setNotificationPrefs(deps: { uow: UnitOfWork; clock: Clock }, userId: string, change: Partial<NotificationPrefs>): Promise<NotificationPrefs> {
   return deps.uow.run((r) => r.accounts.setNotificationPrefs(userId, change, deps.clock.now()));

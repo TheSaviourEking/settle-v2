@@ -119,6 +119,14 @@ describe("every template on the shell", () => {
     }
   });
 
+  // Before the statement email exists, so it cannot ship without saying where it is switched off.
+  it("links the statement's footer to the switches too", () => {
+    const r = emailShell({ origins: STAGING, subject: "s", pre: "p", blocks: [], foot: "statement" });
+    const url = `${STAGING.app}/settings/notifications`;
+    expect(r.text).toContain(`You get this on the 1st of each month. Turn statements off in Settings, Notifications: ${url}\n`);
+    expect(r.html).toContain(`Turn statements off in <a href="${url}"`);
+  });
+
   it("keeps one-time links out of the inbox preview", () => {
     const preheader = (html: string) => /<span style="display:none">([^<]*)<\/span>/.exec(html)?.[1] ?? "";
     /** What a client can quote from the message: the markup and its attributes gone. */

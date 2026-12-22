@@ -255,7 +255,7 @@ h1,h2{margin:0}
 .tg[aria-checked="true"]{background:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
 .tg[aria-checked="true"]::after{transform:translateX(18px);background:var(--surface)}
 .tg[disabled]{opacity:.6;cursor:default}
-.tg[aria-busy="true"]{opacity:.6;cursor:progress}
+.tg[aria-disabled="true"]{opacity:.6;cursor:progress}
 .pv{padding:20px;border-radius:14px;background:var(--raised);box-shadow:0 0 0 1px var(--line-soft);margin:16px 0 12px}
 .pv-id{display:flex;gap:14px;align-items:center;min-width:0}
 .pv-id b{font-weight:500;font-size:17px;letter-spacing:-.015em;overflow-wrap:anywhere}

@@ -88,6 +88,7 @@ What Phase 9 builds differs from settle-comms.html here. The plan's decisions D1
 - **Push** means browser push for now. On iPhone it needs Settle on the home screen, and the settings page says so. The mobile app's push comes later.
 - **Money and security messages always go, at once.** Push is extra. There is no "email if push isn't seen in 2 minutes", and no admin switch for which goes first.
 - **No news or marketing email,** so no switch for it.
+- **The Limits switch says "When you reach your daily limit, or something would go over it",** not the drawn "close to": nothing is sent before the limit yet, and the coming close-to notice is push only. Revisit with push.
 - **No request emails to people who aren't on Settle.** Requests go to usernames; anyone else gets the link from the person who made it.
 - **Emails never show a balance or a payer's city.** The limit email keeps its balance line.
 - **Sign-in messages give the device and time,** never a place.

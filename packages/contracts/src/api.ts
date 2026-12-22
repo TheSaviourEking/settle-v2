@@ -127,7 +127,8 @@ export const NotificationPrefsBody = z
   .partial()
   .strict()
   .refine((b) => Object.values(b).some((v) => v !== undefined), "set at least one switch");
-export const NotificationPrefsResponse = z.object(notificationFields).strict();
+/** `hasEmail` is read-only: these messages go by email, and an account may have none. */
+export const NotificationPrefsResponse = z.object({ ...notificationFields, hasEmail: z.boolean() }).strict();
 export const CreateIntentBody = z.object({
   slug: z.string().regex(/^[a-z0-9]{1,32}$/).optional(),
   payerName: z.string().max(200),
