@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { MoneyOutNotice } from "../../../components/MoneyOutNotice";
 import { TopBar } from "../../../components/TopBar";
+import { AmountField } from "../../../components/AmountField";
 import { StepUpCode } from "../../../components/StepUpCode";
 import { VerifyPrompt } from "../../../components/VerifyPrompt";
 import { api, ApiError, postJson, requestStepUpCode } from "../../../lib/api";
@@ -298,12 +299,7 @@ function SendFlow() {
           <p className="co-entry" aria-live="polite" data-testid="entry">
             You send {typed}
           </p>
-          <Field
-            label="Amount"
-            name="amount"
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="0.00"
+          <AmountField
             autoFocus
             value={amount}
             onChange={(e) => {

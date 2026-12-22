@@ -174,7 +174,7 @@ test("a tier 1 user verifies a NIN and BVN and sees $2,000 a day", async ({ page
   await expect(page.getByText("Identity verified")).toHaveCount(0);
 
   await page.goto("/settings");
-  const row = page.getByRole("link", { name: /^Verify/ });
+  const row = page.locator(".set-list").getByRole("link", { name: /^Verify/ });
   await expect(row).toContainText("Raise your limit");
   await row.click();
   await expect(page).toHaveURL(/\/settings\/verify$/);
@@ -189,7 +189,7 @@ test("a tier 1 user verifies a NIN and BVN and sees $2,000 a day", async ({ page
   await expect(page.getByTestId("tier-2")).toContainText("You're here");
   expect(((await (await page.request.get("/api/v1/me")).json()) as { tier: number }).tier).toBe(2);
   await page.goto("/settings");
-  await expect(page.getByRole("link", { name: /^Verify/ })).toContainText("Verified, Tier 2");
+  await expect(page.locator(".set-list").getByRole("link", { name: /^Verify/ })).toContainText("Verified, Tier 2");
   // Payers now see it on the pay page.
   await page.goto(`/${username}`);
   await expect(page.getByTestId("trust").getByText("Identity verified")).toBeVisible();
@@ -277,8 +277,9 @@ test("a tier 2 user with no ID on file keeps tier 2 and is asked for the missing
 
   // The Settings index and a money flow never name a missing ID (D20).
   await page.goto("/settings");
-  await expect(page.getByRole("link", { name: /^Verify/ })).toContainText("Verified, Tier 2");
-  await expect(page.getByText(/Add your|NIN|BVN/)).toHaveCount(0);
+  await expect(page.locator(".set-list").getByRole("link", { name: /^Verify/ })).toContainText("Verified, Tier 2");
+  // The list: on a laptop Limits is open beside it, and says what each tier needs of anyone.
+  await expect(page.locator(".set-list").getByText(/Add your|NIN|BVN/)).toHaveCount(0);
   await page.goto("/cash-out");
   await expect(page.getByTestId("limit-line")).toHaveText("Left to cash out or send today: $0.00 used of $2,000.00");
   await expect(page.getByText(/Add your|NIN|BVN/)).toHaveCount(0);

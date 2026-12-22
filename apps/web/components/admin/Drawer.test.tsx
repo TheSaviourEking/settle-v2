@@ -50,4 +50,13 @@ describe("<Drawer>", () => {
     await press("Tab", { shiftKey: true });
     expect(document.activeElement).toBe(last);
   });
+
+  it("never takes focus from a field the admin already moved to", async () => {
+    const m = await mount(<Parent />);
+    cleanup = m.unmount;
+    const field = must(m.container.querySelector<HTMLInputElement>("input"));
+    field.focus();
+    await settle();
+    expect(document.activeElement).toBe(field);
+  });
 });

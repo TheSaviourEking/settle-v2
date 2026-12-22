@@ -953,6 +953,61 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 .view.on{animation:none}
 .v-done.slow.run.long .track i,.track.ind i{animation:none;opacity:.4}
 }
+/* ---------- LAPTOP (720px and up) ----------
+   Signed in: a slim menu on the left replaces Back, Done and the top bar. Settings is two panes.
+   Step screens (sign-in, sign-up, cash out, send) sit in the middle of the window, never hung from the top.
+   Phone is untouched: every rule here is under .device.desktop. */
+.device.desktop{width:min(1280px,100%)}
+.rail,.desklogo{display:none}
+.device.desktop.app .rail{display:flex;flex-direction:column;position:absolute;left:0;top:42px;bottom:0;width:208px;padding:24px 12px 20px;border-right:1px solid var(--line-soft);z-index:4}
+.device.desktop.app .screen{left:208px}
+.rail .logo{padding:0 12px;height:24px;margin-bottom:28px}
+.rail nav{display:flex;flex-direction:column;gap:2px}
+.rail nav button{text-align:left;height:40px;padding:0 12px;border-radius:10px;font-size:15px;letter-spacing:-.01em;color:var(--ink-2);transition:color .2s var(--ease-quiet),background-color .2s var(--ease-quiet)}
+.rail nav button:hover{color:var(--ink)}
+.rail nav button[aria-current="page"]{color:var(--ink);font-weight:500;background:var(--raised);box-shadow:0 0 0 1px var(--line-soft)}
+.rail-foot{margin-top:auto;padding:0 12px;display:flex;flex-direction:column;gap:16px;align-items:flex-start}
+.rail-me{display:grid;grid-template-columns:34px 1fr;gap:0 10px;align-items:center;font-size:14px;line-height:1.3;text-align:left}
+.rail-me .small{display:block}
+.device.desktop.signedout .desklogo{display:inline-flex;position:absolute;left:64px;top:74px;z-index:4}
+
+/* step screens: the whole block is centred, and the button follows the content instead of the window's bottom edge */
+.device.desktop .view.mid>:is(.flow,.su,.ob,.dn,.narrow){flex:0 0 auto;margin:auto}
+.device.desktop .view.mid .flowfoot{margin-top:0;padding-top:32px}
+
+/* home beside the menu: the figure is sized to its column */
+.device.desktop.app .homegrid{gap:0 64px}
+.device.desktop.app .homegrid .figure{font-size:min(10cqi,112px)}
+
+/* settings: the list stays, the page opens beside it. Each pane scrolls on its own */
+.device.desktop.split .screen{display:grid;grid-template-columns:300px minmax(0,1fr);grid-template-rows:100%;overflow:hidden}
+.device.desktop.split .view{grid-row:1;grid-column:2;height:100%;min-height:0;overflow-y:auto;scrollbar-width:thin;padding:40px 56px 48px}
+.device.desktop.split .view .flow{margin:0;flex:0 0 auto}
+.device.desktop.split .view .flowfoot{margin-top:0;padding-top:32px}
+.device.desktop.split .view.pane{grid-column:1;padding:40px 20px 48px;border-right:1px solid var(--line-soft);animation:none}
+.device.desktop.split .pane .flowhead,.device.desktop.split .pane .st-id{padding:0 12px}
+.device.desktop.split .pane .flowhead .btn,.device.desktop.split .pane .nrow .m,.device.desktop.split .pane .nrow .cv,
+.device.desktop.split .view:not(.pane) .flowhead [data-go="settings:index"]{display:none}
+.device.desktop.split .pane .nrow{display:block;border:0;border-radius:10px;padding:0 12px;min-height:40px;line-height:40px;font-size:15px}
+.device.desktop.split .pane .nrow b{color:var(--ink-2);font-weight:450}
+.device.desktop.split .pane .nrow:hover b{color:var(--ink)}
+.device.desktop.split .pane .nrow[aria-current="page"]{background:var(--raised);box-shadow:0 0 0 1px var(--line-soft)}
+.device.desktop.split .pane .nrow[aria-current="page"] b{color:var(--ink);font-weight:500}
+.device.desktop.split .pane .nrows{border:0}
+.device.desktop.split .pane .disc{padding:0 12px}
+
+/* amounts are typed on a laptop: no keypad, a caret after the number, Enter continues */
+.device.desktop .keypad{display:none}
+.device.desktop .entry .amt::after{content:"";width:2px;height:.72em;margin:.14em 0 0 .06em;background:var(--ink);animation:caret 1.1s steps(1) infinite}
+@keyframes caret{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.device.desktop .entry .amt::after{animation:none}}
+
+.device.desktop .recip .pmk{vertical-align:middle;margin-right:10px}
+
+/* a list opened from the menu has nothing to be "done" with: it offers the next thing instead */
+.lap{display:none}
+.device.desktop.app .lap{display:inline-flex}
+.device.desktop.app .lap+.btn{display:none}
 </style>
 </head>
 <body>
@@ -993,6 +1048,22 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <div class="device phone" id="device">
 <div class="status" aria-hidden="true"><span>12:04</span><span class="batt"></span></div>
 <div class="chrome" aria-hidden="true"><span class="url" id="url">settleme.cash/ada</span></div>
+<!-- LAPTOP MENU: signed-in screens only, desktop frame only -->
+<aside class="rail" aria-label="Settle">
+<span class="logo"><span data-mark="settle" data-size="20"></span><span class="wm">Settle</span></span>
+<nav aria-label="Main">
+<button data-rail="home" data-go="home:home">Home</button>
+<button data-rail="cashout" data-go="cashout:amount">Cash out</button>
+<button data-rail="send" data-go="send:pick">Send</button>
+<button data-rail="request" data-go="request:status">Links and requests</button>
+<button data-rail="settings" data-go="settings:profile">Settings</button>
+</nav>
+<div class="rail-foot">
+<div class="seg" role="group" aria-label="Theme"><button data-theme-btn="light">Light</button><button data-theme-btn="dark">Dark</button></div>
+<button class="rail-me" data-go="settings:profile"><span class="pmk" data-mark="ada" data-size="34"></span><span>Ada Okafor<span class="small">@ada</span></span></button>
+</div>
+</aside>
+<span class="logo desklogo"><span data-mark="settle" data-size="20"></span><span class="wm">Settle</span></span>
 <div class="screen" id="screen">
 
 <!-- WELCOME -->
@@ -1926,7 +1997,7 @@ Same kit: hairlines, ink, two curves. Nothing new that the kit already had.
 <!-- REQUEST 3: status -->
 <section class="view" data-view="request.status" aria-label="Requests">
 <div class="flow">
-<div class="flowhead"><h1>Requests</h1><button class="btn-quiet btn" data-go="home:home">Done</button></div>
+<div class="flowhead"><h1>Requests</h1><button class="btn-quiet btn lap" data-go="request:amount">New request</button><button class="btn-quiet btn" data-go="home:home">Done</button></div>
 <div class="reqgrp"><div class="sect"><h2>Sent</h2><span class="micro">Sample</span></div><div class="list reqlist" id="reqList"></div></div>
 <div class="reqgrp"><div class="sect"><h2>For you</h2></div><div class="list reqlist" id="reqFor"></div></div>
 <p class="small" style="margin-top:16px">Requests also show in your activity on Home. We'll tell you the moment one is paid.</p>
@@ -3068,10 +3139,27 @@ device.style.display="";system.classList.remove("on");
 var key=screen+"."+sub;
 $$(".view",screenEl).forEach(function(v){v.classList.toggle("on",(" "+v.dataset.view+" ").indexOf(" "+key+" ")>=0)});
 screenEl.scrollTop=0;
+layoutFrame();
 $("#url").textContent=URLS[key]||"app.settleme.cash";
 var h=HOOKS[key];if(h)h();
 saveHash();
 }
+/* Laptop layout. Classes are set in both frames and only .device.desktop styles them, except the Settings pair:
+   on a laptop the list stays on beside the page, and Settings opens on Profile, so no pane is ever empty. */
+function layoutFrame(){var sc=cur.screen,sub=cur.sub,desk=device.classList.contains("desktop"),key=sc+"."+sub;
+var wallet=sc==="crypto"&&/^(list|add)$/.test(sub),split=sc==="settings"||wallet;
+device.classList.toggle("app",/^(home|request|cashout|send|settings|crypto|states)$/.test(sc)&&key!=="states.expired");
+device.classList.toggle("signedout",/^(signup|signin|recover)$/.test(sc)||key==="states.expired");
+device.classList.toggle("split",split);
+var shown=desk&&key==="settings.index"?"settings.profile":key;
+$$(".view",screenEl).forEach(function(v){var ks=" "+v.dataset.view+" ",pane=ks===" settings.index "&&split&&desk;
+v.classList.toggle("on",pane||ks.indexOf(" "+shown+" ")>=0);v.classList.toggle("pane",pane);
+v.classList.toggle("mid",!split&&ks!==" request.status "&&ks!==" recover.notice ")});
+var row=/^(verify|verified|tier3|tier3id|tier3sent)$/.test(sub)?"stVerRow":"";
+$$('[data-view="settings.index"] .nrow').forEach(function(r){var on=desk&&split&&(row?r.id===row:r.dataset.go===(wallet?"crypto:list":shown.replace(".",":")));
+if(on)r.setAttribute("aria-current","page");else r.removeAttribute("aria-current")});
+var at=sc==="states"?"home":sc==="crypto"?(wallet?"settings":"send"):sc;
+$$("[data-rail]").forEach(function(b){if(b.dataset.rail===at)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")})}
 /* the steps bar: subs are numbered; a state of a sub sits beside it, unnumbered */
 function paintSteps(){var screen=cur.screen,n=0,num=SUBS[screen].length>1&&!/^(settings|states)$/.test(screen);
 $("#states").innerHTML=SUBS[screen].map(function(s){if(!s[2])n++;var on=s[0]===cur.sub&&(s[2]||"")===(cur.st||"");
@@ -3089,7 +3177,7 @@ $$(".screens button").forEach(function(b){b.addEventListener("click",function(){
 
 /* ---------- frame + theme ---------- */
 $$("[data-frame]").forEach(function(b){b.addEventListener("click",function(){
-device.className="device "+b.dataset.frame;
+device.className="device "+b.dataset.frame;layoutFrame();
 $$("[data-frame]").forEach(function(x){x.setAttribute("aria-pressed",x===b?"true":"false")});
 })});
 var darkMQ=window.matchMedia("(prefers-color-scheme: dark)");
@@ -3329,6 +3417,7 @@ var id=cur.screen==="cashout"&&cur.sub==="amount"?"cash":cur.screen==="send"&&cu
 if(!id||e.target.tagName==="INPUT")return;
 if(/^[0-9.]$/.test(e.key)){press(id,e.key);e.preventDefault()}
 else if(e.key==="Backspace"){press(id,"del");e.preventDefault()}
+else if(e.key==="Enter"&&e.target.tagName!=="BUTTON"){var nb=$(id==="cash"?"#cashNext":id==="send"?"#sendNext":id==="req"?"#reqNext":"#cryNext");if(!nb.disabled){nb.click();e.preventDefault()}}
 });
 renderPad("cash");renderPad("send");
 

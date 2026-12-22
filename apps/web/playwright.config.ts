@@ -5,6 +5,9 @@ import { localTlsOnly } from "./e2e/smokeGuard";
 const E2E_DB = "settle_e2e";
 const BASE = "postgres://settle:settle@localhost:54329";
 const WEB = "http://localhost:3000";
+/** The api's port. Set E2E_API_PORT when something else on this machine already has 4000. */
+const API_PORT = process.env["E2E_API_PORT"] ?? "4000";
+const API = `http://localhost:${API_PORT}`;
 /**
  * The specs that flip a feature flag every test shares (the `_test/config/flags` overlay), or change fees, limits and
  * kill switches from the console (admin/settings): the "flags" project.
@@ -30,8 +33,8 @@ const serverEnv: Record<string, string> = {
   // The Next rewrite passes x-forwarded-for through as the browser sent it, so each test sets its own.
   TRUST_PROXY: "true",
   WEB_ORIGIN: WEB,
-  API_PORT: "4000",
-  API_ORIGIN: "http://localhost:4000",
+  API_PORT,
+  API_ORIGIN: API,
   // The web's /api/admin/v1 rewrite (fixed at build time) and the console's origin and passkey relying party.
   ADMIN_API_ORIGIN: "http://localhost:4001",
   ADMIN_ORIGIN: WEB,
@@ -96,7 +99,7 @@ export default defineConfig({
       name: "api",
       command: "node ../api/dist/main.js",
       env: serverEnv,
-      url: "http://localhost:4000/v1/banks",
+      url: `${API}/v1/banks`,
       timeout: 60_000,
       reuseExistingServer: false,
     },

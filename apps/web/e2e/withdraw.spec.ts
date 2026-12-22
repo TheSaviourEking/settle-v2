@@ -241,5 +241,5 @@ test("an unknown receipt number says so without cash-out words", async ({ page }
   await page.goto("/activity/STL-ZZZZ-0000");
   // Next.js keeps an empty route announcer with the alert role: look for ours by its words.
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText("We couldn't find that.");
-  expect(await page.locator("body").innerText()).not.toMatch(/cash out/i);
+  expect(await page.getByRole("main").innerText()).not.toMatch(/cash out/i); // the laptop menu has its own "Cash out"
 });

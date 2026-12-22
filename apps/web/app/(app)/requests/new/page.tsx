@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { CopyButton } from "../../../../components/CopyButton";
 import { TopBar } from "../../../../components/TopBar";
+import { AmountField } from "../../../../components/AmountField";
 import { api, ApiError, postJson } from "../../../../lib/api";
 import { linkText, linkUrl } from "../../../../lib/config";
 import { REQUESTS, SEND } from "../../../../lib/copy";
@@ -192,12 +193,7 @@ export default function NewRequest() {
             </p>
           </>
         ) : null}
-        <Field
-          label="Amount"
-          name="amount"
-          inputMode="decimal"
-          autoComplete="off"
-          placeholder="0.00"
+        <AmountField
           value={amount}
           onChange={(e) => {
             setAmount(e.target.value);

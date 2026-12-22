@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
+import { focusSoon } from "./focusSoon";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -18,7 +19,7 @@ export function Drawer({ open, title, onClose, children, foot }: { open: boolean
   useEffect(() => {
     if (!open) return;
     const back = document.activeElement;
-    const t = setTimeout(() => close.current?.focus(), 40);
+    const cancelFocus = focusSoon(() => close.current, 40);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         closeFn.current();
@@ -40,7 +41,7 @@ export function Drawer({ open, title, onClose, children, foot }: { open: boolean
     };
     document.addEventListener("keydown", onKey);
     return () => {
-      clearTimeout(t);
+      cancelFocus();
       document.removeEventListener("keydown", onKey);
       if (back instanceof HTMLElement) back.focus();
     };

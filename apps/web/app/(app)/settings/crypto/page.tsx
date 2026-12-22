@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { StepUpCode } from "../../../../components/StepUpCode";
 import { TopBar } from "../../../../components/TopBar";
+import { AmountField } from "../../../../components/AmountField";
 import { VerifyPrompt } from "../../../../components/VerifyPrompt";
 import { api, ApiError, postJson, requestStepUpCode } from "../../../../lib/api";
 import { usdText } from "../../../../lib/cashout";
@@ -366,12 +367,7 @@ export default function CryptoSettings() {
           <p className="co-entry" aria-live="polite">
             You send {micros !== undefined ? usdText(micros) : "$0"}
           </p>
-          <Field
-            label="Amount"
-            name="amount"
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="0.00"
+          <AmountField
             autoFocus
             value={amount}
             onChange={(e) => {

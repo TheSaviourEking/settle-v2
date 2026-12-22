@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../lib/api";
 import { CONFIRM, GENERIC_ERROR } from "../../lib/admin/copy";
 import { useAdmin } from "./AdminContext";
+import { focusSoon } from "./focusSoon";
 import { SudoLine } from "./SudoLine";
 
 export type ConfirmProps = {
@@ -54,9 +55,9 @@ export function ConfirmInPlace(p: ConfirmProps) {
     setText("");
     setError(null);
     setNeedSudo(false);
-    const t = setTimeout(() => area.current?.focus(), 60);
+    const cancelFocus = focusSoon(() => area.current, 60);
     return () => {
-      clearTimeout(t);
+      cancelFocus();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
   }, [p.open]);
