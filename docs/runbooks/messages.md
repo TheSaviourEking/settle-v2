@@ -7,7 +7,7 @@ they are never pasted into a chat, a ticket or this repository.
 ## 1. What is sent
 
 - **Email**: codes, welcome, security notices, money in, money out, payment requests, cash-outs, limits, verification
-  results, and invites to the admin console.
+  results, invites to the admin console, and the monthly statement (section 8).
 - **SMS**: codes and security notices only. An SMS never carries an amount, a name or any text a person typed.
 - There is no marketing email, and nobody without an account is emailed about a request.
 
@@ -169,3 +169,91 @@ It answers `UPDATE` with the number of rows. Run the first statement again a few
 2. Look at the provider's dashboard for bounces, blocks or an empty balance.
 3. If the main sender is down and the fallback is not set, set `EMAIL_FALLBACK` (section 3) and deploy.
 4. Sign-in codes go by email for most people, so they can't sign in while it is down. Say so on whatever channel you use for support.
+
+## 8. The monthly statement
+
+Each person has a page for every month since their account began, `{app}/statements/2026-10`: what came in, what went
+out, and the balance at each end. Months run on Lagos time and every figure comes from the ledger. The page always
+works, whatever the settings; printing it (or saving it as a PDF from the print window) gives black on white. The month
+we are in has no statement yet.
+
+**The email.** From 08:00 Lagos on the 1st, the worker queues one `notify.statement` notice for each person who had
+money move in the month just ended, has an email address and has the statement switch on. The notice holds the person's
+id and the month, nothing else; the figures are read when it is sent. Someone who turns the switch off before then gets
+nothing. With "Hide amounts" on, the email says only that the statement is ready. There is no SMS.
+
+- At most 200 are queued a minute, across all workers, and they are sent on their own lane so sign-in codes and money
+  notices don't wait behind them. 10,000 people take about 50 minutes to queue.
+- One notice per person per month: its key is `statement:{user}:{month}`. Restarting or running two workers can't
+  send a second one.
+- A worker that was down on the 1st catches up when it returns, for the month just ended only. Older months are never
+  sent.
+- When a month is finished the worker records `statements.done:{month}`. Someone who switches the email on, or adds an
+  email address, after that gets it from the next month.
+- **The first deploy sends the month just ended**, whatever day of the month it is. To send nothing until the next
+  1st, mark that month done **before** deploying (change the month to the one just ended):
+
+  ```sh
+  # on the box, in deploy/, as the deploy user; set env to staging or production
+  env=staging
+  docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+    insert into worker_heartbeats (name, at) values ('"'"'statements.done:2026-11'"'"', now()) on conflict (name) do nothing"'
+  ```
+
+To see how far a month has got (`dead` means it was given up on):
+
+```sh
+docker compose -f compose.yml -f compose.$env.yml exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+  select payload ->> '"'"'month'"'"' as month, status, count(*) from outbox
+  where topic = '"'"'notify.statement'"'"' group by 1, 2 order by 1, 2"'
+```
+
+## 9. Push keys
+
+Browser push needs a key pair and a contact address: `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` and
+`WEB_PUSH_SUBJECT`, all three or none. With none, push is off and the settings page hides it. Make **one pair for each
+environment**, on the server. The private key is a secret, so the command below writes the pair straight into the env
+file and prints neither key. It refuses if the file already holds one.
+
+```sh
+# on the box, in deploy/, as the deploy user; set env to staging or production
+env=staging
+docker run --rm -i -e FILE=/env/$env.env -v "$PWD/env:/env" node:24-alpine node - <<'JS'
+const fs = require("node:fs");
+const { createECDH } = require("node:crypto");
+const file = process.env.FILE;
+let text = fs.readFileSync(file, "utf8");
+if (/^WEB_PUSH_(PUBLIC|PRIVATE)_KEY=[ \t]*[^ \t\r\n#]/m.test(text)) {
+  console.error("This file already has a push key. Nothing changed.");
+  process.exit(1);
+}
+const pair = createECDH("prime256v1");
+pair.generateKeys();
+const d = pair.getPrivateKey();
+const set = (name, value) => {
+  const line = new RegExp(`^${name}=.*$`, "m");
+  text = line.test(text) ? text.replace(line, () => `${name}=${value}`) : `${text.replace(/\n*$/, "")}\n${name}=${value}\n`;
+};
+set("WEB_PUSH_PUBLIC_KEY", pair.getPublicKey("base64url"));
+set("WEB_PUSH_PRIVATE_KEY", Buffer.concat([Buffer.alloc(32 - d.length), d]).toString("base64url"));
+if (!/^WEB_PUSH_SUBJECT=[ \t]*[^ \t\r\n#]/m.test(text)) set("WEB_PUSH_SUBJECT", "mailto:hello@settleme.cash");
+fs.writeFileSync(file, text);
+console.log("Push keys written to " + file + ".");
+JS
+```
+
+Then deploy again so the containers read them ([deploy.md](deploy.md)). Don't open the file on a shared screen, and don't
+copy the private key anywhere but the password manager.
+
+**Changing the keys turns push off on every device**, for everyone, until each person turns it on again in Settings. So
+keep the pair through deploys and server moves. To change it on purpose (the private key leaked), empty the two key
+lines and run the command again.
+
+## 10. What the mobile app will plug into
+
+- **Push.** Every push goes through one port, `PushSender` (`packages/ports/src/providers.ts`). Phase 8 adds the phone's
+  push service as another implementation and stores its device tokens next to the browser subscriptions; who is told
+  what, the switches and "Hide amounts" stay as they are.
+- **Statement.** `GET /v1/statements/{month}` returns the signed-in person's rows, exact in micro-dollars and, under `shown`, rounded to
+  cents, so the app draws the same figures as the web page without doing its own sums.
+- **Email links** point at the web app. Opening them in the installed app is Phase 8's work.
