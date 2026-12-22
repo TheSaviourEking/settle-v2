@@ -17,13 +17,18 @@ export const ledgerAccounts = pgTable("ledger_accounts", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const journalEntries = pgTable("journal_entries", {
-  id: uuid("id").primaryKey(),
-  kind: text("kind").$type<JournalDraft["kind"]>().notNull(),
-  idempotencyKey: text("idempotency_key").notNull().unique(),
-  cause: jsonb("cause").$type<Record<string, string>>().notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const journalEntries = pgTable(
+  "journal_entries",
+  {
+    id: uuid("id").primaryKey(),
+    kind: text("kind").$type<JournalDraft["kind"]>().notNull(),
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    cause: jsonb("cause").$type<Record<string, string>>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  // The statement loop reads one month of the journal.
+  (t) => [index("journal_entries_created_at_idx").on(t.createdAt)],
+);
 
 export const postings = pgTable(
   "postings",
