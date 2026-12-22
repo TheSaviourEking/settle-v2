@@ -473,6 +473,9 @@ importers:
       '@settle/domain':
         specifier: workspace:*
         version: link:../domain
+      '@settle/observability':
+        specifier: workspace:*
+        version: link:../observability
       '@settle/ports':
         specifier: workspace:*
         version: link:../ports

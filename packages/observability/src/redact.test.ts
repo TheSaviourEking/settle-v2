@@ -131,4 +131,28 @@ describe("redact", () => {
     expect(redact(null)).toBe(null);
     expect(redact(undefined)).toBe(undefined);
   });
+
+  it("cuts the values on an indented params line too", () => {
+    expect(redact("Failed query: insert into t\n    params: Adaeze,Okafor")).toBe("Failed query: insert into t\n    params: [redacted]");
+    expect(redact('{"m":"Failed query: x\\n\\tparams: Adaeze"}')).not.toContain("Adaeze");
+  });
+
+  it("redacts the whole detail and where of a database error, and keeps its code and message", () => {
+    const fields = { code: "23505", detail: "Key (lower(name))=(Adaeze) conflicts with Adaeze.", where: "PL/pgSQL function f(Adaeze) line 3" };
+    // As an error reporter flattens one.
+    for (const flat of [{ name: "PostgresError", message: "duplicate key", ...fields }, { severity: "ERROR", message: "duplicate key", ...fields }]) {
+      expect(redact(flat)).toMatchObject({ message: "duplicate key", code: "23505", detail: "[redacted]", where: "[redacted]" });
+    }
+    const cause = Object.assign(new Error("duplicate key for ada@okafor.studio"), { name: "PostgresError", ...fields });
+    expect(redact(new Error("Failed query", { cause }))).toEqual({
+      name: "Error",
+      message: "Failed query",
+      cause: { name: "PostgresError", message: "duplicate key for a***@okafor.studio", code: "23505" },
+    });
+  });
+
+  it("keeps an error's code, but never one shaped like a sign-in code", () => {
+    expect(redact(Object.assign(new Error("x"), { code: "ECONNREFUSED" }))).toMatchObject({ code: "ECONNREFUSED" });
+    expect(redact(Object.assign(new Error("x"), { code: "123456" }))).toMatchObject({ code: "[redacted]" });
+  });
 });

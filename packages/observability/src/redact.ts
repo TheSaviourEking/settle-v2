@@ -26,7 +26,7 @@ const NATIONAL_ID = /(?<![0-9A-Za-z])\d{7}(\d{4})(?![0-9A-Za-z])/g;
  * them too. No pattern can tell a name or a key from other text, so everything from the values on is cut; the query
  * itself and what went wrong are kept. The escaped form is the same text inside a JSON string.
  */
-const QUERY_PARAMS = /(\r?\n|\\n)params:[\s\S]*$/;
+const QUERY_PARAMS = /((?:\r?\n|\\n)(?:[ \t]|\\t)*)params:[\s\S]*$/;
 /** `Key (columns)=(values) already exists.`: the columns stay, the values go. A value may hold anything, ")" too. */
 const KEY_VALUES = /\b([Kk]ey \([^=\n]*?\))=\(([\s\S]*)/;
 const KEY_ENDING = /\) (already exists|is not present in table "[^"\n]*"|is still referenced from table "[^"\n]*")\.?$/;
@@ -49,6 +49,19 @@ function redactString(s: string): string {
     .replace(NUBAN, "******$1")
     .replace(NATIONAL_ID, "*******$1");
 }
+
+/** A database error's own fields that can quote any value it was given, in words no pattern can pick apart. */
+const DATABASE_QUOTES_KEY = /^(detail|where)$/;
+
+/** An error from the database driver, as thrown or as flattened into a plain object. */
+function isDatabaseError(v: object): boolean {
+  const e = v as { name?: unknown; severity?: unknown; severity_local?: unknown };
+  return e.name === "PostgresError" || typeof e.severity === "string" || typeof e.severity_local === "string";
+}
+
+/** An error's code says what went wrong. A database's is five characters that must survive the sign-in code rule. */
+const errorCode = (e: object, code: unknown, seen: Set<object>, depth: number): unknown =>
+  isDatabaseError(e) && typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : redactEntry("code", code, seen, depth);
 
 const isSecretHandoff = (v: object): boolean => "reveal" in v && typeof (v as { reveal: unknown }).reveal === "function";
 
@@ -76,6 +89,8 @@ function redactUnsafe(value: unknown, seen: Set<object>, depth: number): unknown
     if (Array.isArray(value)) return value.map((v) => redactValue(v, seen, depth + 1));
     if (value instanceof Error) {
       const out: Record<string, unknown> = { name: value.name, message: redactString(value.message) };
+      const code = (value as { code?: unknown }).code;
+      if (code !== undefined) out["code"] = errorCode(value, code, seen, depth + 1);
       if (value.cause !== undefined) out["cause"] = redactValue(value.cause, seen, depth + 1);
       return out;
     }
@@ -83,6 +98,7 @@ function redactUnsafe(value: unknown, seen: Set<object>, depth: number): unknown
     // A query error turned into a plain object (Sentry does this to an error passed as context) carries its values
     // as a list beside the query.
     const isQuery = typeof (value as { query?: unknown }).query === "string";
+    const isDatabase = isDatabaseError(value);
     for (const k of Object.keys(value)) {
       let v: unknown;
       try {
@@ -91,7 +107,8 @@ function redactUnsafe(value: unknown, seen: Set<object>, depth: number): unknown
         out[k] = UNREDACTABLE;
         continue;
       }
-      out[k] = isQuery && QUERY_VALUES_KEY.test(k) ? REDACTED : redactEntry(k, v, seen, depth + 1);
+      if ((isQuery && QUERY_VALUES_KEY.test(k)) || (isDatabase && DATABASE_QUOTES_KEY.test(k) && v !== undefined)) out[k] = REDACTED;
+      else out[k] = k === "code" ? errorCode(value, v, seen, depth + 1) : redactEntry(k, v, seen, depth + 1);
     }
     return out;
   } finally {
