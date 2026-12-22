@@ -13,7 +13,8 @@ export const PUSH_EVENTS: readonly PushEvent[] = ["paid", "received", "cashout_d
 /**
  * `id` names what the notice is about (the tag is built from it). The rest per event: `payer`/`sender`/`requester`
  * names, `username`, `note`, `amount`/`ngn`/`left`/`daily`/`nextDaily` (bare numbers), `serial`, `bank`, `last4`,
- * `seconds`, `ask` ("Verify your NIN and BVN"), and `device` with its article ("a Pixel 8") and `time` ("21:40").
+ * `seconds`, `ask` ("Verify your NIN and BVN"), and `device` as `describeDevice` names it ("Chrome on Android", "a new
+ * device"), `time` ("21:40") and `token` (signs that one device out; only ever in the link, never in the words).
  */
 export type PushData = Record<string, string>;
 
@@ -149,7 +150,8 @@ function words(event: PushEvent, data: PushData, hide: boolean): Words {
       return {
         title: fit((n) => `New sign-in on ${n}`, d("device") || "a new device", TITLE_MAX),
         body: clip(`At ${d("time")}, Lagos time. If this wasn't you, tap to sign it out.`, BODY_MAX),
-        path: "/settings",
+        // Its own page when the notice carries the token that signs that device out, so the words are true.
+        path: d("token") ? `/not-me/device?t=${encodeURIComponent(d("token"))}` : "/settings",
         tag: `signin-${d("id")}`,
       };
     case "limit_near": {

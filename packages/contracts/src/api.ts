@@ -312,6 +312,8 @@ export const NotMeStatusResponse = z.object({ status: z.enum(["live", "used", "e
 /** `POST /v1/not-me`: never a contact (pre-flight C18). */
 /** `POST /v1/not-me`: frozen, and what was put back (`all`, `partial` or `none`); never a contact. */
 export const NotMeResponse = z.object({ frozen: z.literal(true), restored: z.enum(["all", "partial", "none"]) }).strict();
+/** `POST /v1/not-me/device`: that one session is signed out. Already signed out or not a link is NOT_ME_USED. */
+export const NotMeDeviceResponse = z.object({ signedOut: z.literal(true) }).strict();
 export const PersonResponse = z.object({ username: z.string(), displayName: z.string(), verifiedBank: z.literal(true) }).strict();
 export const RecentPeopleResponse = z
   .object({ people: z.array(z.object({ username: z.string(), displayName: z.string(), lastSentAt: Iso }).strict()) })

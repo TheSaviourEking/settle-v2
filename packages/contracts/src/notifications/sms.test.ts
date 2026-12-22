@@ -46,6 +46,7 @@ const HAS_SMS: Record<NotifyTemplate, boolean> = {
   contact_changed: true,
   recovery_complete: true,
   account_frozen: true,
+  new_sign_in: false,
   payment_received: false,
   request_received: false,
   cashout_done: false,

@@ -25,6 +25,7 @@ const SAMPLES: Record<NotifyTemplate, Array<Record<string, string>>> = {
   contact_changed: [{ what: "email", changedAt: "2026-12-08T13:32:00.000Z", until: "2026-12-09T13:32:00.000Z", token: "TKN_abc-123" }],
   recovery_complete: [{ until: "2026-12-09T13:32:00.000Z" }],
   account_frozen: [{}],
+  new_sign_in: [{ device: "Chrome on Android", at: "2026-12-22T20:40:00.000Z", token: "TKN_abc-123" }, { device: "a new device", at: "2026-12-22T20:40:00.000Z", token: "TKN_abc-123" }],
   admin_invite: [{ inviter: "Ada", role: "Operations", link: "https://admin.example.test/join#t=abc" }],
   welcome: [{ username: "ada", name: "Ada" }],
   payment_sent: [{ recipient: "Tunde Bakare", username: "tunde", amount: "50.00", fee: "0.05", total: "50.05", serial: "STL-7H3D-5120", receipt: "true", instant: "true" }],
@@ -44,6 +45,24 @@ describe("every template on the shell", () => {
     for (const { name, r } of all()) {
       for (const part of [r.subject, r.html, r.text, r.sms]) expect(part.replaceAll(SUPPORT, ""), name).not.toContain("settleme.cash");
     }
+  });
+
+  it("the new sign-in notice names the device and time only, with one button to the app's not-me page", () => {
+    const data = { device: "Chrome on Android", at: "2026-12-22T20:40:00.000Z", token: "TKN_abc-123" };
+    const r = renderNotification("new_sign_in", data, STAGING);
+    expect(r.subject).toBe("New sign-in to Settle on Chrome on Android");
+    expect(r.text).toContain("Your account was opened on a new device.");
+    expect(r.text).toContain("Device: Chrome on Android");
+    expect(r.text).toContain("When: 21:40 on 22 Dec 2026, Lagos time");
+    expect(r.text).toContain("If it wasn't, sign that device out now. Money can't leave without a fresh code.");
+    expect(r.text).toContain(`It wasn't me: ${STAGING.app}/not-me/device?t=TKN_abc-123`);
+    expect(hrefs(r.html)).toEqual([`${STAGING.app}/not-me/device?t=TKN_abc-123`, STAGING.site]);
+    expect(buttons(r.html)).toBe(1);
+    expect(r.sms).toBe("");
+    for (const part of [r.text, r.html]) expect(part).not.toMatch(/Lagos, Nigeria|Near|balance is safe/);
+    const unsure = renderNotification("new_sign_in", { ...data, device: "a new device" }, STAGING);
+    expect(unsure.subject).toBe("New sign-in to Settle on a new device");
+    expect(unsure.text).not.toContain("Device:");
   });
 
   it("takes its logo and footer link from the site, and the not-me link from the app", () => {

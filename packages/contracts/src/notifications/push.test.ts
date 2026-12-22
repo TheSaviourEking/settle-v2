@@ -178,3 +178,17 @@ describe("how long a cash-out took", () => {
     ["", "It arrived. You sent $400.00."],
   ])("%s seconds", (seconds, said) => expect(body(seconds)).toBe(said));
 });
+
+describe("the new sign-in push", () => {
+  const render = (data: PushData) => renderPush("new_device", data, { hideAmounts: false, origins: { app: "https://app.example.test", site: "https://example.test" } });
+
+  it("opens the page that signs that device out when it carries a token, else Settings", () => {
+    expect(render({ ...DEVICE, token: "TKN_abc-123" }).url).toBe("https://app.example.test/not-me/device?t=TKN_abc-123");
+    expect(render(DEVICE).url).toBe("https://app.example.test/settings");
+  });
+
+  it("never shows the token in its words", () => {
+    const m = render({ ...DEVICE, token: "TKN_abc-123" });
+    expect(`${m.title} ${m.body} ${m.tag}`).not.toContain("TKN_abc-123");
+  });
+});

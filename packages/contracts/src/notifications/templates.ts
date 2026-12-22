@@ -33,6 +33,8 @@ export type NotifyTemplate =
   | "account_frozen"
   /** An admin was invited to Settle Admin. Email only. */
   | "admin_invite"
+  /** Security: the account was opened on a device it had not used. Email only. */
+  | "new_sign_in"
   /** Sign-up finished. Email only. */
   | "welcome"
   /** A send to another Settle user arrived: the sender's copy. Email only. */
@@ -226,6 +228,31 @@ function renderAccountFrozen(origins: MessageOrigins): RenderedNotification {
     ],
   });
   return { ...mail, sms: accountFrozenSms };
+}
+
+/**
+ * A sign-in on a device the account had not used before. Copy from the comms design's `device` email, with the device
+ * and time only, never a place (D7). The device's name is from our own list (`describeDevice`), never what the browser
+ * said. `token` is derived by the handler, base64url, and signs out that one session when its button's page is pressed.
+ */
+function renderNewSignIn(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
+  const d = (k: string): string => data[k] ?? "";
+  const device = d("device") || "a new device";
+  return email(origins, "security", {
+    subject: `New sign-in to Settle on ${device}`,
+    pre: `At ${stamp(d("at"))}. If this wasn't you, sign it out.`,
+    blocks: [
+      heading("Your account was opened on a new device."),
+      // "a new device" says nothing the heading has not: the row is left out.
+      rows([
+        ["Device", device === "a new device" ? "" : device],
+        ["When", stamp(d("at")), undefined, "whole"],
+      ]),
+      lede("If this was you, there's nothing to do."),
+      lede("If it wasn't, sign that device out now. Money can't leave without a fresh code."),
+      button("It wasn't me", `${origins.app}/not-me/device?t=${d("token")}`),
+    ],
+  });
 }
 
 /** Sent to a new admin: who invited them, the role, and the one-time link to create a passkey (48 hours). Email only. */
@@ -477,6 +504,7 @@ export function renderNotification(template: NotifyTemplate, data: Record<string
   if (template === "contact_changed") return renderContactChanged(data, origins);
   if (template === "recovery_complete") return renderRecoveryComplete(data, origins);
   if (template === "account_frozen") return renderAccountFrozen(origins);
+  if (template === "new_sign_in") return renderNewSignIn(data, origins);
   if (template === "admin_invite") return renderAdminInvite(data, origins);
   if (template === "welcome") return renderWelcome(data, origins);
   if (template === "payment_sent") return renderPaymentSent(data, origins);
