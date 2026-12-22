@@ -36,12 +36,13 @@ function parse(payload: unknown): Payload | null {
 export async function notifyPaymentReceived(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
   const n = parse(msg.payload);
   if (!n) return failWith("malformed notify.payment_received payload", 1);
-  const { contact, refund, receiptName } = await deps.uow.run(async (r) => ({
+  const { contact, refund, receiptName, details } = await deps.uow.run(async (r) => ({
     contact: await r.accounts.contactOf(n.userId),
     // Read at send time: a deposit since taken as a cash-out's refund is "back in your balance", not "you got paid".
     refund: n.depositId !== null && (await r.deposits.payoutOf(n.depositId)) !== null,
     // Read at send time too: a send's name may have been filled on the receipt after this was queued.
     receiptName: n.serial !== null ? ((await r.deposits.findReceipt(n.serial))?.payerName ?? null) : null,
+    details: n.depositId !== null ? await r.deposits.receiptDetails(n.depositId) : null,
   }));
   if (refund) {
     deps.log.info("outbox.notify_skipped", { topic: msg.topic, key: msg.key, reason: "refund" });
@@ -51,6 +52,17 @@ export async function notifyPaymentReceived(deps: WorkerDeps, msg: OutboxMessage
     // Permanent, but not silent: dead-letter it so it stays visible.
     return failWith("user has no contact", 1);
   }
+  // Only the email shows these: a payer's receipt and its link's note, or who sent it. An SMS keeps its own words.
+  const extra: Record<string, string> = {};
+  if (contact.kind === "email" && details) {
+    if (n.via === "send") {
+      if (details.senderUsername) extra["from"] = details.senderUsername;
+    } else {
+      extra["serial"] = details.serial;
+      if (details.note) extra["note"] = details.note;
+    }
+    extra["paidAt"] = details.createdAt.toISOString();
+  }
   const sent = await deps.notifier.send({
     channel: contact.kind === "email" ? "email" : "sms",
     to: contact.value,
@@ -59,6 +71,7 @@ export async function notifyPaymentReceived(deps: WorkerDeps, msg: OutboxMessage
       amount: formatUsd(usd(BigInt(n.amount))),
       payer: receiptName ?? n.payerName ?? "Someone",
       ...(n.via === "send" ? { via: "send", ...(n.serial ? { serial: n.serial } : {}), ...(n.note ? { note: n.note } : {}) } : {}),
+      ...extra,
     },
   });
   if (sent.kind === "ok") return complete;

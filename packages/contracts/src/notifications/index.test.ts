@@ -15,7 +15,9 @@ describe("renderNotification", () => {
   it("payment_received names the payer and the receipt", () => {
     const r = renderNotification("payment_received", { payer: "Ada", amount: "$12.00", serial: "S-001" });
     expect(r.subject).toBe("Ada paid you $12.00");
-    expect(r.text).toContain("It's in your balance now. Receipt S-001.");
+    expect(r.html).toContain('<span style="display:none">It&#39;s in your balance now. Receipt S-001.</span>');
+    expect(r.text).toContain("Receipt S-001\n");
+    expect(r.sms).toBe("Ada paid you $12.00. It's in your balance now. Receipt S-001.");
   });
   it("payment_received without a payer name says Someone, and omits a missing receipt", () => {
     const r = renderNotification("payment_received", { amount: "$12.00" });
@@ -25,8 +27,8 @@ describe("renderNotification", () => {
   it("payment_received via a send: the comms Received money subject and pre-text", () => {
     const r = renderNotification("payment_received", { payer: "Ada Okafor", amount: "$50.00", serial: "STL-2P8V-7731", via: "send", note: "Second shooter, Saturday" });
     expect(r.subject).toBe("Ada Okafor sent you $50.00");
-    expect(r.text).toContain("For Second shooter, Saturday. It's in your balance now.");
-    expect(r.text).toContain("Receipt STL-2P8V-7731.");
+    expect(r.text).toContain("for Second shooter, Saturday");
+    expect(r.text).toContain("Receipt: STL-2P8V-7731");
     expect(r.html).toContain('<span style="display:none">For Second shooter, Saturday. It&#39;s in your balance now.</span>');
     expect(r.sms).toBe("Ada Okafor sent you $50.00. For Second shooter, Saturday. It's in your balance now.");
   });
@@ -40,6 +42,7 @@ describe("renderNotification", () => {
     const r = renderNotification("payment_received", { payer: "<b>x</b>", amount: "$1.00" });
     expect(r.html).not.toContain("<b>x</b>");
     expect(r.html).toContain("&lt;b&gt;x&lt;/b&gt; paid you $1.00");
+    expect(r.html).toContain("&lt;b&gt;x&lt;/b&gt; paid you</p>");
   });
 
   it("cashout_done: the comms subject, pre-text and figure rows", () => {
@@ -47,7 +50,8 @@ describe("renderNotification", () => {
       ngnOut: "561,125.18", bank: "Kuda", last4: "4821", seconds: "7", amount: "400.00", rate: "1,416.74", feePercent: "0.8", fee: "4,533.57", got: "561,125.18",
     });
     expect(r.subject).toBe("₦561,125.18 is in your Kuda account");
-    expect(r.text).toContain("Arrived in 7 seconds at Kuda ···4821. You sent $400.00.");
+    expect(r.text).toContain("Cashed out to Kuda ···4821");
+    expect(r.text).toContain("It arrived in 7 seconds.");
     expect(r.text).toContain("You sent: $400.00\nRate: $1 = ₦1,416.74\nFee, 0.8% set by Settle: ₦4,533.57\nYou got: ₦561,125.18");
     expect(r.html).toContain("Fee, 0.8% set by Settle");
     expect(r.html).toContain("Arrived in 7 seconds at Kuda ···4821. You sent $400.00.");
@@ -55,12 +59,13 @@ describe("renderNotification", () => {
   it("cashout_slow: the comms subject and pre-text", () => {
     const r = renderNotification("cashout_slow", { ngnNet: "561,125.18", bank: "Kuda", last4: "4821" });
     expect(r.subject).toBe("Your cash-out is taking a little longer");
-    expect(r.text).toContain("₦561,125.18 to Kuda ···4821 is on its way. Your money is safe either way.");
+    expect(r.html).toContain('<span style="display:none">₦561,125.18 to Kuda ···4821 is on its way. Your money is safe either way.</span>');
   });
   it("cashout_returned: the comms subject, pre-text, lede and a Try again link", () => {
     const r = renderNotification("cashout_returned", { amount: "400.00", bank: "Kuda", last4: "4821", retryUrl: "https://app.example/cash-out" });
     expect(r.subject).toBe("$400.00 is back in your balance");
-    expect(r.text).toContain("Your cash-out to Kuda ···4821 didn't go through. Nothing is lost.");
+    expect(r.html).toContain('<span style="display:none">Your cash-out to Kuda ···4821 didn&#39;t go through. Nothing is lost.</span>');
+    expect(r.text).toContain("Your cash-out to Kuda ···4821 didn't go through.");
     expect(r.text).toContain("Nothing left your account and nothing is lost.");
     expect(r.text).toContain("Try again: https://app.example/cash-out");
     expect(r.html).toContain('<a href="https://app.example/cash-out"');
@@ -159,15 +164,15 @@ describe("renderNotification", () => {
   it("limit_reached asks for a document when the next tier is 3, and for nothing while an ID is missing", () => {
     const base = { moved: "2,000", balance: "5.00", tier: "2", t1: "200", t2: "2,000", t3: "10,000", idNames: "NIN and BVN", verifyUrl: "https://app.example/settings/verify" };
     const toThree = renderNotification("limit_reached", { ...base, nextTier: "3", nextAsk: "Add an ID document" });
-    expect(toThree.text).toContain("Add an ID document to raise it to $10,000 a day");
+    expect(toThree.html).toContain('<span style="display:none">Your money is safe. Add an ID document to raise it to $10,000 a day.</span>');
     expect(toThree.text).not.toContain("Verify your");
     expect(toThree.html).toContain("<strong>$10,000 a day</strong>");
     const toTwo = renderNotification("limit_reached", { ...base, tier: "1", nextTier: "2", nextAsk: "Verify your NIN and BVN" });
-    expect(toTwo.text).toContain("Verify your NIN and BVN to raise it to $2,000 a day");
+    expect(toTwo.html).toContain('<span style="display:none">Your money is safe. Verify your NIN and BVN to raise it to $2,000 a day.</span>');
     expect(toTwo.text).toContain("Tier 2, NIN and BVN");
     const missing = renderNotification("limit_reached", { ...base, nextTier: "", nextAsk: "" });
     expect(missing.html).not.toContain("Raise my limit");
-    expect(missing.text).toContain("The limit resets at midnight, Lagos time.");
+    expect(missing.html).toContain('<span style="display:none">Your money is safe. The limit resets at midnight, Lagos time.</span>');
   });
   it("a refused verification_review has one variant per kind, and only the document variant talks about photos", () => {
     const doc = renderNotification("verification_review", { refused: "true", refusedKind: "document" });
@@ -198,7 +203,8 @@ describe("Phase 5 copy (Task 11)", () => {
   it("verification_review, waiting: we need a little longer, and the email comes within a day", () => {
     const r = renderNotification("verification_review", {});
     expect(r.subject).toBe("We're checking your details");
-    expect(r.text).toContain("Your money is safe. We need a little longer to check. We'll email you within a day.");
+    expect(r.html).toContain('<span style="display:none">Your money is safe. We need a little longer to check. We&#39;ll email you within a day.</span>');
+    expect(r.text).toContain("We need a little longer to check. We'll email you within a day.");
     expect(r.text).toContain("Your limits stay as they are until the check is done. Getting paid works as normal, and you don't need to do anything.");
     expect(r.sms).toBe("");
   });
@@ -206,7 +212,7 @@ describe("Phase 5 copy (Task 11)", () => {
   it("verification_review refused, refusedKind document: the photos, and how to try again", () => {
     const r = renderNotification("verification_review", { refused: "true", refusedKind: "document" });
     expect(r.subject).toBe("We couldn't verify your details");
-    expect(r.text).toContain("Your money is safe and your limits are unchanged.");
+    expect(r.html).toContain('<span style="display:none">Your money is safe and your limits are unchanged.</span>');
     expect(r.text).toContain("The photos of your ID document didn't pass the check, so your limits stay as they were. Your balance is safe, and getting paid works as normal.");
     expect(r.text).toContain("You can try again from Settings, Limits. Take each photo in good light, with the whole ID document in view.");
   });
@@ -239,28 +245,28 @@ describe("Phase 5 copy (Task 11)", () => {
 
   it("limit_reached, nextAsk for Tier 2: Verify your NIN and BVN", () => {
     const r = renderNotification("limit_reached", { ...LIMIT, nextTier: "2", nextAsk: "Verify your NIN and BVN" });
-    expect(r.text).toContain("Your money is safe. Verify your NIN and BVN to raise it to $2,000 a day.");
+    expect(r.html).toContain('<span style="display:none">Your money is safe. Verify your NIN and BVN to raise it to $2,000 a day.</span>');
     expect(r.text).toContain("It takes about two minutes. We check your numbers against your name and keep only the numbers, encrypted.");
     expect(r.html).toContain('href="https://app.example/settings/verify"');
   });
 
   it("limit_reached, nextAsk for Tier 3: Add an ID document, with its own small print", () => {
     const r = renderNotification("limit_reached", { ...LIMIT, tier: "2", moved: "2,000.00", nextTier: "3", nextAsk: "Add an ID document" });
-    expect(r.text).toContain("Your money is safe. Add an ID document to raise it to $10,000 a day.");
+    expect(r.html).toContain('<span style="display:none">Your money is safe. Add an ID document to raise it to $10,000 a day.</span>');
     expect(r.text).toContain("It takes a few minutes: your address, a photo of your ID document and a selfie. A person checks it, most within an hour.");
     expect(r.text).not.toContain("Verify your");
   });
 
   it("limit_reached with no ask (a Tier 2 user missing an ID) says only when the limit resets", () => {
     const r = renderNotification("limit_reached", { ...LIMIT, tier: "2", moved: "2,000.00", nextTier: "", nextAsk: "" });
-    expect(r.text).toContain("Your money is safe. The limit resets at midnight, Lagos time.");
+    expect(r.html).toContain('<span style="display:none">Your money is safe. The limit resets at midnight, Lagos time.</span>');
     expect(r.text).not.toMatch(/Verify your|Add an ID document to raise|Raise my limit/);
     expect(r.html).not.toContain("<strong>");
   });
 
   it("identity_verified for a pair names the NIN and BVN", () => {
     const r = renderNotification("identity_verified", { tier: "2", dailyUsd: "2,000", nextDailyUsd: "10,000", idName: "NIN and BVN", verifiedAt: "2026-11-16T14:14:00.000Z", url: "https://app.example" });
-    expect(r.text).toContain("Your NIN and BVN matched your name. Tier 2 starts now.");
+    expect(r.html).toContain('<span style="display:none">Your NIN and BVN matched your name. Tier 2 starts now.</span>');
     expect(r.text).toContain("Your NIN and BVN matched the name on your bank account, so payers now see Identity verified on your link.");
   });
 
@@ -283,7 +289,7 @@ describe("Phase 5 copy (Task 11)", () => {
   it("account_frozen says what was undone, that money can't leave but signing in works, and promises no time", () => {
     const r = renderNotification("account_frozen", {});
     expect(r.subject).toBe("We stopped the change to your Settle account");
-    expect(r.text).toContain("Your money is safe. It can't leave your account while we check, and you can still sign in.");
+    expect(r.html).toContain('<span style="display:none">Your money is safe. It can&#39;t leave your account while we check, and you can still sign in.</span>');
     expect(r.text).toContain("You told us the recent change to your sign-in details wasn't you. We put your old sign-in details back and signed out every device.");
     expect(r.text).toContain("Money can't leave your account while we check. You can still sign in, your balance is safe, and getting paid works as normal.");
     expect(r.text).toContain("We'll email you when money can leave again. If you need us sooner, email support@settleme.cash.");

@@ -341,6 +341,22 @@ describe("sendTransfer: the one wallet call", () => {
   });
 });
 
+const sentNotices = () => t.owner<{ key: string; payload: unknown }[]>`select key, payload from outbox where topic = 'notify.payment_sent' order by created_at, id`;
+
+describe("the sender's copy of a send", () => {
+  it("a send queues payment_sent only once it has arrived", async () => {
+    const tr = await confirmSend("50");
+    expect(await sentNotices()).toEqual([]);
+    await sendTransfer(sendDeps(), tr.id);
+    expect((await get(tr.id)).state).toBe("sent");
+    expect(await sentNotices()).toEqual([]);
+    await poll();
+    await poll();
+    expect((await get(tr.id)).state).toBe("completed");
+    expect(await sentNotices()).toEqual([{ key: tr.id, payload: { transferId: tr.id } }]);
+  });
+});
+
 describe("the receive threshold (D8)", () => {
   it("a confirmed send linked to its deposit opens no case, even over the threshold", async () => {
     await t.uow.run((r) =>
@@ -1002,6 +1018,8 @@ describe("withdrawals use the same job and poll, with no recipient credit", () =
     expect(await t.owner`select 1 from deposits`).toHaveLength(0);
     expect(await t.owner`select 1 from receipts`).toHaveLength(0);
     expect(await notices()).toEqual([]);
+    // a withdrawal to a crypto wallet does not queue payment_sent
+    expect(await sentNotices()).toEqual([]);
     expect(await available(TUNDE)).toBe(0n);
     // No log line carries the full address.
     expect(JSON.stringify(logs)).not.toContain(dest);

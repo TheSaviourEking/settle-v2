@@ -1,7 +1,8 @@
-import { newId } from "@settle/contracts";
+import { newId, usd } from "@settle/contracts";
 import type { OutboxMessage } from "@settle/persistence";
 import { describe, expect, it } from "vitest";
 import { seedUser, useWorker } from "../testing/harness.js";
+import { seedCreditedDeposit } from "../testing/payouts.js";
 import { notifyPaymentReceived } from "./notifyPaymentReceived.js";
 
 const h = useWorker();
@@ -14,6 +15,24 @@ describe("notify.payment_received", () => {
     expect(out).toEqual({ do: "complete" });
     const m = (await h.notifier.sent()).at(-1);
     expect(m?.data).toEqual({ amount: "$50.00", payer: "Ada Okafor", via: "send", serial: "STL-NONE-0001", note: "Logo" });
+  });
+
+  it("an email about a receipted payment adds its serial, time and the link's note; a send adds the sender's username", async () => {
+    const userId = await seedUser(h);
+    const senderId = newId();
+    await h.deps().uow.run((r) => r.accounts.insertUser({ id: senderId, username: "tunde", displayName: "Tunde Bakare", now: new Date() }));
+    const linkId = newId();
+    await h.t.owner`insert into payment_links (id, user_id, slug, amount, note, status) values (${linkId}, ${userId}, ${linkId.slice(-8)}, 400000000, 'Logo design', 'open')`;
+    const depositId = await seedCreditedDeposit(h, { userId, address: `0x${"2".repeat(40)}`, providerAccountId: "fake-acct-ada" }, usd(400_000_000n), new Date());
+    const at = new Date("2026-11-16T11:04:00.000Z");
+    const intentId = newId();
+    await h.t.owner`insert into payer_intents (id, user_id, link_id, payer_name, amount, expires_at, status)
+      values (${intentId}, ${userId}, ${linkId}, 'Hans Becker', 400000000, now() + interval '1 hour', 'matched')`;
+    await h.deps().uow.run((r) =>
+      r.deposits.insertReceipt({ id: newId(), serial: "STL-4Q7K-2291", depositId, userId, linkId, intentId, payerName: "Hans Becker", amount: usd(400_000_000n), createdAt: at }),
+    );
+    await notifyPaymentReceived(h.deps(), msg({ userId, depositId, serial: "STL-4Q7K-2291", amount: "400000000", payerName: "Hans Becker" }));
+    expect((await h.notifier.sent()).at(-1)?.data).toEqual({ amount: "$400.00", payer: "Hans Becker", serial: "STL-4Q7K-2291", note: "Logo design", paidAt: at.toISOString() });
   });
 
   it("a payer's payment keeps the paid-you copy and data", async () => {

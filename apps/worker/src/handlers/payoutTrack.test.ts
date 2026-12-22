@@ -128,7 +128,7 @@ describe("payout tracking", () => {
     expect(await notifyCashout(deps, cashoutMsg(p.payoutId, "returned"))).toEqual({ do: "complete" });
     const sent = (await h.notifier.sent()).filter((m) => m.to === p.email);
     expect(sent).toEqual([
-      { channel: "email", to: p.email, template: "cashout_returned", data: { amount: "50.66", bank: "GTBank", last4: "6789", retryUrl: "http://localhost:3000/cash-out" } },
+      { channel: "email", to: p.email, template: "cashout_returned", data: { amount: "50.66", bank: "GTBank", last4: "6789", startedAt: expect.any(String), returnedAt: expect.any(String), retryUrl: "http://localhost:3000/cash-out" } },
     ]);
   });
 

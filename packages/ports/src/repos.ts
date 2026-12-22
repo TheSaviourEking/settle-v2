@@ -448,6 +448,13 @@ export interface DepositRepo {
   /** The receipt of a deposit (its serial and payer name), or null if it has none yet. */
   receiptOf(depositId: string): Promise<{ serial: string; payerName: string | null } | null>;
   /**
+   * What the "you were paid" email adds to a deposit's receipt: its serial and time, the note of the payment link it
+   * paid, and the username of the Settle user who sent it. Null without a receipt.
+   */
+  receiptDetails(depositId: string): Promise<{ serial: string; note: string | null; senderUsername: string | null; createdAt: Date } | null>;
+  /** The serial of the recipient's receipt for a send, or null while there is none. */
+  receiptOfTransfer(transferId: string): Promise<string | null>;
+  /**
    * Credited Settle-origin deposits with no linked send, no receipt and not yet raised to a person, oldest first.
    */
   listUnlinkedSettleDeposits(limit: number): Promise<UnlinkedSettleDeposit[]>;

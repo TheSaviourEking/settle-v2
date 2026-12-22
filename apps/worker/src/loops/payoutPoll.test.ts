@@ -75,7 +75,7 @@ describe("payout poll", () => {
 
     expect(await notifyCashout(deps, { id: newId(), topic: "notify.cashout", key: `${p.payoutId}:slow`, payload: { payoutId: p.payoutId, kind: "slow" }, attempts: 0 })).toEqual({ do: "complete" });
     const sent = (await h.notifier.sent()).filter((m) => m.to === p.email);
-    expect(sent).toEqual([{ channel: "email", to: p.email, template: "cashout_slow", data: { ngnNet: "70,270.30", bank: "GTBank", last4: "6789" } }]);
+    expect(sent).toEqual([{ channel: "email", to: p.email, template: "cashout_slow", data: { ngnNet: "70,270.30", bank: "GTBank", last4: "6789", startedAt: expect.any(String) } }]);
   });
 
   it("beats the payouts heartbeat (worker health), which the api's readyz does not require", async () => {

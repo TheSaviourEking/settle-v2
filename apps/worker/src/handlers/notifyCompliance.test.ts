@@ -30,7 +30,7 @@ describe("notify.compliance", () => {
     expect(await notifyCompliance(h.deps({ clock: new FixedClock(NOW) }), msg(payload))).toEqual({ do: "complete" });
     const sent = await sentOf("identity_verified");
     expect(sent.map((m) => [m.channel, m.to])).toEqual([["email", EMAIL]]);
-    expect(sent[0]?.data).toEqual({ tier: "2", dailyUsd: "2,000", nextDailyUsd: "", idName: "BVN", verifiedAt: NOW.toISOString(), url: "http://localhost:3000" });
+    expect(sent[0]?.data).toEqual({ username: "ada", tier: "2", dailyUsd: "2,000", nextDailyUsd: "", idName: "BVN", verifiedAt: NOW.toISOString(), url: "http://localhost:3000" });
     const r = renderNotification("identity_verified", sent[0]?.data ?? {}, ORIGINS);
     expect(r.subject).toBe("You're verified. Your limit is now $2,000 a day");
     expect(r.text).toContain("Your BVN matched");
@@ -117,7 +117,7 @@ describe("notify.compliance", () => {
     });
     const r = renderNotification("limit_reached", m?.data ?? {}, ORIGINS);
     expect(r.html).toContain("<strong>$2,000 a day</strong>");
-    expect(r.text).toContain("Verify your NIN and BVN");
+    expect(r.html).toContain("Verify your NIN and BVN");
   });
 
   it("limit_reached names the IDs Tier 2 asks for", async () => {
@@ -134,7 +134,7 @@ describe("notify.compliance", () => {
       await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }));
       const [m] = await sentOf("limit_reached");
       expect(m?.data).toMatchObject({ idNames, nextAsk: `Verify your ${idNames}` });
-      expect(renderNotification("limit_reached", m?.data ?? {}, ORIGINS).text).toContain(`Verify your ${idNames}`);
+      expect(renderNotification("limit_reached", m?.data ?? {}, ORIGINS).html).toContain(`Verify your ${idNames}`);
     }
   });
 
@@ -156,7 +156,7 @@ describe("notify.compliance", () => {
     await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }));
     const [both] = await sentOf("limit_reached");
     expect(both?.data).toMatchObject({ tier: "2", nextTier: "3", nextAsk: "Add an ID document" });
-    expect(renderNotification("limit_reached", both?.data ?? {}, ORIGINS).text).toContain("Add an ID document");
+    expect(renderNotification("limit_reached", both?.data ?? {}, ORIGINS).html).toContain("Your money is safe. Add an ID document to raise it to");
   });
 
   it("limit_reached offers no next tier when the next tier is switched off", async () => {

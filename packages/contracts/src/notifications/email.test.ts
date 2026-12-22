@@ -26,6 +26,8 @@ const SAMPLES: Record<NotifyTemplate, Array<Record<string, string>>> = {
   recovery_complete: [{ until: "2026-12-09T13:32:00.000Z" }],
   account_frozen: [{}],
   admin_invite: [{ inviter: "Ada", role: "Operations", link: "https://admin.example.test/join#t=abc" }],
+  welcome: [{ username: "ada", name: "Ada" }],
+  payment_sent: [{ recipient: "Tunde Bakare", username: "tunde", amount: "50.00", fee: "0.05", total: "50.05", serial: "STL-7H3D-5120", receipt: "true", instant: "true" }],
 };
 const all = () =>
   (Object.entries(SAMPLES) as Array<[NotifyTemplate, Array<Record<string, string>>]>).flatMap(([template, list]) =>
@@ -85,10 +87,11 @@ describe("every template on the shell", () => {
     const foot = (t: NotifyTemplate) => renderNotification(t, SAMPLES[t][0] ?? {}, STAGING).text;
     const money = "You get emails about money in and out so nothing moves without you knowing. They can't be turned off.";
     const security = "Security emails can't be turned off.";
-    for (const t of ["payment_received", "cashout_done", "cashout_slow", "cashout_returned"] as const) expect(foot(t), t).toContain(money);
+    for (const t of ["payment_received", "payment_sent", "cashout_done", "cashout_slow", "cashout_returned"] as const) expect(foot(t), t).toContain(money);
     for (const t of ["withdraw_address_added", "identity_verified", "verification_review", "contact_changed", "recovery_complete", "account_frozen"] as const) {
       expect(foot(t), t).toContain(security);
     }
+    expect(foot("welcome")).toContain("You created a Settle account with this email address.");
     expect(foot("limit_reached")).toContain("You get limit emails so a payment is never turned away without you knowing.");
     expect(foot("limit_reached")).not.toContain("Settings, Notifications");
     expect(foot("sign_in_code")).toContain("Someone asked for a Settle code for this email address.");
@@ -129,6 +132,35 @@ describe("every template on the shell", () => {
     for (const r of rendered) {
       expect(r.html).not.toContain('href="https://evil.test"');
       expect(r.html).toContain("&lt;a href=&quot;https://evil.test&quot;&gt;Hans&lt;/a&gt;");
+    }
+  });
+});
+
+describe("long and hostile user text", () => {
+  const markup = '<a href="https://evil.test">x</a>';
+  const long = `${"Ada ".repeat(50)}`.slice(0, 200);
+  const word = "W".repeat(200);
+  const rendered = [long, word, `🎉 ${markup}`, `${word} ${markup} 🎉`].flatMap((text) => [
+    renderNotification("payment_received", { payer: text, amount: "$1.00", serial: "STL-1", note: text }, STAGING),
+    renderNotification("payment_received", { payer: text, amount: "$1.00", serial: "STL-1", note: text, via: "send", from: "ada" }, STAGING),
+    renderNotification("payment_sent", { recipient: text, username: "ada", amount: "1.00", total: "1.00", serial: "STL-1", receipt: "true", note: text }, STAGING),
+    renderNotification("welcome", { username: "ada", name: text }, STAGING),
+    renderNotification("request_received", { requester: text, note: text, amount: "1.00", url: `${STAGING.app}/requests` }, STAGING),
+  ]);
+
+  it("is escaped and never a link", () => {
+    for (const r of rendered) {
+      expect(hrefs(r.html).filter((h) => !h.startsWith(STAGING.app) && !h.startsWith(STAGING.site))).toEqual([]);
+      expect(r.html).not.toContain("<a href=\"https://evil.test");
+    }
+    expect(rendered.some((r) => r.html.includes("&lt;a href=&quot;https://evil.test&quot;&gt;"))).toBe(true);
+  });
+
+  it("can always wrap: it sits in the card's breaking cell, and only a fitted figure or code refuses to", () => {
+    for (const r of rendered) {
+      expect(r.html).toContain("word-break:break-word");
+      for (const [, el] of r.html.matchAll(/style="([^"]*white-space:nowrap[^"]*)"/g)) expect(el).toContain("font-weight:200");
+      expect(r.html).not.toMatch(/word-break:keep-all|white-space:pre/);
     }
   });
 });
@@ -196,6 +228,25 @@ describe("emailShell blocks", () => {
       expect(sizeOf("₦", "14,166,740.00", size)).toBe(28);
       expect(sizeOf("$", "1,000,000.00", size)).toBe(31);
     }
+  });
+
+  it("never breaks a row's label mid-word, however long the value beside it", () => {
+    const labels = [...out.html.matchAll(/<td class="hair (?:ink|ink2)" style="([^"]*)"/g)].map((m) => m[1]);
+    expect(labels).toHaveLength(2);
+    for (const style of labels) expect(style).toContain("word-break:normal");
+  });
+
+  it("breaks inside a value only when one of its words is too long for the line", () => {
+    const { html } = emailShell({ origins: STAGING, subject: "s", pre: "p", blocks: [{ kind: "rows", rows: [["Limit", "$10,000 a day"], ["From", "W".repeat(40)]] }] });
+    const values = [...html.matchAll(/<td class="hair ink" align="right" style="([^"]*)"/g)].map((m) => m[1] ?? "");
+    expect(values[0]).toContain("word-break:normal");
+    expect(values[1]).not.toContain("word-break");
+  });
+
+  it("fits the code to a 320px screen", () => {
+    const sizeOf = (code: string) => Number(/font-size:(\d+)px;font-weight:200;letter-spacing:\.06em/.exec(emailShell({ origins: STAGING, subject: "s", pre: "p", blocks: [{ kind: "code", code }] }).html)?.[1]);
+    expect(sizeOf("482 913")).toBe(42);
+    expect(sizeOf("1234")).toBe(56);
   });
 
   it("draws Marks from the site at twice their size, each with a hidden dark twin and alt text naming whose it is", () => {

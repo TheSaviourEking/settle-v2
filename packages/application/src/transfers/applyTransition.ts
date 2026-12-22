@@ -12,6 +12,7 @@ import {
 } from "@settle/domain";
 import type { ChainObserver, Clock, ErrorReporter, Logger, RandomSource, Repos, TransferPatch, TransferRecord, UnitOfWork } from "@settle/ports";
 import { payoutHolder, payoutWallet } from "../payouts/applyTransition.js";
+import { PAYMENT_SENT_TOPIC } from "./notify.js";
 
 /** What every transfer job needs. `random` draws a receipt serial only when the send's own is taken. */
 export type TransferJobDeps = { uow: UnitOfWork; clock: Clock; log: Logger; reporter: ErrorReporter; random: RandomSource };
@@ -207,6 +208,8 @@ async function runEffect(r: Repos, t: TransferRecord, effect: TransferEffect, ev
       await r.ledger.post(
         transferCompleteEntry({ transferId: t.id, userId: t.userId, holderKey: await payoutHolder(r, t.userId), buffer: t.bufferUsd, actualFee: event.feeUsd }),
       );
+      // It has arrived and its cost is known: the sender's copy. A withdrawal to a crypto wallet has none.
+      if (t.kind === "send") await r.outbox.enqueue({ topic: PAYMENT_SENT_TOPIC, key: t.id, payload: { transferId: t.id }, availableAt: ctx.now });
       return;
     }
     case "flag_review":

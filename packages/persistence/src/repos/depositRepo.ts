@@ -145,6 +145,22 @@ export function createDepositRepo(tx: Tx): DepositRepo {
       return row ?? null;
     },
 
+    async receiptDetails(depositId) {
+      const [row] = await tx
+        .select({ serial: receipts.serial, note: paymentLinks.note, senderUsername: users.username, createdAt: receipts.createdAt })
+        .from(receipts)
+        .leftJoin(paymentLinks, eq(paymentLinks.id, receipts.linkId))
+        .leftJoin(transfers, eq(transfers.id, receipts.transferId))
+        .leftJoin(users, eq(users.id, transfers.userId))
+        .where(eq(receipts.depositId, depositId));
+      return row ?? null;
+    },
+
+    async receiptOfTransfer(transferId) {
+      const [row] = await tx.select({ serial: receipts.serial }).from(receipts).where(eq(receipts.transferId, transferId));
+      return row?.serial ?? null;
+    },
+
     async listUnlinkedSettleDeposits(limit) {
       const rows = await tx
         .select({

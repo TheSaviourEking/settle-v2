@@ -104,6 +104,7 @@ function repos(w: World): Repos {
       depositByTx: async () => null,
       listUnlinkedSettleDeposits: async () => [],
     },
+    outbox: { enqueue: async () => {} },
     ledger: {
       ensureAccount: async () => {},
       post: async (e: unknown) => void w.posts.push(e),

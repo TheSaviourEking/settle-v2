@@ -70,6 +70,8 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
     if (p.template === "identity_verified") {
       const next = nextTierOf(p.tier, flags);
       return send({
+        // The seed of the person's Mark.
+        username: (await r.accounts.getProfile(p.userId))?.username ?? "",
         tier: String(p.tier),
         dailyUsd: limitText(tiers[String(p.tier) as "2" | "3"].dailyUsd),
         nextDailyUsd: next ? limitText(tiers[next].dailyUsd) : "",

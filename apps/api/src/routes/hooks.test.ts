@@ -84,7 +84,8 @@ describe("POST /v1/hooks/onswitch", () => {
     expect((await post("/v1/hooks/onswitch", body, { "x-switch-signature": sign(body) })).status).toBe(200); // replayed
     const [row] = await api.t.owner<{ id: string }[]>`select id from inbound_webhooks where source = 'onswitch'`;
     // The status itself is never taken from the webhook: the worker reads it from the provider.
-    expect((await hints()).filter((m) => m.topic !== "wallet.provision")).toEqual([{ topic: "payout.track", key: `${payoutId}:${row?.id}`, payload: { payoutId } }]);
+    // Sign-up queues its own two messages.
+    expect((await hints()).filter((m) => m.topic !== "wallet.provision" && m.topic !== "notify.account")).toEqual([{ topic: "payout.track", key: `${payoutId}:${row?.id}`, payload: { payoutId } }]);
   });
 
   it("rejects a body over 256 KB", async () => {

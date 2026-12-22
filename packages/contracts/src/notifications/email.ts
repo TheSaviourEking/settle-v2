@@ -14,7 +14,11 @@ export type Row = [label: string, value: string, emphasis?: "strong"];
 export type MarkSize = 20 | 44 | 52 | 64 | 72 | 88;
 
 export type Block =
-  | { kind: "eyebrow" | "heading" | "lede" | "small" | "panel"; text: string }
+  /** "warn" is for the one line that says something didn't go through. */
+  | { kind: "eyebrow"; text: string; tone?: "warn" }
+  | { kind: "heading" | "lede" | "small" | "panel"; text: string }
+  /** A payment link as live text to copy, never a link: the username stands out. */
+  | { kind: "address"; host: string; path: string }
   /** `value` is formatted already ("1,648.50"); the symbol and the cents are set small. */
   | { kind: "figure"; symbol: string; value: string; size: 56 | 64 }
   | { kind: "code"; code: string }
@@ -22,14 +26,16 @@ export type Block =
   /** The label is when ("18:02", "now"), the value what happened. */
   | { kind: "steps"; rows: Row[] }
   | { kind: "seal"; serial: string; size: 64 | 88; why: string }
-  /** A person's Mark; `seed` is their username. */
-  | { kind: "mark"; seed: string; size: MarkSize }
+  /** A person's Mark; `seed` is their username. `beside` sets who they are next to it. */
+  | { kind: "mark"; seed: string; size: MarkSize; beside?: { name: string; line: string } }
   | { kind: "button" | "link"; label: string; url: string };
 
 /** Why the person got the email, in the footer. */
 const REASONS = {
   money: "You get emails about money in and out so nothing moves without you knowing. They can't be turned off.",
   security: "Security emails can't be turned off.",
+  previousContact: "We sent this to the email that was on your account before the change. Security emails can't be turned off.",
+  created: "You created a Settle account with this email address.",
   limits: "You get limit emails so a payment is never turned away without you knowing.",
   account: "Someone asked for a Settle code for this email address.",
   statement: "You get this on the 1st of each month.",
@@ -37,8 +43,8 @@ const REASONS = {
 
 const NEVER_ASK = "Settle will never ask for your sign-in code.";
 
-const LIGHT = { bg: "#E3E1DC", card: "#EAE8E3", raised: "#F1EFEA", ink: "#1C1B18", ink2: "#55524B", ink3: "#66625A", line: "#C9C5BC", soft: "#D8D4CC", btn: "#1C1B18", btnInk: "#FFFFFF" };
-const DARK: typeof LIGHT = { bg: "#0F1214", card: "#15191C", raised: "#1C2125", ink: "#E9ECED", ink2: "#A9B0B5", ink3: "#858D93", line: "#2E3439", soft: "#22282C", btn: "#E9ECED", btnInk: "#0F1214" };
+const LIGHT = { bg: "#E3E1DC", card: "#EAE8E3", raised: "#F1EFEA", ink: "#1C1B18", ink2: "#55524B", ink3: "#66625A", line: "#C9C5BC", soft: "#D8D4CC", warn: "#A3342B", btn: "#1C1B18", btnInk: "#FFFFFF" };
+const DARK: typeof LIGHT = { bg: "#0F1214", card: "#15191C", raised: "#1C2125", ink: "#E9ECED", ink2: "#A9B0B5", ink3: "#858D93", line: "#2E3439", soft: "#22282C", warn: "#F08A80", btn: "#E9ECED", btnInk: "#0F1214" };
 
 /** Classes here match the ones on the elements. `ml` and `md` are a Mark's light and dark images. */
 const DARK_STYLE =
@@ -49,6 +55,7 @@ const DARK_STYLE =
   `.ink{color:${DARK.ink}!important}` +
   `.ink2{color:${DARK.ink2}!important}` +
   `.ink3{color:${DARK.ink3}!important}` +
+  `.warn{color:${DARK.warn}!important}` +
   `.hair{border-color:${DARK.soft}!important}` +
   `.ring{border-color:${DARK.line}!important}` +
   `.btn{background:${DARK.btn}!important}` +
@@ -81,9 +88,11 @@ function mark(site: string, seed: string, size: number, alt: string, ring: boole
   return img("l") + img("d");
 }
 
-/** The width of a figure's line on a 320px screen, and how much of its size one full character takes, on the generous side. */
+/** The width of a line in the card on a 320px screen, and how much of its size one full character takes, on the generous side. */
 const FIGURE_WIDTH = 198;
 const FIGURE_EM = 0.6;
+/** A code is set with .06em between its characters. */
+const CODE_EM = FIGURE_EM + 0.06;
 
 /**
  * A figure cannot wrap, and there is no narrow-screen rule to shrink it: a long one is set smaller here, by its character
@@ -93,18 +102,31 @@ function figureSize(size: number, whole: string, small: string): number {
   return Math.min(size, Math.floor(FIGURE_WIDTH / ((whole.length + 0.36 * small.length) * FIGURE_EM)));
 }
 
+/** A code cannot wrap either: it is fitted the same way. */
+const codeSize = (code: string): number => Math.min(56, Math.floor(FIGURE_WIDTH / (code.length * CODE_EM)));
+
+/** A word of a row's value up to this long ("STL-4Q7K-2291", "₦14,166,740.00") is never split. */
+const SHORT_WORD = 14;
+
 type Part = { html: string; text: string };
 
 const lines = (rows: Row[]): string => rows.map(([k, v]) => `${k}: ${v}`).join("\n");
 
-/** `first` blocks sit at the top of the card, so they take no space above. */
-function renderBlock(b: Block, site: string, first: boolean): Part {
+/** A block at the top of the card takes no space above; `after` is the kind of the block before. */
+function renderBlock(b: Block, site: string, after: Block["kind"] | undefined): Part {
+  const first = after === undefined;
   const gap = (px: number): string => (first ? "" : space(px));
   switch (b.kind) {
     case "eyebrow":
-      return { text: b.text, html: p("ink2", "margin:0 0 14px;font-size:15px;line-height:1.5", esc(b.text)) };
+      return {
+        text: b.text,
+        html:
+          b.tone === "warn"
+            ? `<p class="warn" style="${FONT};color:${LIGHT.warn};margin:0 0 14px;font-size:15px;line-height:1.5">${esc(b.text)}</p>`
+            : p("ink2", "margin:0 0 14px;font-size:15px;line-height:1.5", esc(b.text)),
+      };
     case "heading":
-      return { text: b.text, html: `<h1 class="ink" style="margin:0;${FONT};font-size:26px;font-weight:500;letter-spacing:-.02em;line-height:1.25;color:${LIGHT.ink}">${esc(b.text)}</h1>` };
+      return { text: b.text, html: `<h1 class="ink" style="margin:${after === "figure" ? 12 : 0}px 0 0;${FONT};font-size:26px;font-weight:500;letter-spacing:-.02em;line-height:1.25;color:${LIGHT.ink}">${esc(b.text)}</h1>` };
     case "lede":
       return { text: b.text, html: p("ink2", `margin:${first ? 0 : 14}px 0 0;font-size:16px;line-height:1.55`, esc(b.text)) };
     case "small":
@@ -125,15 +147,22 @@ function renderBlock(b: Block, site: string, first: boolean): Part {
         html: `<div class="ink" style="${FONT};font-size:${fitted}px;font-weight:200;letter-spacing:-.04em;line-height:1.05;color:${LIGHT.ink};white-space:nowrap">${small(b.symbol, "margin-right:.06em")}${esc(whole)}${cents ? small(cents, "margin-left:.04em") : ""}</div>`,
       };
     }
+    case "address":
+      return {
+        text: `${b.host}/${b.path}`,
+        html: p("ink", "margin:22px 0 0;font-size:30px;font-weight:300;letter-spacing:-.02em;line-height:1.2", `${esc(b.host)}/<wbr><span style="font-weight:500">${esc(b.path)}</span>`),
+      };
     case "code":
-      return { text: b.code, html: `<div class="ink" style="${FONT};font-size:56px;font-weight:200;letter-spacing:.06em;line-height:1.05;color:${LIGHT.ink};white-space:nowrap">${esc(b.code)}</div>` };
+      return { text: b.code, html: `<div class="ink" style="${FONT};font-size:${codeSize(b.code)}px;font-weight:200;letter-spacing:.06em;line-height:1.05;color:${LIGHT.ink};white-space:nowrap">${esc(b.code)}</div>` };
     case "rows": {
       const cell = `padding:12px 0;border-top:1px solid ${LIGHT.soft};${FONT};font-size:14.5px`;
+      // The card breaks inside words so that a long one cannot widen it, which would also split "$10,000" or "From" when
+      // the other column is long. Labels (our own, short) and values of short words wrap between words only.
       const html = b.rows.map(([k, v, em]) => {
         const weight = em ? ";font-weight:500" : "";
         return (
-          `<tr><td class="hair ${em ? "ink" : "ink2"}" style="${cell};color:${em ? LIGHT.ink : LIGHT.ink2}${weight}">${esc(k)}</td>` +
-          `<td class="hair ink" align="right" style="${cell};padding-left:16px;text-align:right;color:${LIGHT.ink}${weight}">${em ? `<strong>${esc(v)}</strong>` : esc(v)}</td></tr>`
+          `<tr><td class="hair ${em ? "ink" : "ink2"}" style="${cell};word-break:normal;color:${em ? LIGHT.ink : LIGHT.ink2}${weight}">${esc(k)}</td>` +
+          `<td class="hair ink" align="right" style="${cell};padding-left:16px;text-align:right${v.split(" ").every((w) => w.length <= SHORT_WORD) ? ";word-break:normal" : ""};color:${LIGHT.ink}${weight}">${em ? `<strong>${esc(v)}</strong>` : esc(v)}</td></tr>`
         );
       });
       const end = `<tr><td class="hair" colspan="2" style="border-top:1px solid ${LIGHT.soft};font-size:1px;line-height:1px">&nbsp;</td></tr>`;
@@ -164,8 +193,18 @@ function renderBlock(b: Block, site: string, first: boolean): Part {
           ),
       };
     }
-    case "mark":
-      return { text: "", html: mark(site, b.seed, b.size, `${b.seed}'s Mark`, true) + space(24) };
+    case "mark": {
+      const image = mark(site, b.seed, b.size, `${b.seed}'s Mark`, true);
+      if (!b.beside) return { text: "", html: image + space(24) };
+      const column = b.size + 14;
+      const who = `<span class="ink" style="color:${LIGHT.ink};font-weight:500">${esc(b.beside.name)}</span><br>${esc(b.beside.line)}`;
+      return {
+        text: `${b.beside.name}\n${b.beside.line}`,
+        html:
+          table(`<tr><td width="${column}" valign="middle" style="width:${column}px">${image}</td><td valign="middle">${p("ink2", "margin:0;font-size:15px;line-height:1.35", who)}</td></tr>`) +
+          space(18),
+      };
+    }
     case "button":
       return {
         text: `${b.label}: ${b.url}`,
@@ -193,7 +232,7 @@ export function emailShell(o: {
   foot?: keyof typeof REASONS | undefined;
 }): { html: string; text: string } {
   const { site } = o.origins;
-  const parts = o.blocks.map((b, i) => renderBlock(b, site, i === 0));
+  const parts = o.blocks.map((b, i) => renderBlock(b, site, o.blocks[i - 1]?.kind));
   const reason = o.foot ? REASONS[o.foot] : "";
   const text = [...parts.map((x) => x.text), reason, `${NEVER_ASK} ${site}`].filter(Boolean).join("\n\n");
 
