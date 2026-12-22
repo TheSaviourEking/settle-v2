@@ -21,6 +21,7 @@
     "@settle/adapter-ofac": "workspace:*",
     "@settle/adapter-onswitch": "workspace:*",
     "@settle/adapter-ses": "workspace:*",
+    "@settle/adapter-webpush": "workspace:*",
     "@settle/adapter-zeptomail": "workspace:*",
     "@settle/application": "workspace:*",
     "@settle/config": "workspace:*",

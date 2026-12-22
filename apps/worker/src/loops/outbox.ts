@@ -1,4 +1,4 @@
-import { NOTIFY_ACCOUNT, PAYMENT_SENT_TOPIC, RECON_RUN_TOPIC } from "@settle/application";
+import { NOTIFY_ACCOUNT, NOTIFY_PUSH, PAYMENT_SENT_TOPIC, RECON_RUN_TOPIC } from "@settle/application";
 import { claimBatch, complete, defer, fail, type OutboxMessage } from "@settle/persistence";
 import { addressWatch, ADDRESS_WATCH_MAX_ATTEMPTS } from "../handlers/addressWatch.js";
 import { depositHint, DEPOSIT_HINT_MAX_ATTEMPTS } from "../handlers/depositHint.js";
@@ -7,6 +7,7 @@ import { notifyCashout } from "../handlers/notifyCashout.js";
 import { notifyCompliance } from "../handlers/notifyCompliance.js";
 import { notifyPaymentReceived, NOTIFY_MAX_ATTEMPTS } from "../handlers/notifyPaymentReceived.js";
 import { notifyPaymentSent } from "../handlers/notifyPaymentSent.js";
+import { notifyPush } from "../handlers/notifyPush.js";
 import { notifyRequestReceived } from "../handlers/notifyRequestReceived.js";
 import { notifySecurity, notifySecurityDead, securityMaxAttempts } from "../handlers/notifySecurity.js";
 import { payoutFund, payoutFundDead, PAYOUT_FUND_MAX_ATTEMPTS } from "../handlers/payoutFund.js";
@@ -49,6 +50,8 @@ const ROUTES: Record<string, Route> = {
   "notify.security": { handle: notifySecurity, maxAttempts: NOTIFY_MAX_ATTEMPTS, maxAttemptsOf: securityMaxAttempts, onDead: notifySecurityDead },
   // Limits and verification mail (identity verified, limit reached, a check waiting on a person): email only.
   "notify.compliance": { handle: notifyCompliance, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+  // Browser push, extra to the emails: claimed by its own loop, and a dead one is only logged.
+  [NOTIFY_PUSH]: { handle: notifyPush, maxAttempts: NOTIFY_MAX_ATTEMPTS },
   // Never retried (P4 D4): a dead send still `reserved` alerts a person once; `sending` is left to the stale sweep.
   "transfer.send": { handle: transferSend, maxAttempts: TRANSFER_SEND_MAX_ATTEMPTS, onDead: transferSendDead },
   // "Run now" (D5): only records a requested run; the recon loop starts it within one tick (30 s).
@@ -88,9 +91,13 @@ async function handle(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
 /**
  * Claims one batch and handles it sequentially. Returns how many messages were handled.
  * `shouldStop` is checked between messages: the rest of a claimed batch is released
- * (deferred, no attempt counted) rather than left holding its lease.
+ * (deferred, no attempt counted) rather than left holding its lease. `lane` limits which topics are claimed.
  */
-export async function runOutboxOnce(deps: WorkerDeps, shouldStop: () => boolean = () => false): Promise<number> {
+export async function runOutboxOnce(
+  deps: WorkerDeps,
+  shouldStop: () => boolean = () => false,
+  lane: { only?: string[]; except?: string[] } = {},
+): Promise<number> {
   const leaseMs = deps.leaseMs ?? DEFAULTS.leaseMs;
   const handlerMs = deps.handlerTimeoutMs ?? DEFAULTS.handlerTimeoutMs;
   const claimStarted = performance.now(); // before the claim: the lease started no earlier than this
@@ -98,6 +105,7 @@ export async function runOutboxOnce(deps: WorkerDeps, shouldStop: () => boolean 
     limit: deps.batchLimit ?? DEFAULTS.batchLimit,
     leaseMs,
     workerId: deps.workerId,
+    ...lane,
   });
   let handled = 0;
   for (const msg of batch) {

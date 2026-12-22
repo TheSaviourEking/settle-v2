@@ -1,4 +1,4 @@
-import { RECON_PASS_TIMEOUT_MS } from "@settle/application";
+import { NOTIFY_PUSH, RECON_PASS_TIMEOUT_MS } from "@settle/application";
 import { createHealthTracker, type HealthLoop, type HealthTracker } from "./health.js";
 import { runRetentionOnce } from "./loops/retention.js";
 import { runChainPollOnce } from "./loops/chainPoll.js";
@@ -55,7 +55,7 @@ export type Worker = {
   stop(): Promise<void>;
 };
 
-/** Starts the outbox, chain poll, payout poll, transfer poll, document poll, sanctions, monitors, recon and retention loops (recon after one tick). Closing the database and exiting is the caller's job (main.ts). */
+/** Starts the outbox, push, chain poll, payout poll, transfer poll, document poll, sanctions, monitors, recon and retention loops (recon after one tick). Closing the database and exiting is the caller's job (main.ts). */
 export function createWorker(deps: WorkerDeps): Worker {
   let stopping = false;
   /** Aborted by stop(): work that can be cut short (the sanctions list download) ends at once. */
@@ -105,13 +105,29 @@ export function createWorker(deps: WorkerDeps): Worker {
     while (!stopping) {
       let handled = 0;
       try {
-        handled = await runOutboxOnce(deps, () => stopping);
+        handled = await runOutboxOnce(deps, () => stopping, { except: [NOTIFY_PUSH] });
       } catch (e) {
         deps.log.error("outbox", { outcome: "error", errorName: errorName(e) }, e);
       }
       await beat("outbox");
       // A full batch means more is probably due: go straight back for it.
       if (handled < (deps.batchLimit ?? DEFAULTS.batchLimit) && !stopping) await sleep(deps.outboxIntervalMs ?? DEFAULTS.outboxIntervalMs);
+    }
+  };
+
+  /**
+   * Push has a lane of its own, so a slow push service delays no email and no money job. It beats nothing: push is
+   * extra, and its trouble must not report the worker unhealthy.
+   */
+  const pushLoop = async (): Promise<void> => {
+    while (!stopping) {
+      let handled = 0;
+      try {
+        handled = await runOutboxOnce(deps, () => stopping, { only: [NOTIFY_PUSH] });
+      } catch (e) {
+        deps.log.error("outbox.push", { outcome: "error", errorName: errorName(e) }, e);
+      }
+      if (handled < (deps.batchLimit ?? DEFAULTS.batchLimit) && !stopping) await sleep(outboxMs);
     }
   };
 
@@ -196,7 +212,7 @@ export function createWorker(deps: WorkerDeps): Worker {
     }
   };
 
-  const running = Promise.all([outboxLoop(), pollLoop(), payoutLoop(), transferLoop(), kycLoop(), sanctionsLoop(), monitorsLoop(), reconLoop(), retentionLoop()]);
+  const running = Promise.all([outboxLoop(), pushLoop(), pollLoop(), payoutLoop(), transferLoop(), kycLoop(), sanctionsLoop(), monitorsLoop(), reconLoop(), retentionLoop()]);
   return {
     health,
     async stop() {

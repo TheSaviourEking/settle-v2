@@ -10,6 +10,7 @@ import type {
   Logger,
   Notifier,
   OfframpProvider,
+  PushSender,
   RandomSource,
   SanctionsListSource,
   ScreeningProvider,
@@ -45,6 +46,10 @@ export type WorkerDeps = {
   reporter: ErrorReporter;
   /** The web app's origin, for links in emails (env WEB_ORIGIN). */
   webOrigin: string;
+  /** The public site's origin, for the links and pictures that live there (env SITE_ORIGIN). */
+  siteOrigin: string;
+  /** Browser push; undefined when the push keys are not set, and `notify.push` jobs then complete unsent. */
+  push: PushSender | undefined;
   /** Derives the "It wasn't me" link token (env NOT_ME_TOKEN_SECRET). Unset outside production: recovery is off. Never log it. */
   notMeTokenSecret: string | undefined;
   workerId: string;
