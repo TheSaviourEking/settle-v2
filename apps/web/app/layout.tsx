@@ -6,14 +6,16 @@ import "@settle/ui/tokens.css";
 import "@settle/ui/components.css";
 import { OriginsProvider } from "../components/Origins";
 import { readOrigins } from "../lib/hosts";
+import { PLAIN_DESCRIPTION, siteOrigin } from "../lib/meta";
 import "./globals.css";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist", display: "swap" });
 
-export const metadata: Metadata = {
-  title: "Settle",
-  description: "Get paid by anyone, anywhere. Keep it in dollars, or cash out in seconds.",
-};
+/** A function, not a constant: one image runs on staging and production, so the address is read per request. */
+export async function generateMetadata(): Promise<Metadata> {
+  const site = siteOrigin(process.env);
+  return { title: "Settle", description: PLAIN_DESCRIPTION, ...(site ? { metadataBase: new URL(site) } : {}) };
+}
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 

@@ -48,8 +48,9 @@ const REASONS = {
 
 const NEVER_ASK = "Settle will never ask for your sign-in code.";
 
-const LIGHT = { bg: "#E3E1DC", card: "#EAE8E3", raised: "#F1EFEA", ink: "#1C1B18", ink2: "#55524B", ink3: "#66625A", line: "#C9C5BC", soft: "#D8D4CC", warn: "#A3342B", btn: "#1C1B18", btnInk: "#FFFFFF" };
-const DARK: typeof LIGHT = { bg: "#0F1214", card: "#15191C", raised: "#1C2125", ink: "#E9ECED", ink2: "#A9B0B5", ink3: "#858D93", line: "#2E3439", soft: "#22282C", warn: "#F08A80", btn: "#E9ECED", btnInk: "#0F1214" };
+/** The two palettes. The web draws the Mark images these emails ask for on the same card grounds, so it reads them too. */
+export const LIGHT = { bg: "#E3E1DC", card: "#EAE8E3", raised: "#F1EFEA", ink: "#1C1B18", ink2: "#55524B", ink3: "#66625A", line: "#C9C5BC", soft: "#D8D4CC", warn: "#A3342B", btn: "#1C1B18", btnInk: "#FFFFFF" };
+export const DARK: typeof LIGHT = { bg: "#0F1214", card: "#15191C", raised: "#1C2125", ink: "#E9ECED", ink2: "#A9B0B5", ink3: "#858D93", line: "#2E3439", soft: "#22282C", warn: "#F08A80", btn: "#E9ECED", btnInk: "#0F1214" };
 
 /** Classes here match the ones on the elements. `ml` and `md` are a Mark's light and dark images. */
 const DARK_STYLE =

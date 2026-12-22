@@ -1,7 +1,8 @@
 import { validateUsername } from "@settle/domain";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { middleware } from "../middleware";
+import { config, middleware } from "../middleware";
 import { isAppPath, needsSession, otherOrigin, readOrigins } from "./hosts";
 
 const SITE = "https://settleme.cash";
@@ -60,5 +61,17 @@ describe("middleware on two addresses", () => {
     expect(go(`${APP}/cash-out`)).toBe(`${APP}/signin`);
     expect(go(`${APP}/home`, "settle_session=x")).toBeNull();
     expect(go(`${SITE}/`)).toBeNull();
+  });
+});
+
+describe("preview images and Marks", () => {
+  it("belong to the site, so the app's address sends them there", () => {
+    for (const p of ["/og/u/ada", "/og/r/STL-4Q7K-2291", "/m/ada.png"]) {
+      expect(otherOrigin(both, "app.settleme.cash", p), p).toBe(SITE);
+      expect(otherOrigin(both, "settleme.cash", p), p).toBeUndefined();
+      // The matcher skips paths with a dot, so /m/ is named on its own.
+      expect(unstable_doesMiddlewareMatch({ config, url: p }), p).toBe(true);
+    }
+    expect(unstable_doesMiddlewareMatch({ config, url: "/favicon.ico" })).toBe(false);
   });
 });

@@ -18,4 +18,7 @@ describe("validateUsername", () => {
       expect(validateUsername(r).ok).toBe(false);
     }
   });
+  it("keeps the image paths free: /og and /m can never be a person's page", () => {
+    for (const path of ["og", "m"]) expect(validateUsername(path).ok).toBe(false);
+  });
 });

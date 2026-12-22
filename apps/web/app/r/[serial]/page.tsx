@@ -1,6 +1,7 @@
 import { Amount, Mark, Screen } from "@settle/ui";
 import { notFound } from "next/navigation";
 import { TopBar } from "../../../components/TopBar";
+import { cardMeta, receiptCard } from "../../../lib/meta";
 import { receiptDate, SERIAL } from "../../../lib/pay";
 import { payerField } from "../../../lib/copy";
 import { getReceipt } from "../../../lib/server";
@@ -8,7 +9,11 @@ import { toUsd } from "../../../lib/money";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "Receipt", robots: { index: false } };
+export async function generateMetadata({ params }: { params: Promise<{ serial: string }> }) {
+  const serial = (await params).serial.toUpperCase();
+  const r = SERIAL.test(serial) ? await getReceipt(serial).catch(() => null) : null;
+  return r ? cardMeta(receiptCard(r)) : { title: "Receipt", robots: { index: false } };
+}
 
 export default async function ReceiptPage({ params }: { params: Promise<{ serial: string }> }) {
   const { serial: raw } = await params;

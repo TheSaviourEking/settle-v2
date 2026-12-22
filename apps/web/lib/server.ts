@@ -1,4 +1,5 @@
 import { headers } from "next/headers";
+import { cache } from "react";
 import type { Pricing } from "./site";
 
 /** Where the API lives, as the web server reaches it. Never sent to the browser. */
@@ -56,9 +57,10 @@ async function clientAddress(): Promise<Record<string, string>> {
 }
 
 /** GET from the API on behalf of the visitor. Returns null for 404; throws ServerFetchError for anything else that is not 2xx. */
-export async function apiGet<T>(path: string): Promise<T | null> {
+export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T | null> {
   const res = await fetch(`${API_ORIGIN}/v1${path}`, {
     cache: "no-store",
+    ...(signal ? { signal } : {}),
     headers: { accept: "application/json", ...(await clientAddress()) },
   });
   if (res.status === 404) return null;
@@ -66,13 +68,16 @@ export async function apiGet<T>(path: string): Promise<T | null> {
   return (await res.json()) as T;
 }
 
-export const getProfile = (username: string): Promise<PublicProfile | null> =>
-  apiGet<PublicProfile>(`/public/${encodeURIComponent(username)}`);
+// Cached per request, so a page and its tags ask the API once between them.
+export const getProfile = cache((username: string, signal?: AbortSignal): Promise<PublicProfile | null> =>
+  apiGet<PublicProfile>(`/public/${encodeURIComponent(username)}`, signal),
+);
 
-export const getLink = (username: string, slug: string): Promise<PublicLink | null> =>
-  apiGet<PublicLink>(`/public/${encodeURIComponent(username)}/links/${encodeURIComponent(slug)}`);
+export const getLink = cache((username: string, slug: string, signal?: AbortSignal): Promise<PublicLink | null> =>
+  apiGet<PublicLink>(`/public/${encodeURIComponent(username)}/links/${encodeURIComponent(slug)}`, signal),
+);
 
-export const getReceipt = (serial: string): Promise<Receipt | null> => apiGet<Receipt>(`/receipts/${encodeURIComponent(serial)}`);
+export const getReceipt = cache((serial: string, signal?: AbortSignal): Promise<Receipt | null> => apiGet<Receipt>(`/receipts/${encodeURIComponent(serial)}`, signal));
 
 /** Fees and limits for the public site; null when they can't be read, so a page says less instead of failing. */
 export const getPricing = (): Promise<Pricing | null> => apiGet<Pricing>("/pricing").catch(() => null);
