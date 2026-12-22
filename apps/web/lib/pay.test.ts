@@ -19,8 +19,9 @@ describe("SERIAL", () => {
 });
 
 describe("receiptDate", () => {
-  it("is fixed to UTC", () => {
-    expect(receiptDate("2026-11-16T12:04:00.000Z")).toBe("16 Nov 2026, 12:04 UTC");
+  it("is Lagos time, as the emails are", () => {
+    expect(receiptDate("2026-11-16T12:04:00.000Z")).toBe("16 Nov 2026, 13:04 Lagos time");
+    expect(receiptDate("2026-12-31T23:30:00.000Z")).toBe("1 Jan 2027, 00:30 Lagos time");
   });
   it("is empty for a bad date", () => {
     expect(receiptDate("nope")).toBe("");

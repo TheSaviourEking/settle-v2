@@ -14,6 +14,13 @@ describe("origins", () => {
     expect(both).toEqual({ site: SITE, app: APP });
     for (const env of [{}, { WEB_ORIGIN: APP }, { SITE_ORIGIN: SITE }, { WEB_ORIGIN: SITE, SITE_ORIGIN: SITE }, { WEB_ORIGIN: "nonsense", SITE_ORIGIN: SITE }]) expect(readOrigins(env)).toEqual({ site: "", app: "" });
   });
+  it("takes only http and https addresses", () => {
+    for (const bad of ["settleme.cash:443", "localhost:3000", "ftp://settleme.cash"]) {
+      expect(readOrigins({ WEB_ORIGIN: APP, SITE_ORIGIN: bad }), bad).toEqual({ site: "", app: "" });
+      expect(readOrigins({ WEB_ORIGIN: bad, SITE_ORIGIN: SITE }), bad).toEqual({ site: "", app: "" });
+    }
+    expect(readOrigins({ WEB_ORIGIN: "http://app.localhost:3000", SITE_ORIGIN: "http://site.localhost:3000" })).toEqual({ site: "http://site.localhost:3000", app: "http://app.localhost:3000" });
+  });
   it("sends each page to its own address", () => {
     for (const p of ["/signin", "/signup/bank", "/home", "/settings/limits", "/cash-out", "/not-me", "/recover", "/requests/new"]) {
       expect(otherOrigin(both, "settleme.cash", p), p).toBe(APP);

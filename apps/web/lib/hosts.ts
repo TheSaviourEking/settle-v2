@@ -17,9 +17,14 @@ const first = (path: string): string => path.split("/")[1] ?? "";
 export const isAppPath = (path: string): boolean => APP.includes(first(path));
 export const needsSession = (path: string): boolean => SIGNED_IN.includes(first(path));
 
-const originOf = (value: string | undefined): string => {
+/**
+ * The origin of an http or https address, else "". "settleme.cash:443" without a scheme parses, as the scheme
+ * "settleme.cash:" with the origin "null", which is no address at all.
+ */
+export const originOf = (value: string | undefined): string => {
   try {
-    return value ? new URL(value).origin : "";
+    const url = new URL(value ?? "");
+    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : "";
   } catch {
     return "";
   }

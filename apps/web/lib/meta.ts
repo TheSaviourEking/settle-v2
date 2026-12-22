@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { createHash } from "node:crypto";
 import { payerInSentence } from "./copy";
+import { originOf } from "./hosts";
 import { toUsd } from "./money";
 import { linkState, receiptDate } from "./pay";
 import type { PublicLink, PublicProfile, Receipt } from "./server";
@@ -13,14 +14,7 @@ import { amountText } from "@settle/ui";
 
 /** The public site's address, for previews: SITE_ORIGIN, else WEB_ORIGIN, else "". Read when asked, never at build. */
 export function siteOrigin(env: Record<string, string | undefined>): string {
-  for (const value of [env["SITE_ORIGIN"], env["WEB_ORIGIN"]]) {
-    try {
-      if (value) return new URL(value).origin;
-    } catch {
-      // Not an address: try the next.
-    }
-  }
-  return "";
+  return originOf(env["SITE_ORIGIN"]) || originOf(env["WEB_ORIGIN"]);
 }
 
 /** What one preview picture shows. Its `?v=` is worked out from this and nothing else. */

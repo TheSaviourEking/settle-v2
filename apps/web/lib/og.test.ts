@@ -118,6 +118,37 @@ describe("preview images", () => {
   });
 });
 
+describe("the cap on drawing", () => {
+  const burst = (n: number) => Array.from({ length: n }, () => mark("ada.png", "?s=40&t=l"));
+
+  it("lets an email's burst of 10 Marks through", async () => {
+    expect((await Promise.all(burst(10))).map((r) => r.status)).toEqual(Array(10).fill(200));
+  });
+
+  it("draws 2, keeps 20 waiting and turns the 23rd away at once, for /og and /m together", async () => {
+    const held = burst(22);
+    const [m, og, bad] = await Promise.all([mark("ada.png", "?s=40&t=l"), person("ada"), mark("ada.png", "?s=41&t=l")]);
+    for (const res of [m, og]) {
+      expect(res.status).toBe(503);
+      expect(res.headers.get("retry-after")).toBe("5");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+    }
+    // A request that was never going to be drawn is refused for what it is, not for the queue.
+    expect(bad.status).toBe(404);
+    expect((await Promise.all(held)).map((r) => r.status)).toEqual(Array(22).fill(200));
+    expect((await mark("ada.png", "?s=40&t=l")).status).toBe(200);
+  });
+
+  it("holds no slot while the API is slow", async () => {
+    fakeApi({ hang: true });
+    const waiting = Array.from({ length: 30 }, () => person("ada"));
+    expect((await Promise.all(burst(10))).map((r) => r.status)).toEqual(Array(10).fill(200));
+    // All 30 give up on the API together and ask to draw at once: 22 fit.
+    const statuses = (await Promise.all(waiting)).map((r) => r.status);
+    expect(statuses.filter((s) => s !== 200 && s !== 503)).toEqual([]);
+  }, 30_000);
+});
+
 describe("drawn text", () => {
   it("drops what Geist can't draw and keeps the base letter of an accented one", () => {
     expect(drawable("Ada 🎉 Ọlá 👩🏾‍💻")).toBe("Ada Ọlá");

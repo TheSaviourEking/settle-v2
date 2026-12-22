@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ReactElement } from "react";
 import { PUBLIC_LINK_HOST } from "./config";
+import { inDrawSlot } from "./drawQueue";
 import { firstWord, PLAIN, type Card } from "./meta";
 import { SERIAL } from "./pay";
 
@@ -245,6 +246,11 @@ const png = (data: ArrayBuffer, cache: string): Response => new Response(data, {
  */
 export async function ogResponse(load: (signal: AbortSignal) => Promise<Card | null>): Promise<Response> {
   const card = await load(AbortSignal.timeout(API_TIMEOUT_MS)).catch(() => null);
+  // The lookup is done: only now is a drawing slot taken.
+  return inDrawSlot(() => drawAnswer(card));
+}
+
+async function drawAnswer(card: Card | null): Promise<Response> {
   try {
     if (card) return png(await drawCard(card), card.kind === "receipt" ? FOREVER : DAY);
   } catch {
@@ -266,9 +272,11 @@ export async function markResponse(seed: string, size: number, theme: "l" | "d")
   const { card: ground, ink } = theme === "l" ? LIGHT : DARK;
   const share = seed === "settle" || SERIAL.test(seed) ? 1 : 0.84;
   const drawn = Math.round(size * share);
-  const image = new ImageResponse(
-    <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: ground }}>{markSvg(seed, Math.round((size / 2) * share), drawn, 1.5, ink)}</div>,
-    { width: size, height: size },
-  );
-  return png(await image.arrayBuffer(), FOREVER);
+  return inDrawSlot(async () => {
+    const image = new ImageResponse(
+      <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: ground }}>{markSvg(seed, Math.round((size / 2) * share), drawn, 1.5, ink)}</div>,
+      { width: size, height: size },
+    );
+    return png(await image.arrayBuffer(), FOREVER);
+  });
 }

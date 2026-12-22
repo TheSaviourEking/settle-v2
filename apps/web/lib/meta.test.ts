@@ -5,7 +5,7 @@ import { generateMetadata as siteMetadata } from "../app/(site)/layout";
 import { generateMetadata as linkMetadata } from "../app/[username]/[slug]/page";
 import { generateMetadata as personMetadata } from "../app/[username]/page";
 import { generateMetadata as receiptMetadata } from "../app/r/[serial]/page";
-import { previewMeta, siteOrigin } from "./meta";
+import { previewMeta, receiptCard, siteOrigin } from "./meta";
 import { ADA, fakeApi, LINK, RECEIPT, SERIAL_NO, SLUG } from "./og.fixtures";
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers(), cookies: async () => ({ get: () => undefined }) }));
@@ -47,6 +47,16 @@ describe("siteOrigin", () => {
     expect(siteOrigin({ WEB_ORIGIN: "http://localhost:3000" })).toBe("http://localhost:3000");
     expect(siteOrigin({})).toBe("");
     expect(siteOrigin({ SITE_ORIGIN: "nonsense" })).toBe("");
+  });
+  // "host:port" without a scheme parses, with the origin "null".
+  it.each(["settleme.cash:443", "localhost:3000", "settleme.cash", "ftp://settleme.cash", "file:///tmp", "data:text/plain,x"])("takes %j for no value at all", (value) => {
+    expect(siteOrigin({ SITE_ORIGIN: value, WEB_ORIGIN: "https://app.settleme.cash" })).toBe("https://app.settleme.cash");
+    expect(siteOrigin({ SITE_ORIGIN: value, WEB_ORIGIN: value })).toBe("");
+  });
+  it("never gives the root layout an address it can't use", async () => {
+    vi.stubEnv("SITE_ORIGIN", "settleme.cash:443");
+    vi.stubEnv("WEB_ORIGIN", "localhost:3000");
+    expect((await rootMetadata()).metadataBase).toBeUndefined();
   });
   it("is read when asked, not when the module loads", async () => {
     vi.stubEnv("SITE_ORIGIN", "https://staging.settleme.cash");
@@ -119,6 +129,12 @@ describe("page tags", () => {
     expect(m.robots).toEqual({ index: false });
     fakeApi({ receipt: { ...RECEIPT, payerName: null } });
     expect((await receipt(SERIAL_NO)).description).toMatch(/^Someone paid Ada Okonkwo/);
+  });
+
+  it("dates a receipt as Lagos reads it, in the description and on the card", async () => {
+    fakeApi({ receipt: { ...RECEIPT, createdAt: "2026-12-31T23:30:00.000Z" } });
+    expect((await receipt(SERIAL_NO)).description).toBe(`Hans Becker paid Ada Okonkwo on 1 Jan 2027. ${SERIAL_NO}.`);
+    expect(receiptCard({ ...RECEIPT, createdAt: "2026-12-31T23:30:00.000Z" })).toMatchObject({ date: "1 Jan 2027" });
   });
 
   it("verified words appear only when verifiedBank is true", async () => {

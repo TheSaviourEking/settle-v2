@@ -1,3 +1,5 @@
+import { lagosTime } from "@settle/contracts";
+
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /** "2026-03" as "March 2026". Anything else comes back empty, so a bad value never shows as nonsense. */
@@ -28,13 +30,10 @@ export function trustRows(p: { verifiedBank: boolean; identityVerified?: boolean
 
 export const SERIAL = /^STL-[0-9A-HJKMNP-TV-Z]{4}-[0-9]{4}$/;
 
-/** "16 Nov 2026, 12:04 UTC". UTC and a fixed locale, so the server and a later reader see the same words. */
+/** "16 Nov 2026, 13:04 Lagos time": the same clock the emails use (`lagosTime`), laid out date first. Empty for a bad input. */
 export function receiptDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const date = d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" });
-  return `${date}, ${time} UTC`;
+  const [time, date] = lagosTime(iso).split(" on ");
+  return date ? `${date}, ${time} Lagos time` : "";
 }
 
 /** A `?note=` the form may start with: 1-80 characters, no control or invisible characters. Anything else is dropped. */
