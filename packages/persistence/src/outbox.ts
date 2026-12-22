@@ -102,12 +102,22 @@ export async function defer(db: Db, id: string, delayMs: number, workerId: strin
 
 /**
  * Records a failed delivery and releases the lease. Retries after min(2^attempts s, 15 min),
- * where attempts includes this failure; at `maxAttempts` the message is dead (never retried).
+ * where attempts includes this failure, or after `retryInMs` when the caller sets its own pace; at `maxAttempts` the message is dead (never retried).
  * No-op if the message is already done or dead. Returns the message's new status, or "lost" when this
  * worker no longer held it (nothing changed), so the caller can react to a dead-letter.
  */
-export async function fail(db: Db, id: string, error: string, opts: { maxAttempts: number; workerId: string }): Promise<"pending" | "dead" | "lost"> {
+export async function fail(
+  db: Db,
+  id: string,
+  error: string,
+  opts: { maxAttempts: number; workerId: string; retryInMs?: number | undefined },
+): Promise<"pending" | "dead" | "lost"> {
   boundedInt("maxAttempts", opts.maxAttempts);
+  if (opts.retryInMs !== undefined) boundedInt("retryInMs", opts.retryInMs);
+  const wait =
+    opts.retryInMs === undefined
+      ? sql`least(interval '1 second' * power(2, least(attempts + 1, 10)), interval '15 minutes')`
+      : sql`make_interval(secs => ${opts.retryInMs}::bigint / 1000.0)`;
   // The exponent is capped (2^10 s > 15 min) so the power never overflows.
   const rows = await db.execute<{ status: "pending" | "dead" }>(sql`
     update outbox set
@@ -118,7 +128,7 @@ export async function fail(db: Db, id: string, error: string, opts: { maxAttempt
       status = case when attempts + 1 >= ${opts.maxAttempts}::int then 'dead' else 'pending' end,
       available_at = case
         when attempts + 1 >= ${opts.maxAttempts}::int then available_at
-        else now() + least(interval '1 second' * power(2, least(attempts + 1, 10)), interval '15 minutes')
+        else now() + ${wait}
       end
     where id = ${id} and status = 'pending' and leased_by = ${opts.workerId}
     returning status`);

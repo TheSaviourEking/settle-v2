@@ -13,6 +13,7 @@ type Row = {
   from_person: boolean | null;
   refund_payout_id: string | null;
   refund_amount: string | null;
+  left_before: boolean | null;
 };
 
 export function createStatementRepo(tx: Tx): StatementRepo {
@@ -43,7 +44,13 @@ export function createStatementRepo(tx: Tx): StatementRepo {
         )
         select e.kind, mine.net, e.cause ->> 'payoutId' as payout_id, t.kind as transfer_kind,
           d.id as deposit_id, (d.from_settle or d.transfer_id is not null) as from_person,
-          d.payout_id as refund_payout_id, po.amount_usd::text as refund_amount
+          d.payout_id as refund_payout_id, po.amount_usd::text as refund_amount,
+          -- Whether the cash-out this money is back from had left before the month began (its unique entry keys).
+          (d.payout_id is not null and exists (
+            select 1 from journal_entries l
+            where l.idempotency_key in ('payout:' || d.payout_id::text || ':sent', 'payout:' || d.payout_id::text || ':late_sent',
+                'payout:' || d.payout_id::text || ':complete')
+              and l.created_at < ${start.toISOString()}::timestamptz)) as left_before
         from mine
         join journal_entries e on e.id = mine.entry_id
         left join deposits d on e.kind = 'deposit' and d.chain = e.cause ->> 'chain' and d.tx_hash = e.cause ->> 'txHash'
@@ -64,7 +71,10 @@ export function createStatementRepo(tx: Tx): StatementRepo {
               ? null
               : {
                   fromPerson: r.from_person === true,
-                  refundOf: r.refund_payout_id && r.refund_amount !== null ? { payoutId: r.refund_payout_id, amount: BigInt(r.refund_amount) } : null,
+                  refundOf:
+                    r.refund_payout_id && r.refund_amount !== null
+                      ? { payoutId: r.refund_payout_id, amount: BigInt(r.refund_amount), leftBefore: r.left_before === true }
+                      : null,
                 },
         }),
       );

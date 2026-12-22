@@ -7,6 +7,7 @@ import {
   normalizeTxHash,
   REQUIRED_CONFIRMATIONS,
   userAvailable,
+  RECEIPT_MIN_MICROS,
 } from "@settle/domain";
 import type {
   AddressOwner,
@@ -36,11 +37,7 @@ export const DEPOSIT_RETRY_MS = 30_000;
 /** A transaction the chain still does not know this long after its first hint is dropped. */
 export const NOT_FOUND_GRACE_MS = 30 * 60_000;
 const SERIAL_ATTEMPTS = 8;
-/**
- * One cent. A credit below it (dust) is still posted, since the ledger must equal the chain, but it
- * is not a payment to tell anyone about: no intent match, no receipt, no notification, no activity.
- */
-export const RECEIPT_MIN_MICROS = 10_000n;
+export { RECEIPT_MIN_MICROS };
 const CHAINS: ReadonlySet<string> = new Set<Chain>(["base", "ethereum", "bsc", "solana"]);
 
 /** Says where to look, never what to credit. `firstSeenAt` is when any source first reported the transaction. */

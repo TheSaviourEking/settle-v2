@@ -101,7 +101,8 @@ export const DEFAULTS = {
 export type Action =
   | { do: "complete" }
   | { do: "defer"; delayMs: number }
-  | { do: "fail"; error: string; maxAttempts: number };
+  /** `retryInMs`: wait this long instead of the outbox's own backoff (seconds, doubling, at most 15 minutes). */
+  | { do: "fail"; error: string; maxAttempts: number; retryInMs?: number };
 
 export const complete: Action = { do: "complete" };
 export const failWith = (error: string, maxAttempts: number): Action => ({ do: "fail", error, maxAttempts });

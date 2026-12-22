@@ -6,8 +6,27 @@ import type { JournalKind } from "@settle/contracts";
 import { lagosDayStart } from "./limits.js";
 
 const HOUR_MS = 3_600_000;
-/** Statements are sent from this hour, Lagos time, on the 1st. */
+/** Statements are sent from this hour, Lagos time, on the 1st, */
 export const STATEMENT_SEND_HOUR = 8;
+/** to the end of this day of the month, Lagos time. After it, that month's email is not sent at all. */
+export const STATEMENT_SEND_LAST_DAY = 7;
+
+/**
+ * One cent. A credit below it (dust) is still posted, since the ledger must equal the chain, but it
+ * is not a payment to tell anyone about: no intent match, no receipt, no notification, no activity.
+ */
+export const RECEIPT_MIN_MICROS = 10_000n;
+
+/** A statement that cannot be built. The message and `kind` say what was wrong and never an amount. */
+export class StatementError extends Error {
+  constructor(
+    readonly kind: "unknown_entry" | "unplaced_entry" | "does_not_reconcile",
+    message: string,
+  ) {
+    super(message);
+    this.name = "StatementError";
+  }
+}
 
 export type MonthRange = { month: string; start: Date; end: Date };
 
@@ -35,11 +54,21 @@ export function statementMonth(month: string, accountCreatedAt: Date, now: Date)
   return range;
 }
 
-/** The month whose statements are to be sent now: the one just ended, from 08:00 Lagos on the 1st. Null before then. */
+/** The instant `month`'s email can no longer be sent: the end of the 7th, Lagos time, after it. */
+export function statementSendEnds(month: string): Date | null {
+  const range = lagosMonth(month);
+  return range && new Date(range.end.getTime() + STATEMENT_SEND_LAST_DAY * 24 * HOUR_MS);
+}
+
+/**
+ * The month whose statements are to be sent now: the one just ended, from 08:00 Lagos on the 1st to the end of the 7th.
+ * Null at any other time.
+ */
 export function statementDue(now: Date): string | null {
   const current = lagosMonth(lagosMonthOf(now));
   if (!current || now.getTime() < current.start.getTime() + STATEMENT_SEND_HOUR * HOUR_MS) return null;
-  return lagosMonthOf(new Date(current.start.getTime() - 1));
+  const ended = lagosMonthOf(new Date(current.start.getTime() - 1));
+  return now.getTime() < (statementSendEnds(ended)?.getTime() ?? 0) ? ended : null;
 }
 
 /** One journal entry as it touched one person. */
@@ -53,9 +82,9 @@ export type StatementMovement = {
   transferKind: "send" | "withdraw" | null;
   /**
    * For a deposit: whether another person on Settle sent it, and the cash-out it is the money back of (with that
-   * cash-out's amount), if it is one.
+   * cash-out's amount), if it is one. `leftBefore`: that cash-out's money left before this month began.
    */
-  deposit: { fromPerson: boolean; refundOf: { payoutId: string; amount: bigint } | null } | null;
+  deposit: { fromPerson: boolean; refundOf: { payoutId: string; amount: bigint; leftBefore: boolean } | null } | null;
 };
 
 /** Micro-USD. Every row but `adjustments` and `broughtOver` is a magnitude; those two are signed. */
@@ -66,6 +95,8 @@ export type Statement = {
   cashedOut: bigint;
   /** Money back from a cash-out that left the account in an earlier month. */
   cashOutReturned: bigint;
+  /** Money back before its cash-out is in the books as sent: the month it leaves is a later one. */
+  cashOutReturnedLater: bigint;
   sent: bigint;
   withdrawn: bigint;
   networkFees: bigint;
@@ -89,6 +120,7 @@ export function statementOf(opening: bigint, movements: readonly StatementMoveme
     receivedFromPeople: 0n,
     cashedOut: 0n,
     cashOutReturned: 0n,
+    cashOutReturnedLater: 0n,
     sent: 0n,
     withdrawn: 0n,
     networkFees: 0n,
@@ -98,13 +130,14 @@ export function statementOf(opening: bigint, movements: readonly StatementMoveme
   };
   // The cash-outs whose money left this month: money back from one of these nets off "Cashed out".
   const left = new Set(movements.filter((m) => CASH_OUT_LEFT.has(m.kind)).map((m) => m.payoutId));
+  // Dust is money in, but not a payment to count.
   const paid = (amount: bigint): void => {
-    s.paidIn = { count: s.paidIn.count + 1, total: s.paidIn.total + amount };
+    s.paidIn = { count: s.paidIn.count + (amount >= RECEIPT_MIN_MICROS ? 1 : 0), total: s.paidIn.total + amount };
   };
   for (const m of movements) {
     s.closing += m.net;
     const unplaced = (): never => {
-      throw new Error(`statement: cannot place a ${m.kind} entry of ${m.net}`);
+      throw new StatementError("unplaced_entry", `statement: cannot place a ${m.kind} entry`);
     };
     switch (m.kind) {
       case "deposit": {
@@ -113,7 +146,8 @@ export function statementOf(opening: bigint, movements: readonly StatementMoveme
         if (refund) {
           const back = m.net < refund.amount ? m.net : refund.amount;
           if (left.has(refund.payoutId)) s.cashedOut -= back;
-          else s.cashOutReturned += back;
+          else if (refund.leftBefore) s.cashOutReturned += back;
+          else s.cashOutReturnedLater += back;
           if (m.net > back) paid(m.net - back);
         } else if (m.deposit?.fromPerson) s.receivedFromPeople += m.net;
         else paid(m.net);
@@ -150,7 +184,7 @@ export function statementOf(opening: bigint, movements: readonly StatementMoveme
         break;
       default: {
         const unknown: never = m.kind;
-        throw new Error(`statement: unknown entry kind ${String(unknown)}`);
+        throw new StatementError("unknown_entry", `statement: unknown entry kind ${String(unknown)}`);
       }
     }
   }
@@ -163,6 +197,7 @@ const signedRows = (s: Statement): bigint[] => [
   s.receivedFromPeople,
   -s.cashedOut,
   s.cashOutReturned,
+  s.cashOutReturnedLater,
   -s.sent,
   -s.withdrawn,
   -s.networkFees,
@@ -174,6 +209,17 @@ const signedRows = (s: Statement): bigint[] => [
 export function statementTotals(s: Statement): { in: bigint; out: bigint } {
   const rows = signedRows(s);
   return { in: rows.reduce((t, v) => (v > 0n ? t + v : t), 0n), out: rows.reduce((t, v) => (v < 0n ? t - v : t), 0n) };
+}
+
+/**
+ * Two checks before anything is shown: the walk over the entries ends where the ledger does, and so does opening plus
+ * the rows' money in minus money out.
+ */
+export function assertReconciles(s: Statement, ledgerClosing: bigint): void {
+  const totals = statementTotals(s);
+  if (s.closing !== ledgerClosing || s.opening + totals.in - totals.out !== ledgerClosing) {
+    throw new StatementError("does_not_reconcile", "statement: does not reconcile");
+  }
 }
 
 const CENT = 10_000n;
@@ -198,13 +244,14 @@ export function wholeCents(s: Statement): Statement {
     shown[i] = (shown[i] ?? 0n) + CENT;
     spare -= CENT;
   }
-  const [paidIn = 0n, people = 0n, cashedOut = 0n, returned = 0n, sent = 0n, withdrawn = 0n, fees = 0n, brought = 0n, adjustments = 0n] = shown;
+  const [paidIn = 0n, people = 0n, cashedOut = 0n, returned = 0n, returnedLater = 0n, sent = 0n, withdrawn = 0n, fees = 0n, brought = 0n, adjustments = 0n] = shown;
   return {
     opening,
     paidIn: { count: s.paidIn.count, total: paidIn },
     receivedFromPeople: people,
     cashedOut: -cashedOut,
     cashOutReturned: returned,
+    cashOutReturnedLater: returnedLater,
     sent: -sent,
     withdrawn: -withdrawn,
     networkFees: -fees,
@@ -213,3 +260,6 @@ export function wholeCents(s: Statement): Statement {
     closing,
   };
 }
+
+/** Whether any row, as shown in whole cents, is more than nothing. A month where none is gets no email. */
+export const hasMovement = (s: Statement): boolean => signedRows(wholeCents(s)).some((v) => v !== 0n);

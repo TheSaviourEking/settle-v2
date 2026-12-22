@@ -1,6 +1,7 @@
-import { newId, renderNotification } from "@settle/contracts";
+import { newId, renderNotification, usd } from "@settle/contracts";
+import { depositEntry } from "@settle/domain";
 import type { OutboxMessage } from "@settle/persistence";
-import { depositAt } from "@settle/persistence/testing";
+import { depositAt, journalAt } from "@settle/persistence/testing";
 import type { Notifier } from "@settle/ports";
 import { describe, expect, it } from "vitest";
 import { useWorker } from "../testing/harness.js";
@@ -34,7 +35,8 @@ describe("notify.statement", () => {
     expect(sent[0]).toMatchObject({ channel: "email", to: EMAIL });
     const r = renderNotification("monthly_statement", sent[0]?.data ?? {}, ORIGINS);
     expect(r.subject).toBe("Your October statement");
-    expect(r.html).toContain("$12.50 in, $0.00 out. Closing balance $12.50.");
+    expect(r.html).toContain("$12.50 in, $0.00 out.");
+    expect(r.text).not.toMatch(/closing|opening/i);
     expect(r.text).toContain(`${ORIGINS.app}/statements/2026-10`);
     expect(JSON.stringify(h.logs)).not.toContain(EMAIL);
     expect(JSON.stringify(h.logs)).not.toContain("12.50");
@@ -65,16 +67,61 @@ describe("notify.statement", () => {
     expect((await sentNow()).length).toBe(before);
   });
 
+  it("handled after the 7th it is not sent, though it was queued in time", async () => {
+    const userId = await ada();
+    const before = (await sentNow()).length;
+    h.logs.length = 0;
+    const late = deps({ clock: { now: () => new Date("2026-11-07T23:00:00.000Z") } });
+    expect(await notifyStatement(late, msg({ userId, month: "2026-10" }))).toEqual({ do: "complete" });
+    expect(h.logs).toContainEqual({ event: "outbox.notify_skipped", topic: "notify.statement", key: "k", reason: "too_late" });
+    expect((await sentNow()).length).toBe(before);
+  });
+
+  it("a statement that cannot be built is dead-lettered at once and alerts, without an amount", async () => {
+    const userId = await ada();
+    // A move between available and reserved that changes the person's money: no row can hold it.
+    const bad = depositEntry({ userId, provider: "fake", providerAccountId: userId, asset: "USDC", chain: "base", txHash: `0x${"ab".repeat(32)}`, logIndex: 0, amount: usd(7_770_000n) });
+    await journalAt(h.t.owner, "2026-10-06T10:00:00Z", { ...bad, kind: "payout_reserve" });
+    h.logs.length = 0;
+    expect(await notifyStatement(deps(), msg({ userId, month: "2026-10" }))).toEqual({ do: "fail", error: "statement could not be built: unplaced_entry", maxAttempts: 1 });
+    expect(h.logs).toEqual([{ event: "statement.build_failed", userId, month: "2026-10", kind: "unplaced_entry" }]);
+    // Nobody to build it for, or a month not yet ended, is the same kind of fault.
+    h.logs.length = 0;
+    expect(await notifyStatement(deps(), msg({ userId, month: "2026-11" }))).toMatchObject({ do: "fail", maxAttempts: 1 });
+    expect(h.logs).toEqual([{ event: "statement.build_failed", userId, month: "2026-11", kind: "no_statement" }]);
+  });
+
+  it("retries a failed send over hours, and never past the send window", async () => {
+    const userId = await ada();
+    const unknown: Notifier = { send: async () => ({ kind: "unknown", evidence: "timeout" }) };
+    const at = (now: string, attempts: number) =>
+      notifyStatement(deps({ notifier: unknown, clock: { now: () => new Date(now) } }), { ...msg({ userId, month: "2026-10" }), attempts });
+    const waits: number[] = [];
+    for (let attempts = 0; attempts < 5; attempts++) {
+      const action = await at("2026-11-01T07:00:00Z", attempts);
+      expect(action).toMatchObject({ do: "fail", maxAttempts: 6 });
+      waits.push((action.do === "fail" && action.retryInMs) || 0);
+    }
+    expect(waits.map((ms) => ms / 60_000)).toEqual([5, 30, 120, 240, 480]);
+    // The last one is the last.
+    expect(await at("2026-11-01T07:00:00Z", 5)).toEqual({ do: "fail", error: "notifier outcome unknown", maxAttempts: 6 });
+    // A retry that would land on or after the 8th is not scheduled: the message is dead now.
+    expect(await at("2026-11-07T21:30:00Z", 2)).toEqual({ do: "fail", error: "notifier outcome unknown", maxAttempts: 3 });
+    expect(await at("2026-11-07T21:30:00Z", 1)).toMatchObject({ do: "fail", maxAttempts: 6, retryInMs: 30 * 60_000 });
+    // A send that throws is retried the same way.
+    const throwing: Notifier = { send: async () => Promise.reject(new Error("socket ada.private@example.com")) };
+    expect(await notifyStatement(deps({ notifier: throwing }), msg({ userId, month: "2026-10" }))).toEqual({ do: "fail", error: "statement email failed: Error", maxAttempts: 6, retryInMs: 300_000 });
+  });
+
   it("retries an unknown outcome, drops a refusal, and dead-letters what it cannot read", async () => {
     const userId = await ada();
     const answering = (kind: "unknown" | "rejected"): Notifier => ({ send: async () => (kind === "unknown" ? { kind, evidence: "timeout" } : { kind, code: "BAD", message: "refused" }) });
-    expect(await notifyStatement(deps({ notifier: answering("unknown") }), msg({ userId, month: "2026-10" }))).toMatchObject({ do: "fail", maxAttempts: 5 });
+    expect(await notifyStatement(deps({ notifier: answering("unknown") }), msg({ userId, month: "2026-10" }))).toMatchObject({ do: "fail", maxAttempts: 6 });
     expect(await notifyStatement(deps({ notifier: answering("rejected") }), msg({ userId, month: "2026-10" }))).toEqual({ do: "complete" });
     for (const bad of [null, {}, { userId }, { userId: "x", month: "2026-10" }, { userId, month: "October" }]) {
       expect(await notifyStatement(deps(), msg(bad))).toMatchObject({ do: "fail", maxAttempts: 1 });
     }
-    // Not yet ended, or nobody: there is no statement to send.
-    expect(await notifyStatement(deps(), msg({ userId, month: "2026-11" }))).toMatchObject({ do: "fail", maxAttempts: 1 });
+    // Nobody: nothing to send.
     expect(await notifyStatement(deps(), msg({ userId: newId(), month: "2026-10" }))).toEqual({ do: "complete" });
   });
 });

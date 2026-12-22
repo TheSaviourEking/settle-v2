@@ -5,7 +5,6 @@ const ORIGINS = { app: "https://app.settle.test", site: "https://settle.test" };
 /** The design's October. */
 const OCTOBER: Record<string, string> = {
   month: "2026-10",
-  opening: "1,423.50",
   paidIn: "2,940.00",
   paidCount: "9",
   people: "300.00",
@@ -18,7 +17,6 @@ const OCTOBER: Record<string, string> = {
   adjustment: "",
   in: "3,240.00",
   out: "2,815.05",
-  closing: "1,848.45",
 };
 const render = (data: Record<string, string>) => renderNotification("monthly_statement", data, ORIGINS);
 const pre = (html: string): string => /<span style="display:none">([^<]*)<\/span>/.exec(html)?.[1] ?? "";
@@ -27,23 +25,21 @@ describe("monthly_statement", () => {
   it("has the subject, the preview line and one button to the month's page", () => {
     const r = render(OCTOBER);
     expect(r.subject).toBe("Your October statement");
-    expect(pre(r.html)).toBe("$3,240.00 in, $2,815.05 out. Closing balance $1,848.45.");
+    expect(pre(r.html)).toBe("$3,240.00 in, $2,815.05 out.");
     expect(r.text).toContain("Open statement: https://app.settle.test/statements/2026-10");
     expect(r.html.match(/class="btn"/g)).toHaveLength(1);
     expect(r.sms).toBe("");
   });
 
-  it("lists the rows that moved, opening to closing, and says why it was sent", () => {
+  it("lists the rows that moved, and says why it was sent", () => {
     const r = render(OCTOBER);
     expect(r.text).toContain(
       [
-        "Opening balance, 1 Oct: $1,423.50",
         "Paid to you, 9 payments: +$2,940.00",
         "From people on Settle: +$300.00",
         "Cashed out: −$2,500.00",
         "Sent to people: −$314.80",
         "Network fees: −$0.25",
-        "Closing balance, 31 Oct: $1,848.45",
       ].join("\n"),
     );
     expect(r.text).toContain("Cash-out fees come out of the naira you receive, so they aren't in this list.");
@@ -59,13 +55,13 @@ describe("monthly_statement", () => {
     expect(render({ ...OCTOBER, adjustment: "−4.00" }).text).toContain("Adjustment, made by Settle: −$4.00");
   });
 
-  it("knows the length of the month, and a balance below nothing", () => {
-    const r = render({ ...OCTOBER, month: "2028-02", closing: "−5.00" });
-    expect(r.subject).toBe("Your February statement");
-    expect(r.text).toContain("Closing balance, 29 Feb: −$5.00");
-    expect(r.text).toContain("−$5.00");
-    expect(pre(r.html)).toContain("Closing balance −$5.00.");
-    expect(render({ ...OCTOBER, month: "2026-12" }).text).toContain("Closing balance, 31 Dec");
+  it("never shows a balance, even if one is handed to it", () => {
+    const r = render({ ...OCTOBER, opening: "1,423.50", closing: "1,848.45" });
+    for (const part of [r.subject, pre(r.html), r.html, r.text]) {
+      expect(part).not.toMatch(/balance,? (1|31|\$)|opening|closing/i);
+      expect(part).not.toMatch(/1,423\.50|1,848/);
+    }
+    expect(r.text).toContain("October 2026");
   });
 
   it("with amounts hidden, no amount is anywhere in it", () => {

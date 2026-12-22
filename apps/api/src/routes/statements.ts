@@ -12,6 +12,7 @@ const wire = (s: Statement) => ({
   receivedFromPeople: s.receivedFromPeople.toString(),
   cashedOut: s.cashedOut.toString(),
   cashOutReturned: s.cashOutReturned.toString(),
+  cashOutReturnedLater: s.cashOutReturnedLater.toString(),
   sent: s.sent.toString(),
   withdrawn: s.withdrawn.toString(),
   networkFees: s.networkFees.toString(),

@@ -1,6 +1,6 @@
 /** The monthly statement: the page's figures, the loop that queues the emails, and what one email says. */
 import { formatUsd, usd } from "@settle/contracts";
-import { statementDue, statementMonth, statementOf, statementTotals, wholeCents, lagosMonth, type Statement } from "@settle/domain";
+import { assertReconciles, hasMovement, lagosMonth, statementDue, statementMonth, statementOf, statementTotals, wholeCents, type Statement } from "@settle/domain";
 import type { Clock, Repos, UnitOfWork } from "@settle/ports";
 import { prefsOf } from "../notify/prefs.js";
 import { NOTIFY_STATEMENT } from "./queue.js";
@@ -13,7 +13,7 @@ const STATEMENT_BATCH_GAP_MS = 60_000;
 
 /**
  * One person's statement for `month` ("2026-10"), in micro-USD from the ledger; null when there is none: not a month,
- * not yet ended, or before the account existed. Throws if its rows do not reach the ledger's own closing balance.
+ * not yet ended, or before the account existed. Throws `StatementError` if it cannot be built to match the ledger.
  */
 export async function statementFor(r: Repos, userId: string, month: string, now: Date): Promise<Statement | null> {
   const createdAt = await r.statements.accountCreatedAt(userId);
@@ -21,14 +21,15 @@ export async function statementFor(r: Repos, userId: string, month: string, now:
   if (!range) return null;
   const opening = await r.statements.balanceBefore(userId, range.start);
   const statement = statementOf(opening, await r.statements.entries(userId, range.start, range.end));
-  if ((await r.statements.balanceBefore(userId, range.end)) !== statement.closing) throw new Error(`statement ${month} does not reconcile for ${userId}`);
+  assertReconciles(statement, await r.statements.balanceBefore(userId, range.end));
   return statement;
 }
 
 /**
- * One pass of the statement loop. From 08:00 Lagos on the 1st (or whenever a worker is next up), queues the email of
- * the month just ended for up to 200 people a minute, one message each by its outbox key. Once a pass finds no more,
- * the month is finished: someone who switches statements on later is not sent an old one. Returns how many it queued.
+ * One pass of the statement loop. From 08:00 Lagos on the 1st to the end of the 7th, queues the email of the month
+ * just ended for up to 200 people a minute, one message each by its outbox key; a worker that was down catches up only
+ * inside those days. Once a pass finds no more, the month is finished: someone who switches statements on later is not
+ * sent an old one. Returns how many it queued.
  */
 export async function queueStatements(deps: { uow: UnitOfWork; clock: Clock }): Promise<number> {
   const now = deps.clock.now();
@@ -55,20 +56,26 @@ const signed = (micros: bigint): string => `${micros < 0n ? "\u2212" : "+"}${bar
 
 export type StatementNotice =
   | { send: true; to: string; data: Record<string, string> }
-  | { send: false; reason: "turned_off" | "no_email" | "no_statement" };
+  | { send: false; reason: "too_late" | "turned_off" | "no_email" | "no_statement" | "nothing_moved" };
 
 /**
  * What the email says, read when it is sent: the switch, the address and the figures. With "hide amounts" on, no
  * figure leaves at all, so none can reach a subject, a preview line or a lock screen; the page has them.
  */
 export async function statementNotice(deps: { uow: UnitOfWork; clock: Clock }, userId: string, month: string): Promise<StatementNotice> {
+  const now = deps.clock.now();
+  // Queued inside the send window, handled after it: the month is old news, and stays unsent.
+  const range = lagosMonth(month);
+  if (range && range.end.getTime() <= now.getTime() && statementDue(now) !== month) return { send: false, reason: "too_late" };
   return deps.uow.run(async (r): Promise<StatementNotice> => {
     const prefs = await prefsOf(r, userId);
     if (!prefs.statement) return { send: false, reason: "turned_off" };
     const email = (await r.accounts.contactsOf(userId)).find((c) => c.kind === "email");
     if (!email) return { send: false, reason: "no_email" };
-    const exact = await statementFor(r, userId, month, deps.clock.now());
+    const exact = await statementFor(r, userId, month, now);
     if (!exact) return { send: false, reason: "no_statement" };
+    // Dust only, or a cash-out sent and refunded: every row would read nothing.
+    if (!hasMovement(exact)) return { send: false, reason: "nothing_moved" };
     if (prefs.hideAmounts) return { send: true, to: email.value, data: { month, hideAmounts: "true" } };
     const s = wholeCents(exact);
     const totals = statementTotals(s);
@@ -77,12 +84,11 @@ export async function statementNotice(deps: { uow: UnitOfWork; clock: Clock }, u
       to: email.value,
       data: {
         month,
-        opening: s.opening < 0n ? `\u2212${bare(s.opening)}` : bare(s.opening),
         paidIn: moved(s.paidIn.total),
         paidCount: String(s.paidIn.count),
         people: moved(s.receivedFromPeople),
         cashedOut: moved(s.cashedOut),
-        returned: moved(s.cashOutReturned),
+        returned: moved(s.cashOutReturned + s.cashOutReturnedLater),
         sent: moved(s.sent),
         withdrawn: moved(s.withdrawn),
         fees: moved(s.networkFees),
@@ -91,7 +97,6 @@ export async function statementNotice(deps: { uow: UnitOfWork; clock: Clock }, u
         adjustment: s.adjustments === null ? "" : signed(s.adjustments),
         in: bare(totals.in),
         out: bare(totals.out),
-        closing: s.closing < 0n ? `\u2212${bare(s.closing)}` : bare(s.closing),
       },
     };
   });

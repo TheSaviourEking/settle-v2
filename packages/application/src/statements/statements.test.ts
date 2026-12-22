@@ -70,6 +70,7 @@ describe("statementFor", () => {
       receivedFromPeople: 300n * M,
       cashedOut: 2_500n * M,
       cashOutReturned: 0n,
+      cashOutReturnedLater: 0n,
       sent: 314_800_000n,
       withdrawn: 0n,
       networkFees: 250_000n,
@@ -138,6 +139,19 @@ describe("statementFor", () => {
     expect(await read(ada, "2026-11")).toMatchObject({ cashedOut: 0n, cashOutReturned: 100n * M, paidIn: { count: 0, total: 0n }, closing: 500n * M });
   });
 
+  it("money back before its cash-out is posted: from a later month, and out in the month it leaves", async () => {
+    await paid("2026-09-01T10:00:00Z", ada, 500n);
+    const po = await payoutRow(t.owner, ada, 100n * M);
+    const p = { payoutId: po, userId: ada, amount: usd(100n * M) };
+    await post("2026-10-30T10:00:00Z", payoutReleaseEntry(p));
+    await paid("2026-10-31T10:00:00Z", ada, 100n, { payoutId: po });
+    expect(await read(ada, "2026-10")).toMatchObject({ cashOutReturned: 0n, cashOutReturnedLater: 100n * M, cashedOut: 0n, closing: 600n * M });
+    await post("2026-11-02T10:00:00Z", payoutLateSentEntry({ ...p, holderKey: HOLDER }));
+    // October's totals do not move; November has the money leaving.
+    expect(await read(ada, "2026-10")).toMatchObject({ cashOutReturned: 0n, cashOutReturnedLater: 100n * M, closing: 600n * M });
+    expect(await read(ada, "2026-11")).toMatchObject({ opening: 600n * M, cashedOut: 100n * M, cashOutReturnedLater: 0n, closing: 500n * M });
+  });
+
   it("is one person's money only", async () => {
     await october(ada);
     await paid("2026-10-02T10:00:00Z", bob, 7n);
@@ -157,6 +171,7 @@ describe("statementFor", () => {
     const next = (n: number): number => (seed = (seed * 1664525 + 1013904223) % 2 ** 32) % n;
     const months = ["2026-08", "2026-09", "2026-10", "2026-11"];
     const at = (m: number): string => `${months[m]}-${String(1 + next(27)).padStart(2, "0")}T12:00:00Z`;
+    let withdrawals = 0;
     for (let i = 0; i < 60; i++) {
       const m = next(4);
       const later = Math.min(3, m + next(2));
@@ -170,13 +185,17 @@ describe("statementFor", () => {
         await post(at(m), payoutReserveEntry(p));
         await post(at(later), next(2) === 0 ? payoutReleaseEntry(p) : payoutCompleteEntry({ ...p, holderKey: HOLDER, feeUsd: usd(0n) }));
       } else if (what === 3) {
-        const tr = await transferRow(t.owner, ada, next(2) === 0 ? "send" : "withdraw", bob).catch(() => transferRow(t.owner, ada, "send", bob));
+        const send = next(2) === 0;
+        if (!send) withdrawals++;
+        const tr = send ? await transferRow(t.owner, ada, "send", bob) : await transferRow(t.owner, ada, "withdraw");
         const base = { transferId: tr, userId: ada, holderKey: HOLDER };
         await post(at(m), transferReserveEntry({ transferId: tr, userId: ada, amount: usd(amount), buffer: usd(300_000n) }));
         await post(at(later), transferSentEntry({ ...base, amount: usd(amount) }));
         await post(at(3), transferCompleteEntry({ ...base, buffer: usd(300_000n), actualFee: usd(BigInt(1 + next(400_000))) }));
       } else await post(at(m), adjustmentEntry({ template: next(2) === 0 ? "credit_user" : "debit_user", userId: ada, holderKey: HOLDER, amount: usd(amount) }, newId()));
     }
+    expect(withdrawals).toBeGreaterThan(0);
+    let withdrawn = 0n;
     let opening = 0n;
     for (const month of months) {
       const s = await read(ada, month);
@@ -190,7 +209,9 @@ describe("statementFor", () => {
           and e.created_at < ((${`${month}-01`}::date + interval '1 month')::timestamp at time zone 'Africa/Lagos')`;
       expect(s.closing).toBe(BigInt(row?.sum ?? "x"));
       opening = s.closing;
+      withdrawn += s.withdrawn;
     }
+    expect(withdrawn).toBeGreaterThan(0n);
   });
 });
 
@@ -216,8 +237,16 @@ describe("queueStatements", () => {
   it("catches up after downtime, for the month just ended only", async () => {
     await paid("2026-09-03T10:00:00Z", bob, 5n);
     await paid("2026-10-03T10:00:00Z", ada, 5n);
-    expect(await queue(new Date("2026-11-19T12:00:00Z"))).toBe(1);
+    expect(await queue(new Date("2026-11-05T12:00:00Z"))).toBe(1);
     expect((await queued()).map((q) => q.key)).toEqual([`statement:${ada}:2026-10`]);
+  });
+
+  it("queues to the end of the 7th, Lagos time, and nothing from the 8th", async () => {
+    await october(ada);
+    expect(await queue(new Date("2026-11-07T23:00:00.000Z"))).toBe(0);
+    expect(await queue(new Date("2026-11-20T12:00:00Z"))).toBe(0);
+    expect(await queued()).toEqual([]);
+    expect(await queue(new Date("2026-11-07T22:59:59.999Z"))).toBe(1);
   });
 
   it("nobody with no movement, no email or the switch off; a released cash-out is no movement", async () => {
@@ -236,7 +265,7 @@ describe("queueStatements", () => {
     expect(await read(off, "2026-10")).toMatchObject({ closing: 5n * M });
     // The month is finished: switching on later does not send it.
     await t.uow.run((r) => r.accounts.setNotificationPrefs(off, { statement: true }, NOW));
-    expect(await queue(new Date("2026-11-20T00:00:00Z"))).toBe(0);
+    expect(await queue(new Date("2026-11-06T00:00:00Z"))).toBe(0);
   });
 
   it("queues 200 a minute, also with two workers", async () => {
@@ -260,7 +289,7 @@ describe("queueStatements", () => {
 });
 
 describe("statementNotice", () => {
-  const notice = (userId: string, month = "2026-10") => statementNotice({ uow: t.uow, clock: { now: () => NOW } }, userId, month);
+  const notice = (userId: string, month = "2026-10", now = FIRST) => statementNotice({ uow: t.uow, clock: { now: () => now } }, userId, month);
 
   it("gives the email its figures, to the person's own address", async () => {
     await october(ada);
@@ -269,7 +298,6 @@ describe("statementNotice", () => {
       to: "ada@example.com",
       data: {
         month: "2026-10",
-        opening: "1,423.50",
         paidIn: "2,940.00",
         paidCount: "9",
         people: "300.00",
@@ -282,9 +310,27 @@ describe("statementNotice", () => {
         adjustment: "",
         in: "3,240.00",
         out: "2,815.05",
-        closing: "1,848.45",
       },
     });
+  });
+
+  it("is too late from the 8th, however long ago it was queued", async () => {
+    await october(ada);
+    expect(await notice(ada, "2026-10", new Date("2026-11-07T22:59:59.999Z"))).toMatchObject({ send: true });
+    expect(await notice(ada, "2026-10", new Date("2026-11-07T23:00:00.000Z"))).toEqual({ send: false, reason: "too_late" });
+  });
+
+  it("has nothing to say about a month where every row is nothing: dust only, or a cash-out sent and refunded", async () => {
+    await depositAt(t.owner, "2026-10-02T10:00:00Z", { userId: ada, amount: 9_999n });
+    expect(await notice(ada)).toEqual({ send: false, reason: "nothing_moved" });
+    await paid("2026-09-01T10:00:00Z", bob, 500n);
+    const po = await payoutRow(t.owner, bob, 100n * M);
+    await post("2026-10-02T10:00:00Z", payoutReserveEntry({ payoutId: po, userId: bob, amount: usd(100n * M) }));
+    await post("2026-10-02T11:00:00Z", payoutSentEntry({ payoutId: po, userId: bob, holderKey: HOLDER, amount: usd(100n * M) }));
+    await paid("2026-10-03T10:00:00Z", bob, 100n, { payoutId: po });
+    expect(await notice(bob)).toEqual({ send: false, reason: "nothing_moved" });
+    // Both are still pages.
+    expect(await read(bob, "2026-10")).toMatchObject({ closing: 500n * M });
   });
 
   it("reads the switch and the address when sending", async () => {

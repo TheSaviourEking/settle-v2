@@ -16,6 +16,10 @@ import { transferCompleteEntry, transferReleaseEntry, transferReserveEntry, tran
 import {
   lagosMonth,
   lagosMonthOf,
+  assertReconciles,
+  hasMovement,
+  StatementError,
+  statementSendEnds,
   statementMonth,
   statementDue,
   statementOf,
@@ -51,6 +55,7 @@ const ZERO: Statement = {
   receivedFromPeople: 0n,
   cashedOut: 0n,
   cashOutReturned: 0n,
+  cashOutReturnedLater: 0n,
   sent: 0n,
   withdrawn: 0n,
   networkFees: 0n,
@@ -84,8 +89,17 @@ describe("Lagos months", () => {
     expect(statementDue(new Date("2026-11-01T06:59:59.999Z"))).toBeNull();
     expect(statementDue(new Date("2026-11-01T07:00:00.000Z"))).toBe("2026-10");
     // Down on the 1st: still the month just ended, and never an older one.
-    expect(statementDue(new Date("2026-11-19T12:00:00.000Z"))).toBe("2026-10");
+    expect(statementDue(new Date("2026-11-05T12:00:00.000Z"))).toBe("2026-10");
     expect(statementDue(new Date("2026-12-01T06:00:00.000Z"))).toBeNull();
+  });
+
+  it("is sent until the end of the 7th, Lagos time, and not from the 8th", () => {
+    expect(statementDue(new Date("2026-11-07T22:59:59.999Z"))).toBe("2026-10");
+    expect(statementDue(new Date("2026-11-07T23:00:00.000Z"))).toBeNull();
+    expect(statementDue(new Date("2026-11-19T12:00:00.000Z"))).toBeNull();
+    expect(statementSendEnds("2026-10")?.toISOString()).toBe("2026-11-07T23:00:00.000Z");
+    expect(statementSendEnds("2026-12")?.toISOString()).toBe("2027-01-07T23:00:00.000Z");
+    expect(statementSendEnds("october")).toBeNull();
   });
 
   it("only an ended month, from the account's first month on, has a statement", () => {
@@ -137,26 +151,49 @@ describe("statement rows", () => {
     const refunded = of(
       move(payoutReserveEntry(payout)),
       move(payoutSentEntry({ ...payout, holderKey: HOLDER })),
-      move(deposit(payout.amount), { deposit: { fromPerson: false, refundOf: { payoutId: "po1", amount: payout.amount } } }),
+      move(deposit(payout.amount), { deposit: { fromPerson: false, refundOf: { payoutId: "po1", amount: payout.amount, leftBefore: false } } }),
     );
     expect(refunded).toEqual(ZERO);
     const late = of(
       move(payoutReleaseEntry(payout)),
       move(payoutLateSentEntry({ ...payout, holderKey: HOLDER })),
-      move(deposit(payout.amount), { deposit: { fromPerson: false, refundOf: { payoutId: "po1", amount: payout.amount } } }),
+      move(deposit(payout.amount), { deposit: { fromPerson: false, refundOf: { payoutId: "po1", amount: payout.amount, leftBefore: false } } }),
     );
     expect(late).toEqual(ZERO);
   });
 
   it("money back from a cash-out that left in an earlier month has its own row, never a negative cash-out", () => {
-    const s = statementOf(0n, [move(deposit(payout.amount), { deposit: { fromPerson: false, refundOf: { payoutId: "po1", amount: payout.amount } } })]);
+    const s = statementOf(0n, [move(deposit(payout.amount), { deposit: { fromPerson: false, refundOf: { payoutId: "po1", amount: payout.amount, leftBefore: true } } })]);
     expect(s).toEqual({ ...ZERO, cashOutReturned: 100_000_000n, closing: 100_000_000n });
+  });
+
+  it("money back before its cash-out is posted is from a later month, not an earlier one", () => {
+    const s = of(move(deposit(payout.amount), { deposit: { fromPerson: false, refundOf: { payoutId: "po1", amount: payout.amount, leftBefore: false } } }));
+    expect(s).toEqual({ ...ZERO, cashOutReturnedLater: 100_000_000n, closing: 100_000_000n });
+    expect(statementTotals(s)).toEqual({ in: 100_000_000n, out: 0n });
+  });
+
+  it("a payment under a cent is in the total and is not counted as a payment", () => {
+    expect(of(move(deposit(9_999n))).paidIn).toEqual({ count: 0, total: 9_999n });
+    expect(of(move(deposit(10_000n))).paidIn).toEqual({ count: 1, total: 10_000n });
+    expect(of(move(deposit(9_999n)), move(deposit(400_000_000n, 1))).paidIn).toEqual({ count: 1, total: 400_009_999n });
+  });
+
+  it("a month with nothing to show: dust only, or a cash-out sent and refunded in it", () => {
+    expect(hasMovement(of(move(deposit(9_999n))))).toBe(false);
+    const roundTrip = of(
+      move(payoutSentEntry({ ...payout, holderKey: HOLDER })),
+      move(deposit(payout.amount), { deposit: { fromPerson: false, refundOf: { payoutId: "po1", amount: payout.amount, leftBefore: false } } }),
+    );
+    expect(hasMovement(roundTrip)).toBe(false);
+    expect(hasMovement(of(move(deposit(10_000n))))).toBe(true);
+    expect(hasMovement(ZERO)).toBe(false);
   });
 
   it("a refund larger than its cash-out: the rest is money paid in", () => {
     const s = of(
       move(payoutSentEntry({ ...payout, holderKey: HOLDER })),
-      move(deposit(130_000_000n), { deposit: { fromPerson: false, refundOf: { payoutId: "po1", amount: payout.amount } } }),
+      move(deposit(130_000_000n), { deposit: { fromPerson: false, refundOf: { payoutId: "po1", amount: payout.amount, leftBefore: false } } }),
     );
     expect(s).toEqual({ ...ZERO, paidIn: { count: 1, total: 30_000_000n }, closing: 30_000_000n });
   });
@@ -173,6 +210,27 @@ describe("statement rows", () => {
     expect(of(move(adjustmentEntry({ template: "fee_wallet_sweep", amount: usd(1n) }, "a3"))).adjustments).toBeNull();
   });
 
+  it("must reconcile with the ledger, and opening plus the rows must reach the closing balance", () => {
+    const s = of(move(deposit(400_000_000n)));
+    expect(() => assertReconciles(s, 400_000_000n)).not.toThrow();
+    for (const [tampered, ledger] of [[s, 399_000_000n], [{ ...s, paidIn: { count: 1, total: 1n } }, 400_000_000n]] as const) {
+      expect(() => assertReconciles(tampered, ledger)).toThrow(StatementError);
+      expect(() => assertReconciles(tampered, ledger)).toThrow(/^statement: does not reconcile$/);
+    }
+  });
+
+  it("an error names the kind of entry and no amount", () => {
+    let thrown: unknown;
+    try {
+      of({ ...move(payoutReserveEntry(payout)), net: 123_456_789n });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(StatementError);
+    expect((thrown as StatementError).kind).toBe("unplaced_entry");
+    expect((thrown as Error).message).not.toMatch(/\d{3}/);
+  });
+
   it("refuses an entry it cannot place rather than showing wrong numbers", () => {
     expect(() => of({ kind: "mystery" as never, net: 1n, payoutId: null, transferKind: null, deposit: null })).toThrow(/mystery/);
     expect(() => of({ ...move(payoutReserveEntry(payout)), net: 1n })).toThrow(/payout_reserve/);
@@ -182,14 +240,16 @@ describe("statement rows", () => {
 
 /** One thing that can happen to the person's money; some need an earlier month to have started them. */
 const happening = fc.record({
-  what: fc.constantFrom("paid", "person", "cash_done", "cash_released", "cash_returned", "cash_late", "send", "withdraw", "send_failed", "credit", "debit"),
+  what: fc.constantFrom("paid", "dust", "person", "cash_done", "cash_released", "cash_returned", "refund_first", "refund_larger", "cash_late", "send", "withdraw", "send_failed", "credit", "debit"),
   amount: fc.bigInt({ min: 1n, max: 10_000_000_000n }),
+  /** A payment under a cent. */
+  dust: fc.bigInt({ min: 1n, max: 9_999n }),
   fee: fc.bigInt({ min: 0n, max: 400_000n }),
   /** Which of the three months each step lands in. */
   months: fc.array(fc.integer({ min: 0, max: 2 }), { minLength: 3, maxLength: 3 }),
 });
 
-function journalOf(list: Array<{ what: string; amount: bigint; fee: bigint; months: number[] }>): StatementMovement[][] {
+function journalOf(list: Array<{ what: string; amount: bigint; dust: bigint; fee: bigint; months: number[] }>): StatementMovement[][] {
   const months: StatementMovement[][] = [[], [], []];
   list.forEach((h, i) => {
     const [a, b, c] = [...h.months].sort() as [number, number, number];
@@ -198,8 +258,10 @@ function journalOf(list: Array<{ what: string; amount: bigint; fee: bigint; mont
     const p = { payoutId: id, userId: U, amount };
     const t = { transferId: id, userId: U, amount, buffer: usd(300_000n) };
     const put = (month: number, d: JournalDraft, over?: Partial<StatementMovement>) => months[month]?.push(move(d, over));
-    const refund = { deposit: { fromPerson: false, refundOf: { payoutId: id, amount: h.amount } } };
+    /** Money back in month `at` from the cash-out that left in month `gone`. */
+    const refund = (at: number, gone: number) => ({ deposit: { fromPerson: false, refundOf: { payoutId: id, amount: h.amount, leftBefore: gone < at } } });
     if (h.what === "paid") put(a, deposit(amount, i));
+    else if (h.what === "dust") put(a, deposit(usd(h.dust), i));
     else if (h.what === "person") put(a, deposit(amount, i), { deposit: { fromPerson: true, refundOf: null } });
     else if (h.what === "cash_done") {
       put(a, payoutReserveEntry(p));
@@ -210,11 +272,20 @@ function journalOf(list: Array<{ what: string; amount: bigint; fee: bigint; mont
     } else if (h.what === "cash_returned") {
       put(a, payoutReserveEntry(p));
       put(b, payoutSentEntry({ ...p, holderKey: HOLDER }));
-      put(c, deposit(amount, i), refund);
+      put(c, deposit(amount, i), refund(c, b));
+    } else if (h.what === "refund_first") {
+      // The money is back before the cash-out is posted as sent.
+      put(a, payoutReserveEntry(p));
+      put(b, deposit(amount, i), refund(b, c));
+      put(c, payoutSentEntry({ ...p, holderKey: HOLDER }));
+    } else if (h.what === "refund_larger") {
+      put(a, payoutReserveEntry(p));
+      put(b, payoutSentEntry({ ...p, holderKey: HOLDER }));
+      put(c, deposit(usd(h.amount + h.dust * 1_000n), i), refund(c, b));
     } else if (h.what === "cash_late") {
       put(a, payoutReleaseEntry(p));
       put(b, payoutLateSentEntry({ ...p, holderKey: HOLDER }));
-      put(c, deposit(amount, i), refund);
+      put(c, deposit(amount, i), refund(c, b));
     } else if (h.what === "send" || h.what === "withdraw") {
       const kind = { transferKind: h.what === "send" ? ("send" as const) : ("withdraw" as const) };
       put(a, transferReserveEntry(t), kind);
@@ -249,7 +320,7 @@ describe("statement properties", () => {
           // Against the postings themselves, not against the rows.
           expect(s.closing).toBe(ledger);
           expect(total(s)).toBe(s.closing);
-          for (const row of [s.paidIn.total, s.receivedFromPeople, s.cashedOut, s.cashOutReturned, s.sent, s.withdrawn, s.networkFees]) expect(row >= 0n).toBe(true);
+          for (const row of [s.paidIn.total, s.receivedFromPeople, s.cashedOut, s.cashOutReturned, s.cashOutReturnedLater, s.sent, s.withdrawn, s.networkFees]) expect(row >= 0n).toBe(true);
           opening = s.closing;
         }
       }),
@@ -273,6 +344,7 @@ describe("statement properties", () => {
             [s.receivedFromPeople, c.receivedFromPeople],
             [s.cashedOut, c.cashedOut],
             [s.cashOutReturned, c.cashOutReturned],
+            [s.cashOutReturnedLater, c.cashOutReturnedLater],
             [s.sent, c.sent],
             [s.withdrawn, c.withdrawn],
             [s.networkFees, c.networkFees],

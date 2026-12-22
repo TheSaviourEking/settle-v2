@@ -24,9 +24,9 @@ async function paidUser(username: string, inside: string): Promise<string> {
 
 describe("the statement loop", () => {
   it("queues each person once per month, across restarts and two workers, and the email is sent once", async () => {
-    // The outbox is claimed on the database's clock, so the loop runs on it too: 12:00 on the 19th of its month.
+    // Inside the send window of the real month: 12:00 Lagos on the 5th. The outbox is claimed on the database's clock.
     const real = await dbNow(h);
-    const now = new Date(Date.UTC(real.getUTCFullYear(), real.getUTCMonth(), 19, 11));
+    const now = new Date(Date.UTC(real.getUTCFullYear(), real.getUTCMonth(), 5, 11));
     const { month, inside } = lastMonth(now);
     const ids = [await paidUser("ada", inside), await paidUser("bob", inside)].sort();
     const deps = h.deps({ clock: { now: () => now } });

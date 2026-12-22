@@ -201,7 +201,7 @@ export function createWorker(deps: WorkerDeps): Worker {
   const sanctionsLoop = pollEvery("sanctions", "sanctions.refresh", createSanctionsRefresh(deps, stopper.signal), sanctionsMs, SANCTIONS_PASS_TIMEOUT_MS);
   // Ops monitors: at start-up, then every 15 minutes.
   const monitorsLoop = pollEvery("monitors", "monitors.run", createMonitors(deps), monitorsMs);
-  // The monthly statement: queues the month just ended, from 08:00 Lagos on the 1st.
+  // The monthly statement: queues the month just ended, from 08:00 Lagos on the 1st to the end of the 7th.
   const statementsLoop = pollEvery("statements", "statements.queue", createStatements(deps), statementsMs);
 
   /**

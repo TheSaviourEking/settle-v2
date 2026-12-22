@@ -559,7 +559,7 @@ export type StatementEntry = {
   net: bigint;
   payoutId: string | null;
   transferKind: "send" | "withdraw" | null;
-  deposit: { fromPerson: boolean; refundOf: { payoutId: string; amount: bigint } | null } | null;
+  deposit: { fromPerson: boolean; refundOf: { payoutId: string; amount: bigint; leftBefore: boolean } | null } | null;
 };
 
 /** Monthly statements, read from the ledger and never from the balance mirror. Times are the entries' ledger times. */

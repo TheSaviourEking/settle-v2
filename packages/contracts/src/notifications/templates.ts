@@ -64,7 +64,7 @@ const small = (text: string): Block => ({ kind: "small", text });
 const panel = (text: string): Block => ({ kind: "panel", text });
 const button = (label: string, url: string): Block => ({ kind: "button", label, url });
 /** `value` is bare ("400.00"). */
-const figure = (symbol: "$" | "₦" | "−$", value: string, size: 56 | 64 = 64): Block => ({ kind: "figure", symbol, value, size });
+const figure = (symbol: "$" | "₦", value: string, size: 56 | 64 = 64): Block => ({ kind: "figure", symbol, value, size });
 
 /** Rows whose value is missing are left out, never shown empty. */
 const rows = (list: Row[]): Block => ({ kind: "rows", rows: list.filter(([, value]) => value !== "") });
@@ -490,12 +490,13 @@ function renderPaymentSent(data: Record<string, string>, origins: MessageOrigins
 
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-/** A minus sign (U+2212), as the amounts of a statement carry it. */
+/** A minus sign (U+2212), before money out. */
 const MINUS = "−";
 
 /**
- * The monthly statement. `month` is "2026-10"; the amounts are bare ("1,848.45", a minus sign before one below
- * nothing), `adjustment` and `brought` carry their sign, and a row whose value is "" is left out. With `hideAmounts`
+ * The monthly statement. `month` is "2026-10"; the amounts are bare ("1,848.45"),
+ * `adjustment` and `brought` carry their sign, and a row whose value is "" is left out. No opening or closing balance:
+ * an email never shows a balance, and the page has both. With `hideAmounts`
  * the data holds no amounts and neither does the email: an inbox or a lock screen previews the words.
  */
 function renderStatement(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
@@ -509,24 +510,17 @@ function renderStatement(data: Record<string, string>, origins: MessageOrigins):
     const see = `See what came in and went out in ${name}.`;
     return email(origins, "statement", { subject, pre: see, blocks: [heading(`${subject} is ready.`), lede(see), open] });
   }
-  const below = (v: string): boolean => v.startsWith(MINUS);
-  const balance = (v: string): string => (below(v) ? `${MINUS}$${v.slice(1)}` : `$${v}`);
   const change = (v: string): string => (v === "" ? "" : `${v.slice(0, 1)}$${v.slice(1)}`);
   const into = (v: string): string => (v === "" ? "" : `+$${v}`);
   const out = (v: string): string => (v === "" ? "" : `${MINUS}$${v}`);
-  const short = MONTHS[n - 1] ?? "";
-  const last = new Date(Date.UTC(Number(year), n, 0)).getUTCDate();
-  const closing = d("closing");
   const count = d("paidCount");
-  const row = (label: string, value: string, strong?: "strong"): Row => [label, value, strong, "whole"];
+  const row = (label: string, value: string): Row => [label, value, undefined, "whole"];
   return email(origins, "statement", {
     subject,
-    pre: `$${d("in")} in, $${d("out")} out. Closing balance ${balance(closing)}.`,
+    pre: `$${d("in")} in, $${d("out")} out.`,
     blocks: [
-      eyebrow(`${name} ${year}. Closing balance`),
-      below(closing) ? figure("−$", closing.slice(1)) : figure("$", closing),
+      eyebrow(`${name} ${year}`),
       rows([
-        row(`Opening balance, 1 ${short}`, balance(d("opening"))),
         row(`Paid to you, ${count} ${count === "1" ? "payment" : "payments"}`, into(d("paidIn"))),
         row("From people on Settle", into(d("people"))),
         row("Cashed out", out(d("cashedOut"))),
@@ -536,7 +530,6 @@ function renderStatement(data: Record<string, string>, origins: MessageOrigins):
         row("Network fees", out(d("fees"))),
         row("Balance brought over", change(d("brought"))),
         row("Adjustment, made by Settle", change(d("adjustment"))),
-        row(`Closing balance, ${last} ${short}`, balance(closing), "strong"),
       ]),
       small("Cash-out fees come out of the naira you receive, so they aren't in this list."),
       open,
