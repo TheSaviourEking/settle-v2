@@ -47,6 +47,7 @@ test("opens from Settings; money and security are locked on; a switch is saved a
     await expect(toggle(page, name)).toBeDisabled();
   }
   for (const name of ["Requests", "Limits", "Monthly statement"]) await expect(toggle(page, name)).toBeChecked();
+  await expect(page.getByText("New sign-ins and changes to your account. Always on.")).toBeVisible();
   // The five account switches, this device and the lock screen.
   await expect(page.getByRole("switch")).toHaveCount(7);
   await expect(page.getByText("When you reach your daily limit, or something would go over it. Devices with notifications on also hear when you're close.")).toBeVisible();
@@ -168,6 +169,9 @@ test("an account with no email is told these don't reach it", async ({ page }) =
   await signedIn(page, newPhone());
   await page.goto("/settings/notifications");
   await expect(page.getByRole("main").getByText(NO_EMAIL)).toBeVisible();
+  // No sign-in email to promise: only a push can tell them.
+  await expect(page.getByText("Changes to your account. New sign-ins show on devices with notifications on. Always on.")).toBeVisible();
+  await expect(page.getByText("New sign-ins and changes to your account.")).toHaveCount(0);
   await shots(page, "notify-no-email");
 });
 

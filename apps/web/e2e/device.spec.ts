@@ -75,7 +75,7 @@ test("a sign-in from another browser is emailed; its link signs out that browser
   });
   await reader.goto(link);
   await expect(reader.getByRole("heading", { name: "Wasn't you? Sign that device out." })).toBeVisible();
-  await expect(reader.getByText("This signs out the device in our email. Your other devices stay signed in.")).toBeVisible();
+  await expect(reader.getByText("This signs out the device in our message. Your other devices stay signed in.")).toBeVisible();
   await expect(reader).toHaveURL(/\/not-me\/device$/);
   await expect(reader.getByRole("link", { name: "It was me" })).toBeVisible();
   await shots(reader, "page-ask");
@@ -85,7 +85,7 @@ test("a sign-in from another browser is emailed; its link signs out that browser
 
   await reader.getByRole("button", { name: "Sign it out" }).click();
   await expect(reader.getByRole("heading", { name: "That device is signed out." })).toBeVisible();
-  await expect(reader.getByText("To sign in, it had to have a code we sent you.")).toBeVisible();
+  await expect(reader.getByText("To sign in, it had to have a code we sent you. Someone may be able to read your email or texts. If you use email with Settle, change that email's password now.")).toBeVisible();
   await expect(reader.getByRole("link", { name: "Close" })).toBeVisible();
   await shots(reader, "page-done");
   expect(presses).toEqual(["POST"]);

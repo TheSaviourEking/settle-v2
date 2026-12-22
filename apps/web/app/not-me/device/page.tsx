@@ -14,8 +14,9 @@ type View = "ask" | "done" | "used" | "expired";
 
 /**
  * The new sign-in notice's link (design view `recover.device`). The token in `?t=` is the only authority and signs out
- * that one session. Nothing is asked of the API until "Sign it out" is pressed (`POST /v1/not-me/device`): mail
- * scanners open links. A session already over shows "already signed out"; a token that names none, the expired view.
+ * the browser that signed in, every sign-in it has. Nothing is asked of the API until "Sign it out" is pressed (`POST
+ * /v1/not-me/device`): mail scanners open links. Nothing left to sign out shows "already signed out"; a token that names
+ * no sign-in, the expired view.
  */
 function Device() {
   // Read once and kept: the address bar loses `?t=` below, and Next.js syncs useSearchParams with it.
@@ -56,7 +57,7 @@ function Device() {
       <div className="su app-viewin" key="ask">
         <div className="nm-top" />
         <h1 className="title">Wasn&apos;t you? Sign that device out.</h1>
-        <p className="lede">This signs out the device in our email. Your other devices stay signed in.</p>
+        <p className="lede">This signs out the device in our message. Your other devices stay signed in.</p>
         {error ? (
           <p className="fmsg rc-msg" role="alert">
             {error}
@@ -77,7 +78,7 @@ function Device() {
       <div className="su app-viewin" key="done">
         <div className="nm-top" />
         <h1 className="title">That device is signed out.</h1>
-        <p className="lede">To sign in, it had to have a code we sent you. Someone may be able to read your email or texts, so change your email password now.</p>
+        <p className="lede">To sign in, it had to have a code we sent you. Someone may be able to read your email or texts. If you use email with Settle, change that email&apos;s password now.</p>
         <p className="small rc-after">
           Something missing or moved? Email <SupportLink />.
         </p>
