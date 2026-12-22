@@ -1,4 +1,4 @@
-import { createIntent, getIntentStatus, getPublicLink, getPublicProfile } from "@settle/application";
+import { createIntent, getIntentStatus, getPublicLink, getPublicProfile, publicPricing } from "@settle/application";
 import { CreateIntentBody, formatUsd, usd } from "@settle/contracts";
 import { Hono } from "hono";
 import { ApiError, parseJson, unwrap } from "../middleware/errors.js";
@@ -10,6 +10,18 @@ export function publicRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   const read = limitByIp(deps, RATE.publicRead);
+
+  // The public site's fees and limits. Not under /public/, where every name is a username.
+  app.get("/pricing", read, async (c) => {
+    const p = await publicPricing(deps);
+    return c.json({
+      feeBps: p.feeBps,
+      minUsd: p.minUsd === null ? null : p.minUsd.toString(),
+      quoteTtlSeconds: p.quoteTtlSeconds,
+      tiers: p.tiers.map((t) => ({ tier: t.tier, dailyUsd: t.dailyUsd.toString(), open: t.open })),
+      tier2RequiresBvn: p.tier2RequiresBvn,
+    });
+  });
 
   // Exactly the public fields; nothing about contacts, banks or wallets is read.
   app.get("/public/:username", read, async (c) => {

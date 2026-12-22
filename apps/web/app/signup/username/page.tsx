@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { TopBar } from "../../../components/TopBar";
 import { api, ApiError, postJson } from "../../../lib/api";
 import { clearFlow, readFlow, usernameRule, type SignupFlow } from "../../../lib/flow";
+import { readWanted } from "../../../lib/site";
 
 type Status = "idle" | "invalid" | "checking" | "free" | "taken";
 
@@ -28,7 +29,10 @@ export default function UsernameStep() {
     const f = readFlow();
     if (!f?.ticket) router.replace("/signup");
     else if (!f.bankCode || !f.accountNumber) router.replace("/signup/bank");
-    else setFlow(f);
+    else {
+      setFlow(f);
+      setValue((typed) => typed || readWanted()); // the name picked on the landing page
+    }
   }, [router]);
 
   // Check availability once typing pauses; only the latest answer is used.

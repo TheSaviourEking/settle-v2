@@ -68,3 +68,11 @@ The source of truth is the existing prototypes. **Copy their tokens, CSS and hel
   - Tier 3 (address or ID document): highest
   - Limits are admin-configurable. Sample values: T1 $200/day, T2 $2,000/day, T3 $10,000/day.
 - **Mobile app is Expo (React Native);** web and mobile share one design language.
+
+## The public site, as built (2026-12-22)
+`apps/web/app/(site)` follows settle-site.html, except:
+- **Phone menu:** it fills the window. Links at the top; Sign in and light/dark at the foot.
+- **Calculator:** shows the dollars left after the fee, not naira. There is no public live rate.
+- **Naira bank transfer:** marked "Coming soon". It isn't built.
+- **Fees and limits:** come from the config in effect (`GET /v1/pricing`), never typed into the page.
+- **Left out until the founder confirms them:** company details, custody wording, and the Terms, Privacy and Complaints pages.

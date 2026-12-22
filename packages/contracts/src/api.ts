@@ -240,6 +240,16 @@ export const LinkJson = z
 export const CreateLinkResponse = z.object({ id: Id, slug: z.string() }).strict();
 export const ListLinksResponse = z.object({ links: z.array(LinkJson) }).strict();
 export const CloseLinkResponse = z.object({ status: z.literal("closed") }).strict();
+/** Fees and limits as the public site shows them: the config in effect, nothing about any person. Money is micro-USD. */
+export const PublicPricingResponse = z
+  .object({
+    feeBps: z.number().int().nonnegative(),
+    minUsd: z.string().regex(/^\d+$/).nullable(),
+    quoteTtlSeconds: z.number().int().nonnegative(),
+    tiers: z.array(z.object({ tier: z.number().int().min(1).max(3), dailyUsd: z.string().regex(/^\d+$/), open: z.boolean() }).strict()).length(3),
+    tier2RequiresBvn: z.boolean(),
+  })
+  .strict();
 /** Exactly what the public may see: no contact, bank or wallet detail. */
 export const PublicProfileResponse = z
   .object({
