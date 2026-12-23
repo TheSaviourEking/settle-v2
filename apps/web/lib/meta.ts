@@ -44,8 +44,6 @@ export const receiptCard = (r: Receipt): Card => ({
   date: receiptDate(r.createdAt).split(",")[0] ?? "",
 });
 
-export const firstWord = (name: string): string => name.trim().split(/\s+/)[0] ?? "";
-
 const version = (card: Card): string => createHash("sha256").update(JSON.stringify(card)).digest("hex").slice(0, 12);
 
 export function previewMeta(o: { title: string; description: string; image: string; alt: string; index: boolean }): Metadata {
@@ -75,10 +73,10 @@ export function cardMeta(card: Card, o: { verified?: boolean; slug?: string } = 
       return previewMeta({ title: `Receipt: ${amount} to ${name}`, description: `${payer} paid ${name} on ${date}. ${serial}.`, image: `/og/r/${serial}?v=${version(card)}`, alt: `Receipt ${serial} with the payment's Mark`, index: false });
     }
     default: {
-      const first = firstWord(card.name);
-      const description = `${o.verified ? "Name and bank verified. " : ""}Pay from anywhere, ${first} gets dollars.`;
+      // The whole name: a bank may give the surname, or a title, first.
+      const description = `${o.verified ? "Name and bank verified. " : ""}Pay from anywhere, ${card.name} gets dollars.`;
       if (card.kind === "person") {
-        return previewMeta({ title: `Pay ${card.name}`, description, image: `/og/u/${card.username}?v=${version(card)}`, alt: `${card.name}'s Mark, with Pay ${first}`, index: true });
+        return previewMeta({ title: `Pay ${card.name}`, description, image: `/og/u/${card.username}?v=${version(card)}`, alt: `${card.name}'s Mark, with Pay ${card.name}`, index: true });
       }
       const what = card.label ? `${card.amount} for ${card.label}` : card.amount;
       return previewMeta({ title: `Pay ${card.name} ${what}`, description, image: `/og/l/${card.username}/${o.slug}?v=${version(card)}`, alt: `${what}, requested by ${card.name}`, index: true });

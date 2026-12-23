@@ -36,16 +36,16 @@ const CHECKING_SMALL = "We'll tell you as soon as we know. Your money is safe ei
 /** Where the dollars are after a refusal before anything was set aside. */
 const NOT_SENT = "Nothing was sent, and your dollars are still in your balance.";
 
-/** Send, in the designed words. Names are first names; amounts are passed in already formatted. */
+/** Send, in the designed words. Names are whole display names (`nameText`); amounts are passed in already formatted. */
 export const SEND = {
   pickSmall: "Arrives in seconds between Settle users. You see the small network cost before you send.",
   networkNote: "The network cost goes to the network that carries the money, not to Settle. It's set by the network and can change.",
   noSuchUser: "No one on Settle has that username.",
-  onItsWay: (first: string): string => `On its way to ${first}.`,
-  arrived: (first: string): string => `${first} has it now.`,
-  sameMark: (first: string): string => `${first}'s receipt carries the same mark.`,
+  onItsWay: (name: string): string => `On its way to ${name}.`,
+  arrived: (name: string): string => `${name} has it now.`,
+  sameMark: (name: string): string => `${name}'s receipt carries the same mark.`,
   checking: "We're confirming this send. Your money is held until we know, and nothing is lost.",
-  backNothingLost: (first: string): string => `${first} wasn't sent anything, and the network cost came back too. Nothing is lost.`,
+  backNothingLost: (name: string): string => `${name} wasn't sent anything, and the network cost came back too. Nothing is lost.`,
   backSmall: "You can try again now. If it happens again, we'll look into it and message you.",
   checkingSmall: CHECKING_SMALL,
   /** The quote ran out while the code was entered: nothing was set aside. */
@@ -60,7 +60,7 @@ export const SEND = {
 export const REQUESTS = {
   small: "Requests also show in your activity on Home. We'll tell you the moment one is paid.",
   /** What a request set aside with "Not now" turns into. `amount` is already formatted. */
-  notNow: (first: string, amount: string): string => `You said not now to ${first}'s ${amount} request. Nothing was paid.`,
+  notNow: (name: string, amount: string): string => `You said not now to ${name}'s ${amount} request. Nothing was paid.`,
   askedOnly: "It shows in their requests.",
 } as const;
 

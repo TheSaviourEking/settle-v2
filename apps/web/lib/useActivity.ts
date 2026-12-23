@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import type { PayoutStatus } from "./cashout";
 import type { WalletStatus } from "./copy";
+import { signInPath } from "./returnTo";
 
 export interface Me {
   username: string;
@@ -144,8 +145,10 @@ export function useActivity() {
     };
 
     const failure = (e: unknown): void => {
-      if (e instanceof ApiError && e.code === "UNAUTHENTICATED") router.replace("/signin");
-      else if (!stopped) setError(e instanceof ApiError ? e.message : "Something went wrong. Try again.");
+      if (stopped) return;
+      // The page under it may be sending them there too, and either answer can come last: both ask for the same way back.
+      if (e instanceof ApiError && e.code === "UNAUTHENTICATED") router.replace(signInPath(window.location.pathname));
+      else setError(e instanceof ApiError ? e.message : "Something went wrong. Try again.");
     };
 
     const newest = (list: ActivityItem[]): void => {

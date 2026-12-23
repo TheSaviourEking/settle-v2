@@ -120,12 +120,13 @@ describe("the overview", () => {
         });
       });
     }
-    await t.owner`insert into worker_heartbeats (name, at) values ('outbox', ${at(1)}), ('recon', ${at(60)})`;
+    await t.owner`insert into worker_heartbeats (name, at) values ('outbox', ${at(1)}), ('recon', ${at(60)}), ('statements', ${at(1)})`;
     const o = await readOverview(deps(), a);
     if (o.kind !== "ok") throw new Error("overview");
     expect(o.value.held).toEqual({ ledger: "250000000", chain: "249000000", asOf: at(29).toISOString(), runLabel: "REC-1210-0930", walletsUnchecked: 1 });
     expect(o.value.loops.find((l) => l.name === "outbox")).toEqual({ name: "outbox", ok: true, lastAt: at(1).toISOString() });
     expect(o.value.loops.find((l) => l.name === "recon")).toEqual({ name: "recon", ok: false, lastAt: at(60).toISOString() });
+    expect(o.value.loops.find((l) => l.name === "statements")).toEqual({ name: "statements", ok: true, lastAt: at(1).toISOString() });
   });
 });
 

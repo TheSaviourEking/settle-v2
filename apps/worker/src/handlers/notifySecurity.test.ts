@@ -279,3 +279,127 @@ describe("notify.security retries and alerts", () => {
     expect(alerts).toEqual([]);
   });
 });
+
+describe("notify.security for a new sign-in", () => {
+  const SESSION_AT = new Date("2026-12-22T20:40:00Z");
+  const UA = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 secret-ua-marker";
+  const deviceTokenOf = (sessionId: string): string => createHmac("sha256", NOT_ME_SECRET).update(`device:${sessionId}`).digest("base64url");
+  const signIn = (sessionId: string, channel = "email") => msg({ template: "new_sign_in", sessionId, channel });
+
+  beforeEach(async () => {
+    seen = (await h.notifier.sent()).length;
+  });
+
+  /** A session as a sign-in from a new device leaves it: the hash of its link's token, never the token. */
+  async function announced(userId: string): Promise<string> {
+    const sessionId = newId();
+    const hash = createHash("sha256").update(deviceTokenOf(sessionId)).digest("hex");
+    await h.t.owner`insert into sessions (id, user_id, token_sha256, user_agent, created_at, expires_at, not_me_sha256)
+      values (${sessionId}, ${userId}, ${sessionId}, ${UA}, ${SESSION_AT}, ${new Date(SESSION_AT.getTime() + 86_400_000)}, ${hash})`;
+    return sessionId;
+  }
+
+  it("emails the account the device, the time and the link, and logs neither the token nor the browser's words", async () => {
+    const userId = await seedUser(h);
+    const sessionId = await announced(userId);
+    h.logs.length = 0;
+    expect(await notifySecurity(h.deps(), signIn(sessionId))).toEqual({ do: "complete" });
+    const [m] = await sentOf("new_sign_in");
+    const token = deviceTokenOf(sessionId);
+    expect([m?.channel, m?.to]).toEqual(["email", EMAIL]);
+    expect(m?.data).toEqual({ device: "Chrome on Android", at: SESSION_AT.toISOString(), token });
+    const r = renderNotification("new_sign_in", m?.data ?? {}, ORIGINS);
+    expect(r.subject).toBe("New sign-in to Settle on Chrome on Android");
+    expect(r.text).toContain(`https://app.settle.test/not-me/device?t=${token}`);
+    expect(`${r.subject} ${r.text} ${r.html}`).not.toContain("secret-ua-marker");
+    const logged = JSON.stringify(h.logs);
+    for (const secret of [token, EMAIL, "secret-ua-marker"]) expect(logged).not.toContain(secret);
+  });
+
+  it("someone with no email is not emailed", async () => {
+    const userId = await seedUser(h, { contact: { kind: "phone", value: PHONE } });
+    expect(await notifySecurity(h.deps(), signIn(await announced(userId)))).toEqual({ do: "complete" });
+    expect(await sentOf("new_sign_in")).toEqual([]);
+  });
+
+  it("is never sent without a link that works, and is retried for hours", async () => {
+    const userId = await seedUser(h);
+    const sessionId = await announced(userId);
+    h.logs.length = 0;
+    for (const notMeTokenSecret of [undefined, "another-secret-0123456789abcdefgh"]) {
+      expect(await notifySecurity(h.deps({ notMeTokenSecret }), signIn(sessionId))).toMatchObject({ do: "fail", maxAttempts: SECURITY_RECOVERY_MAX_ATTEMPTS });
+    }
+    expect(await sentOf("new_sign_in")).toEqual([]);
+    expect(JSON.stringify(h.logs)).not.toContain(deviceTokenOf(sessionId));
+  });
+
+  it("a malformed payload or an unknown session is dead-lettered at once", async () => {
+    for (const bad of [signIn("nope"), signIn(newId(), "sms"), signIn(newId())]) {
+      expect(await notifySecurity(h.deps(), bad)).toMatchObject({ do: "fail", maxAttempts: 1 });
+    }
+  });
+});
+
+describe("notify.security: account_unfrozen", () => {
+  const AT = new Date("2026-12-08T10:00:00Z");
+  const payload = (userId: string, unfrozenAt = AT) => ({ template: "account_unfrozen", userId, unfrozenAt: unfrozenAt.toISOString() });
+  const sentFor = async () => (await h.notifier.sent()).filter((m) => m.template === "account_unfrozen");
+  const at = (now: Date) => h.deps({ clock: { now: () => now } });
+  const later = (ms: number) => new Date(AT.getTime() + ms);
+
+  it("tells the person, by email, that money can leave again, and nothing else", async () => {
+    const userId = await seedUser(h);
+    await h.deps().uow.run((r) => r.accounts.insertContact({ userId, contact: { kind: "phone", value: PHONE } }));
+    const before = (await sentFor()).length;
+    expect(await notifySecurity(at(AT), msg(payload(userId)))).toEqual({ do: "complete" });
+    expect((await sentFor()).slice(before).map((m) => [m.channel, m.to, m.data])).toEqual([["email", EMAIL, {}]]);
+    const r = renderNotification("account_unfrozen", {}, ORIGINS);
+    expect(r.subject).toBe("Money can leave your account again");
+    expect(r.text).toContain("We've finished checking your account. You can cash out, send and withdraw again.");
+    expect(r.sms).toBe("Settle: we've finished checking your account. You can cash out, send and withdraw again.");
+    expect(smsLength(r.sms)).toBeLessThanOrEqual(160);
+  });
+
+  it("goes by SMS to someone whose account has only a phone by then", async () => {
+    const userId = await seedUser(h, { contact: { kind: "phone", value: PHONE } });
+    const before = (await sentFor()).length;
+    expect(await notifySecurity(at(AT), msg(payload(userId)))).toEqual({ do: "complete" });
+    expect((await sentFor()).slice(before).map((m) => [m.channel, m.to])).toEqual([["sms", PHONE]]);
+  });
+
+  it("waits for the end of a hold still running, however long, with no attempt counted", async () => {
+    const userId = await seedUser(h);
+    await h.deps().uow.run((r) => r.accounts.extendMoneyOutLock(userId, later(3 * 86_400_000)));
+    const before = (await sentFor()).length;
+    // The outbox defers a day at most: it looks again and waits on.
+    expect(await notifySecurity(at(AT), msg(payload(userId)))).toEqual({ do: "defer", delayMs: 86_400_000 });
+    expect(await notifySecurity(at(later(3 * 86_400_000 - 5_000)), msg(payload(userId)))).toEqual({ do: "defer", delayMs: 5_000 });
+    expect((await sentFor()).length).toBe(before);
+    expect(await notifySecurity(at(later(3 * 86_400_000)), msg(payload(userId)))).toEqual({ do: "complete" });
+    expect((await sentFor()).length).toBe(before + 1);
+  });
+
+  it("sends nothing if the account is frozen again, or was unfrozen again since", async () => {
+    const userId = await seedUser(h);
+    const before = (await sentFor()).length;
+    h.logs.length = 0;
+    await h.t.owner`insert into ops_audit (id, at, actor, action, subject_id, note) values (${newId()}, ${later(1000).toISOString()}, 'ops-cli:x', 'unfreeze', ${userId}, 'n')`;
+    expect(await notifySecurity(at(later(2000)), msg(payload(userId)))).toEqual({ do: "complete" });
+    await h.t.owner`update users set frozen_at = now() where id = ${userId}`;
+    expect(await notifySecurity(at(later(2000)), msg(payload(userId, later(1000))))).toEqual({ do: "complete" });
+    expect((await sentFor()).length).toBe(before);
+    expect(h.logs.filter((l) => l.event === "outbox.notify_skipped").map((l) => l["reason"])).toEqual(["superseded", "held_again"]);
+  });
+
+  it("a malformed payload or an unknown person is dead-lettered at once", async () => {
+    for (const bad of [{ ...payload("nope") }, { ...payload(newId()), unfrozenAt: "soon" }, payload(newId())]) {
+      expect(await notifySecurity(at(AT), msg(bad))).toMatchObject({ do: "fail", maxAttempts: 1 });
+    }
+  });
+
+  it("is retried like the other recovery notices", async () => {
+    const userId = await seedUser(h);
+    const unsure = h.deps({ notifier: { send: async () => ({ kind: "unknown", evidence: "timeout" }) } });
+    expect(await notifySecurity(unsure, msg(payload(userId)))).toMatchObject({ do: "fail", maxAttempts: SECURITY_RECOVERY_MAX_ATTEMPTS });
+  });
+});

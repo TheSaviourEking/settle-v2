@@ -123,7 +123,7 @@ export async function signupTicket(api: Api, email = `t${Math.random().toString(
 export type User = { token: string; userId: string; username: string; email: string };
 
 /** The full public flow: code -> verify -> signup. Returns the session token (never read from a body on web). */
-export async function signUpUser(api: Api, username: string, email = `${username}@example.com`): Promise<User> {
+export async function signUpUser(api: Api, username: string, email = `${username}@example.com`, accountNumber = "0123456789"): Promise<User> {
   const ip = freshIp();
   const sent = await api.call("POST", "/v1/auth/code", { json: { contact: email }, ip });
   if (sent.status !== 200) throw new Error(`code failed ${sent.status}`);
@@ -132,7 +132,7 @@ export async function signUpUser(api: Api, username: string, email = `${username
   const verified = await json(await api.call("POST", "/v1/auth/verify", { json: { contact: email, code }, ip }));
   if (verified["kind"] !== "signup") throw new Error("expected signup ticket");
   const res = await api.call("POST", "/v1/signup", {
-    json: { ticket: verified["ticket"], username, bankCode: "058", accountNumber: "0123456789" },
+    json: { ticket: verified["ticket"], username, bankCode: "058", accountNumber },
     ip,
   });
   const token = cookieOf(res);

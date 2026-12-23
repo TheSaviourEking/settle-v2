@@ -176,6 +176,19 @@ describe("outbox worker", () => {
     expect(await claimBatch(ctx.db, LEASE)).toEqual([]);
   });
 
+  it("fail waits as long as the caller asks, and still dead-letters at maxAttempts", async () => {
+    await enqueue(1);
+    const m = await claimOne();
+    expect(await fail(ctx.db, m.id, "e1", { maxAttempts: 2, workerId: "w1", retryInMs: 4 * 3_600_000 })).toBe("pending");
+    const r = await row(m.id);
+    expect(r).toMatchObject({ status: "pending", attempts: 1, last_error: "e1", leased: false });
+    expect(r.delay_s).toBeGreaterThan(4 * 3600 - 1);
+    expect(r.delay_s).toBeLessThanOrEqual(4 * 3600);
+    await makeDue(m.id);
+    const again = await claimOne();
+    expect(await fail(ctx.db, again.id, "e2", { maxAttempts: 2, workerId: "w1", retryInMs: 4 * 3_600_000 })).toBe("dead");
+  });
+
   it("caps backoff at 15 minutes", async () => {
     await enqueue(1);
     const m = await claimOne();
@@ -265,5 +278,16 @@ describe("outbox worker", () => {
     const again = await claimBatch(ctx.db, { ...short, workerId: "w2" });
     expect(again.map((x) => x.id)).toEqual([m?.id]);
     expect(again[0]?.attempts).toBe(0);
+  });
+});
+
+describe("claimBatch lanes", () => {
+  it("one lane takes only its topics, the other everything else", async () => {
+    await enqueue(2, "money");
+    await enqueue(3, "notify.push");
+    const rest = await claimBatch(ctx.db, { ...LEASE, except: ["notify.push"] });
+    expect(rest.map((m) => m.topic)).toEqual(["money", "money"]);
+    const push = await claimBatch(ctx.db, { ...LEASE, workerId: "w2", only: ["notify.push"] });
+    expect(push.map((m) => m.topic)).toEqual(["notify.push", "notify.push", "notify.push"]);
   });
 });

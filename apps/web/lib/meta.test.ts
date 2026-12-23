@@ -121,6 +121,12 @@ describe("page tags", () => {
     expect(m.title).toBe("Pay Ada Okonkwo");
   });
 
+  it("uses the whole name, never its first word: a bank may give the surname first", () => {
+    const m = cardMeta({ kind: "person", username: "ada", name: "Okonkwo Ada Chidinma" });
+    expect(m.description).toBe("Pay from anywhere, Okonkwo Ada Chidinma gets dollars.");
+    expect(m.openGraph?.images).toMatchObject([{ alt: "Okonkwo Ada Chidinma's Mark, with Pay Okonkwo Ada Chidinma" }]);
+  });
+
   it('a receipt\'s title is "Receipt: $400.00 to Ada Okonkwo", still noindex', async () => {
     fakeApi();
     const m = await receipt(SERIAL_NO.toLowerCase());
@@ -145,7 +151,7 @@ describe("page tags", () => {
 
   it("verified words appear only when verifiedBank is true", async () => {
     fakeApi();
-    for (const m of [await person("ada"), await link("ada", SLUG)]) expect(m.description).toBe("Name and bank verified. Pay from anywhere, Ada gets dollars.");
+    for (const m of [await person("ada"), await link("ada", SLUG)]) expect(m.description).toBe("Name and bank verified. Pay from anywhere, Ada Okonkwo gets dollars.");
     fakeApi({ profile: { ...ADA, verifiedBank: false } });
     for (const m of [await person("ada"), await link("ada", SLUG), await receipt(SERIAL_NO)]) expect(JSON.stringify(m)).not.toMatch(/verified/i);
   });

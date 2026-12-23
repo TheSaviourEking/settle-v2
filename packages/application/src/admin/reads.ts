@@ -72,6 +72,7 @@ export const LOOP_STALE_MS: Readonly<Record<string, number>> = {
   transfers: 120_000,
   recon: 300_000,
   kyc: 300_000,
+  statements: 120_000,
   monitors: 2_700_000,
   sanctions: 10_800_000,
   retention: 10_800_000,

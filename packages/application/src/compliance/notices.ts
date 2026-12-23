@@ -1,9 +1,10 @@
 import { formatUsd, parseUsd, usd, type FeatureFlags, type NotifyTemplate } from "@settle/contracts";
 import { lagosDayStart, missingTier2Ids, tiersOpenAbove, userAvailable } from "@settle/domain";
-import type { CheckKind, Clock, ContactRef, ErrorReporter, Logger, UnitOfWork } from "@settle/ports";
+import type { CheckKind, Clock, ContactRef, ErrorReporter, Logger, Repos, UnitOfWork } from "@settle/ports";
 import { createHmac } from "node:crypto";
 import { sha256Hex } from "../identity/crypto.js";
 import { isId } from "../links/links.js";
+import { prefsOf } from "../notify/prefs.js";
 import { moneyOutToday } from "../payouts/options.js";
 import { DOCUMENT_NAME, ID_NAMES, tier2IdsPhrase } from "./country.js";
 
@@ -24,15 +25,19 @@ export type CompliancePayload =
    */
   | { template: "verification_review"; userId: string; checkId: string; refused?: true; refusedKind?: "document" | "id" | "id_pair" }
   /**
-   * The money-out limit of the Lagos day `day` (`YYYY-MM-DD`) was reached, or something was refused because it would
-   * go over it: which of the two is read at send time. Once per user and day (D17).
+   * The money-out limit of the Lagos day `day` (`YYYY-MM-DD`) was reached (`limit: "reached"`), or something was
+   * refused because it would go over it (`"over"`), as it stood when queued. Without `limit` (queued before it was
+   * recorded) which of the two is read at send time. Once per user and day (D17).
    */
-  | { template: "limit_reached"; userId: string; day: string };
+  | { template: "limit_reached"; userId: string; day: string; limit?: "reached" | "over" };
 
 export type ComplianceNotice =
   | { send: true; to: string; template: CompliancePayload["template"]; data: Record<string, string> }
-  /** Nothing to send: no such user, no email contact (this mail is email only), or a limit notice for a day that has ended. */
-  | { send: false; reason: "no_user" | "no_email" | "moved_on" };
+  /**
+   * Nothing to send: no such user, no email contact (this mail is email only), a limit notice for a day that has ended,
+   * or one to a person who has switched Limits off.
+   */
+  | { send: false; reason: "no_user" | "no_email" | "moved_on" | "turned_off" };
 
 /** The Lagos calendar day of `now` (UTC+1, no daylight saving), as `YYYY-MM-DD`. */
 export const lagosDay = (now: Date): string => new Date(lagosDayStart(now).getTime() + 3_600_000).toISOString().slice(0, 10);
@@ -40,12 +45,24 @@ export const lagosDay = (now: Date): string => new Date(lagosDayStart(now).getTi
 /** Symbols are part of the copy: amounts go in bare ("1,648.50"). */
 const bare = (formatted: string): string => formatted.replace(/^\$/, "");
 /** A configured limit as copy shows it: "2000.00" as "2,000". */
-const limitText = (decimal: string): string => bare(formatUsd(parseUsd(decimal))).replace(/\.00$/, "");
+export const limitText = (decimal: string): string => bare(formatUsd(parseUsd(decimal))).replace(/\.00$/, "");
 
 /** The tier the person could verify for next, if it is switched on: "" when there is none. */
 function nextTierOf(tier: number, flags: FeatureFlags): "" | "2" | "3" {
   const next = tiersOpenAbove(tier, flags)[0];
   return next === undefined ? "" : next === 2 ? "2" : "3";
+}
+
+/**
+ * What a person can be asked for to raise their limit, read in the caller's transaction: the next tier and what it
+ * takes, or neither. A user at Tier 2 or above still missing a Tier 2 ID is asked for nothing: Tier 3 waits for the
+ * ID, and a money moment never asks for it (D20).
+ */
+export async function raiseAsk(r: Repos, userId: string, tier: number, flags: FeatureFlags): Promise<{ nextTier: "" | "2" | "3"; ask: string; idNames: string }> {
+  const missing = tier >= 2 ? missingTier2Ids(await r.compliance.kycStatus(userId), flags.tier2RequiresBvn) : [];
+  const nextTier = missing.length > 0 ? "" : nextTierOf(tier, flags);
+  const idNames = tier2IdsPhrase(flags.tier2RequiresBvn);
+  return { nextTier, idNames, ask: nextTier === "2" ? `Verify your ${idNames}` : nextTier === "3" ? `Add an ${DOCUMENT_NAME}` : "" };
 }
 
 /**
@@ -60,6 +77,8 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
     if (!profile) return { send: false, reason: "no_user" };
     const email = (await r.accounts.contactsOf(p.userId)).find((c) => c.kind === "email");
     if (!email) return { send: false, reason: "no_email" };
+    // Read at send time. Identity results have no switch: they always go.
+    if (p.template === "limit_reached" && !(await prefsOf(r, p.userId)).limits) return { send: false, reason: "turned_off" };
     const send = (data: Record<string, string>): ComplianceNotice => ({ send: true, to: email.value, template: p.template, data });
     if (p.template === "verification_review") {
       if (!p.refused) return send({});
@@ -83,16 +102,16 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
         url: deps.webOrigin,
       });
     }
-    // A user at Tier 2 or above still missing a Tier 2 ID is asked for nothing: Tier 3 waits for the ID, and a
-    // money moment never asks for it (D20). The email says when the limit resets.
-    const missing = profile.tier >= 2 ? missingTier2Ids(await r.compliance.kycStatus(p.userId), flags.tier2RequiresBvn) : [];
-    const nextTier = missing.length > 0 ? "" : nextTierOf(profile.tier, flags);
-    const idNames = tier2IdsPhrase(flags.tier2RequiresBvn);
+    // With nothing to ask for, the email says when the limit resets.
+    const { nextTier, idNames, ask } = await raiseAsk(r, p.userId, profile.tier, flags);
     const moved = await moneyOutToday(r, p.userId, now);
     // A refusal queues this notice too, and it can come with the day's limit not yet reached: the words then differ.
-    const under = moved < parseUsd(tiers[String(profile.tier) as "1" | "2" | "3"].dailyUsd);
+    const below = moved < parseUsd(tiers[String(profile.tier) as "1" | "2" | "3"].dailyUsd);
+    const under = p.limit === undefined ? below : p.limit === "over";
     return send({
       ...(under ? { under: "true" } : {}),
+      // Reached when it was queued, and some of it has since come back: today's figure is no longer the limit.
+      ...(p.limit === "reached" && below ? { released: "true" } : {}),
       moved: bare(formatUsd(moved)),
       balance: bare(formatUsd(usd(await r.ledger.balance(userAvailable(p.userId))))),
       tier: String(profile.tier),
@@ -102,7 +121,7 @@ export async function complianceNotice(deps: { uow: UnitOfWork; clock: Clock; we
       nextTier,
       // The Tier 2 row of the table, and what the next tier asks for.
       idNames,
-      nextAsk: nextTier === "2" ? `Verify your ${idNames}` : nextTier === "3" ? `Add an ${DOCUMENT_NAME}` : "",
+      nextAsk: ask,
       verifyUrl: `${deps.webOrigin}/settings/verify`,
     });
   });

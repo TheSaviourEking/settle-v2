@@ -13,7 +13,7 @@ const geist = Geist({ subsets: ["latin"], variable: "--font-geist", display: "sw
 /** A function, not a constant: one image runs on staging and production, so the address is read per request. */
 export async function generateMetadata(): Promise<Metadata> {
   const site = siteOrigin(process.env);
-  return { title: "Settle", description: PLAIN_DESCRIPTION, ...(site ? { metadataBase: new URL(site) } : {}) };
+  return { title: "Settle", description: PLAIN_DESCRIPTION, icons: { apple: "/apple-touch-icon.png" }, ...(site ? { metadataBase: new URL(site) } : {}) };
 }
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };

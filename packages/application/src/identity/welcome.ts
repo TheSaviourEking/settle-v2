@@ -40,7 +40,8 @@ export async function welcomeNotice(deps: { uow: UnitOfWork; clock: Clock }, use
       if (left <= 0) return { send: false, reason: "wallet_never_ready" };
       return { send: false, reason: "wallet_not_ready", retryInMs: Math.min(Math.max(waited, FIRST_LOOK_MS), LONGEST_LOOK_MS, left) };
     }
-    const name = profile.displayName.trim().split(/\s+/)[0] ?? "";
+    // The whole name: a bank may give the surname, or a title, first.
+    const name = profile.displayName.trim();
     return { send: true, to: email.value, template: "welcome", data: { username: profile.username, name } };
   });
 }

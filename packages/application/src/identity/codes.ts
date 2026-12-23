@@ -1,8 +1,9 @@
 import { ok, rejected, type Outcome } from "@settle/contracts";
-import type { Clock, Notifier, RandomSource, UnitOfWork } from "@settle/ports";
+import type { Clock, Logger, Notifier, RandomSource, UnitOfWork } from "@settle/ports";
 import { normalizeContact, type Contact } from "./contact.js";
 import { codeHmac, hexEqual, sha256Hex } from "./crypto.js";
-import { issueSession } from "./issue.js";
+import { announceSignIn } from "./devices.js";
+import { openSession } from "./issue.js";
 
 export type { Contact } from "./contact.js";
 
@@ -12,6 +13,9 @@ export type IdentityDeps = {
   random: RandomSource;
   notifier: Notifier;
   pepper: string;
+  /** Env NOT_ME_TOKEN_SECRET: a sign-in notice's link is made with it. Unset (outside production) sends no link. */
+  notMeTokenSecret?: string | undefined;
+  logger?: Pick<Logger, "warn"> | undefined;
 };
 
 const MIN = 60_000;
@@ -70,7 +74,8 @@ export type VerifyResult = { kind: "session"; token: string; userId: string } | 
 
 export async function verifyCode(
   deps: IdentityDeps,
-  i: { contact: Contact; code: string; ip: string; userAgent: string },
+  /** `device`: the browser's `settle_device` value, or a fresh one (which is then new to the account). */
+  i: { contact: Contact; code: string; ip: string; userAgent: string; device: string },
 ): Promise<Outcome<VerifyResult>> {
   const n = normalizeContact(i.contact);
   if (n.kind !== "ok") return n;
@@ -89,8 +94,10 @@ export async function verifyCode(
 
     const userId = await r.identity.findUserIdByContact(contact);
     if (userId) {
-      const token = await issueSession(r, deps.random, { userId, userAgent: i.userAgent, now });
-      return ok({ kind: "session", token, userId });
+      const session = await openSession(r, deps.random, { userId, userAgent: i.userAgent, device: i.device, notMeTokenSecret: deps.notMeTokenSecret, now });
+      // In the same transaction as the session: a notice is queued for every new device, or there is no sign-in.
+      if (session.seen === "new") await announceSignIn(r, deps, { userId, sessionId: session.sessionId, now });
+      return ok({ kind: "session", token: session.token, userId });
     }
     const secret = Buffer.from(deps.random.bytes(32)).toString("base64url");
     await r.identity.createSignupTicket({

@@ -1,5 +1,6 @@
+import postgres from "postgres";
 import type { APIRequestContext, Page } from "@playwright/test";
-import { BANK, BASE_URL, createUser, expect, ipHeaders, lastCode, newContact, newUsername, pay, test, SITE_URL } from "./helpers";
+import { BANK, BASE_URL, createUser, expect, ipHeaders, lastCode, newContact, newUsername, pay, test, SITE_URL, E2E_DB_URL } from "./helpers";
 
 const HUNDRED = "100000000";
 const SAFE = "Your balance and limits are unchanged.";
@@ -285,4 +286,30 @@ test("a tier 2 user with no ID on file keeps tier 2 and is asked for the missing
   await expect(page.getByText(/Add your|NIN|BVN/)).toHaveCount(0);
   await expect(page.getByTestId("verify-prompt")).toHaveCount(0);
   expect(((await (await page.request.get("/api/v1/me")).json()) as { tier: number }).tier).toBe(2);
+});
+
+test("someone with only a phone number reads a refused check on the limits page", async ({ page }) => {
+  const contact = `+23480${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
+  const username = newUsername();
+  await createUser(page.request, contact, username);
+  // The same names, another date of birth: a person checks it.
+  const n = await ids(page.request, {}, { dob: "1975-06-14" });
+  await page.goto("/settings/verify");
+  await submitIds(page, n);
+  await expect(page.getByTestId("verify-state")).toHaveText("We need a little longer to check.");
+  await page.goto("/settings/limits");
+  await expect(page.getByTestId("tier-2")).toContainText("Checking. The result will show here.");
+  await expect(page.getByTestId("limits-refused")).toHaveCount(0);
+
+  const sql = postgres(E2E_DB_URL, { max: 1, onnotice: () => {} });
+  const [check] = await sql<{ id: string }[]>`select c.id from identity_checks c join users u on u.id = c.user_id where u.username = ${username} and c.pair_check_id is null`;
+  await sql.end();
+  expect((await page.request.post("/api/v1/_test/kyc/decide", { data: { checkId: check?.id, decision: "reject" } })).ok()).toBe(true);
+
+  await page.reload();
+  const refused = page.getByTestId("limits-refused");
+  await expect(refused).toContainText("We couldn't verify your details.");
+  await expect(refused).toContainText("We couldn't confirm that your BVN belongs to the person on your NIN, so your limits stay as they were.");
+  await expect(refused.getByRole("link", { name: "support@settleme.cash" })).toHaveAttribute("href", "mailto:support@settleme.cash");
+  await expect(page.getByTestId("tier-2").getByRole("link", { name: "Verify your NIN and BVN" })).toBeVisible();
 });

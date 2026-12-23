@@ -44,11 +44,12 @@ function toJson(payload: unknown): string {
  * Leases up to `limit` due messages for `leaseMs`, oldest first. Concurrent claimers never get
  * the same message: rows are locked FOR UPDATE SKIP LOCKED, and a row another claimer leased
  * in the meantime fails the re-checked lease condition. A message whose lease expires (worker
- * crash) is claimable again, so delivery is at-least-once: handlers must be idempotent.
+ * crash) is claimable again, so delivery is at-least-once: handlers must be idempotent. `only` and `except` split the
+ * queue by topic into lanes, so a slow sender in one never holds up the other.
  */
 export async function claimBatch(
   db: Db,
-  opts: { limit: number; leaseMs: number; workerId: string },
+  opts: { limit: number; leaseMs: number; workerId: string; only?: readonly string[]; except?: readonly string[] },
 ): Promise<OutboxMessage[]> {
   boundedInt("limit", opts.limit);
   boundedInt("leaseMs", opts.leaseMs, MAX_LEASE_MS);
@@ -56,6 +57,8 @@ export async function claimBatch(
     with picked as (
       select id from outbox
       where status = 'pending' and available_at <= now() and (leased_until is null or leased_until < now())
+        ${opts.only ? sql`and topic in (${topicList(opts.only)})` : sql``}
+        ${opts.except ? sql`and topic not in (${topicList(opts.except)})` : sql``}
       order by available_at, id
       limit ${opts.limit}
       for update skip locked
@@ -99,12 +102,22 @@ export async function defer(db: Db, id: string, delayMs: number, workerId: strin
 
 /**
  * Records a failed delivery and releases the lease. Retries after min(2^attempts s, 15 min),
- * where attempts includes this failure; at `maxAttempts` the message is dead (never retried).
+ * where attempts includes this failure, or after `retryInMs` when the caller sets its own pace; at `maxAttempts` the message is dead (never retried).
  * No-op if the message is already done or dead. Returns the message's new status, or "lost" when this
  * worker no longer held it (nothing changed), so the caller can react to a dead-letter.
  */
-export async function fail(db: Db, id: string, error: string, opts: { maxAttempts: number; workerId: string }): Promise<"pending" | "dead" | "lost"> {
+export async function fail(
+  db: Db,
+  id: string,
+  error: string,
+  opts: { maxAttempts: number; workerId: string; retryInMs?: number | undefined },
+): Promise<"pending" | "dead" | "lost"> {
   boundedInt("maxAttempts", opts.maxAttempts);
+  if (opts.retryInMs !== undefined) boundedInt("retryInMs", opts.retryInMs);
+  const wait =
+    opts.retryInMs === undefined
+      ? sql`least(interval '1 second' * power(2, least(attempts + 1, 10)), interval '15 minutes')`
+      : sql`make_interval(secs => ${opts.retryInMs}::bigint / 1000.0)`;
   // The exponent is capped (2^10 s > 15 min) so the power never overflows.
   const rows = await db.execute<{ status: "pending" | "dead" }>(sql`
     update outbox set
@@ -115,12 +128,14 @@ export async function fail(db: Db, id: string, error: string, opts: { maxAttempt
       status = case when attempts + 1 >= ${opts.maxAttempts}::int then 'dead' else 'pending' end,
       available_at = case
         when attempts + 1 >= ${opts.maxAttempts}::int then available_at
-        else now() + least(interval '1 second' * power(2, least(attempts + 1, 10)), interval '15 minutes')
+        else now() + ${wait}
       end
     where id = ${id} and status = 'pending' and leased_by = ${opts.workerId}
     returning status`);
   return rows[0]?.status ?? "lost";
 }
+
+const topicList = (topics: readonly string[]) => sql.join(topics.map((t) => sql`${t}`), sql`, `);
 
 const MAX_LEASE_MS = 3_600_000; // 1 h
 const MAX_INT4 = 2_147_483_647;

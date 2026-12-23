@@ -2,8 +2,9 @@
  * The words and block order of every email, from the comms design. Each also says what, if anything, goes by SMS:
  * codes and security notices only. An empty `sms` means the template never goes by SMS.
  */
+import { arrivedIn } from "./duration.js";
 import { emailShell, type Block, type MessageOrigins, type Row } from "./email.js";
-import { accountFrozenSms, addressAddedSms, codeSms, contactChangedSms, recoveryCompleteSms } from "./sms.js";
+import { accountFrozenSms, accountUnfrozenSms, addressAddedSms, codeSms, contactChangedSms, recoveryCompleteSms } from "./sms.js";
 
 /** Template ids and the exact copy for each. Vendor-neutral: adapters send what this renders. */
 export type NotifyTemplate =
@@ -30,12 +31,18 @@ export type NotifyTemplate =
   | "recovery_complete"
   /** Security: "It wasn't me" froze the account. Email and SMS. */
   | "account_frozen"
+  /** Security: an unfreeze; money can leave again. Email, else SMS. */
+  | "account_unfrozen"
   /** An admin was invited to Settle Admin. Email only. */
   | "admin_invite"
+  /** Security: the account was opened on a device it had not used. Email only. */
+  | "new_sign_in"
   /** Sign-up finished. Email only. */
   | "welcome"
   /** A send to another Settle user arrived: the sender's copy. Email only. */
-  | "payment_sent";
+  | "payment_sent"
+  /** Last month's money in and out, on the 1st. Email only. */
+  | "monthly_statement";
 
 export interface RenderedNotification {
   subject: string;
@@ -75,6 +82,7 @@ const clock = (iso: string): string => lagosTime(iso).slice(0, 5);
  * reaching it takes ("Verify your NIN and BVN", "Add an ID document"); with no `nextTier` it asks for nothing.
  * `under: "true"` is the variant for something refused while today's limit was not yet reached: it says it would go
  * over, with what has been moved, and never the refused amount. Data without it reads as the limit reached.
+ * `released: "true"`: reached, but some of it has come back since, so no figure is shown as today's.
  */
 function renderLimitReached(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
   const d = (k: string): string => data[k] ?? "";
@@ -98,7 +106,11 @@ function renderLimitReached(data: Record<string, string>, origins: MessageOrigin
     pre: `${under ? soFar : "Your money is safe."} ${raise || "The limit resets at midnight, Lagos time."}`,
     blocks: [
       // Below the limit there is no figure: a large "moved today" would read as the limit, or as "$0.00".
-      ...(under ? [heading(`${subject}.`), lede(`${soFar} ${safe}`)] : [eyebrow("You've moved"), figure("$", d("moved")), lede(`today, the most Tier ${d("tier")} allows. ${safe}`)]),
+      ...(under
+        ? [heading(`${subject}.`), lede(`${soFar} ${safe}`)]
+        : d("released") === "true"
+          ? [heading(`${subject}.`), lede(`You reached today's limit earlier. ${safe}`)]
+          : [eyebrow("You've moved"), figure("$", d("moved")), lede(`today, the most Tier ${d("tier")} allows. ${safe}`)]),
       small("Getting paid isn't affected. People can keep paying your link, and the money lands in your balance as usual."),
       rows([row("1", "Tier 1, bank name verified"), row("2", `Tier 2, ${idNames}`), row("3", "Tier 3, ID document")]),
       ...(next ? [button("Raise my limit", d("verifyUrl")), small(after)] : []),
@@ -128,6 +140,33 @@ function renderIdentityVerified(data: Record<string, string>, origins: MessageOr
 }
 
 /**
+ * What a refused check says, in the refusal email and on the Limits page (which shows it to someone with no email).
+ * `id_pair` names the two IDs by their config labels only, never a person's name; without the labels it names neither.
+ * `onLimits` is the Limits page itself, where "try again" is here and not in Settings.
+ */
+export function verificationRefusalWords(
+  kind: "document" | "id" | "id_pair",
+  labels: { ninLabel?: string | undefined; bvnLabel?: string | undefined } = {},
+  onLimits = false,
+): { title: string; first: string; then: string } {
+  const title = "We couldn't verify your details";
+  const kept = "so your limits stay as they were. Your balance is safe, and getting paid works as normal.";
+  if (kind === "id") return { title, first: `We couldn't verify your details, ${kept}`, then: "If you think this is wrong, email support@settleme.cash and a person will look at it again." };
+  if (kind === "id_pair") {
+    const nin = labels.ninLabel?.trim();
+    const bvn = labels.bvnLabel?.trim();
+    return nin && bvn
+      ? { title, first: `We couldn't confirm that your ${bvn} belongs to the person on your ${nin}, ${kept}`, then: `If your ${bvn} and ${nin} records differ, email support@settleme.cash.` }
+      : { title, first: `We couldn't confirm that your two IDs belong to the same person, ${kept}`, then: "If your ID records differ, email support@settleme.cash." };
+  }
+  return {
+    title,
+    first: `The photos of your ID document didn't pass the check, ${kept}`,
+    then: `You can try again ${onLimits ? "from this page" : "from Settings, Limits"}. Take each photo in good light, with the whole ID document in view.`,
+  };
+}
+
+/**
  * `refused: "true"` is the variant for a check that did not pass (a document refused, or a check a person rejected),
  * one per `refusedKind`: `document` (also a refusal queued before the kind existed), `id` (an ID held by the person
  * screen) and `id_pair` (two IDs whose records did not agree). Only the document variant talks about photos, and the
@@ -136,26 +175,11 @@ function renderIdentityVerified(data: Record<string, string>, origins: MessageOr
  * neither.
  */
 function renderVerificationReview(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
-  const kept = "so your limits stay as they were. Your balance is safe, and getting paid works as normal.";
   if (data["refused"] === "true") {
     const kind = data["refusedKind"];
-    const subject = "We couldn't verify your details";
-    const refusal = (first: string, then: string): RenderedNotification =>
-      email(origins, "security", { subject, pre: "Your money is safe and your limits are unchanged.", blocks: [heading(`${subject}.`), lede(first), small(then)] });
-    if (kind === "id") {
-      return refusal(`We couldn't verify your details, ${kept}`, "If you think this is wrong, email support@settleme.cash and a person will look at it again.");
-    }
-    if (kind === "id_pair") {
-      const nin = data["ninLabel"]?.trim();
-      const bvn = data["bvnLabel"]?.trim();
-      return nin && bvn
-        ? refusal(`We couldn't confirm that your ${bvn} belongs to the person on your ${nin}, ${kept}`, `If your ${bvn} and ${nin} records differ, email support@settleme.cash.`)
-        : refusal(`We couldn't confirm that your two IDs belong to the same person, ${kept}`, "If your ID records differ, email support@settleme.cash.");
-    }
-    return refusal(
-      `The photos of your ID document didn't pass the check, ${kept}`,
-      "You can try again from Settings, Limits. Take each photo in good light, with the whole ID document in view.",
-    );
+    const words = verificationRefusalWords(kind === "id" || kind === "id_pair" ? kind : "document", data);
+    const subject = words.title;
+    return email(origins, "security", { subject, pre: "Your money is safe and your limits are unchanged.", blocks: [heading(`${subject}.`), lede(words.first), small(words.then)] });
   }
   // The D4 in-review words: a screen review, a partial BVN match or a document with a person.
   return email(origins, "security", {
@@ -227,6 +251,39 @@ function renderAccountFrozen(origins: MessageOrigins): RenderedNotification {
   return { ...mail, sms: accountFrozenSms };
 }
 
+/** Sent when an unfreeze leaves nothing holding money. No reason, case or staff name. */
+function renderAccountUnfrozen(origins: MessageOrigins): RenderedNotification {
+  const subject = "Money can leave your account again";
+  const body = "We've finished checking your account. You can cash out, send and withdraw again.";
+  const mail = email(origins, "security", { subject, pre: body, blocks: [heading(`${subject}.`), lede(body)] });
+  return { ...mail, sms: accountUnfrozenSms };
+}
+
+/**
+ * A sign-in on a device the account had not used before. Copy from the comms design's `device` email, with the device
+ * and time only, never a place (D7). The device's name is from our own list (`describeDevice`), never what the browser
+ * said. `token` is derived by the handler, base64url, and signs that device out when its button's page is pressed.
+ */
+function renderNewSignIn(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
+  const d = (k: string): string => data[k] ?? "";
+  const device = d("device") || "a new device";
+  return email(origins, "security", {
+    subject: `New sign-in to Settle on ${device}`,
+    pre: `At ${stamp(d("at"))}. If this wasn't you, sign it out.`,
+    blocks: [
+      heading("Your account was opened on a new device."),
+      // "a new device" says nothing the heading has not: the row is left out.
+      rows([
+        ["Device", device === "a new device" ? "" : device],
+        ["When", stamp(d("at")), undefined, "whole"],
+      ]),
+      lede("If this was you, there's nothing to do."),
+      lede("If it wasn't, sign that device out now. Money can't leave without a fresh code."),
+      button("It wasn't me", `${origins.app}/not-me/device?t=${d("token")}`),
+    ],
+  });
+}
+
 /** Sent to a new admin: who invited them, the role, and the one-time link to create a passkey (48 hours). Email only. */
 function renderAdminInvite(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
   const d = (k: string): string => data[k] ?? "";
@@ -247,14 +304,14 @@ function renderCashout(template: "cashout_done" | "cashout_slow" | "cashout_retu
   const activity = `${origins.app}/activity`;
   const started: Row[] = clock(d("startedAt")) ? [[clock(d("startedAt")), "Cash-out started"]] : [];
   if (template === "cashout_done") {
-    const seconds = `${d("seconds")} ${d("seconds") === "1" ? "second" : "seconds"}`;
+    const took = arrivedIn(d("seconds"));
     return email(origins, "money", {
       subject: `₦${d("ngnOut")} is in your ${d("bank")} account`,
-      pre: `Arrived in ${seconds} at ${where}. You sent $${d("amount")}.`,
+      pre: `${took ? `Arrived in ${took}` : "It arrived"} at ${where}. You sent $${d("amount")}.`,
       blocks: [
         eyebrow(`Cashed out to ${where}`),
         figure("₦", d("ngnOut"), 56),
-        lede(`It arrived in ${seconds}.`),
+        lede(took ? `It arrived in ${took}.` : "It arrived."),
         rows([
           ["You sent", `$${d("amount")}`, undefined, "whole"],
           ["Rate", `$1 = ₦${d("rate")}`, undefined, "whole"],
@@ -340,7 +397,7 @@ function renderRequestReceived(data: Record<string, string>, origins: MessageOri
   const subject = `${requester} requested $${data["amount"] ?? ""}${note ? ` for ${note}` : ""}`;
   const pre = "Tap to review and pay.";
   const url = data["url"] ?? "";
-  return email(origins, undefined, { subject, pre, blocks: [heading(subject), lede(pre), button("Review request", url)] });
+  return email(origins, "requests", { subject, pre, blocks: [heading(subject), lede(pre), button("Review request", url)] });
 }
 
 function renderWelcome(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
@@ -458,6 +515,54 @@ function renderPaymentSent(data: Record<string, string>, origins: MessageOrigins
   });
 }
 
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** A minus sign (U+2212), before money out. */
+const MINUS = "−";
+
+/**
+ * The monthly statement. `month` is "2026-10"; the amounts are bare ("1,848.45"),
+ * `adjustment` and `brought` carry their sign, and a row whose value is "" is left out. No opening or closing balance:
+ * an email never shows a balance, and the page has both. With `hideAmounts`
+ * the data holds no amounts and neither does the email: an inbox or a lock screen previews the words.
+ */
+function renderStatement(data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
+  const d = (k: string): string => data[k] ?? "";
+  const n = Number(d("month").slice(5, 7));
+  const year = d("month").slice(0, 4);
+  const name = MONTH_NAMES[n - 1] ?? "";
+  const subject = `Your ${name} statement`;
+  const open = button("Open statement", `${origins.app}/statements/${d("month")}`);
+  if (d("hideAmounts") === "true") {
+    const see = `See what came in and went out in ${name}.`;
+    return email(origins, "statement", { subject, pre: see, blocks: [heading(`${subject} is ready.`), lede(see), open] });
+  }
+  const change = (v: string): string => (v === "" ? "" : `${v.slice(0, 1)}$${v.slice(1)}`);
+  const into = (v: string): string => (v === "" ? "" : `+$${v}`);
+  const out = (v: string): string => (v === "" ? "" : `${MINUS}$${v}`);
+  const count = d("paidCount");
+  const row = (label: string, value: string): Row => [label, value, undefined, "whole"];
+  return email(origins, "statement", {
+    subject,
+    pre: `$${d("in")} in, $${d("out")} out.`,
+    blocks: [
+      eyebrow(`${name} ${year}`),
+      rows([
+        row(count === "0" ? "Paid to you" : `Paid to you, ${count} ${count === "1" ? "payment" : "payments"}`, into(d("paidIn"))),
+        row("From people on Settle", into(d("people"))),
+        row("Cashed out", out(d("cashedOut"))),
+        row("Cash-out returned", into(d("returned"))),
+        row("Sent to people", out(d("sent"))),
+        row("Withdrawn to saved addresses", out(d("withdrawn"))),
+        row("Network fees", out(d("fees"))),
+        row("Adjustment, made by Settle", change(d("adjustment"))),
+      ]),
+      small("Cash-out fees come out of the naira you receive, so they aren't in this list."),
+      open,
+    ],
+  });
+}
+
 export function renderNotification(template: NotifyTemplate, data: Record<string, string>, origins: MessageOrigins): RenderedNotification {
   // A step-up code is the same kind of message to the person as a sign-in code, but it does not sign them in.
   if (template === "sign_in_code" || template === "step_up_code") {
@@ -476,8 +581,11 @@ export function renderNotification(template: NotifyTemplate, data: Record<string
   if (template === "contact_changed") return renderContactChanged(data, origins);
   if (template === "recovery_complete") return renderRecoveryComplete(data, origins);
   if (template === "account_frozen") return renderAccountFrozen(origins);
+  if (template === "account_unfrozen") return renderAccountUnfrozen(origins);
+  if (template === "new_sign_in") return renderNewSignIn(data, origins);
   if (template === "admin_invite") return renderAdminInvite(data, origins);
   if (template === "welcome") return renderWelcome(data, origins);
   if (template === "payment_sent") return renderPaymentSent(data, origins);
+  if (template === "monthly_statement") return renderStatement(data, origins);
   return renderPaymentReceived(data, origins);
 }

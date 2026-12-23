@@ -476,7 +476,7 @@ export async function recoveryContact(deps: RecoveryDeps, token: string, c: Cont
  *  - otherwise (a document still with the provider or a person, or none at all): the attempt moves to
  *    `awaiting_review` and answers it, and the worker completes it once the document is approved.
  */
-export async function recoveryVerify(deps: RecoveryDeps, token: string, i: { code: string; userAgent: string }): Promise<Outcome<{ step: RecoveryStep; session?: string }>> {
+export async function recoveryVerify(deps: RecoveryDeps, token: string, i: { code: string; userAgent: string; device?: string | undefined }): Promise<Outcome<{ step: RecoveryStep; session?: string }>> {
   const code = typeof i.code === "string" ? i.code.trim() : "";
   if (!CODE_RE.test(code)) return codeInvalid();
   const checked = await deps.uow.run(async (r): Promise<Gate<{ step: RecoveryStep }> | { attemptId: string; userId: string | null; contact: ContactRef }> => {
@@ -512,7 +512,7 @@ export async function recoveryVerify(deps: RecoveryDeps, token: string, i: { cod
     return contactInUse();
   }
   deps.log.info("recovery.verify", { attemptId: checked.attemptId, outcome: "complete" });
-  return finishRecovery(deps, checked.attemptId, { fromSteps: ["verify"], expectContact: checked.contact, session: { random: deps.random, userAgent: i.userAgent } });
+  return finishRecovery(deps, checked.attemptId, { fromSteps: ["verify"], expectContact: checked.contact, session: { random: deps.random, userAgent: i.userAgent, device: i.device } });
 }
 
 /** Settings > Recovery "They're all still mine": records when the signed-in person confirmed their contacts. */

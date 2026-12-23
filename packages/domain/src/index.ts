@@ -24,3 +24,5 @@ export * from "./compliance/confirm.js";
 export * from "./compliance/moneyOut.js";
 export * from "./recon/variance.js";
 export * from "./ledger/adjustmentEntries.js";
+export * from "./device.js";
+export * from "./statement.js";

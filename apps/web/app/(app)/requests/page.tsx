@@ -12,7 +12,7 @@ import { linkUrl } from "../../../lib/config";
 import { REQUESTS } from "../../../lib/copy";
 import { toUsd } from "../../../lib/money";
 import { forYouPayHref, requestChip, requestWho, type ForYouRequest, type SentRequest } from "../../../lib/requests";
-import { firstName } from "../../../lib/send";
+import { nameText } from "../../../lib/send";
 
 const day = (iso: string): string => new Date(iso).toLocaleDateString([], { day: "numeric", month: "short" });
 
@@ -60,7 +60,7 @@ function ForYouRow({ r, setAside, onNotNow }: { r: ForYouRequest; setAside: bool
     return (
       <li className="app-row req-row">
         <p className="req-aside" role="status">
-          {REQUESTS.notNow(firstName(r.from.displayName), r.display)}
+          {REQUESTS.notNow(nameText(r.from.displayName), r.display)}
         </p>
       </li>
     );

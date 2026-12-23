@@ -26,6 +26,10 @@ const config: NextConfig = {
       ...(API_ORIGIN ? [{ source: "/api/v1/:path*", destination: `${API_ORIGIN}/v1/:path*` }] : []),
     ];
   },
+  // The service worker must never be held by a cache, or a fix to it would not arrive.
+  async headers() {
+    return [{ source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, max-age=0, must-revalidate" }] }];
+  },
 };
 
 export default withSentryConfig(config, {

@@ -29,6 +29,10 @@ h1,h2{margin:0}
 .su-gap{height:36px}
 .title{font-size:22px;font-weight:500;letter-spacing:-.018em;line-height:1.2;margin-bottom:8px}
 .lede{font-size:16px;color:var(--ink-2);line-height:1.5;margin-bottom:32px;max-width:34ch}
+.lede,.small,.help,.pay-sum,.co-status .l1,.seal .why,.app-note,.app-warn,.pay-foot,.pay-thanks,.arr-who,.arr-why,.req-aside{overflow-wrap:anywhere}
+/* a button that names a person: the whole name, on as many lines as it needs */
+.stl-btn.btn-name{height:auto;white-space:normal;overflow-wrap:anywhere;line-height:1.3;min-width:0}
+.stl-btn-primary.btn-name{min-height:56px;padding-block:12px}
 .lede b{font-weight:500;color:var(--ink);overflow-wrap:anywhere}
 .su .stl-field{margin-bottom:8px}
 .su form{display:flex;flex-direction:column;flex:1}
@@ -75,6 +79,13 @@ h1,h2{margin:0}
 .sect-h{font-size:15px;font-weight:500}
 .small{font-size:13px;color:var(--ink-3);line-height:1.45}
 .empty-h{font-size:17px;font-weight:500;margin:8px 0 6px}
+/* the offer of notifications, above Activity */
+.nudge{margin-top:30px;padding:18px 18px 16px;border-radius:16px;box-shadow:inset 0 0 0 1px var(--line)}
+.nudge-h{font-weight:500;font-size:16px;letter-spacing:-.01em;margin-bottom:4px}
+.nudge .btns{gap:20px;margin-top:14px}
+.nudge .btns .stl-btn{flex:none;min-width:0;height:44px;padding:0 20px;font-size:15px}
+.nudge .btns .stl-btn-quiet{padding:0 4px}
+.nudge [role="status"]:not(:empty){margin-top:10px}
 .linkcard{margin-top:30px;border-top:1px solid var(--line);padding-top:20px}
 .linkcard .lk{font-size:26px;font-weight:300;letter-spacing:-.03em;margin:6px 0;overflow-wrap:anywhere}
 .linkcard .lk span{color:var(--ink-3)}
@@ -210,7 +221,7 @@ h1,h2{margin:0}
 .person .who{display:grid;min-width:0}
 .person .who span,.person .micro{font-size:13px;color:var(--ink-3);overflow-wrap:anywhere}
 .sendto{display:flex;align-items:center;gap:14px}
-.seal{display:grid;grid-template-columns:auto 1fr;gap:0 18px;align-items:center}
+.seal{display:grid;grid-template-columns:auto 1fr;gap:0 18px;align-items:center;padding-bottom:12px}
 .seal .sn{font-size:15px;font-variant-numeric:tabular-nums}
 .seal .why{font-size:13px;color:var(--ink-2);margin:6px 0 0;max-width:32ch;line-height:1.45}
 .fail-big .figure-m{font-weight:200;font-size:34px;letter-spacing:-.03em}
@@ -250,11 +261,19 @@ h1,h2{margin:0}
 .srow>b{font-weight:450;font-size:16px;letter-spacing:-.01em}
 .srow>.s{grid-column:1;font-size:13px;color:var(--ink-3);line-height:1.45}
 .srow>.tg{grid-column:2;grid-row:1/span 2}
+.ntsteps{margin:10px 0 0;padding:0 0 0 20px;font-size:14px;color:var(--ink-2);line-height:1.6}
+.ntsteps b{color:var(--ink);font-weight:500}
+.ntmsg{padding:16px 0;border-top:1px solid var(--line-soft)}
+.ntmsg>b{font-weight:450;font-size:16px;letter-spacing:-.01em}
+.ntmsg p{font-size:13px;color:var(--ink-3);line-height:1.45;margin-top:2px}
+.srows>.ntmsg:last-child{border-bottom:1px solid var(--line-soft)}
 .tg{position:relative;width:44px;height:26px;border-radius:13px;box-shadow:inset 0 0 0 1px var(--line);flex:none;background:transparent;transition:background-color .24s var(--ease-quiet),box-shadow .24s var(--ease-quiet)}
 .tg::after{content:"";position:absolute;left:4px;top:4px;width:18px;height:18px;border-radius:50%;background:var(--ink-3);transition:transform .24s var(--ease-quiet),background-color .24s var(--ease-quiet)}
 .tg[aria-checked="true"]{background:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
 .tg[aria-checked="true"]::after{transform:translateX(18px);background:var(--surface)}
 .tg[disabled]{opacity:.6;cursor:default}
+.tg[aria-disabled="true"]{opacity:.6;cursor:progress}
+.stl-btn[aria-disabled="true"]{opacity:.6;cursor:progress}
 .pv{padding:20px;border-radius:14px;background:var(--raised);box-shadow:0 0 0 1px var(--line-soft);margin:16px 0 12px}
 .pv-id{display:flex;gap:14px;align-items:center;min-width:0}
 .pv-id b{font-weight:500;font-size:17px;letter-spacing:-.015em;overflow-wrap:anywhere}
@@ -354,6 +373,29 @@ span.shot.on{background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,tran
 @media (prefers-reduced-motion:reduce){.check path{animation:none;stroke-dashoffset:0}}
 .nm-top{margin-top:32px}
 
+/* ---------- monthly statement (design view statement.month) ---------- */
+.statement>.app-viewin{max-width:520px}
+.review-big{margin:6px 0 26px}
+.review-big .lbl{font-size:15px;color:var(--ink-2);margin-bottom:10px}
+.st-figure{font-weight:200;font-size:min(13vw,56px);letter-spacing:-.04em;line-height:1.05;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.kv dt .s{display:block;font-size:13px;color:var(--ink-3)}
+.st-about{margin-top:16px}
+.st-print{margin-top:32px}
+.st-who{display:none;margin-bottom:24px;font-size:14px;overflow-wrap:anywhere}
+.st-brand{font-weight:500;font-size:18px}
+
+/* Printed: black on white, the rows and nothing to press. Said for the dark theme too, however it was chosen. */
+@media print{
+:root:root:has(.statement){color-scheme:light;--ground:#fff;--surface:#fff;--raised:#fff;--ink:#000;--ink-2:#000;--ink-3:#000;--line:#000;--line-soft:#bbb}
+:root:root:has(.statement) body{background:#fff;color:#000;transition:none}
+:root:has(.statement) :is(.rail,.app-top,.app-back,.flowhead .stl-btn,.st-print),.statement.stl-grain::after{display:none}
+:root:has(.statement) .shell{display:block;min-height:0}
+:root:has(.statement) .shell .statement,.statement{min-height:0;max-width:none;padding:0}
+.statement>.app-viewin{margin:0 auto;animation:none}
+.statement .st-who{display:block}
+.statement .kv>div>*{break-inside:avoid}
+}
+
 /* ---------- phone and laptop share one page: the parts only a laptop shows ---------- */
 .rail,.app-back{display:none}
 .app-top.has-back .app-logo{display:none}
@@ -427,6 +469,7 @@ span.shot.on{background:repeating-linear-gradient(135deg,var(--ink-3) 0 1px,tran
 .home-l .stl-amount-hero{font-size:clamp(72px,17cqi,112px)}
 .home-l .home-greet{margin-top:0}
 .home-r .sect{margin-top:0}
+.home-r .nudge{margin:0 0 28px}
 
 /* settings: the list stays, the page opens beside it */
 .split{display:grid;grid-template-columns:300px minmax(0,1fr);min-width:0}

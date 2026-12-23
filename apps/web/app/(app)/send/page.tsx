@@ -14,7 +14,7 @@ import { moneyOutBanner, usdText, type CashoutOptions } from "../../../lib/casho
 import { SEND } from "../../../lib/copy";
 import { centsToMicros } from "../../../lib/money";
 import {
-  firstName,
+  nameText,
   moneyOutFailure,
   normalizeUsername,
   NOTE_MAX,
@@ -375,8 +375,8 @@ function SendFlow() {
           ) : found ? (
             <>
               <b>{found.displayName}</b>, verified.{" "}
-              <button type="button" className="stl-btn stl-btn-quiet" onClick={() => choose(found)}>
-                Send to {firstName(found.displayName)}
+              <button type="button" className="stl-btn stl-btn-quiet btn-name" onClick={() => choose(found)}>
+                Send to {nameText(found.displayName)}
               </button>
             </>
           ) : (

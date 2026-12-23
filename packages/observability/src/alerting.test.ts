@@ -51,7 +51,7 @@ describe("alertingLogger", () => {
     for (const e of ["payout.needs_review", "transfer.needs_review", "transfer.fee_absorbed", "deposit.needs_review", "sanctions.list_refused", "recovery.notice_token_mismatch", "outbox.on_dead"]) {
       expect(ALERT_EVENTS.has(e)).toBe(false);
     }
-    for (const e of ["payout.fund_unrecorded", "payout.late_watch", "compliance.case_opened", "notify.security_no_secret", "recon.case_opened", "recon.case_escalated", "recon.run_degraded", "kyc.bvn_not_found_spike", "admin.passkey_counter_regressed"]) {
+    for (const e of ["payout.fund_unrecorded", "payout.late_watch", "compliance.case_opened", "notify.security_no_secret", "recon.case_opened", "recon.case_escalated", "recon.run_degraded", "kyc.bvn_not_found_spike", "admin.passkey_counter_regressed", "statement.build_failed"]) {
       expect(ALERT_EVENTS.has(e)).toBe(true);
     }
   });

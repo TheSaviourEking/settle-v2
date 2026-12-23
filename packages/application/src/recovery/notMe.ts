@@ -95,6 +95,8 @@ export async function notMe(deps: NotMeDeps, i: { token: string }): Promise<Outc
       // Nothing is restored on an older change's path: still, an old contact someone else holds now is never written to.
       const notTheirs = isLatest ? skipped : await r.accounts.kindsHeldByOthers(userId, change.oldContacts);
       const revoked = await r.accounts.revokeAllSessions(userId, now);
+      // Whoever changed the contact may have signed in too: every browser is announced the next time.
+      await r.identity.forgetDevices(userId, now);
       if (!(await r.recovery.markUndone(change.id, now))) throw new Stop(alreadyUsed());
       // Any recovery in progress is suspect now: it is never completed.
       const endedAttempts = await r.recovery.endAttemptsOf(userId, IN_PROGRESS);

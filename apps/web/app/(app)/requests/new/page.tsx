@@ -13,7 +13,7 @@ import { linkText, linkUrl } from "../../../../lib/config";
 import { REQUESTS, SEND } from "../../../../lib/copy";
 import { centsToMicros } from "../../../../lib/money";
 import { expiresAtFor } from "../../../../lib/requests";
-import { firstName, normalizeUsername, NOTE_MAX, type Person } from "../../../../lib/send";
+import { nameText, normalizeUsername, NOTE_MAX, type Person } from "../../../../lib/send";
 
 const EXPIRY = [
   { label: "1 day", days: 1 },
@@ -131,7 +131,7 @@ export default function NewRequest() {
     );
   }
 
-  const submitLabel = ask ? (found ? `Ask ${firstName(found.displayName)}` : "Ask") : "Create link";
+  const submitLabel = ask ? (found ? `Ask ${nameText(found.displayName)}` : "Ask") : "Create link";
 
   return (
     <Screen className="app-col">
@@ -220,7 +220,7 @@ export default function NewRequest() {
           </p>
         ) : null}
         <div className="su-foot">
-          <Button type="submit" block disabled={busy || !username}>
+          <Button type="submit" block className="btn-name" disabled={busy || !username}>
             {submitLabel}
           </Button>
         </div>

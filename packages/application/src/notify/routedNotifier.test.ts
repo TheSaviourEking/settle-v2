@@ -18,6 +18,15 @@ describe("routed notifier", () => {
     expect((await mk(a.s, b.s).send(msg)).kind).toBe("ok");
     expect(b.calls).toEqual([expect.objectContaining({ to: "a@example.com", subject: "Your Settle code is 482 913" })]);
   });
+  it("never sends a statement a second way when it may have arrived", async () => {
+    const statement = { ...msg, template: "monthly_statement" as const, data: { month: "2026-10", hideAmounts: "true" } };
+    const b = sender(ok(undefined));
+    expect(await mk(sender(unknown("timeout")).s, b.s).send(statement)).toEqual(unknown("timeout"));
+    expect(b.calls).toHaveLength(0);
+    // A definite failure still goes the other way.
+    expect((await mk(sender(rejected("PROVIDER_UNAVAILABLE", "x")).s, b.s).send(statement)).kind).toBe("ok");
+    expect(b.calls).toHaveLength(1);
+  });
   it("falls back on PROVIDER_UNAVAILABLE", async () => {
     const a = sender(rejected("PROVIDER_UNAVAILABLE", "x")), b = sender(ok(undefined));
     expect((await mk(a.s, b.s).send(msg)).kind).toBe("ok");

@@ -1,7 +1,7 @@
 import { ok, parseUsd, usd, unknown as unknownOutcome, type Chain, type Usd } from "@settle/contracts";
 import { userAvailable } from "@settle/domain";
 import { createFakeChain, FixedClock, type FakeChain } from "@settle/fakes";
-import { useTestDb } from "@settle/persistence/testing";
+import { pushKeys, pushOn, useTestDb } from "@settle/persistence/testing";
 import type { ChainObserver, Logger, ObservedTransfer, RandomSource, UnitOfWork } from "@settle/ports";
 import { randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -86,6 +86,16 @@ async function confirmed(to: string, amount: Usd, extra: Partial<Omit<ObservedTr
 }
 
 describe("handleDepositHint", () => {
+  it("queues a push with the email, for someone with push on", async () => {
+    await pushOn(t, ADA);
+    const e = await confirmed(ADA_ADDR, parseUsd("10"));
+    await handleDepositHint(deps(), hint(e.txHash));
+    await handleDepositHint(deps(), hint(e.txHash));
+    const [d] = await t.owner<{ id: string }[]>`select id from deposits`;
+    expect(await pushKeys(t)).toEqual([`paid:${d?.id}`]);
+    expect(await count("outbox where topic = 'notify.payment_received'")).toBe(1);
+  });
+
   it("credits once under concurrent duplicate hints", async () => {
     const e = await confirmed(ADA_ADDR, parseUsd("10"));
     const results = await Promise.all(Array.from({ length: 10 }, () => handleDepositHint(deps(), hint(e.txHash))));

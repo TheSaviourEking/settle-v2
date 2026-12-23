@@ -1,4 +1,5 @@
-import { resolveSession } from "@settle/application";
+import { dropPushOfSession, isDeviceToken, newDeviceToken, resolveSession } from "@settle/application";
+import type { RandomSource } from "@settle/ports";
 import { createHash } from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -14,6 +15,42 @@ const cookieOpts = { httpOnly: true, secure: true, sameSite: "Lax", path: "/" } 
 
 export function setSessionCookie(c: Context, token: string): void {
   setCookie(c, SESSION_COOKIE, token, { ...cookieOpts, maxAge: SESSION_MAX_AGE_S });
+}
+
+/** Names the browser, so a sign-in from one the account has not used is announced. It proves nothing and opens nothing. */
+export const DEVICE_MAX_AGE_S = 365 * 24 * 60 * 60;
+
+/**
+ * `__Host-` on https, so no other host on the domain can set it; plain on http localhost, where the prefix is refused.
+ * Only the setup's own name is read.
+ */
+const deviceCookie = (webOrigin: string): string => (webOrigin.startsWith("https:") ? "__Host-settle_device" : "settle_device");
+
+/** This browser's value, or a fresh one when it has none we made. Set it only once a sign-in has succeeded. */
+export function deviceOf(c: Context, random: RandomSource, webOrigin: string): string {
+  const held = getCookie(c, deviceCookie(webOrigin));
+  return isDeviceToken(held) ? held : newDeviceToken(random);
+}
+
+/** Host-only on the app. Set again at each sign-in, so a browser in use keeps it. */
+export function setDeviceCookie(c: Context, device: string, webOrigin: string): void {
+  setCookie(c, deviceCookie(webOrigin), device, { ...cookieOpts, maxAge: DEVICE_MAX_AGE_S });
+}
+
+/**
+ * Call before setting a new session cookie: the person it replaces stops getting notifications on this browser, so
+ * theirs never reach whoever uses it next. A failure never blocks the sign-in; the web app also checks its own
+ * subscription when it opens.
+ */
+export async function dropReplacedPush(c: Context, deps: Pick<AppDeps, "uow" | "clock" | "logger">): Promise<void> {
+  const token = getCookie(c, SESSION_COOKIE);
+  if (!token) return;
+  try {
+    const session = await resolveSession(deps, token);
+    if (session) await dropPushOfSession(deps, session.sessionId);
+  } catch (e) {
+    deps.logger?.warn("push.drop_replaced", { errorName: e instanceof Error ? e.name : "unknown" });
+  }
 }
 
 export function clearSessionCookie(c: Context): void {

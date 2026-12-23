@@ -54,8 +54,14 @@ describe("ses email", () => {
     const other = mk(async () => { throw awsError("MessageRejected", "Illegal address"); });
     expect(await other.s.send(mail)).toMatchObject({ kind: "rejected", code: "NOTIFY_REJECTED" });
   });
-  it("throttling and 5xx are unknown", async () => {
-    expect((await mk(async () => { throw awsError("TooManyRequestsException"); }).s.send(mail)).kind).toBe("unknown");
+  it("throttling and a connection never made are PROVIDER_UNAVAILABLE: definitely not sent", async () => {
+    const never = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED", syscall: "connect", $metadata: { attempts: 1 } });
+    for (const e of [awsError("TooManyRequestsException"), awsError("ThrottlingException", "x", 503), awsError("Other", "x", 429), never]) {
+      expect(await mk(async () => { throw e; }).s.send(mail)).toMatchObject({ kind: "rejected", code: "PROVIDER_UNAVAILABLE" });
+    }
+  });
+  it("5xx and a lost connection are unknown", async () => {
+    expect((await mk(async () => { throw Object.assign(new Error("x"), { code: "ECONNRESET", syscall: "read" }); }).s.send(mail)).kind).toBe("unknown");
     expect((await mk(async () => { throw awsError("InternalFailure", "x", 503); }).s.send(mail)).kind).toBe("unknown");
   });
   it("a timeout is unknown", async () => {

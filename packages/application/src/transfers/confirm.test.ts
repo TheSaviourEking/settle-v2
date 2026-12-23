@@ -1,7 +1,7 @@
 import { newId, parseUsd, usd, type Usd } from "@settle/contracts";
 import { depositEntry, holder, payoutReserveEntry, userAvailable, userReserved } from "@settle/domain";
 import { createFakeBanks, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeWallet, FixedClock, memoryStore, type FakeScreening } from "@settle/fakes";
-import { useTestDb } from "@settle/persistence/testing";
+import { pushKeys, pushOn, useTestDb } from "@settle/persistence/testing";
 import type { Repos, ScreeningProvider, StepUpPurpose, UnitOfWork } from "@settle/ports";
 import { randomBytes, randomInt } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -168,6 +168,14 @@ describe("confirmTransfer", () => {
     expect(TRANSFER_SEND).toBe("transfer.send");
     const keys = await t.owner<{ idempotency_key: string }[]>`select idempotency_key from journal_entries where idempotency_key like 'transfer:%'`;
     expect(keys).toEqual([{ idempotency_key: `transfer:${r.value.transferId}:reserve` }]);
+  });
+
+  it("queues a limit-near push when a send takes the day to 90% of the limit", async () => {
+    await pushOn(t, ADA);
+    await credit(ADA, parseUsd("300"));
+    const quoteId = await sendQuote("180");
+    expect(codeOf(await confirmTransfer(deps(), ADA, { quoteId, code: await codeFor(quoteId) }))).toBe("ok");
+    expect(await pushKeys(t)).toEqual([expect.stringMatching(new RegExp(`^limit_near:${ADA}:`))]);
   });
 
   it("a send and a cash-out confirmed together cannot overspend", async () => {

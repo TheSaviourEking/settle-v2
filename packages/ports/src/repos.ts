@@ -1,4 +1,4 @@
-import type { AccountKind, AdminRole, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, RecoveryStep, TransferState, Usd, Versioned } from "@settle/contracts";
+import type { AccountKind, AdminRole, Asset, Chain, ChainAddress, ConfigKind, ConfigValue, JournalDraft, Ngn, PayoutState, ProviderPayoutStatus, RecoveryStep, TransferState, Usd, Versioned, JournalKind } from "@settle/contracts";
 import type { SanctionsListVersion } from "./providers.js";
 
 export type LedgerEntryLine = {
@@ -57,6 +57,18 @@ export type CodeAttempt =
 export type StepUpPurpose = "cash_out" | "send" | "withdraw" | "add_withdraw_address";
 export type StepUpKey = { userId: string; purpose: StepUpPurpose; subjectId: string };
 
+/** One session as stored, live or not. Never carries the session's own token or its hash. */
+export type SessionRecord = {
+  sessionId: string;
+  userId: string;
+  userAgent: string;
+  deviceSha256: string | null;
+  notMeSha256: string | null;
+  createdAt: Date;
+  expiresAt: Date;
+  revokedAt: Date | null;
+};
+
 export interface IdentityRepo {
   /**
    * All-or-nothing rate limit, in the caller's transaction: if every bucket has fewer than `limit`
@@ -93,10 +105,37 @@ export interface IdentityRepo {
    * Sign-in must call `createSession` in the same transaction.
    */
   findUserIdByContact(contact: ContactRef): Promise<string | null>;
-  createSession(s: { userId: string; tokenSha256: string; userAgent: string; now: Date; expiresAt: Date }): Promise<{ sessionId: string }>;
+  createSession(s: {
+    /** Given when something derived from the id is stored with the row. */
+    sessionId?: string | undefined;
+    userId: string;
+    tokenSha256: string;
+    userAgent: string;
+    deviceSha256?: string | undefined;
+    /** The hash of the token in this sign-in's notice ("Sign it out"). */
+    notMeSha256?: string | undefined;
+    now: Date;
+    expiresAt: Date;
+  }): Promise<{ sessionId: string }>;
   /** Null when unknown, revoked or expired at `now`. */
   findSession(tokenSha256: string, now: Date): Promise<{ userId: string; sessionId: string } | null>;
-  revokeSession(sessionId: string, now: Date): Promise<void>;
+  /** False if it was already revoked (a concurrent revoke is waited for) or is unknown. */
+  revokeSession(sessionId: string, now: Date): Promise<boolean>;
+  /**
+   * Remembers a browser for a user. `known`: it was there already (a concurrent insert of the same one is waited for,
+   * so only one caller is ever told otherwise). `first`: the user had none at all. `new`: the user had others, or had
+   * forgotten this one (which it now remembers again).
+   */
+  recordDevice(userId: string, deviceSha256: string, now: Date): Promise<"known" | "first" | "new">;
+  /** Marks one browser forgotten: its next sign-in is announced. The row stays. */
+  forgetDevice(userId: string, deviceSha256: string, now: Date): Promise<void>;
+  /** The same for every browser of the user. */
+  forgetDevices(userId: string, now: Date): Promise<void>;
+  deviceForgotten(userId: string, deviceSha256: string): Promise<boolean>;
+  /** Revokes every session of the user from that browser that is live at `now`; returns their ids. */
+  revokeDeviceSessions(userId: string, deviceSha256: string, now: Date): Promise<string[]>;
+  sessionById(sessionId: string): Promise<SessionRecord | null>;
+  sessionByNotMe(notMeSha256: string): Promise<SessionRecord | null>;
   createSignupTicket(t: { tokenSha256: string; contact: ContactRef; expiresAt: Date }): Promise<void>;
 }
 
@@ -161,6 +200,10 @@ export interface AccountRepo {
   getPrivacy(userId: string): Promise<Privacy | null>;
   /** Changes only the switches given; returns the result. Null if the user does not exist. */
   setPrivacy(userId: string, change: Partial<Privacy>): Promise<Privacy | null>;
+  /** The person's notification switches, or null when they have never changed one. */
+  getNotificationPrefs(userId: string): Promise<NotificationPrefs | null>;
+  /** Changes only the switches given (a first write takes the defaults for the rest); returns them all. */
+  setNotificationPrefs(userId: string, change: Partial<NotificationPrefs>, now: Date): Promise<NotificationPrefs>;
   /** Where to reach the user: their email if they have one, else their phone. Null if they have no contact. */
   contactOf(userId: string): Promise<ContactRef | null>;
   /** Every way to reach the user, at most one per kind: email first, then phone. For security notices. */
@@ -218,6 +261,9 @@ export interface AccountRepo {
 }
 
 export type Privacy = { showMemberSince: boolean; showPaymentsReceived: boolean };
+
+/** Which messages a person wants. Money and security messages have no switch. `hideAmounts` is for lock screens. */
+export type NotificationPrefs = { requests: boolean; limits: boolean; statement: boolean; hideAmounts: boolean };
 
 export type LinkStatus = "open" | "paid" | "closed";
 
@@ -453,7 +499,7 @@ export interface DepositRepo {
    * What the "you were paid" email adds to a deposit's receipt: its serial and time, the note of the payment link it
    * paid, and the username of the Settle user who sent it. Null without a receipt.
    */
-  receiptDetails(depositId: string): Promise<{ serial: string; note: string | null; senderUsername: string | null; createdAt: Date } | null>;
+  receiptDetails(depositId: string): Promise<{ serial: string; note: string | null; senderUsername: string | null; sendNote: string | null; createdAt: Date } | null>;
   /** The serial of the recipient's receipt for a send, or null while there is none. */
   receiptOfTransfer(transferId: string): Promise<string | null>;
   /**
@@ -494,11 +540,42 @@ export interface OpsRepo {
   /** Last tick of every loop that has ticked. */
   heartbeats(): Promise<Record<string, Date>>;
   /**
+   * Sets the named time to `at` only if it is `gapMs` or more before it (or was never set), and says whether it did:
+   * of callers at the same moment, one wins. For work that all workers together may do once per `gapMs`.
+   */
+  claimSlot(name: string, at: Date, gapMs: number): Promise<boolean>;
+  /**
    * Deletes up to `limit` rows of `kind` older than `cutoff` (rate_events: `at`; sign_in_codes and step_up_codes: `expires_at`;
    * sessions: `revoked_at` or `expires_at`; recovery_attempts: `expires_at`, except an `awaiting_review` attempt whose
    * document check is still undecided; recon_observations: `at`). Returns how many were deleted.
    */
   purgeBatch(kind: RetentionKind, cutoff: Date, limit: number): Promise<number>;
+}
+
+/** One journal entry as it touched one person, read for a monthly statement. */
+export type StatementEntry = {
+  kind: JournalKind;
+  /** What it did to the person's money, available plus reserved: positive in, negative out. */
+  net: bigint;
+  payoutId: string | null;
+  transferKind: "send" | "withdraw" | null;
+  /** `laterMonth`: the cash-out it is money back of was made before this month and is in the books as sent after it. */
+  deposit: { fromPerson: boolean; refundOf: { payoutId: string; amount: bigint; leftBefore: boolean; laterMonth?: boolean } | null } | null;
+};
+
+/** Monthly statements, read from the ledger and never from the balance mirror. Times are the entries' ledger times. */
+export interface StatementRepo {
+  /** When the account was made, or null when there is none. */
+  accountCreatedAt(userId: string): Promise<Date | null>;
+  /** The person's money, available plus reserved, from every entry before `before`. */
+  balanceBefore(userId: string, before: Date): Promise<bigint>;
+  /** Every entry on the person's accounts in [`start`, `end`), oldest first. */
+  entries(userId: string, start: Date, end: Date): Promise<StatementEntry[]>;
+  /**
+   * Up to `limit` people to tell about `month`, whose range is [`start`, `end`): money came in or went out, they have
+   * an email, statements are on, and `topic` holds no message keyed `statement:{userId}:{month}`.
+   */
+  recipients(i: { topic: string; month: string; start: Date; end: Date; limit: number }): Promise<string[]>;
 }
 
 export interface ConfigRepo {
@@ -1056,6 +1133,8 @@ export interface ComplianceRepo {
   hasApprovedTier3Document(userId: string): Promise<boolean>;
   /** The user's newest `pending` tier check (purpose `tier2` or `tier3`; never a recovery check), or null. */
   pendingCheckOf(userId: string): Promise<{ checkId: string; since: Date } | null>;
+  /** The user's newest tier check whatever its status, a pair's anchor only (never a recovery check), or null. */
+  latestTierCheck(userId: string): Promise<{ checkId: string; purpose: "tier2" | "tier3"; kind: CheckKind; status: CheckStatus; providerRef: string | null } | null>;
   /**
    * Opens a case. False if one of the same user, kind and subject is already open. A case that opens raises
    * the alert `compliance.case_opened` (ids only) once its transaction commits.
@@ -1202,6 +1281,8 @@ export interface RecoveryRepo {
    * only (ops): the app role has no grant on the column, so it throws there.
    */
   releaseAttempt(id: string, at: Date): Promise<boolean>;
+  /** Whether the user has a released attempt still at `awaiting_review` that started at `startedAfter` or later. */
+  releasedWaiting(userId: string, startedAfter: Date): Promise<boolean>;
   /** Applies `patch` only if the attempt is at `fromStep` (or one of them). False otherwise: nothing changes. */
   advanceAttempt(id: string, fromStep: RecoveryAttemptStep | readonly RecoveryAttemptStep[], patch: RecoveryAttemptPatch): Promise<boolean>;
   /** Every user with an account of `bankCode` and `accountNumber` (looked up by blind index), verified or not. */
@@ -1824,10 +1905,12 @@ export interface ConsoleRepo {
 }
 
 export interface Repos {
+  statements: StatementRepo;
   console: ConsoleRepo;
   admin: AdminRepo;
   recon: ReconRepo;
   adjustments: AdjustmentRepo;
+  push: PushRepo;
   compliance: ComplianceRepo;
   sanctions: SanctionsRepo;
   recovery: RecoveryRepo;
@@ -1848,4 +1931,32 @@ export interface Repos {
 /** One transaction per `run`: READ COMMITTED plus explicit locks. Rolls back if `fn` throws. */
 export interface UnitOfWork {
   run<T>(fn: (r: Repos) => Promise<T>): Promise<T>;
+}
+
+/** What a browser gave when it subscribed. */
+export type PushKeys = { endpoint: string; p256dh: string; auth: string };
+export type PushDevice = PushKeys & { id: string };
+
+/** A sign-in a notice is about: neither that session nor any other from its browser (when known) is sent it. */
+export type PushExcept = { sessionId: string; deviceSha256: string | null };
+
+/**
+ * Browser push subscriptions. Each belongs to the session that made it and is live only while that session is
+ * (unrevoked, `expiresAt > now`, the same user's).
+ */
+export interface PushRepo {
+  /**
+   * Saves the address for this user and session, moving it from whoever had it, in place of any other the session had;
+   * keeps the person's newest `max`.
+   */
+  save(s: PushKeys & { userId: string; sessionId: string; now: Date }, max: number): Promise<void>;
+  /** Only the person's own. */
+  remove(userId: string, endpoint: string): Promise<void>;
+  removeById(id: string): Promise<void>;
+  removeOfSession(sessionId: string): Promise<void>;
+  /** The person's live subscriptions, oldest first; with `except`, not those of that session or its browser. */
+  live(userId: string, now: Date, except?: PushExcept): Promise<PushDevice[]>;
+  /** Subscription `id`, only if it is still this person's and live, and not one `except` leaves out. */
+  liveOne(id: string, userId: string, now: Date, except?: PushExcept): Promise<PushDevice | null>;
+  endpointsOfSession(sessionId: string): Promise<string[]>;
 }

@@ -228,6 +228,16 @@ export function createComplianceRepo(tx: Tx, cipher: FieldCipher, onCaseOpened: 
       return row ?? null;
     },
 
+    async latestTierCheck(userId) {
+      const [row] = await tx
+        .select({ checkId: identityChecks.id, purpose: identityChecks.purpose, kind: identityChecks.kind, status: identityChecks.status, providerRef: identityChecks.providerRef })
+        .from(identityChecks)
+        .where(and(eq(identityChecks.userId, userId), isNull(identityChecks.pairCheckId), inArray(identityChecks.purpose, ["tier2", "tier3"])))
+        .orderBy(desc(identityChecks.createdAt), desc(identityChecks.id))
+        .limit(1);
+      return row ? { ...row, purpose: row.purpose === "tier3" ? "tier3" : "tier2" } : null;
+    },
+
     async openCase(c) {
       const rows = await tx
         .insert(complianceCases)

@@ -1,4 +1,4 @@
-import { createHash, createPublicKey } from "node:crypto";
+import { createECDH, createHash, createPublicKey } from "node:crypto";
 import { z } from "zod";
 
 const empty = (v: unknown): unknown => (v === "" ? undefined : v);
@@ -128,6 +128,15 @@ const base = z.object({
      */
     KYC_API_KEY: optStr,
     KYC_APP_ID: optStr,
+    /**
+     * Browser push (VAPID). All three or none; with none, push is off and the settings page hides it.
+     * The public key is the uncompressed P-256 point and the private key its 32-byte scalar, both base64url
+     * (`npx web-push generate-vapid-keys`); the subject is a `mailto:` or `https:` address push services can reach us on.
+     * The private key is a secret: never logged.
+     */
+    WEB_PUSH_PUBLIC_KEY: optStr,
+    WEB_PUSH_PRIVATE_KEY: optStr,
+    WEB_PUSH_SUBJECT: optStr,
     SENTRY_DSN: optStr,
   });
 
@@ -187,6 +196,11 @@ const schema = base
     }
 
     refinePii(e, parsed, issue, requireAll);
+
+    if (e.WEB_PUSH_PUBLIC_KEY !== undefined || e.WEB_PUSH_PRIVATE_KEY !== undefined || e.WEB_PUSH_SUBJECT !== undefined) {
+      requireAll("when any WEB_PUSH_ setting is set", ["WEB_PUSH_PUBLIC_KEY", "WEB_PUSH_PRIVATE_KEY", "WEB_PUSH_SUBJECT"]);
+      refineWebPush(e, issue);
+    }
   });
 
 type Issue = (path: string, message: string) => void;
@@ -213,6 +227,32 @@ function refinePii<E extends PiiSrc>(e: E, parsed: { pii?: Pii }, issue: Issue, 
     if ("value" in r) parsed.pii = r.value;
     else issue(r.path, r.error);
   }
+}
+
+/** The two keys must be one pair: a mismatch would have every push refused, long after boot. */
+function refineWebPush(e: { WEB_PUSH_PUBLIC_KEY?: string | undefined; WEB_PUSH_PRIVATE_KEY?: string | undefined; WEB_PUSH_SUBJECT?: string | undefined }, issue: Issue): void {
+  const publicKey = e.WEB_PUSH_PUBLIC_KEY;
+  const privateKey = e.WEB_PUSH_PRIVATE_KEY;
+  if (e.WEB_PUSH_SUBJECT !== undefined && !/^(mailto:[^\s@]+@[^\s@]+|https:\/\/\S+)$/.test(e.WEB_PUSH_SUBJECT)) {
+    issue("WEB_PUSH_SUBJECT", "must be a mailto: or https: address");
+  }
+  if (publicKey !== undefined && !/^B[A-Za-z0-9_-]{86}$/.test(publicKey)) {
+    issue("WEB_PUSH_PUBLIC_KEY", "must be an uncompressed P-256 public key in base64url (87 characters)");
+    return;
+  }
+  if (privateKey !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(privateKey)) {
+    issue("WEB_PUSH_PRIVATE_KEY", "must be a P-256 private key in base64url (43 characters)");
+    return;
+  }
+  if (publicKey === undefined || privateKey === undefined) return;
+  try {
+    const ecdh = createECDH("prime256v1");
+    ecdh.setPrivateKey(privateKey, "base64url");
+    if (ecdh.getPublicKey("base64url") === publicKey) return;
+  } catch {
+    // Not a scalar on the curve: the same answer as a wrong one.
+  }
+  issue("WEB_PUSH_PRIVATE_KEY", "does not belong to WEB_PUSH_PUBLIC_KEY");
 }
 
 /** What fakes use; never valid with PROVIDERS=real. */
@@ -302,6 +342,8 @@ export type Env = {
   alchemy: { notifyToken: string; webhookId: string; signingKey: string } | undefined;
   /** Set only when both KYC_API_KEY and KYC_APP_ID are: identity checks and person screening. Never log it. */
   kyc: { apiKey: string; appId: string } | undefined;
+  /** Browser push: set only with all three WEB_PUSH_ settings. Never log the private key. */
+  webPush: { publicKey: string; privateKey: string; subject: string } | undefined;
   sentryDsn: string | undefined;
 };
 
@@ -374,6 +416,10 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
         ? { notifyToken: e.ALCHEMY_NOTIFY_TOKEN, webhookId: e.ALCHEMY_WEBHOOK_ID, signingKey: e.ALCHEMY_SIGNING_KEY }
         : undefined,
     kyc: e.KYC_API_KEY && e.KYC_APP_ID ? { apiKey: e.KYC_API_KEY, appId: e.KYC_APP_ID } : undefined,
+    webPush:
+      e.WEB_PUSH_PUBLIC_KEY && e.WEB_PUSH_PRIVATE_KEY && e.WEB_PUSH_SUBJECT
+        ? { publicKey: e.WEB_PUSH_PUBLIC_KEY, privateKey: e.WEB_PUSH_PRIVATE_KEY, subject: e.WEB_PUSH_SUBJECT }
+        : undefined,
     sentryDsn: e.SENTRY_DSN,
   };
 }

@@ -3,6 +3,7 @@ import { missingTier2Ids, namesMatch, tierFor } from "@settle/domain";
 import type { AuditRow, CaseKind, CheckKind, Clock, DocumentCursor, IdentityCheck, KycProvider, Logger, PendingDocument, RecoveryAttempt, Repos, ScreeningProvider, UnitOfWork } from "@settle/ports";
 import { isId } from "../links/links.js";
 import { refuse } from "../payouts/refusal.js";
+import { releasedAttemptOver } from "../recovery/unfrozen.js";
 import { NOTIFY_COMPLIANCE, type CompliancePayload } from "./notices.js";
 import { screenPerson } from "./screenPerson.js";
 import { applyTier2, tier2TryOf } from "./verifyId.js";
@@ -91,7 +92,7 @@ async function refuseCheck(r: Repos, c: Check & { kind: CheckKind }, by: By, at:
   }
   if (c.purpose === "recovery") {
     const attempt = await r.recovery.attemptByDocumentCheck(c.id);
-    if (attempt) await r.recovery.advanceAttempt(attempt.id, DOCUMENT_WAITING_STEPS, { step: "dead" });
+    if (attempt && (await r.recovery.advanceAttempt(attempt.id, DOCUMENT_WAITING_STEPS, { step: "dead" }))) await releasedAttemptOver(r, attempt.id, at);
   }
   await closeCasesOf(r, c, by, at);
   if (c.userId !== null && c.purpose !== "recovery") await enqueueRefusal(r, c, c.userId, at);

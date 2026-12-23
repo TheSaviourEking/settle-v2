@@ -88,6 +88,15 @@ What Phase 9 builds differs from settle-comms.html here. The plan's decisions D1
 - **Push** means browser push for now. On iPhone it needs Settle on the home screen, and the settings page says so. The mobile app's push comes later.
 - **Money and security messages always go, at once.** Push is extra. There is no "email if push isn't seen in 2 minutes", and no admin switch for which goes first.
 - **No news or marketing email,** so no switch for it.
+- **The Limits switch says "When you reach your daily limit, or something would go over it",** not the drawn "close to": the close-to notice is push only, and nothing is emailed before the limit. Where push is set up the line adds "Devices with notifications on also hear when you're close."
+- **With amounts hidden, a push names nobody.** The drawn hidden titles "Tunde sent you money" and "Tunde sent you a request" become "You got paid" and "You have a new request".
+- **A notification opens the thing it is about:** a payment its receipt, a cash-out its activity page, a request the Requests page, the limit notice Verify or Limits.
+- **Push wording settle-comms.html doesn't draw:** the slow cash-out reads "Your cash-out is taking longer", and a payment with no note leaves the note out.
+- **A device's notifications belong to the sign-in that turned them on.** They stop when that sign-in ends, and when someone else signs in on the same browser.
+- **They come back for the same person only.** Sign-ins end after 30 days, so when the person who turned push on in a browser signs in there again, and the browser still allows notifications, it is registered again without asking. The browser keeps one mark for this: a keyed hash made by the server, holding no username, contact or id. When anything is unsure, push stays off.
+- **What forgets that choice:** switching the device off (they said no); signing out on purpose (they are leaving this browser, and the sign-out answer clears what the site stored there); notifications no longer allowed in the browser's settings (the browser withdrew it); clearing the site's data; and someone else turning push on in that browser (one choice is kept, the latest).
+- **What does not forget it:** a session expiring, the session being ended from elsewhere (recovery, "It wasn't me"), since nothing comes back without a fresh sign-in as that person; and another person merely signing in, who is never registered.
+- **With no email on the account, the settings page says nothing is emailed,** and points to notifications where this device can have them.
 - **No request emails to people who aren't on Settle.** Requests go to usernames; anyone else gets the link from the person who made it.
 - **Emails never show a balance or a payer's city.** The limit email keeps its balance line.
 - **Sign-in messages give the device and time,** never a place.
@@ -100,3 +109,6 @@ What Phase 9 builds differs from settle-comms.html here. The plan's decisions D1
 - **The statement is a page in the app that prints,** not a PDF file.
 - **SMS codes end with the app's own address,** so phones offer the code on the right site.
 - **Drawn in settle-app.html for this:** `share`, `statement`, `home.home` with the notifications card, `settings.notify` and `recover.device`, each with its states.
+- **The Home card** (`home.home.card`) sits above Activity, once there is any activity (money in or out). It is settled once, when Home first draws with some: an answer about push that comes later waits for the next visit, so Home never moves for the card and holds no place for it. It appears only where a press can work: the server has a push key and this browser has push and has not been asked. Not in an iPhone browser tab (Settings says how to add Settle to the home screen), and not once permission is granted or blocked.
+- **The card's outcome stays in the card,** not in the drawn toast (the app has none): "Notifications are on for this device." A dismissed question, a refusal or a failed save says notifications aren't on.
+- **"Not now" is about the browser, not the person.** It works while the browser's question is still open, and a later "Allow" then turns nothing on. It is one cookie, set by the server so that Safari keeps it, holding nothing about anyone, it survives signing out, and the next person on that browser isn't offered the card either. Settings has the switch.

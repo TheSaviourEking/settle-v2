@@ -121,6 +121,22 @@ describe("notify.compliance", () => {
     expect(r.html).toContain("Verify your NIN and BVN");
   });
 
+  it("limits off: limit_reached is skipped, identity_verified still goes", async () => {
+    await seedConfig(h);
+    const clock = new FixedClock(NOW);
+    const p = await seedPayout(h, clock, { amount: "200.00", credit: "1848.50" });
+    await h.deps().uow.run((r) => r.accounts.setNotificationPrefs(p.userId, { requests: false, limits: false, statement: false }, NOW));
+    h.logs.length = 0;
+    expect(await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08" }))).toEqual({ do: "complete" });
+    expect(await sentOf("limit_reached")).toEqual([]);
+    expect(h.logs).toContainEqual({ event: "outbox.notify_skipped", topic: "notify.compliance", key: "k", reason: "turned_off" });
+    // Identity results always go.
+    await notifyCompliance(h.deps({ clock }), msg({ template: "identity_verified", userId: p.userId, checkId: newId(), kind: "nin", tier: 2, verifiedAt: NOW.toISOString() }));
+    await notifyCompliance(h.deps({ clock }), msg({ template: "verification_review", userId: p.userId, checkId: newId() }));
+    expect(await sentOf("identity_verified")).toHaveLength(1);
+    expect(await sentOf("verification_review")).toHaveLength(1);
+  });
+
   it("limit_reached queued by a refusal below the limit says so; at the limit it says the limit was reached", async () => {
     await seedConfig(h);
     const clock = new FixedClock(NOW);
@@ -136,6 +152,31 @@ describe("notify.compliance", () => {
     const [at] = await sentOf("limit_reached");
     expect(at?.data).not.toHaveProperty("under");
     expect(renderNotification("limit_reached", at?.data ?? {}, ORIGINS).subject).toBe("You've reached today's limit");
+  });
+
+  it("limit_reached says what was true when it was queued, not what the balance says when it is sent", async () => {
+    await seedConfig(h);
+    const clock = new FixedClock(NOW);
+    const p = await seedPayout(h, clock, { amount: "200.00", credit: "300.00" });
+    const send = async (limit: "reached" | "over") => {
+      await mark();
+      await notifyCompliance(h.deps({ clock }), msg({ template: "limit_reached", userId: p.userId, day: "2026-12-08", limit }));
+      const [m] = await sentOf("limit_reached");
+      return { data: m?.data, mail: renderNotification("limit_reached", m?.data ?? {}, ORIGINS) };
+    };
+    // At the limit now, but queued by a refusal below it.
+    expect((await send("over")).mail.subject).toBe("That would go over today's limit");
+    const atLimit = await send("reached");
+    expect(atLimit.mail.subject).toBe("You've reached today's limit");
+    expect(atLimit.mail.text).toContain("$200.00");
+    // Some of it has since come back: still "reached", with no smaller figure passed off as the limit.
+    await h.t.owner`update payouts set amount_usd = ${parseUsd("150.00").toString()} where user_id = ${p.userId}`;
+    const released = await send("reached");
+    expect(released.data).toMatchObject({ released: "true" });
+    expect(released.mail.subject).toBe("You've reached today's limit");
+    expect(released.mail.text).toContain("You reached today's limit earlier. Your balance of $100.00 is safe, and the limit resets at midnight, Lagos time.");
+    expect(`${released.mail.text} ${released.mail.html}`).not.toMatch(/\$150|You've moved/);
+    expect((await send("over")).mail.text).toContain("You've moved $150.00 of your $200 today.");
   });
 
   it("limit_reached with nothing moved today does not say the limit was reached", async () => {
@@ -216,7 +257,7 @@ describe("notify.compliance", () => {
     expect(await sentOf("verification_review")).toEqual([]);
   });
 
-  it("a malformed payload is dead-lettered at once; an unknown notifier outcome is retried", async () => {
+  it("a malformed payload is dead-lettered at once; an unknown outcome or an unavailable sender is retried", async () => {
     await seedConfig(h);
     for (const bad of [
       null,
@@ -235,6 +276,8 @@ describe("notify.compliance", () => {
     const userId = await seedUser(h);
     const unsure = h.deps({ notifier: { send: async () => ({ kind: "unknown", evidence: "timeout" }) } });
     expect(await notifyCompliance(unsure, msg({ template: "verification_review", userId, checkId: newId() }))).toMatchObject({ do: "fail", maxAttempts: 5 });
+    const down = h.deps({ notifier: { send: async () => ({ kind: "rejected", code: "PROVIDER_UNAVAILABLE", message: "x" }) } });
+    expect(await notifyCompliance(down, msg({ template: "verification_review", userId, checkId: newId() }))).toMatchObject({ do: "fail", maxAttempts: 5 });
   });
 
   it("the outbox loop routes notify.compliance to this handler", async () => {

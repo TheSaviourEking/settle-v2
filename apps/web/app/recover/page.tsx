@@ -34,7 +34,7 @@ import {
   type View,
   type WaitingKind,
 } from "../../lib/recovery";
-import { firstName } from "../../lib/send";
+import { nameText } from "../../lib/send";
 import { SiteLink } from "../../components/Origins";
 
 /**
@@ -822,7 +822,7 @@ function Held({ me, typed }: { me: Me; typed: Typed | null }) {
     <div className="su app-viewin">
       <div className="done-top">
         <CheckMark />
-        <p className="lede">You&apos;re back in, {firstName(me.displayName)}.</p>
+        <p className="lede">You&apos;re back in, {nameText(me.displayName)}.</p>
       </div>
       {line ? (
         <p className="rc-h" data-testid="held-line">

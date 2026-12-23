@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { pollDocuments, settleCheck } from "../compliance/documentPoll.js";
 import { notMeToken } from "../compliance/notices.js";
 import { recoveryBank, recoveryContact, recoveryDocument, recoveryIdentity, recoveryVerify, startRecovery, type RecoveryDeps } from "./attempt.js";
-import { issueSession } from "../identity/issue.js";
+import { issueSession, openSession } from "../identity/issue.js";
 import { resolveSession } from "../identity/sessions.js";
 import { completeAwaitingRecoveries, completeRecovery, RECOVERY_AWAITING_MAX_MS, RECOVERY_SWEEP_BATCH, RECOVERY_SWEEP_RETRY_MS } from "./complete.js";
 
@@ -130,6 +130,19 @@ describe("completeRecovery", () => {
     const [user] = await t.owner<{ money_out_locked_until: Date }[]>`select money_out_locked_until from users where id = ${ADA}`;
     expect(user?.money_out_locked_until).toEqual(new Date(NOW.getTime() + 60_000 + 86_400_000));
     expect(await changes()).toEqual([{ id: expect.any(String), attempt_id: a.id }]);
+  });
+
+  it("after a recovery, another browser's next sign-in is announced and the recovering one's is not", async () => {
+    const signIn = (device: string) => t.uow.run(async (r) => (await openSession(r, deps().random, { userId: ADA, userAgent: "x", now: clock.now(), device })).seen);
+    await signIn("old-phone");
+    await signIn("laptop");
+    const a = await at("contact");
+    const code = await sendCode(a.token);
+    // The browser that recovers is one the person had used before: it is recorded again, after the others are forgotten.
+    expect((await recoveryVerify(deps(), a.token, { code, userAgent: "x", device: "laptop" })).kind).toBe("ok");
+    expect((await attemptOf(a.token))?.step).toBe("done");
+    expect(await signIn("laptop")).toBe("known");
+    expect(await signIn("old-phone")).toBe("new");
   });
 
   it("completeRecovery on an attempt at contact changes nothing", async () => {

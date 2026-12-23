@@ -1,13 +1,14 @@
 import { newId, ngn, parseUsd, usd } from "@settle/contracts";
 import { depositEntry, holder, payoutReserveEntry, userAvailable, userReserved } from "@settle/domain";
 import { createFakeChain, createFakeOfframp, FixedClock, memoryStore, type FakeChain, type FakeOfframp } from "@settle/fakes";
-import { useTestDb } from "@settle/persistence/testing";
+import { pushOn, useTestDb } from "@settle/persistence/testing";
 import type { ErrorReporter, Logger, PayoutRecord, RandomSource, Repos } from "@settle/ports";
 import { randomBytes } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleDepositHint } from "../deposits/recordDeposit.js";
 import { payoutTx } from "./applyTransition.js";
 import { linkRefund } from "./returns.js";
+import { sendSlowNotices } from "./sweeps.js";
 import { trackPayout } from "./track.js";
 
 const t = useTestDb();
@@ -103,6 +104,13 @@ describe("trackPayout", () => {
     expect(await read()).toMatchObject({ state: "completed", providerStatus: "completed", ngnOutKobo: 7_027_030n, completedAt: clock.now() });
     expect(await kinds()).toEqual(["payout_complete", "payout_reserve"]);
     expect(await topics()).toEqual([`notify.cashout ${payoutId}:done`]);
+  });
+
+  it("the taking-longer notice queues a push with its email", async () => {
+    await pushOn(t, ADA);
+    clock.advance(121_000);
+    expect(await sendSlowNotices(deps(), 10)).toBe(1);
+    expect(await topics()).toEqual([`notify.cashout ${payoutId}:slow`, `notify.push cashout_slow:${payoutId}`]);
   });
 
   it("a refused status read (PAYOUT_NOT_FOUND) or an unknown status changes nothing", async () => {

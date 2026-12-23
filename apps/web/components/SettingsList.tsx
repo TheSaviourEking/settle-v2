@@ -3,10 +3,11 @@
 import { Mark } from "@settle/ui";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { TopBar } from "./TopBar";
 import { api, ApiError } from "../lib/api";
 import { CRYPTO } from "../lib/copy";
+import { notifyMeta, PUSH_CHANGED, readDevice, syncPush, type PushSettings, type PushState } from "../lib/push";
 import { dailyText, tierRequiredLine, verifyHref, type LimitsView } from "../lib/verify";
 import { useTwoPane } from "../lib/useLaptop";
 
@@ -54,9 +55,25 @@ export function SettingsList() {
   const [me, setMe] = useState<SettingsMe>();
   const [saved, setSaved] = useState<number>();
   const [daily, setDaily] = useState<string>();
+  const [push, setPush] = useState<PushState>("none");
   const [open, setOpen] = useState(false);
   const [tierRequired, setTierRequired] = useState<TierRequired>();
   const [error, setError] = useState<string>();
+
+  const readPush = useCallback(() => {
+    void syncPush()
+      .then(() => api<PushSettings>("/notifications"))
+      .then(readDevice)
+      .then(setPush)
+      .catch(() => {});
+  }, []);
+
+  // The page beside the list can switch this device on or off.
+  useEffect(() => {
+    if (!shown) return;
+    window.addEventListener(PUSH_CHANGED, readPush);
+    return () => window.removeEventListener(PUSH_CHANGED, readPush);
+  }, [shown, readPush]);
 
   // Read again on every page change: a page beside or under the list (Verify) can change what the rows say.
   useEffect(() => {
@@ -68,6 +85,7 @@ export function SettingsList() {
         api<LimitsView>("/limits")
           .then((l) => setDaily(l.out.dailyUsd))
           .catch(() => {});
+        readPush();
         // Asked of everyone: the answer says whether the disclosure shows, and what it says.
         api<{ addresses: unknown[] }>("/withdraw-addresses")
           .then((r) => {
@@ -83,7 +101,7 @@ export function SettingsList() {
         if (e instanceof ApiError && e.code === "UNAUTHENTICATED") router.replace("/signin");
         else setError(e instanceof ApiError ? e.message : "Something went wrong. Try again.");
       });
-  }, [router, shown, pathname]);
+  }, [router, shown, pathname, readPush]);
 
   return (
     <div className={`stl-screen stl-grain app-col set-list${index ? " is-index" : ""}`} role={index && !wide ? "main" : "region"} aria-label="Settings">
@@ -111,6 +129,7 @@ export function SettingsList() {
               </div>
             </div>
             <div className="nrows">
+              <Row path={path} href="/settings/notifications" label="Notifications" meta={notifyMeta(push)} />
               <Row path={path} href="/settings/limits" label="Limits" meta={daily === undefined ? `Tier ${me.tier}` : `Tier ${me.tier}, ${dailyText(daily)} a day`} />
               <Row path={path} href="/settings/verify" label="Verify" meta={me.tier >= 2 ? `Verified, Tier ${me.tier}` : "Raise your limit"} />
               <Row path={path} href="/settings/recovery" label="Recovery" meta="Ways back in" />

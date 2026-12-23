@@ -3,7 +3,7 @@ import { RequestCodeBody, VerifyCodeBody } from "@settle/contracts";
 import { Hono } from "hono";
 import { ApiError, parseJson, unwrap } from "../middleware/errors.js";
 import { ipOf } from "../middleware/rateLimit.js";
-import { clearSessionCookie, originIfPresent, requireSession, setSessionCookie, wantsBodyToken } from "../middleware/session.js";
+import { clearSessionCookie, deviceOf, dropReplacedPush, originIfPresent, requireSession, setDeviceCookie, setSessionCookie, wantsBodyToken } from "../middleware/session.js";
 import type { AppDeps, AppEnv } from "../types.js";
 
 /** Email if it has an @, otherwise a phone number: the use case validates either strictly. */
@@ -24,17 +24,21 @@ export function authRoutes(deps: AppDeps): Hono<AppEnv> {
   app.post("/auth/verify", origin, async (c) => {
     const bodyToken = wantsBodyToken(c);
     const body = await parseJson(c, VerifyCodeBody);
+    const device = deviceOf(c, deps.random, deps.env.webOrigin);
     const r = unwrap(
       await verifyCode(deps, {
         contact: toContact(body.contact),
         code: body.code,
         ip: ipOf(c, deps),
         userAgent: userAgentOf(c.req.header("user-agent")),
+        device,
       }),
     );
     if (r.kind === "signup") return c.json({ kind: "signup" as const, ticket: r.ticket });
     if (bodyToken) return c.json({ kind: "session" as const, token: r.token });
+    await dropReplacedPush(c, deps);
     setSessionCookie(c, r.token);
+    setDeviceCookie(c, device, deps.env.webOrigin);
     return c.json({ kind: "session" as const });
   });
 
@@ -44,6 +48,8 @@ export function authRoutes(deps: AppDeps): Hono<AppEnv> {
     if (!sessionId) throw new ApiError("UNAUTHENTICATED", "Sign in to continue");
     await revokeSession(deps, sessionId);
     clearSessionCookie(c);
+    // Signing out on purpose: the browser forgets what it kept, so push is not turned on again at the next sign-in.
+    c.header("clear-site-data", '"storage"');
     return c.json({ signedOut: true as const });
   });
 

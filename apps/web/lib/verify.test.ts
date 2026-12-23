@@ -34,6 +34,7 @@ const view = (o: Partial<VerificationView> = {}): VerificationView => ({
   missing: [],
   tier3Enabled: true,
   recoveryPhoto: true,
+  refused: null,
   ...o,
 });
 

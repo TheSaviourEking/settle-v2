@@ -1,4 +1,4 @@
-import { NOTIFY_ACCOUNT, PAYMENT_SENT_TOPIC, RECON_RUN_TOPIC } from "@settle/application";
+import { NOTIFY_ACCOUNT, NOTIFY_PUSH, NOTIFY_STATEMENT, PAYMENT_SENT_TOPIC, RECON_RUN_TOPIC } from "@settle/application";
 import { claimBatch, complete, defer, fail, type OutboxMessage } from "@settle/persistence";
 import { addressWatch, ADDRESS_WATCH_MAX_ATTEMPTS } from "../handlers/addressWatch.js";
 import { depositHint, DEPOSIT_HINT_MAX_ATTEMPTS } from "../handlers/depositHint.js";
@@ -7,7 +7,9 @@ import { notifyCashout } from "../handlers/notifyCashout.js";
 import { notifyCompliance } from "../handlers/notifyCompliance.js";
 import { notifyPaymentReceived, NOTIFY_MAX_ATTEMPTS } from "../handlers/notifyPaymentReceived.js";
 import { notifyPaymentSent } from "../handlers/notifyPaymentSent.js";
+import { notifyPush } from "../handlers/notifyPush.js";
 import { notifyRequestReceived } from "../handlers/notifyRequestReceived.js";
+import { notifyStatement, statementTimedOut, statementMaxAttempts, statementRetryInMs, STATEMENT_MAX_ATTEMPTS } from "../handlers/notifyStatement.js";
 import { notifySecurity, notifySecurityDead, securityMaxAttempts } from "../handlers/notifySecurity.js";
 import { payoutFund, payoutFundDead, PAYOUT_FUND_MAX_ATTEMPTS } from "../handlers/payoutFund.js";
 import { payoutInitiate, payoutInitiateDead, PAYOUT_INITIATE_MAX_ATTEMPTS } from "../handlers/payoutInitiate.js";
@@ -16,14 +18,18 @@ import { reconRun, RECON_RUN_MAX_ATTEMPTS } from "../handlers/reconRun.js";
 import { transferSend, transferSendDead, TRANSFER_SEND_MAX_ATTEMPTS } from "../handlers/transferSend.js";
 import { walletProvision, walletProvisionDead, WALLET_PROVISION_MAX_ATTEMPTS } from "../handlers/walletProvision.js";
 import { errorName } from "../log.js";
-import { withTimeout } from "../timeout.js";
+import { HandlerTimeout, withTimeout } from "../timeout.js";
 import { DEFAULTS, type Action, type WorkerDeps } from "../types.js";
 
 type Route = {
   handle: (deps: WorkerDeps, msg: OutboxMessage) => Promise<Action>;
   maxAttempts: number;
   /** A per-message budget, where one topic carries messages of different urgency (used when the handler throws or times out). */
-  maxAttemptsOf?: (msg: OutboxMessage) => number;
+  maxAttemptsOf?: (msg: OutboxMessage, now: Date) => number;
+  /** This topic's own pace after a handler threw or timed out; the outbox's backoff when unset. */
+  retryInMsOf?: (msg: OutboxMessage, now: Date) => number | undefined;
+  /** Decides instead of a plain retry when the handler ran out of time (it may still be running). */
+  onTimeout?: (deps: WorkerDeps, msg: OutboxMessage) => Action;
   /** Runs once the message is dead-lettered (whether its handler failed, threw or timed out on the last attempt). */
   onDead?: (deps: WorkerDeps, msg: OutboxMessage) => Promise<void>;
 };
@@ -49,6 +55,10 @@ const ROUTES: Record<string, Route> = {
   "notify.security": { handle: notifySecurity, maxAttempts: NOTIFY_MAX_ATTEMPTS, maxAttemptsOf: securityMaxAttempts, onDead: notifySecurityDead },
   // Limits and verification mail (identity verified, limit reached, a check waiting on a person): email only.
   "notify.compliance": { handle: notifyCompliance, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+  // Browser push, extra to the emails: claimed by its own loop, and a dead one is only logged.
+  [NOTIFY_PUSH]: { handle: notifyPush, maxAttempts: NOTIFY_MAX_ATTEMPTS },
+  // The monthly statement's email, claimed by its own loop: a month's worth never delays a money job or a notice.
+  [NOTIFY_STATEMENT]: { handle: notifyStatement, maxAttempts: STATEMENT_MAX_ATTEMPTS, maxAttemptsOf: statementMaxAttempts, retryInMsOf: statementRetryInMs, onTimeout: statementTimedOut },
   // Never retried (P4 D4): a dead send still `reserved` alerts a person once; `sending` is left to the stale sweep.
   "transfer.send": { handle: transferSend, maxAttempts: TRANSFER_SEND_MAX_ATTEMPTS, onDead: transferSendDead },
   // "Run now" (D5): only records a requested run; the recon loop starts it within one tick (30 s).
@@ -81,16 +91,23 @@ async function handle(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
     work.then(forget, forget);
     return await withTimeout(work, deps.handlerTimeoutMs ?? DEFAULTS.handlerTimeoutMs);
   } catch (e) {
-    return { do: "fail", error: describe(e), maxAttempts: route.maxAttemptsOf?.(msg) ?? route.maxAttempts };
+    if (e instanceof HandlerTimeout && route.onTimeout) return route.onTimeout(deps, msg);
+    const now = deps.clock.now();
+    const retryInMs = route.retryInMsOf?.(msg, now);
+    return { do: "fail", error: describe(e), maxAttempts: route.maxAttemptsOf?.(msg, now) ?? route.maxAttempts, ...(retryInMs === undefined ? {} : { retryInMs }) };
   }
 }
 
 /**
  * Claims one batch and handles it sequentially. Returns how many messages were handled.
  * `shouldStop` is checked between messages: the rest of a claimed batch is released
- * (deferred, no attempt counted) rather than left holding its lease.
+ * (deferred, no attempt counted) rather than left holding its lease. `lane` limits which topics are claimed.
  */
-export async function runOutboxOnce(deps: WorkerDeps, shouldStop: () => boolean = () => false): Promise<number> {
+export async function runOutboxOnce(
+  deps: WorkerDeps,
+  shouldStop: () => boolean = () => false,
+  lane: { only?: string[]; except?: string[] } = {},
+): Promise<number> {
   const leaseMs = deps.leaseMs ?? DEFAULTS.leaseMs;
   const handlerMs = deps.handlerTimeoutMs ?? DEFAULTS.handlerTimeoutMs;
   const claimStarted = performance.now(); // before the claim: the lease started no earlier than this
@@ -98,6 +115,7 @@ export async function runOutboxOnce(deps: WorkerDeps, shouldStop: () => boolean 
     limit: deps.batchLimit ?? DEFAULTS.batchLimit,
     leaseMs,
     workerId: deps.workerId,
+    ...lane,
   });
   let handled = 0;
   for (const msg of batch) {
@@ -113,7 +131,7 @@ export async function runOutboxOnce(deps: WorkerDeps, shouldStop: () => boolean 
     const action = await handle(deps, msg);
     if (action.do === "complete") await complete(deps.db, msg.id, deps.workerId);
     else if (action.do === "defer") await defer(deps.db, msg.id, action.delayMs, deps.workerId);
-    else if ((await fail(deps.db, msg.id, action.error, { maxAttempts: action.maxAttempts, workerId: deps.workerId })) === "dead") {
+    else if ((await fail(deps.db, msg.id, action.error, { maxAttempts: action.maxAttempts, workerId: deps.workerId, retryInMs: action.retryInMs })) === "dead") {
       deps.log.warn("outbox.dead_letter", { topic: msg.topic, key: loggableKey(msg.key) });
       try {
         await ROUTES[msg.topic]?.onDead?.(deps, msg);

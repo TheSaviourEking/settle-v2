@@ -1,6 +1,20 @@
+import { redact } from "@settle/observability/redact";
 import { adminPasswordFrom, appPasswordFrom } from "./appPassword.js";
 import { migrateFakes } from "./fakeSchema.js";
 import { migrate } from "./migrate.js";
+
+/** What may be printed of anything the migrator says or throws: its message, with values and secrets cut. */
+export const printable = (e: unknown): string => String(redact(e instanceof Error ? e.message : String(e)));
+
+/** An error nothing caught must not be printed by Node itself, which would show it whole. Exits 1, as Node would. */
+export function installCrashGuards(proc: { on(event: "uncaughtException" | "unhandledRejection", listener: (e: unknown) => void): unknown }, print: (line: string) => void, exit: (code: number) => void): void {
+  for (const event of ["uncaughtException", "unhandledRejection"] as const) {
+    proc.on(event, (e) => {
+      print(printable(e));
+      exit(1);
+    });
+  }
+}
 
 const FLAGS = new Set(["--with-fakes", "--no-fakes"]);
 

@@ -3,7 +3,7 @@ import type { AccountRepo, Privacy } from "@settle/ports";
 import { and, count, eq, gt, gte, isNull, ne, sql } from "drizzle-orm";
 import type { FieldCipher } from "../crypto/fieldCipher.js";
 import type { Tx } from "../db.js";
-import { bankAccounts, contacts, deposits, receipts, sessions, signupTickets, users, walletAccounts, walletAddresses } from "../schema/index.js";
+import { bankAccounts, contacts, deposits, notificationPrefs, receipts, sessions, signupTickets, users, walletAccounts, walletAddresses } from "../schema/index.js";
 
 /** One cent in micro-USD: a credit below it is dust and is never a payment received. */
 const RECEIPT_FLOOR = 10_000n;
@@ -12,6 +12,13 @@ const RECEIPT_FLOOR = 10_000n;
 const ACCOUNT_NUMBER = "bank_accounts.account_number";
 
 const CASHOUT_PROFILE = { tier: users.tier, walletStatus: users.walletStatus, moneyOutLockedUntil: users.moneyOutLockedUntil, frozenAt: users.frozenAt };
+
+const prefColumns = {
+  requests: notificationPrefs.requests,
+  limits: notificationPrefs.limits,
+  statement: notificationPrefs.statement,
+  hideAmounts: notificationPrefs.hideAmounts,
+};
 
 /** Bank account numbers are sealed on write and opened on read: callers never see sealed values. */
 export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
@@ -203,6 +210,23 @@ export function createAccountRepo(tx: Tx, cipher: FieldCipher): AccountRepo {
         .from(users)
         .where(eq(users.id, userId));
       return row ?? null;
+    },
+
+    async getNotificationPrefs(userId) {
+      const [row] = await tx.select(prefColumns).from(notificationPrefs).where(eq(notificationPrefs.userId, userId));
+      return row ?? null;
+    },
+
+    async setNotificationPrefs(userId, change, now) {
+      const set = { ...change, updatedAt: now };
+      // One statement, so two first writes at once both land.
+      const [row] = await tx
+        .insert(notificationPrefs)
+        .values({ userId, ...set })
+        .onConflictDoUpdate({ target: notificationPrefs.userId, set })
+        .returning(prefColumns);
+      if (!row) throw new Error("the notification switches were not saved");
+      return row;
     },
 
     async setPrivacy(userId, change) {

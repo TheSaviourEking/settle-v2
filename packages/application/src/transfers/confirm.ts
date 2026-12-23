@@ -8,6 +8,7 @@ import { moneyOutToday } from "../payouts/options.js";
 import { refuse } from "../payouts/refusal.js";
 import { perTxOf, sendLimitRefusal, type SendDeps } from "./quote.js";
 import { screenRefusal, usableAddress, withdrawalsAllowed } from "./withdrawAddresses.js";
+import { notePushLimitNear } from "../notify/pushLimit.js";
 
 /** `screening` re-checks a withdrawal's address at every confirm (P4 D10). */
 export type ConfirmTransferDeps = SendDeps & { pepper: string; random: SerialRandom; screening: ScreeningProvider };
@@ -243,6 +244,7 @@ export async function confirmTransfer(
       if (!(await r.transfers.markQuoteUsed(quote.id, at))) throw new Error(`transfer quote ${quote.id} was used under the user lock`);
       await r.outbox.enqueue({ topic: TRANSFER_SEND, key: transferId, payload: { transferId }, availableAt: at });
       reached = daily !== undefined && usedToday + quote.amountUsd >= parseUsd(daily);
+      if (daily !== undefined) await notePushLimitNear(r, { userId, usedAfter: usd(usedToday + quote.amountUsd), daily: parseUsd(daily), now: at });
       return ok({ transferId, serial, state: "reserved" });
     });
   } catch (e) {

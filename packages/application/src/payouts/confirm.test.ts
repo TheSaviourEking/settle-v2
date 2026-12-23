@@ -1,7 +1,7 @@
 import { parseUsd, type Usd } from "@settle/contracts";
 import { depositEntry, holder, userAvailable, userReserved } from "@settle/domain";
 import { createFakeBanks, createFakeNotifier, createFakeOfframp, FixedClock, memoryStore } from "@settle/fakes";
-import { useTestDb } from "@settle/persistence/testing";
+import { pushKeys, pushOn, useTestDb } from "@settle/persistence/testing";
 import type { Repos, UnitOfWork } from "@settle/ports";
 import { randomBytes, randomInt } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -144,6 +144,20 @@ describe("confirmCashout", () => {
     expect(msgs).toEqual([{ topic: "payout.initiate", key: r.value.payoutId, payload: { payoutId: r.value.payoutId } }]);
     const events = await t.owner<{ from_state: string | null; to_state: string; at: Date }[]>`select from_state, to_state, at from payout_events`;
     expect(events).toEqual([{ from_state: null, to_state: "reserved", at: NOW }]);
+  });
+
+  it("queues a limit-near push once a day, when the day's total reaches 90% of the limit", async () => {
+    await pushOn(t, ADA);
+    await credit(ADA, parseUsd("300"));
+    const confirm = async (amount: string) => {
+      const quoteId = await quoteOf(amount);
+      expect(codeOf(await confirmCashout(deps(), ADA, { quoteId, code: await codeFor(quoteId) }))).toBe("ok");
+    };
+    await confirm("179");
+    expect(await pushKeys(t)).toEqual([]);
+    await confirm("1");
+    await confirm("10");
+    expect(await pushKeys(t)).toEqual([expect.stringMatching(new RegExp(`^limit_near:${ADA}:\\d{4}-\\d\\d-\\d\\d$`))]);
   });
 
   it("two concurrent confirms cannot overspend", async () => {

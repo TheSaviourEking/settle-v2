@@ -189,9 +189,9 @@ describe("notify.payment_received outcomes", () => {
   };
   const via = (send: Notifier["send"]) => h.deps({ notifier: { send } });
 
-  it("rejected completes (a retry would spam) and is logged without the contact", async () => {
+  it("a refused message completes (a retry would spam) and is logged without the contact", async () => {
     await seedNotify();
-    await runOutboxOnce(via(async () => rejected("PROVIDER_UNAVAILABLE", "bounced")));
+    await runOutboxOnce(via(async () => rejected("NOTIFY_REJECTED", "bounced")));
     expect((await outboxRows(h))[0]).toMatchObject({ status: "done", attempts: 0 });
     expect(h.logs.some((l) => l.event === "outbox.notify_rejected")).toBe(true);
   });
@@ -465,11 +465,11 @@ describe("heartbeats", () => {
     await seedConfig(h);
     await createFakeSanctionsSource({ db: h.t.db }).reset();
     const clock = new FixedClock(new Date("2026-06-01T00:00:00Z"));
-    const worker = createWorker(h.deps({ clock, outboxIntervalMs: 10, pollIntervalMs: 10, payoutPollIntervalMs: 10, kycPollIntervalMs: 10, sanctionsIntervalMs: 10, retentionIntervalMs: 10 }));
+    const worker = createWorker(h.deps({ clock, outboxIntervalMs: 10, pollIntervalMs: 10, payoutPollIntervalMs: 10, kycPollIntervalMs: 10, sanctionsIntervalMs: 10, statementsIntervalMs: 10, retentionIntervalMs: 10 }));
     try {
       await until(async () => {
         const rows = await h.t.owner<{ name: string }[]>`select name from worker_heartbeats`;
-        return ["outbox", "poll", "payouts", "transfers", "kyc", "sanctions", "retention"].every((n) => rows.some((r) => r.name === n));
+        return ["outbox", "poll", "payouts", "transfers", "kyc", "sanctions", "statements", "retention"].every((n) => rows.some((r) => r.name === n));
       });
     } finally {
       await worker.stop();
@@ -480,8 +480,8 @@ describe("heartbeats", () => {
     clock.advance(20_000);
     expect(worker.health.status().ok).toBe(true);
     clock.advance(20_000);
-    expect(worker.health.status()).toEqual({ ok: false, stale: ["outbox", "poll", "payouts", "transfers", "kyc"] });
+    expect(worker.health.status()).toEqual({ ok: false, stale: ["outbox", "poll", "payouts", "transfers", "kyc", "statements"] });
     clock.advance(150_000);
-    expect(worker.health.status()).toEqual({ ok: false, stale: ["outbox", "poll", "payouts", "transfers", "kyc", "sanctions"] });
+    expect(worker.health.status()).toEqual({ ok: false, stale: ["outbox", "poll", "payouts", "transfers", "kyc", "sanctions", "statements"] });
   });
 });

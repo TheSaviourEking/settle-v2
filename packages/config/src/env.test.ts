@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createECDH, createHash, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { loadAdminEnv, loadEnv, loadPiiEnv } from "./env.js";
 
@@ -363,6 +363,52 @@ describe("identity provider keys", () => {
     for (const keys of [{}, { KYC_API_KEY: "kk" }, { KYC_APP_ID: "app" }, { KYC_API_KEY: "kk", KYC_APP_ID: "" }, { KYC_API_KEY: "", KYC_APP_ID: "" }]) {
       expect(loadEnv({ ...prod, ...keys }).kyc, JSON.stringify(keys)).toBeUndefined();
       expect(loadEnv({ ...base, ...keys }).kyc, JSON.stringify(keys)).toBeUndefined();
+    }
+  });
+});
+
+describe("push keys", () => {
+  /** Fresh each run: no real private key is ever in the repository. */
+  const pair = () => {
+    const ecdh = createECDH("prime256v1");
+    ecdh.generateKeys();
+    const priv = Buffer.alloc(32);
+    ecdh.getPrivateKey().copy(priv, 32 - ecdh.getPrivateKey().length);
+    return { publicKey: ecdh.getPublicKey("base64url"), privateKey: priv.toString("base64url") };
+  };
+  const a = pair();
+  const all = { WEB_PUSH_PUBLIC_KEY: a.publicKey, WEB_PUSH_PRIVATE_KEY: a.privateKey, WEB_PUSH_SUBJECT: "mailto:help@settleme.cash" };
+
+  it("all three configure push; none leaves it off", () => {
+    expect(loadEnv({ ...prod, ...all }).webPush).toEqual({ ...a, subject: "mailto:help@settleme.cash" });
+    expect(loadEnv(prod).webPush).toBeUndefined();
+    expect(loadEnv({ ...base, WEB_PUSH_PUBLIC_KEY: "", WEB_PUSH_PRIVATE_KEY: "", WEB_PUSH_SUBJECT: "" }).webPush).toBeUndefined();
+  });
+
+  it("some but not all refuses to boot, naming the missing ones", () => {
+    for (const key of Object.keys(all)) {
+      expect(() => loadEnv(without({ ...prod, ...all }, key))).toThrow(new RegExp(`${key}: required`));
+    }
+  });
+
+  it("refuses keys of the wrong shape or not a pair, and a subject that is no address, without repeating them", () => {
+    const other = pair();
+    for (const [key, value] of [
+      ["WEB_PUSH_PUBLIC_KEY", "not-a-key"],
+      ["WEB_PUSH_PRIVATE_KEY", "too-short"],
+      ["WEB_PUSH_PRIVATE_KEY", other.privateKey],
+      ["WEB_PUSH_PRIVATE_KEY", Buffer.alloc(32).toString("base64url")],
+      ["WEB_PUSH_SUBJECT", "help@settleme.cash"],
+      ["WEB_PUSH_SUBJECT", "http://settleme.cash"],
+    ] as const) {
+      let message = "";
+      try {
+        loadEnv({ ...prod, ...all, [key]: value });
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message, `${key}=${value}`).toContain(`${key}:`);
+      expect(message).not.toContain(value);
     }
   });
 });

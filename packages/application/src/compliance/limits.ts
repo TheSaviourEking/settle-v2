@@ -60,10 +60,18 @@ export function moneyOutRefusal(profile: Pick<CashoutProfile, "frozenAt" | "mone
   return refuse("MONEY_OUT_LOCKED", `${onHold} on hold for your account until ${at}.`, { unlockAt: at });
 }
 
+/** Whether the day's money out has reached the person's daily limit at `at` (that day's config, their tier). */
+async function limitIsReached(r: Repos, userId: string, at: Date): Promise<boolean> {
+  const profile = await r.accounts.getCashoutProfile(userId);
+  const own = profile ? tierLimits((await r.config.effective("limit_tiers", at)).value, profile.tier) : undefined;
+  return own !== undefined && (await moneyOutToday(r, userId, at)) >= parseUsd(own.dailyUsd);
+}
+
 /**
  * D17: the day's `limit_reached` email, once per user and Lagos day of `at`. In a transaction of its own (the
  * confirm has committed, or a refused one has rolled back): the notice and its outbox message land together or
- * not at all. Never fails the confirm it follows: a failure is logged, and the day's next confirm or refusal
+ * not at all. The notice records whether the day's money out had reached the limit by then, or what was refused would
+ * have gone over it. Never fails the confirm it follows: a failure is logged, and the day's next confirm or refusal
  * tries again.
  */
 export async function noteLimitReached(deps: { uow: UnitOfWork; logger?: Logger | undefined }, userId: string, at: Date): Promise<void> {
@@ -71,7 +79,7 @@ export async function noteLimitReached(deps: { uow: UnitOfWork; logger?: Logger 
   try {
     await deps.uow.run(async (r) => {
       if (!(await r.compliance.markLimitNotice(userId, day, "reached"))) return;
-      const payload: CompliancePayload = { template: "limit_reached", userId, day };
+      const payload: CompliancePayload = { template: "limit_reached", userId, day, limit: (await limitIsReached(r, userId, at)) ? "reached" : "over" };
       await r.outbox.enqueue({ topic: NOTIFY_COMPLIANCE, key: `limit_reached:${userId}:${day}`, payload });
     });
   } catch (e) {
@@ -87,11 +95,7 @@ export async function noteLimitReached(deps: { uow: UnitOfWork; logger?: Logger 
 export async function noteLimitIfReached(deps: { uow: UnitOfWork; logger?: Logger | undefined }, userId: string, at: Date): Promise<void> {
   let reached = false;
   try {
-    reached = await deps.uow.run(async (r) => {
-      const profile = await r.accounts.getCashoutProfile(userId);
-      const own = profile ? tierLimits((await r.config.effective("limit_tiers", at)).value, profile.tier) : undefined;
-      return own !== undefined && (await moneyOutToday(r, userId, at)) >= parseUsd(own.dailyUsd);
-    });
+    reached = await deps.uow.run((r) => limitIsReached(r, userId, at));
   } catch (e) {
     deps.logger?.error("limits.notice_failed", {}, e);
     return;

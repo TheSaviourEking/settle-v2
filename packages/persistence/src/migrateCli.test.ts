@@ -1,6 +1,6 @@
 import postgres from "postgres";
 import { describe, expect, it } from "vitest";
-import { runMigrator } from "./migrateCli.js";
+import { installCrashGuards, printable, runMigrator } from "./migrateCli.js";
 import { ADMIN_LOGIN_PASSWORD, APP_LOGIN, APP_PASSWORD, urlFor } from "./test/config.js";
 import { useTestDb } from "./test/harness.js";
 
@@ -60,5 +60,23 @@ describe("runMigrator (the migrate one-off)", () => {
   it("needs DATABASE_URL and refuses unknown flags", async () => {
     await expect(runMigrator([], { SETTLE_ENV: "ci" }, opts)).rejects.toThrow(/DATABASE_URL/);
     await expect(runMigrator(["--with-fake"], env(), opts)).rejects.toThrow(/--with-fake/);
+  });
+});
+
+describe("what the migrate one-off prints", () => {
+  it("cuts values and contacts from an error's message", () => {
+    expect(printable(new Error("duplicate key for ada@okafor.studio\n  params: Adaeze"))).toBe("duplicate key for a***@okafor.studio\n  params: [redacted]");
+    expect(printable("acct 0123456789")).toBe("acct ******6789");
+  });
+
+  it("prints an uncaught error or rejection that way too, and exits 1", () => {
+    const listeners = new Map<string, (e: unknown) => void>();
+    const printed: string[] = [];
+    const exits: number[] = [];
+    installCrashGuards({ on: (event, listener) => listeners.set(event, listener) }, (l) => printed.push(l), (c) => exits.push(c));
+    expect([...listeners.keys()].sort()).toEqual(["uncaughtException", "unhandledRejection"]);
+    for (const listener of listeners.values()) listener(new Error("failed for ada@okafor.studio"));
+    expect(printed).toEqual(["failed for a***@okafor.studio", "failed for a***@okafor.studio"]);
+    expect(exits).toEqual([1, 1]);
   });
 });

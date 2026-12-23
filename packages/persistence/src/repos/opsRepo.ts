@@ -25,6 +25,15 @@ export function createOpsRepo(tx: Tx): OpsRepo {
       return Object.fromEntries(rows.map((r) => [r.name, new Date(r.at)]));
     },
 
+    async claimSlot(name, at, gapMs) {
+      const rows = await tx.execute(sql`
+        insert into worker_heartbeats (name, at) values (${name}, ${at.toISOString()}::timestamptz)
+        on conflict (name) do update set at = excluded.at
+          where worker_heartbeats.at <= excluded.at - make_interval(secs => ${gapMs}::bigint / 1000.0)
+        returning 1`);
+      return rows.length > 0;
+    },
+
     async purgeBatch(kind, cutoff, limit) {
       const c = cutoff.toISOString();
       // Literal table and column names only: `kind` selects among fixed statements.
@@ -32,7 +41,11 @@ export function createOpsRepo(tx: Tx): OpsRepo {
         rate_events: { table: sql`rate_events`, where: sql`rate_events where at < ${c}::timestamptz` },
         sign_in_codes: { table: sql`sign_in_codes`, where: sql`sign_in_codes where expires_at < ${c}::timestamptz` },
         step_up_codes: { table: sql`step_up_codes`, where: sql`step_up_codes where expires_at < ${c}::timestamptz` },
-        sessions: { table: sql`sessions`, where: sql`sessions where expires_at < ${c}::timestamptz or revoked_at < ${c}::timestamptz` },
+        sessions: { table: sql`sessions`, where: sql`sessions where (expires_at < ${c}::timestamptz or revoked_at < ${c}::timestamptz)
+          -- An announced session stays while its browser still has a live one: its "Sign it out" link ends that too.
+          and not (not_me_sha256 is not null and exists (
+            select 1 from sessions l where l.user_id = sessions.user_id and l.device_sha256 = sessions.device_sha256
+              and l.revoked_at is null and l.expires_at > ${c}::timestamptz))` },
         // An attempt waiting on a document a person has not decided yet is kept: its approval must still find it.
         recovery_attempts: {
           table: sql`recovery_attempts`,

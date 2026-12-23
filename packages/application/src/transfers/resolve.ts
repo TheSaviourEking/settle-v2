@@ -4,6 +4,7 @@ import type { ObservedTransfer, Repos, TransferCursor, TransferRecord, UnlinkedS
 import { safely } from "../payouts/resolveFunding.js";
 import { applyTransferTransition, SEND_NOTICE_TOPIC, senderAddress, transferTx, type TransferResolveDeps } from "./applyTransition.js";
 import { completeTransfer, isPrincipal, riskOf, type TransferResolution } from "./complete.js";
+import { enqueuePush } from "../notify/pushQueue.js";
 
 /** D5: a `send_unseen` transfer is watched for late evidence this long after it went there. */
 export const SEND_UNSEEN_WATCH_MS = 7 * 24 * 3_600_000;
@@ -211,6 +212,7 @@ export async function settleUnexplainedDeposit(deps: TransferResolveDeps, d: Unl
       payload: { userId: d.userId, depositId: d.id, serial, amount: d.amount.toString(), payerName: null },
       availableAt: now,
     });
+    await enqueuePush(r, { event: "paid", userId: d.userId, subjectId: d.id, now });
     return true;
   });
   if (done) {

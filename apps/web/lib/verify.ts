@@ -16,6 +16,8 @@ export interface VerificationView {
   tier3Enabled: boolean;
   /** Recovery by a photo of an ID is offered. */
   recoveryPhoto: boolean;
+  /** A refused check to show here, for someone with no email to be told on. */
+  refused: "document" | "id" | "id_pair" | null;
 }
 
 /** `GET /v1/limits`, as the API sends it: micro-USD strings. */

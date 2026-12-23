@@ -285,6 +285,18 @@ export interface SmsSender {
 }
 
 /**
+ * Delivers one browser push to one subscription. The sender encrypts it for that browser. `rejected("PUSH_GONE")`
+ * means the subscription no longer exists; any other `rejected` is permanent for this message; `unknown` may or may not
+ * have been accepted. Neither the address nor the keys are logged.
+ */
+export interface PushSender {
+  send(
+    s: { endpoint: string; p256dh: string; auth: string },
+    m: { title: string; body: string; url: string; tag: string; urgency: "high" | "normal" | "low"; ttlSeconds: number },
+  ): Promise<Outcome<void>>;
+}
+
+/**
  * WebAuthn ceremonies for the admin console (D14: passkeys only). `userVerification` is always `"required"`,
  * credentials are discoverable and attestation is `"none"`. A response without the UV flag is
  * `rejected("UV_REQUIRED")`; any other bad response is `rejected` with a short code. The application reads the

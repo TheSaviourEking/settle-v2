@@ -42,9 +42,14 @@ const REASONS = {
   previousContact: "We sent this to the email that was on your account before the change. Security emails can't be turned off.",
   created: "You created a Settle account with this email address.",
   limits: "You get limit emails so a payment is never turned away without you knowing.",
+  requests: "You get these emails when someone on Settle asks you for money.",
   account: "Someone asked for a Settle code for this email address.",
   statement: "You get this on the 1st of each month.",
 } as const;
+
+/** The reasons for email a person can switch off, and how its footer says so before linking to the switches. */
+const SWITCHABLE: Partial<Record<keyof typeof REASONS, string>> = { limits: "Turn them off", requests: "Turn them off", statement: "Turn statements off" };
+const SWITCHES = "Settings, Notifications";
 
 const NEVER_ASK = "Settle will never ask for your sign-in code.";
 
@@ -235,10 +240,13 @@ export function emailShell(o: {
   blocks: Block[];
   foot?: keyof typeof REASONS | undefined;
 }): { html: string; text: string } {
-  const { site } = o.origins;
+  const { site, app } = o.origins;
   const parts = o.blocks.map((b, i) => renderBlock(b, site, o.blocks[i - 1]?.kind));
   const reason = o.foot ? REASONS[o.foot] : "";
-  const text = [...parts.map((x) => x.text), reason, `${NEVER_ASK} ${site}`].filter(Boolean).join("\n\n");
+  const turnOff = o.foot ? SWITCHABLE[o.foot] : undefined;
+  const switches = `${app}/settings/notifications`;
+  const why = turnOff ? `${reason} ${turnOff} in ${SWITCHES}: ${switches}` : reason;
+  const text = [...parts.map((x) => x.text), why, `${NEVER_ASK} ${site}`].filter(Boolean).join("\n\n");
 
   const logo = table(
     `<tr><td width="28" style="width:28px">${mark(site, "settle", 20, "Settle", false)}</td><td class="ink" style="${FONT};font-size:15px;font-weight:500;letter-spacing:-.01em;color:${LIGHT.ink}">Settle</td></tr>`,
@@ -246,8 +254,9 @@ export function emailShell(o: {
   );
   const card = table(`<tr><td style="padding:28px 44px 0">${logo}</td></tr><tr><td style="padding:44px;word-break:break-word">${parts.map((x) => x.html).join("")}</td></tr>`);
   const siteLink = `<a href="${esc(site)}" class="ink3" style="color:${LIGHT.ink3};text-decoration:underline">${esc(site.replace(/^https?:\/\//, ""))}</a>`;
+  const off = turnOff ? ` ${turnOff} in <a href="${esc(switches)}" class="ink3" style="color:${LIGHT.ink3};text-decoration:underline">${SWITCHES}</a>.` : "";
   const footer =
-    `<tr><td class="ink3" style="padding:22px 44px 0;${FONT};font-size:12.5px;line-height:1.6;color:${LIGHT.ink3}">${esc(reason)}` +
+    `<tr><td class="ink3" style="padding:22px 44px 0;${FONT};font-size:12.5px;line-height:1.6;color:${LIGHT.ink3}">${esc(reason)}${off}` +
     `<p style="margin:${reason ? 10 : 0}px 0 0">${esc(NEVER_ASK)} ${siteLink}</p></td></tr>`;
   const column = table(
     `<tr><td class="card" bgcolor="${LIGHT.card}" style="background:${LIGHT.card};border:1px solid ${LIGHT.soft};border-radius:16px">${card}</td></tr>${footer}`,

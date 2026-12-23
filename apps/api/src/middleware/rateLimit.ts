@@ -18,6 +18,8 @@ export const RATE = {
   people: { name: "people", limit: 30, windowMs: 60_000 },
   /** Creating links and requests, per user: a request notifies someone, so links are limited against spam. */
   links: { name: "links", limit: 30, windowMs: 60 * 60_000 },
+  /** Notification switches and this browser's push, per user: each is a write, and one budget covers them all. */
+  notifications: { name: "notifications", limit: 60, windowMs: 10 * 60_000 },
   signup: { name: "signup", limit: 10, windowMs: 60 * 60_000 },
   /** Starting an account recovery, per IP. The only place this limit lives (pre-flight C19). */
   recoveryStart: { name: "recovery_start", limit: 10, windowMs: 60 * 60_000 },

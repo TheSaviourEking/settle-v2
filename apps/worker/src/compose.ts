@@ -6,6 +6,7 @@ import { createEvmObserver, TOKENS } from "@settle/adapter-evm";
 import { createOfacSdnSource } from "@settle/adapter-ofac";
 import { createOnSwitch } from "@settle/adapter-onswitch";
 import { createSesEmail } from "@settle/adapter-ses";
+import { createWebPush } from "@settle/adapter-webpush";
 import { createZeptoMailEmail } from "@settle/adapter-zeptomail";
 import {
   createRoutedNotifier,
@@ -27,6 +28,7 @@ import {
   createFakeKyc,
   createFakeNotifier,
   createFakeOfframp,
+  createFakePush,
   createFakeSanctionsSource,
   createFakeScreening,
   createFakeVault,
@@ -45,6 +47,7 @@ import type {
   Logger,
   Notifier,
   OfframpProvider,
+  PushSender,
   RandomSource,
   SanctionsListSource,
   SmsSender,
@@ -149,6 +152,16 @@ function identityProvider(env: Env, log: Logger, http: HttpOpt): { kyc: KycProvi
 /** The notifier's `render`, closed over this deployment's addresses: links in messages never come from code. */
 function rendererFor(env: Env): (template: NotifyTemplate, data: Record<string, string>) => RenderedNotification {
   return (template, data) => renderNotification(template, data, { app: env.webOrigin, site: env.siteOrigin });
+}
+
+/**
+ * Browser push, when its keys are set. Local and CI runs on fakes record instead of sending; staging keeps the real
+ * sender whatever its providers, so it can be tried on a real device.
+ */
+function pushSender(env: Env, db: Db, log: Logger, http: HttpOpt): PushSender | undefined {
+  if (!env.webPush) return undefined;
+  if (env.providers === "fake" && (env.settleEnv === "local" || env.settleEnv === "ci")) return createFakePush({ db });
+  return createWebPush({ ...env.webPush, log: log.child({ adapter: "webpush" }), ...http });
 }
 
 /** Per channel: `fake` to the fake notifier, `none` fails closed, a real sender via the router (with the email fallback). */
@@ -290,6 +303,8 @@ export async function composeWorker(env: Env, opts: ComposeWorkerOptions = {}): 
     sanctionsSource,
     feeRecipient: env.offrampFeeRecipient,
     webOrigin: env.webOrigin,
+    siteOrigin: env.siteOrigin,
+    push: pushSender(env, db, log, http),
     notMeTokenSecret: env.notMeTokenSecret,
     vault,
     watcher,

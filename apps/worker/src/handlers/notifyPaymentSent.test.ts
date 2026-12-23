@@ -69,6 +69,13 @@ describe("notify.payment_sent", () => {
     expect(h.logs.filter((l) => l.event === "outbox.notify_skipped").map((l) => l["reason"])).toEqual(["no_email"]);
   });
 
+  it("is kept and retried when the sender is unavailable", async () => {
+    const s = await arrived();
+    await receipt(s);
+    const down = h.deps({ clock, notifier: { send: async () => ({ kind: "rejected", code: "PROVIDER_UNAVAILABLE", message: "x" }) } });
+    expect(await notifyPaymentSent(down, msg({ transferId: s.transferId }))).toMatchObject({ do: "fail", maxAttempts: 5 });
+  });
+
   it("a send that has not arrived is not announced; a malformed payload is dead-lettered", async () => {
     const s = await seedSend(h, clock, payoutFakes(clock), { amount: "50.00" });
     expect(await notifyPaymentSent(h.deps({ clock }), msg({ transferId: s.transferId }))).toEqual({ do: "complete" });

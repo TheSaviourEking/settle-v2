@@ -2,6 +2,7 @@ import { newId, ok, rejected, type Outcome, type Usd } from "@settle/contracts";
 import { lagosDayStart, validateUsername } from "@settle/domain";
 import { cleanText } from "./text.js";
 import type { Clock, PaymentLink, RandomSource, UnitOfWork } from "@settle/ports";
+import { enqueuePush } from "../notify/pushQueue.js";
 
 export type LinkDeps = { uow: UnitOfWork; clock: Clock; random: RandomSource };
 
@@ -106,7 +107,10 @@ export async function createLink(
         createdAt: now,
       });
       if (!inserted) return "slug" as const;
-      if (requestedFrom !== null) await r.outbox.enqueue({ topic: REQUEST_TOPIC, key: `link:${id}`, payload: { linkId: id }, availableAt: now });
+      if (requestedFrom !== null) {
+        await r.outbox.enqueue({ topic: REQUEST_TOPIC, key: `link:${id}`, payload: { linkId: id }, availableAt: now });
+        await enqueuePush(r, { event: "request", userId: requestedFrom, subjectId: id, now });
+      }
       return "created" as const;
     });
     if (created === "cap") return rejected("VALIDATION", `You have ${OPEN_REQUESTS_MAX} open requests. Close one to make another`);

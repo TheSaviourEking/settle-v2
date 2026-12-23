@@ -115,7 +115,7 @@ describe("verification routes", () => {
     expect(await json(await verifyId(ada, { nin: ADA_NIN, bvn: null }))).toEqual({ tier: 2 });
     expect(await view(ada)).toMatchObject({ tier: 2, idKinds: ["nin"], missing: [] });
     await fakes().flags.set({ tier2RequiresBvn: true });
-    expect(await view(ada)).toEqual({ tier: 2, pending: null, inReview: false, idKinds: ["nin", "bvn"], missing: ["bvn"], tier3Enabled: false, recoveryPhoto: true });
+    expect(await view(ada)).toEqual({ tier: 2, pending: null, inReview: false, idKinds: ["nin", "bvn"], missing: ["bvn"], tier3Enabled: false, recoveryPhoto: true, refused: null });
   });
 
   it("verify shows inReview while a person screen case is open", async () => {

@@ -317,3 +317,50 @@ describe("confirmContacts", () => {
     expect(await audits()).toEqual([]);
   });
 });
+
+// When it goes, and to whom, is in unfrozen.test.ts.
+describe("the notice that money can leave again", () => {
+  const notices = () => t.owner<{ payload: unknown }[]>`select payload from outbox where payload ->> 'template' = 'account_unfrozen' order by created_at, id`;
+  const pushes = () => t.owner<{ payload: { event: string; userId: string } }[]>`select payload from outbox where topic = 'notify.push' order by created_at, id`;
+  const unfreeze = (uow: UnitOfWork = owner, at = NOW) => unfreezeUser({ uow, clock: new FixedClock(at) }, { userId: ADA, actor: ACTOR, note: "called the owner", release: [] });
+  async function device(): Promise<void> {
+    await session();
+    const [s] = await t.owner<{ id: string }[]>`select id from sessions where user_id = ${ADA}`;
+    await owner.run((r) => r.push.save({ userId: ADA, sessionId: s?.id ?? "", endpoint: "https://fcm.googleapis.com/fcm/send/ada", p256dh: "p", auth: "a", now: NOW }, 10));
+  }
+
+  it("is queued once for each unfreeze, with ids and a time only, and by push", async () => {
+    await device();
+    await freeze();
+    expect(await unfreeze()).toMatchObject({ kind: "done" });
+    expect((await notices()).map((n) => n.payload)).toEqual([{ template: "account_unfrozen", userId: ADA, unfrozenAt: NOW.toISOString() }]);
+    expect((await pushes()).map((n) => [n.payload.event, n.payload.userId])).toEqual([["unfrozen", ADA]]);
+    expect(await unfreeze()).toEqual({ kind: "not_frozen" });
+    expect(await notices()).toHaveLength(1);
+    await freeze();
+    await unfreeze(owner, new Date(NOW.getTime() + 60_000));
+    expect(await notices()).toHaveLength(2);
+    expect(await pushes()).toHaveLength(2);
+  });
+
+  it("is queued by confirmContacts too", async () => {
+    await freeze();
+    expect(await confirmContacts(deps(), { userId: ADA, keep: "current", actor: ACTOR, note: "called the owner" })).toMatchObject({ kind: "done" });
+    expect(await notices()).toHaveLength(1);
+  });
+
+  it("is not queued for an account that was not frozen", async () => {
+    expect(await unfreeze()).toEqual({ kind: "not_frozen" });
+    expect(await notices()).toEqual([]);
+  });
+
+  it("goes with the unfreeze or not at all", async () => {
+    await device();
+    await freeze();
+    const failing: UnitOfWork = { run: (fn) => owner.run(async (r) => { await fn(r); throw new Error("the commit is lost"); }) };
+    await expect(unfreeze(failing)).rejects.toThrow("the commit is lost");
+    expect(await frozenAt()).not.toBeNull();
+    expect(await notices()).toEqual([]);
+    expect(await pushes()).toEqual([]);
+  });
+});

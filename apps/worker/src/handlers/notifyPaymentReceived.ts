@@ -1,6 +1,7 @@
 import { formatUsd, usd } from "@settle/contracts";
 import type { OutboxMessage } from "@settle/persistence";
 import { complete, failWith, type Action, type WorkerDeps } from "../types.js";
+import { afterSend } from "./afterSend.js";
 
 export const NOTIFY_MAX_ATTEMPTS = 5;
 
@@ -30,8 +31,8 @@ function parse(payload: unknown): Payload | null {
 
 /**
  * Tells the user they were paid, by email only: the message holds an amount, so a phone-only person's job
- * completes without sending. A notifier `rejected` is permanent (retrying would only spam), so
- * it completes; `unknown` may or may not have been delivered, so it is retried a bounded number of times.
+ * completes without sending. Notifier outcomes are handled by `afterSend`: a refused message is final, an
+ * unavailable sender or an unknown outcome is retried a bounded number of times.
  * Nothing here (contact, amount, name) is ever logged or stored in an error.
  */
 export async function notifyPaymentReceived(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
@@ -81,10 +82,5 @@ export async function notifyPaymentReceived(deps: WorkerDeps, msg: OutboxMessage
       ...extra,
     },
   });
-  if (sent.kind === "ok") return complete;
-  if (sent.kind === "rejected") {
-    deps.log.warn("outbox.notify_rejected", { topic: msg.topic, key: msg.key });
-    return complete;
-  }
-  return failWith("notifier outcome unknown", NOTIFY_MAX_ATTEMPTS);
+  return afterSend(deps, msg, sent, NOTIFY_MAX_ATTEMPTS);
 }

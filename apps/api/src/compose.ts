@@ -19,7 +19,7 @@ import {
 } from "@settle/application";
 import { FAKE_OFFRAMP_FEE_RECIPIENT, type Env } from "@settle/config";
 import { renderNotification, type NotifyTemplate, type RenderedNotification } from "@settle/contracts";
-import { createFakeBanks, createFakeChain, createFakeFlagOverlay, createFakeKyc, createFakeNotifier, createFakeOfframp, createFakeScreening, createFakeUsers, createFakeVault, createFakeWallet } from "@settle/fakes";
+import { createFakeBanks, createFakeChain, createFakeFlagOverlay, createFakeKyc, createFakeNotifier, createFakeOfframp, createFakePush, createFakeScreening, createFakeUsers, createFakeVault, createFakeWallet } from "@settle/fakes";
 import { assertSharedSecret, createDb, createUnitOfWork, fieldCipherForEnv, type Db } from "@settle/persistence";
 import { observabilityFromEnv } from "@settle/observability";
 import type { BankDirectory, Clock, EmailSender, ErrorReporter, KycProvider, Logger, Notifier, OfframpProvider, ScreeningProvider, SmsSender, WalletProvider } from "@settle/ports";
@@ -222,7 +222,7 @@ export async function compose(env: Env, opts: ComposeOptions = {}): Promise<Comp
     screening = fakeScreening;
     const fakeKyc = createFakeKyc({ db });
     kyc = fakeKyc;
-    fakes = { chain: createFakeChain({ db }), notifier: createFakeNotifier({ db }), wallet, vault: createFakeVault({ db }), offramp: fakeOfframp, flags, screening: fakeScreening, users: createFakeUsers({ db }), kyc: fakeKyc };
+    fakes = { chain: createFakeChain({ db }), notifier: createFakeNotifier({ db }), wallet, vault: createFakeVault({ db }), offramp: fakeOfframp, flags, screening: fakeScreening, users: createFakeUsers({ db }), kyc: fakeKyc, push: createFakePush({ db }) };
   } else {
     const onswitch = createOnSwitch({
       baseUrl: env.onswitchBaseUrl,

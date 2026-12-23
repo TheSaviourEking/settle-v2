@@ -9,7 +9,7 @@ import { signUp, titleCase, type SignUpDeps } from "./signup.js";
 const t = useTestDb();
 const START = new Date("2026-11-16T10:00:00Z");
 const MIN = 60_000;
-const verifyIn = { ip: "1.1.1.1", userAgent: "test" };
+const verifyIn = { ip: "1.1.1.1", userAgent: "test", device: "d".repeat(43) };
 const bank = { bankCode: "058", accountNumber: "0123456789", ip: "1.1.1.1", userAgent: "test" };
 
 function setup() {

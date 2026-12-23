@@ -50,7 +50,7 @@ export function scrubEvent<T extends Sentry.ErrorEvent>(event: T): T {
   // Breadcrumbs pass `beforeBreadcrumb` when recorded; scrubbed again here, so none that skipped it can leak a query.
   if (event.breadcrumbs) event.breadcrumbs = asRecord(event.breadcrumbs.map((b) => scrubBreadcrumb(b)));
   if (event.message) event.message = redact(event.message) as string;
-  for (const ex of event.exception?.values ?? []) if (ex.value) ex.value = redact(ex.value) as string;
+  for (const ex of event.exception?.values ?? []) if (ex.value) ex.value = asRecord({ name: ex.type, message: ex.value }).message;
   const req = event.request;
   if (req) {
     // Pay and link URLs can carry amounts, notes and contacts in the query: keep the path only (as the web app does).

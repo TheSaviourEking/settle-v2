@@ -84,6 +84,13 @@ module.exports = {
       to: { path: "(^|/)@simplewebauthn/browser($|/)" },
     },
     {
+      name: "web-push-in-adapter-only",
+      severity: "error",
+      comment: "the Web Push library is reached only through PushSender: only packages/adapter-webpush imports it (resolved or not)",
+      from: { pathNot: ["(^|/)packages/adapter-webpush/"] },
+      to: { path: "(^|/)web-push($|/)" },
+    },
+    {
       name: "fake-schema-is-migrator-only",
       severity: "error",
       comment:

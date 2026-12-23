@@ -46,6 +46,8 @@ const HAS_SMS: Record<NotifyTemplate, boolean> = {
   contact_changed: true,
   recovery_complete: true,
   account_frozen: true,
+  account_unfrozen: true,
+  new_sign_in: false,
   payment_received: false,
   request_received: false,
   cashout_done: false,
@@ -57,6 +59,7 @@ const HAS_SMS: Record<NotifyTemplate, boolean> = {
   admin_invite: false,
   welcome: false,
   payment_sent: false,
+  monthly_statement: false,
 };
 const ALL = Object.keys(HAS_SMS) as NotifyTemplate[];
 const WITH_SMS = ALL.filter((t) => HAS_SMS[t]);

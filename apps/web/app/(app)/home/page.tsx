@@ -2,10 +2,11 @@
 
 import { Amount, Mark, Screen } from "@settle/ui";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAppActivity } from "../../../components/ActivityProvider";
 import { CopyButton } from "../../../components/CopyButton";
 import { MoneyOutNotice } from "../../../components/MoneyOutNotice";
+import { PushCard, usePushCard } from "../../../components/PushCard";
 import { TopBar } from "../../../components/TopBar";
 import { linkText, linkUrl } from "../../../lib/config";
 import { payerInSentence, walletNotice } from "../../../lib/copy";
@@ -113,8 +114,12 @@ export default function Home() {
   const { me, items, error, retry } = useAppActivity();
   const cashout = useCashoutState();
   const site = useLinkOrigin();
+  const activityHeading = useRef<HTMLHeadingElement>(null);
   // Only a loaded account with no payment yet is gated: nothing is claimed while it loads.
   const opened = !firstPaymentGate(me, items);
+  // By the activity's own rows, not the balance, which can be read a moment before them: the card then goes in with
+  // the first row, under the arrive moment. Nothing here waits for the card.
+  const offer = usePushCard(me?.username, !error && me !== undefined && (items?.length ?? 0) > 0);
   const banner = moneyOutBanner(cashout ?? FREE, me?.paused);
   return (
     <Screen className="app-col is-list is-home">
@@ -193,8 +198,12 @@ export default function Home() {
             </section>
           </div>
           <section className="home-r" data-testid="activity" aria-label="Activity">
+            {/* After the first payment. Focus goes to the heading below when it is put away. */}
+            <PushCard card={offer} onGone={() => activityHeading.current?.focus()} />
             <div className="sect">
-              <h2 className="sect-h">Activity</h2>
+              <h2 ref={activityHeading} tabIndex={-1} className="sect-h">
+                Activity
+              </h2>
               <Link href="/requests" className="stl-btn stl-btn-quiet">
                 Requests
               </Link>

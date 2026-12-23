@@ -1,6 +1,7 @@
 import { welcomeNotice } from "@settle/application";
 import type { OutboxMessage } from "@settle/persistence";
 import { complete, failWith, type Action, type WorkerDeps } from "../types.js";
+import { afterSend } from "./afterSend.js";
 import { NOTIFY_MAX_ATTEMPTS } from "./notifyPaymentReceived.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -8,8 +9,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * Mail about the account itself (`welcome`): email only, never SMS, with the name and username read at send time.
  * While the wallet is not ready it is deferred (no attempt counted; `welcomeNotice` picks how long, and stops waiting
- * after `WELCOME_WAIT_MS`). A person without an email completes without sending. Like the other notices, a notifier `rejected` is permanent
- * and `unknown` is retried a bounded number of times. Nothing about the person is logged.
+ * after `WELCOME_WAIT_MS`). A person without an email completes without sending. Notifier outcomes are
+ * handled like the other notices (`afterSend`). Nothing about the person is logged.
  */
 export async function notifyAccount(deps: WorkerDeps, msg: OutboxMessage): Promise<Action> {
   const p = (typeof msg.payload === "object" && msg.payload !== null ? msg.payload : {}) as Record<string, unknown>;
@@ -22,10 +23,5 @@ export async function notifyAccount(deps: WorkerDeps, msg: OutboxMessage): Promi
     return complete;
   }
   const sent = await deps.notifier.send({ channel: "email", to: notice.to, template: notice.template, data: notice.data });
-  if (sent.kind === "ok") return complete;
-  if (sent.kind === "rejected") {
-    deps.log.warn("outbox.notify_rejected", { topic: msg.topic, key: msg.key });
-    return complete;
-  }
-  return failWith("notifier outcome unknown", NOTIFY_MAX_ATTEMPTS);
+  return afterSend(deps, msg, sent, NOTIFY_MAX_ATTEMPTS);
 }

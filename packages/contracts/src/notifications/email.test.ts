@@ -25,9 +25,12 @@ const SAMPLES: Record<NotifyTemplate, Array<Record<string, string>>> = {
   contact_changed: [{ what: "email", changedAt: "2026-12-08T13:32:00.000Z", until: "2026-12-09T13:32:00.000Z", token: "TKN_abc-123" }],
   recovery_complete: [{ until: "2026-12-09T13:32:00.000Z" }],
   account_frozen: [{}],
+  account_unfrozen: [{}],
+  new_sign_in: [{ device: "Chrome on Android", at: "2026-12-22T20:40:00.000Z", token: "TKN_abc-123" }, { device: "a new device", at: "2026-12-22T20:40:00.000Z", token: "TKN_abc-123" }],
   admin_invite: [{ inviter: "Ada", role: "Operations", link: "https://admin.example.test/join#t=abc" }],
   welcome: [{ username: "ada", name: "Ada" }],
   payment_sent: [{ recipient: "Tunde Bakare", username: "tunde", amount: "50.00", fee: "0.05", total: "50.05", serial: "STL-7H3D-5120", receipt: "true", instant: "true" }],
+  monthly_statement: [{ month: "2026-10", paidIn: "2.00", paidCount: "1", in: "2.00", out: "0.00" }, { month: "2026-10", hideAmounts: "true" }],
 };
 const all = () =>
   (Object.entries(SAMPLES) as Array<[NotifyTemplate, Array<Record<string, string>>]>).flatMap(([template, list]) =>
@@ -44,6 +47,24 @@ describe("every template on the shell", () => {
     for (const { name, r } of all()) {
       for (const part of [r.subject, r.html, r.text, r.sms]) expect(part.replaceAll(SUPPORT, ""), name).not.toContain("settleme.cash");
     }
+  });
+
+  it("the new sign-in notice names the device and time only, with one button to the app's not-me page", () => {
+    const data = { device: "Chrome on Android", at: "2026-12-22T20:40:00.000Z", token: "TKN_abc-123" };
+    const r = renderNotification("new_sign_in", data, STAGING);
+    expect(r.subject).toBe("New sign-in to Settle on Chrome on Android");
+    expect(r.text).toContain("Your account was opened on a new device.");
+    expect(r.text).toContain("Device: Chrome on Android");
+    expect(r.text).toContain("When: 21:40 on 22 Dec 2026, Lagos time");
+    expect(r.text).toContain("If it wasn't, sign that device out now. Money can't leave without a fresh code.");
+    expect(r.text).toContain(`It wasn't me: ${STAGING.app}/not-me/device?t=TKN_abc-123`);
+    expect(hrefs(r.html)).toEqual([`${STAGING.app}/not-me/device?t=TKN_abc-123`, STAGING.site]);
+    expect(buttons(r.html)).toBe(1);
+    expect(r.sms).toBe("");
+    for (const part of [r.text, r.html]) expect(part).not.toMatch(/Lagos, Nigeria|Near|balance is safe/);
+    const unsure = renderNotification("new_sign_in", { ...data, device: "a new device" }, STAGING);
+    expect(unsure.subject).toBe("New sign-in to Settle on a new device");
+    expect(unsure.text).not.toContain("Device:");
   });
 
   it("takes its logo and footer link from the site, and the not-me link from the app", () => {
@@ -88,16 +109,43 @@ describe("every template on the shell", () => {
     const money = "You get emails about money in and out so nothing moves without you knowing. They can't be turned off.";
     const security = "Security emails can't be turned off.";
     for (const t of ["payment_received", "payment_sent", "cashout_done", "cashout_slow", "cashout_returned"] as const) expect(foot(t), t).toContain(money);
-    for (const t of ["withdraw_address_added", "identity_verified", "verification_review", "contact_changed", "recovery_complete", "account_frozen"] as const) {
+    for (const t of ["withdraw_address_added", "identity_verified", "verification_review", "contact_changed", "recovery_complete", "account_frozen", "account_unfrozen"] as const) {
       expect(foot(t), t).toContain(security);
     }
     expect(foot("welcome")).toContain("You created a Settle account with this email address.");
     expect(foot("limit_reached")).toContain("You get limit emails so a payment is never turned away without you knowing.");
-    expect(foot("limit_reached")).not.toContain("Settings, Notifications");
     expect(foot("sign_in_code")).toContain("Someone asked for a Settle code for this email address.");
     expect(foot("step_up_code")).toContain("Someone asked for a Settle code for this email address.");
-    // A request can be switched off and an invite is not about an account yet: neither claims a reason.
-    for (const t of ["request_received", "admin_invite"] as const) expect(foot(t), t).not.toMatch(/turned off|You get|You asked/);
+    // An invite is not about an account yet: it claims no reason.
+    expect(foot("admin_invite")).not.toMatch(/turned off|You get|You asked/);
+  });
+
+  it("says where an email that can be switched off is switched off, on this environment's app", () => {
+    for (const [template, why] of [
+      ["limit_reached", "You get limit emails so a payment is never turned away without you knowing."],
+      ["request_received", "You get these emails when someone on Settle asks you for money."],
+    ] as const) {
+      for (const origins of [STAGING, { site: "https://settle.example", app: "https://app.settle.example" }]) {
+        const r = renderNotification(template, SAMPLES[template][0] ?? {}, origins);
+        const url = `${origins.app}/settings/notifications`;
+        expect(r.text).toContain(`${why} Turn them off in Settings, Notifications: ${url}\n`);
+        expect(r.html).toContain(`Turn them off in <a href="${url}"`);
+        expect(r.html).toContain(">Settings, Notifications</a>.");
+      }
+    }
+    // Nothing that cannot be switched off sends people to the switches.
+    for (const t of ["payment_received", "identity_verified", "verification_review", "sign_in_code", "welcome", "admin_invite", "account_frozen"] as const) {
+      const r = renderNotification(t, SAMPLES[t][0] ?? {}, STAGING);
+      expect(`${r.text} ${r.html}`, t).not.toContain("settings/notifications");
+    }
+  });
+
+  // Before the statement email exists, so it cannot ship without saying where it is switched off.
+  it("links the statement's footer to the switches too", () => {
+    const r = emailShell({ origins: STAGING, subject: "s", pre: "p", blocks: [], foot: "statement" });
+    const url = `${STAGING.app}/settings/notifications`;
+    expect(r.text).toContain(`You get this on the 1st of each month. Turn statements off in Settings, Notifications: ${url}\n`);
+    expect(r.html).toContain(`Turn statements off in <a href="${url}"`);
   });
 
   it("keeps one-time links out of the inbox preview", () => {

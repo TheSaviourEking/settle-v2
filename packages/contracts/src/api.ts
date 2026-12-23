@@ -63,6 +63,11 @@ export type VerificationView = {
   tier3Enabled: boolean;
   /** Whether recovery by a photo of an ID is offered (the provider's; the same as the recovery page's `photo`). */
   recoveryPhoto: boolean;
+  /**
+   * The newest tier check was refused and the person has no email to be told on: which words to show. Null for
+   * anyone with an email, and once a newer check is made or the tier it was for is reached.
+   */
+  refused: "document" | "id" | "id_pair" | null;
 };
 
 // ---- requests -------------------------------------------------------------------------------
@@ -120,6 +125,21 @@ export const PrivacyBody = z
   .object({ showMemberSince: z.boolean().optional(), showPaymentsReceived: z.boolean().optional() })
   .strict()
   .refine((b) => b.showMemberSince !== undefined || b.showPaymentsReceived !== undefined, "set at least one switch");
+/** `GET` and `PATCH /v1/notifications`. Strict: money and security messages have no switch to send. */
+const notificationFields = { requests: z.boolean(), limits: z.boolean(), statement: z.boolean(), hideAmounts: z.boolean() };
+export const NotificationPrefsBody = z
+  .object(notificationFields)
+  .partial()
+  .strict()
+  .refine((b) => Object.values(b).some((v) => v !== undefined), "set at least one switch");
+/** `hasEmail` is read-only: these messages go by email, and an account may have none. */
+/**
+ * `pushKey`: the public key a browser subscribes with, or null when push isn't set up. `pushHere`: the SHA-256 (hex) of
+ * each push address registered to the session that is asking, so a browser can tell whether its own is one of them.
+ */
+export const NotificationPrefsResponse = z
+  .object({ ...notificationFields, hasEmail: z.boolean(), pushKey: z.string().nullable(), pushHere: z.array(z.string()), pushOwner: z.string().nullable() })
+  .strict();
 export const CreateIntentBody = z.object({
   slug: z.string().regex(/^[a-z0-9]{1,32}$/).optional(),
   payerName: z.string().max(200),
@@ -276,6 +296,7 @@ export const VerificationResponse = z
     missing: z.array(z.enum(["nin", "bvn"])),
     tier3Enabled: z.boolean(),
     recoveryPhoto: z.boolean(),
+    refused: z.enum(["document", "id", "id_pair"]).nullable(),
   })
   .strict();
 /** `GET /v1/limits` (`LimitsView`): micro-USD strings. */
@@ -297,6 +318,8 @@ export const NotMeStatusResponse = z.object({ status: z.enum(["live", "used", "e
 /** `POST /v1/not-me`: never a contact (pre-flight C18). */
 /** `POST /v1/not-me`: frozen, and what was put back (`all`, `partial` or `none`); never a contact. */
 export const NotMeResponse = z.object({ frozen: z.literal(true), restored: z.enum(["all", "partial", "none"]) }).strict();
+/** `POST /v1/not-me/device`: every sign-in from that device is ended. Nothing left to end, or not a link, is NOT_ME_USED. */
+export const NotMeDeviceResponse = z.object({ signedOut: z.literal(true) }).strict();
 export const PersonResponse = z.object({ username: z.string(), displayName: z.string(), verifiedBank: z.literal(true) }).strict();
 export const RecentPeopleResponse = z
   .object({ people: z.array(z.object({ username: z.string(), displayName: z.string(), lastSentAt: Iso }).strict()) })

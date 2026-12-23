@@ -27,6 +27,11 @@ const cashout = {
 const limit = { moved: "200.00", balance: "1,648.50", tier: "1", t1: "200", t2: "2,000", t3: "10,000", idNames: "NIN and BVN", verifyUrl: `${origins.app}/settings/verify` };
 const paid = { payer: "Hans Becker", amount: "$400.00", serial: "STL-4Q7K-2291", note: "Logo design", paidAt: "2026-11-16T11:04:00.000Z" };
 
+const statement = {
+  month: "2026-10", paidIn: "2,940.00", paidCount: "9", people: "300.00", cashedOut: "2,500.00", returned: "",
+  sent: "314.80", withdrawn: "", fees: "0.25", adjustment: "", in: "3,240.00", out: "2,815.05",
+};
+
 /** File name, template, data. */
 const samples = [
   ["sign-in-code", "sign_in_code", { code: "482913" }],
@@ -51,9 +56,17 @@ const samples = [
   ["contact-changed", "contact_changed", { what: "phone number", masked: "···3017", changedAt: "2026-11-16T20:14:00.000Z", until: "2026-11-17T20:14:00.000Z", token: "sample-token" }],
   ["recovery-complete", "recovery_complete", { until: "2026-11-17T20:14:00.000Z" }],
   ["account-frozen", "account_frozen", {}],
+  ["account-unfrozen", "account_unfrozen", {}],
   ["address-added", "withdraw_address_added", { label: "Ledger", address: "0x12…ab34", usableFrom: "2026-11-21T09:05:00.000Z" }],
+  ["new-sign-in", "new_sign_in", { device: "Chrome on Android", at: "2026-12-22T20:40:00.000Z", token: "sample-token" }],
+  ["new-sign-in-unsure", "new_sign_in", { device: "a new device", at: "2026-12-22T20:40:00.000Z", token: "sample-token" }],
   ["request", "request_received", { requester: "Tunde", amount: "25.00", note: "Prints", url: `${origins.app}/requests` }],
   ["admin-invite", "admin_invite", { inviter: "Ada", role: "Operations", link: `${origins.app}/join#t=sample` }],
+  ["statement", "monthly_statement", statement],
+  ["statement-adjustment", "monthly_statement", { ...statement, adjustment: "+10.00", in: "3,250.00" }],
+  ["statement-hidden", "monthly_statement", { month: "2026-10", hideAmounts: "true" }],
+  // Every row there is, at large figures (a month at the top tier).
+  ["statement-long", "monthly_statement", { ...statement, month: "2026-09", paidIn: "300,000.00", paidCount: "1,204", returned: "10,000.00", withdrawn: "10,000.00", adjustment: "\u221210,000.00", in: "320,300.00", out: "22,815.05" }],
   // The worst a name or a note can be: long, unbroken, an emoji and markup.
   ["long-text", "payment_received", { ...paid, payer: "W".repeat(200), note: `🎉 <a href="https://evil.example">${"Logo design ".repeat(16)}</a>`, amount: "$1,000,000.00" }],
   // Short words of wide letters are as hard to fit as one long one.

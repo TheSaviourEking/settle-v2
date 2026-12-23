@@ -6,7 +6,7 @@ import { GET as linkRoute } from "../app/og/l/[username]/[slug]/route";
 import { GET as receiptRoute } from "../app/og/r/[serial]/route";
 import { GET as shareRoute } from "../app/og/share/[username]/[format]/route";
 import { GET as personRoute } from "../app/og/u/[username]/route";
-import { drawable, fitText, shareFoot, shareLinkSize } from "./og";
+import { drawable, fitText, payLabel, shareFoot, shareLinkSize } from "./og";
 import { ADA, fakeApi, LINK, RECEIPT, SERIAL_NO, SLUG } from "./og.fixtures";
 
 // These draw real pictures and read them back pixel by pixel: a second or so here, but several on a busy CI runner.
@@ -302,5 +302,13 @@ describe("the address printed on a picture", () => {
       return png(await person("ada"), DAY);
     };
     expect(await draw("v2-staging.settleme.cash")).not.toEqual(await draw("settleme.cash"));
+  });
+});
+
+describe("the picture's Pay button", () => {
+  it("names the whole name, cut to fit when it is long", () => {
+    expect(payLabel("Okonkwo Ada", "ada")).toBe("Pay Okonkwo Ada");
+    expect(payLabel("Oluwaseunfunmilayo Adebayo-Ogunleyebamidele Chukwuemeka", "ada")).toMatch(/^Pay Oluwaseunfunmilayo .+…$/);
+    expect(payLabel("🎉", "ada")).toBe("Pay @ada");
   });
 });

@@ -90,7 +90,7 @@ async function newEmailStep(page: Page, email: string): Promise<string> {
 
 /** The held screen after a recovery with a session: the unlock time from /me, and the email typed on this page. */
 async function expectHeld(page: Page, email: string): Promise<void> {
-  await expect(page.getByText("You're back in, Ada.")).toBeVisible();
+  await expect(page.getByText("You're back in, Ada Okonkwo.")).toBeVisible();
   await expect(page.getByTestId("held-line")).toHaveText(/^Your money is safe\. Cash-outs and sends unlock at \d{2}:\d{2} tomorrow\.$/);
   await expect(page.getByText("Getting paid", { exact: true })).toBeVisible();
   await expect(page.getByText(email)).toBeVisible();

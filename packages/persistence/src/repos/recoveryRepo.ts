@@ -1,5 +1,5 @@
 import type { ContactChange, ContactRef, RecoveryAttempt, RecoveryAttemptPatch, RecoveryRepo } from "@settle/ports";
-import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { FieldCipher } from "../crypto/fieldCipher.js";
 import type { Tx } from "../db.js";
 import { bankAccounts, contactChanges, identityChecks, recoveryAttempts, users } from "../schema/index.js";
@@ -158,6 +158,16 @@ export function createRecoveryRepo(tx: Tx, cipher: FieldCipher): RecoveryRepo {
         .where(and(eq(recoveryAttempts.id, id), eq(recoveryAttempts.step, "awaiting_review"), isNull(recoveryAttempts.releasedAt)))
         .returning({ id: recoveryAttempts.id });
       return rows.length === 1;
+    },
+
+    async releasedWaiting(userId, startedAfter) {
+      if (!UUID.test(userId)) return false;
+      const [row] = await tx
+        .select({ id: recoveryAttempts.id })
+        .from(recoveryAttempts)
+        .where(and(eq(recoveryAttempts.userId, userId), eq(recoveryAttempts.step, "awaiting_review"), isNotNull(recoveryAttempts.releasedAt), gte(recoveryAttempts.createdAt, startedAfter)))
+        .limit(1);
+      return row !== undefined;
     },
 
     async advanceAttempt(id, fromStep, patch: RecoveryAttemptPatch) {

@@ -6,7 +6,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { logOf } from "../log.js";
 import { parseJson, unwrap } from "../middleware/errors.js";
 import { limitByIp, RATE } from "../middleware/rateLimit.js";
-import { originIfPresent, setSessionCookie } from "../middleware/session.js";
+import { deviceOf, dropReplacedPush, originIfPresent, setDeviceCookie, setSessionCookie } from "../middleware/session.js";
 import { parseUpload, photosOf } from "../middleware/upload.js";
 import type { AppDeps, AppEnv } from "../types.js";
 import { toContact, userAgentOf } from "./auth.js";
@@ -88,8 +88,13 @@ export function recoveryRoutes(deps: AppDeps): Hono<AppEnv> {
   // On `done` with a session: the session cookie, never the token in a body (pre-flight C24).
   app.post("/recovery/verify", origin, async (c) => {
     const body = await parseJson(c, RecoveryVerifyBody);
-    const o = await recoveryVerify(rdeps, tokenOf(c), { code: body.code, userAgent: userAgentOf(c.req.header("user-agent")) });
-    if (o.kind === "ok" && o.value.session !== undefined) setSessionCookie(c, o.value.session);
+    const device = deviceOf(c, deps.random, deps.env.webOrigin);
+    const o = await recoveryVerify(rdeps, tokenOf(c), { code: body.code, userAgent: userAgentOf(c.req.header("user-agent")), device });
+    if (o.kind === "ok" && o.value.session !== undefined) {
+      await dropReplacedPush(c, deps);
+      setSessionCookie(c, o.value.session);
+      setDeviceCookie(c, device, deps.env.webOrigin);
+    }
     return answer(c, o);
   });
 

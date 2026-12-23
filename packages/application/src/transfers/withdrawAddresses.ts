@@ -8,21 +8,11 @@ import { cleanText } from "../links/text.js";
 import { refuse } from "../payouts/refusal.js";
 import { SANCTIONS_LIST_EMPTY, SANCTIONS_LIST_STALE } from "../screening/sanctionsList.js";
 import { shortAddress } from "./read.js";
+import { NOTIFY_SECURITY, type SecurityPayload } from "../notify/securityQueue.js";
+
+export { NOTIFY_SECURITY, type SecurityPayload };
 
 export type WithdrawAddressDeps = { uow: UnitOfWork; clock: Clock; screening: ScreeningProvider; pepper: string };
-
-/** The worker topic for security notices (email and SMS). One message per channel, so a retry never repeats the other. */
-export const NOTIFY_SECURITY = "notify.security";
-
-/**
- * What goes in the outbox for `notify.security`: ids and the channel only, never a contact, a name or a token.
- *  - `withdraw_address_added` goes to the account's current contacts.
- *  - The recovery notices name a contact change: `contact_changed` and `account_frozen` go to the contacts it
- *    replaced, `recovery_complete` to its new contact (read from the change, never the account's contacts now).
- */
-export type SecurityPayload =
-  | { template: "withdraw_address_added"; userId: string; addressId: string; channel: "email" | "sms" }
-  | { template: "contact_changed" | "recovery_complete" | "account_frozen"; changeId: string; channel: "email" | "sms" };
 
 /** A checked address waits this long for its code: the same as the step-up code's own lifetime. */
 export const PENDING_ADDRESS_TTL_MS = 10 * 60_000;

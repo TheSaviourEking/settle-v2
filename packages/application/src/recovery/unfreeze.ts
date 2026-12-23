@@ -2,6 +2,7 @@ import type { AuditCategory, AuditRow, Clock, ContactRef, RecoveryAttemptStep, R
 import { maskContact } from "../compliance/notices.js";
 import { notMeChain, type NotMeChain } from "./chain.js";
 import { RECOVERY_AWAITING_MAX_MS, recoveryHolds } from "./complete.js";
+import { tellUnfrozen } from "./unfrozen.js";
 
 /**
  * Who an ops or admin action is audited as. Spread into every audit row this module writes, so a wider actor (the
@@ -117,8 +118,8 @@ export type UnfreezeResult =
 
 /**
  * Clears `frozen_at`, closes the user's open `not_me` cases and ends (moves to `dead`) the user's recoveries held at
- * `awaiting_review`, except each named in `release`, with audit rows, in one transaction under the user-row lock. A
- * released attempt is marked (`released_at`), which lifts the 30-day hold after "It wasn't me" for it only, and the
+ * `awaiting_review`, except each named in `release`, with audit rows and the person's notice (`tellUnfrozen`, which leaves it to a released attempt), in one
+ * transaction under the user-row lock. A released attempt is marked (`released_at`), which lifts the 30-day hold after "It wasn't me" for it only, and the
  * worker's sweep completes it; one already released is skipped. An id that is not a held attempt of this user is
  * refused.
  *
@@ -162,6 +163,7 @@ export async function unfreezeUser(deps: UnfreezeDeps, i: { userId: string; acto
         ended++;
       }
     }
+    await tellUnfrozen(r, userId, at, at);
     return { kind: "done", closed, released, skipped, ended, held };
   });
   // The refused check still opened sealed contacts: that read is audited, in its own transaction (m4).
@@ -285,6 +287,7 @@ export async function confirmContacts(
       const prefix = `kept ${kept}: `;
       await r.compliance.audit(auditRow(actor, { at, action: "contacts:confirm", subjectId: userId, note: `${prefix}${note.slice(0, NOTE_MAX - prefix.length)}` }));
       await r.compliance.audit(auditRow(actor, { at, action: "unfreeze", subjectId: userId, note }));
+      await tellUnfrozen(r, userId, at, at);
       return { kind: "done", revoked, undone, ended };
     });
   } catch (e) {

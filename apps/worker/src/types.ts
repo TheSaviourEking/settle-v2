@@ -10,6 +10,7 @@ import type {
   Logger,
   Notifier,
   OfframpProvider,
+  PushSender,
   RandomSource,
   SanctionsListSource,
   ScreeningProvider,
@@ -45,6 +46,10 @@ export type WorkerDeps = {
   reporter: ErrorReporter;
   /** The web app's origin, for links in emails (env WEB_ORIGIN). */
   webOrigin: string;
+  /** The public site's origin, for the links and pictures that live there (env SITE_ORIGIN). */
+  siteOrigin: string;
+  /** Browser push; undefined when the push keys are not set, and `notify.push` jobs then complete unsent. */
+  push: PushSender | undefined;
   /** Derives the "It wasn't me" link token (env NOT_ME_TOKEN_SECRET). Unset outside production: recovery is off. Never log it. */
   notMeTokenSecret: string | undefined;
   workerId: string;
@@ -63,6 +68,8 @@ export type WorkerDeps = {
   /** How often the ops monitors run (the BVN not-found spike check). */
   monitorsIntervalMs?: number;
   retentionIntervalMs?: number;
+  /** How often the statement loop looks whether there are statements to queue (it queues at most once a minute). */
+  statementsIntervalMs?: number;
   /** How often the recon loop looks for a requested run or a due scheduled one (D5). */
   reconTickMs?: number;
   /** Scheduled recon runs start every this many minutes of the Lagos day (:00, :15, :30, :45). */
@@ -84,6 +91,7 @@ export const DEFAULTS = {
   sanctionsIntervalMs: 3_600_000,
   monitorsIntervalMs: 900_000,
   retentionIntervalMs: 3_600_000,
+  statementsIntervalMs: 15_000,
   reconTickMs: 30_000,
   reconSlotMinutes: 15,
   heartbeatWriteMs: 15_000,
@@ -93,7 +101,8 @@ export const DEFAULTS = {
 export type Action =
   | { do: "complete" }
   | { do: "defer"; delayMs: number }
-  | { do: "fail"; error: string; maxAttempts: number };
+  /** `retryInMs`: wait this long instead of the outbox's own backoff (seconds, doubling, at most 15 minutes). */
+  | { do: "fail"; error: string; maxAttempts: number; retryInMs?: number };
 
 export const complete: Action = { do: "complete" };
 export const failWith = (error: string, maxAttempts: number): Action => ({ do: "fail", error, maxAttempts });
